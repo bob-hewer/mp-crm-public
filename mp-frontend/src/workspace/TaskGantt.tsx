@@ -1,19 +1,33 @@
+import { timelineSteps } from '@mp-crm/fullcalendar-gantt'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
+import { z } from 'zod'
 import { queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { GanttView } from '../ui/calendar/GanttView'
+import { timelineScale } from '../ui/calendar/timeline-scale'
+import { TimelineNavigation } from '../ui/calendar/useTimelineViewport'
 import { useCalendarLabels } from '../ui/calendar/calendar-labels'
 import { resourcePage, type Interval } from './calendar-model'
-import { useCalendarDates, usePlanningLabels } from './planning-labels'
+import { calendarAnchor, useCalendarDates, usePlanningLabels } from './planning-labels'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 import { changesForPlan, ganttModel, occupancyWindows, resourceModel } from './task-gantt'
 import type { TaskRights } from './task-model'
 import { useTaskPlan } from './task-plan'
+import { isWipOnly, sectionIdOf, useResourceSections } from './useResourceSections'
+import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
+
+const panesSchema = z.strictObject({
+  treeOpen: z.boolean(), resourcesOpen: z.boolean(), hidden: z.array(z.string().min(1).max(64)),
+})
+const viewportSchema = z.strictObject({
+  date: calendarAnchor, span: z.number().positive(), step: z.enum(timelineSteps), interval: z.number().positive(),
+})
 
 type Props = Screen & {
+  scope: string
   open: (id: string) => void
   rows: RecordRow[]
   grants: TaskRights
@@ -41,9 +55,12 @@ function useResourceRows({ combined, catalog, csrfToken }: Props, range?: Interv
       { includeAvatar: false, includeCover: false, limit: 100, cursor: pageParam }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  const pages = resources.isSuccess ? resources.data.pages : undefined
+  const pages = resources.isEnabled && resources.isSuccess ? resources.data.pages : undefined
   const rows = useMemo(() => uniqueRows(pages), [pages])
-  const ids = useMemo(() => rows.map(row => row.id), [rows])
+  const sections = useResourceSections(csrfToken, rows.some(sectionIdOf))
+  const loading = sections.isEnabled && sections.isPending
+  const ids = useMemo(() => loading ? [] : rows.filter(row => !isWipOnly(row, sections.data)).map(row => row.id),
+    [rows, loading, sections.data])
   const windows = useMemo(() => range ? occupancyWindows(range, ids) : [], [range, ids])
   const readBookings = canRead('Occupancy') && windows.length > 0
   const bookings = useInfiniteQuery({
@@ -65,7 +82,7 @@ function useResourceRows({ combined, catalog, csrfToken }: Props, range?: Interv
   const calendar = readBookings && bookings.isSuccess ? bookings.data.pages : undefined
   // An occupancy may span the boundary of two adjacent query periods.
   const entries = useMemo(() => uniqueRows(calendar), [calendar])
-  return { resources, rows, bookings, entries, readBookings }
+  return { resources, rows, bookings, entries, readBookings, sections }
 }
 
 export function TaskGantt(props: Props) {
@@ -75,17 +92,32 @@ export function TaskGantt(props: Props) {
   const labels = useCalendarLabels(context.locale)
   const text = useCallback((key: string) => i18n._('tasks.' + key), [i18n])
   const { today, range, rangeOptions } = useCalendarDates()
+  const [panes, setPanes] = useWorkspaceState('tasks.panes.' + props.scope, panesSchema,
+    { treeOpen: true, resourcesOpen: true, hidden: [] })
+  const storage = useWorkspaceStorage()
+  const positionKey = (combined ? 'tasks.planning.' : 'tasks.gantt.') + props.scope
+  const navigation = useMemo(() => {
+    const saved = storage.read(positionKey, viewportSchema)
+    return {
+      initial: saved && { date: new Date(saved.date), scale: timelineScale(saved.span, saved.step, saved.interval) },
+      remember({ step, span, interval }: ReturnType<typeof timelineScale>, date: Date) {
+        storage.write(positionKey, { step, span, interval, date: date.getTime() })
+      },
+    }
+  }, [storage, positionKey])
   const project = useMemo(() => ganttModel(rows), [rows])
   const lanes = useResourceRows(props, range)
-  const { resources, bookings } = lanes
-  const data = useMemo(() => resourceModel(project, lanes.rows, lanes.entries, text), [project, lanes.rows, lanes.entries, text])
+  const { resources, bookings, sections } = lanes
+  const data = useMemo(() => resourceModel(project, lanes.rows, lanes.entries, text, sections.data, !resources.hasNextPage),
+    [project, lanes.rows, lanes.entries, text, sections.data, resources.hasNextPage])
   const assigneeName = useCallback((original?: string, proposal?: string) =>
-    data.users.get(proposal ?? '') ?? data.users.get(original ?? '') ?? '', [data])
+    data.titles.get(proposal ?? '') ?? data.titles.get(original ?? '') ?? '', [data])
   const { busy, propose, refresh, feedback, failure } = useTaskPlan({
     schema, dark, csrfToken, records: project.records, grants, loading,
     reload() {
       reload()
       if (resources.isEnabled) void resources.refetch()
+      if (sections.isEnabled) void sections.refetch()
       if (lanes.readBookings) void bookings.refetch()
     },
   })
@@ -93,7 +125,7 @@ export function TaskGantt(props: Props) {
   const partial = !!more || project.incomplete
   const editable = project.tasks.some(task => grants.get(task.id)?.actions.includes('update'))
   return <>
-    <div className="flex flex-wrap items-center gap-2 px-2 text-sm text-muted">
+    <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
       {more && <span role="status">{text('partial')} · {rows.length}{total !== undefined && ' / ' + total}</span>}
       {more && <ButtonControl label={t('more')} appearance={action} disabled={busy} onClick={more} />}
       {project.tasks.length !== rows.length && <span>{text('unscheduled')} · {rows.length - project.tasks.length}</span>}
@@ -111,11 +143,13 @@ export function TaskGantt(props: Props) {
     {feedback}
     {resourceError && failure(resourceError)}
     {!project.tasks.length && !combined ? <p role="status" className="p-3">{text('noScheduled')}</p> :
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
-        <GanttView context={context} today={today} tasks={project.tasks} assigneeName={assigneeName} text={labels}
-          open={open} onPropose={next => propose(changesForPlan(schema, project, next, grants, data.users))}
-          canAuto={editable && !partial}
-          catalog={combined ? data : undefined} reservations={data.reservations} onResourceDates={rangeOptions.datesSet} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        <TimelineNavigation value={navigation}>
+          <GanttView context={context} today={today} tasks={data.tasks} assigneeName={assigneeName} text={labels}
+            open={open} onPropose={next => propose(changesForPlan(schema, { ...project, tasks: data.tasks }, next, grants, data.users))}
+            canAuto={editable && !partial} panes={panes} onPanesChange={setPanes}
+            catalog={combined ? data : undefined} reservations={data.reservations} onResourceDates={rangeOptions.datesSet} />
+        </TimelineNavigation>
       </div>}
   </>
 }

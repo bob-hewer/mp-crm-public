@@ -1,4 +1,4 @@
-import { IconPhoto, IconPhotoPlus, IconReplace, IconTrash, IconUser } from '@tabler/icons-react'
+import { IconCloudUpload, IconFileX, IconPhoto, IconPhotoPlus, IconReplace, IconTrash, IconUser } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Thumbnail } from '../record-images'
 import { ControlAvatar } from './ControlAvatar'
@@ -8,6 +8,7 @@ import { defaultAppearance } from './control-appearance'
 import { CopyFieldValue, FieldHelp } from './FieldActions'
 import { useFieldPresentation } from './field-presentation'
 import { Hint } from './Hint'
+import { useFileSelection } from './useFileSelection'
 
 type Labels = (key: 'addImage' | 'replaceImage' | 'removeImage' | 'invalidImage' | 'largeImage') => string
 const formats = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
@@ -62,6 +63,8 @@ export function RecordImage({ mode, coverFormat, label, value, storedAvatar, onV
     }
   }
 
+  const selection = useFileSelection({ multiple: false, disabled, onSelect: files => { void pick(files[0]) } })
+  const issue = selection.error ?? (error && t(error))
   const avatar = mode === 'avatar'
   const Icon = avatar ? IconUser : IconPhoto
   const { border, radius } = defaultAppearance
@@ -75,9 +78,9 @@ export function RecordImage({ mode, coverFormat, label, value, storedAvatar, onV
       className="grid min-w-0 justify-items-start gap-2 self-start aria-disabled:opacity-50 aria-disabled:grayscale"
       aria-disabled={disabled}>
       <span className="flex w-full items-center justify-between gap-1 text-xs text-muted">
-        {label}<FieldHelp description={describe?.('image')} issue={error && t(error)} />
+        {label}<FieldHelp description={describe?.('image')} issue={issue} />
       </span>
-      <div data-field-controls="" data-image-frame=""
+      <div data-field-controls="" data-image-frame="" {...selection.zone}
         className={`group/photo relative grid place-items-center overflow-clip bg-elevated text-muted inset-ring inset-ring-control-border
           ${avatar ? 'size-24 rounded-full' : `w-36 max-w-full rounded-lg ${coverAspect(coverFormat)}`}`}>
         {preview?.file === value ? <img src={preview.url} alt={label} className="absolute inset-0 size-full object-cover" />
@@ -92,19 +95,19 @@ export function RecordImage({ mode, coverFormat, label, value, storedAvatar, onV
             {present ? <Hint content={chooseLabel} trigger={choose} /> : choose}
             {present && <Hint content={t('removeImage')} trigger={
               <ButtonControl label={t('removeImage')} iconOnly leading={<IconTrash />} appearance={action}
-                onClick={() => { request.current++; onValueChange(null) }} />
+                onClick={() => { request.current++; selection.clearError(); onValueChange(null) }} />
             } />}
             {!admin && value && copy && <CopyFieldValue value={value} labels={copy} />}
           </div>
         )}
+        {selection.drag && <span className={`pointer-events-none absolute inset-0 grid place-items-center rounded-[inherit] border-2 border-dashed
+          ${selection.drag.issue ? 'border-danger bg-danger-surface text-danger' : 'border-accent bg-accented text-accent'}`}>
+          {selection.drag.issue ? <IconFileX aria-hidden /> : <IconCloudUpload aria-hidden />}
+          <span className="sr-only">{selection.drag.issue ?? selection.t('fileDropOne')}</span>
+        </span>}
       </div>
-      <input ref={input} hidden disabled={disabled} type="file" aria-label={label} accept={formats.join(',')}
-        onChange={event => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ''
-          if (file) void pick(file)
-        }} />
-      {error && <span role="alert" className="sr-only">{t(error)}</span>}
+      <input ref={input} hidden type="file" aria-label={label} accept={formats.join(',')} {...selection.picker} />
+      {issue && <span id={selection.errorId} role="alert" className="sr-only">{issue}</span>}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { setupI18n } from '@lingui/core'
-import { compileMessage } from '@lingui/message-utils/compileMessage'
+import { compileCatalog } from '../../i18n-catalog'
 import { useMemo } from 'react'
 import en from '../../../resources/i18n/en/calendar.json'
 import ru from '../../../resources/i18n/ru/calendar.json'
@@ -12,7 +12,7 @@ export function useCalendarLabels(locale: InterfaceLocale, extra?: Record<string
   return useMemo<CalendarPreviewProps['text']>(() => {
     // Compile ICU parameters once per locale for both static and live calendars.
     const labels = { ...extra, ...messages[locale] }
-    const catalog = Object.fromEntries(Object.entries(labels).map(([key, value]) => [key, compileMessage(value)]))
+    const catalog = compileCatalog(labels)
     const i18n = setupI18n({ locale, messages: { [locale]: catalog } })
     return (key, params) => i18n._(key, params)
   }, [locale, extra])

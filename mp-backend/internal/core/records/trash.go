@@ -19,7 +19,17 @@ type TrashedRow struct {
 	DeletedAt time.Time `json:"deletedAt"`
 }
 
+type TrashCount struct {
+	Object string `json:"object"`
+	Total  int64  `json:"total"`
+}
+
+type TrashSummary struct {
+	Items []TrashCount `json:"items"`
+}
+
 type TrashRepository interface {
+	TrashSummary(context.Context, access.Principal) (TrashSummary, error)
 	ListTrash(context.Context, access.Principal, string, ListOptions) ([]TrashedRow, error)
 	GetTrash(context.Context, access.Principal, string, string) (TrashedRow, error)
 	Archive(context.Context, access.Principal, string, string, int64) error

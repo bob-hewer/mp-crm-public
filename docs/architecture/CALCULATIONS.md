@@ -32,12 +32,19 @@ The [template grammar](QUERY_FILTERS_GO.md#editor-expressions-and-text-templates
 
 The Go backend binds Expression, Lookup and Rollup to the same [typed program](GO_METADATA.md#field-expression-programs). A Lookup is a scalar path and a Rollup applies one aggregate to a collection. The compiler checks the path, calculation policy, result kind and dependencies during publication. It rejects cycles and bounds the expanded program to 4,096 nodes, including repeated uses of virtual inputs. An ordinary input retains its declared column type and value when a program reads it.
 
-The metadata compiler still parses an enabled `settings.formula` on an ordinary input. The Go record runtime does not execute this setting, generate values from it, or change the field's editability. The record editor should offer Expression, Lookup and Rollup for calculations and [creation defaults](FIELD_VALUES_GO.md#creation-defaults) for literal initial values. It should leave the ordinary Formula control out of the editor.
+An ordinary field can also own a calculation through `settings.formula`. With `enabled: true`, the server fills its existing columns and the record schema disables manual creation and update of that field. Its declared type, renderer, title eligibility and read permissions stay in force. A disabled formula leaves the field under its ordinary write policy. A [creation default](FIELD_VALUES_GO.md#creation-defaults) applies only to a new record, while an enabled formula follows subsequent input changes.
 
 The following fragment defines fields on a purchase with an existing single `customer` relation and numeric `qty` and `price` fields.
 
 ```json
 {
+  "name": {
+    "type": "short_text",
+    "settings": {
+      "required": false,
+      "formula": {"enabled": true, "expression": "Purchase for {customer.name}"}
+    }
+  },
   "amount": {
     "type": "expression",
     "settings": {
@@ -77,7 +84,11 @@ Use technical paths with up to two relation hops and a concrete target at each h
 
 ### Storage and capture
 
-Omitting `settings.materialized` selects virtual evaluation. PostgreSQL evaluates the requested result in the current record query. A later read can produce another value even if the record itself has not changed. There is no historical snapshot. With `materialized: true`, the inferred result determines a typed column. A synchronized stored result still follows changes. Only the two capture policies retain historical inputs. [Changing a stored result type](GO_METADATA.md#confirming-a-change-of-stored-result-type) requires a confirmed migration, including when a virtual dependency changes type.
+For Expression, Lookup and Rollup, omitting `settings.materialized` selects virtual evaluation. PostgreSQL evaluates the requested result in the current record query. A later read can produce another value even if the record itself has not changed. There is no historical snapshot. With `materialized: true`, the inferred result determines a typed column. A synchronized stored result still follows changes. Only the two capture policies retain historical inputs. [Changing a stored result type](GO_METADATA.md#confirming-a-change-of-stored-result-type) requires a confirmed migration, including when a virtual dependency changes type.
+
+An enabled ordinary formula always runs synchronously. Its target must be optional, without a default, and accept a scalar result. The compiler rejects incompatible kinds, credentials, collections and cycles through ordinary columns. Numeric kinds can cross the integer and decimal boundary when the value fits exactly. A currency target needs a configured code compatible with any statically known denomination. A null result clears both columns. This lets a text field remain the object title and preserves the physical contract for downstream expressions. See the [field value codec](FIELD_VALUES_GO.md) for normalization and constraints.
+
+During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the server validates and preserves historical values of ordinary fields. It rebuilds inferred result caches against those columns. A subsequent change to an input triggers normal recalculation. A record editor must omit these read-only columns when submitting changes.
 
 | Lookup mode | Allowed storage | Select A with address X | Edit A to Y | Switch to B with address Z | Clear the link |
 | --- | --- | --- | --- | --- | --- |
@@ -98,6 +109,8 @@ Before committing a source change, PostgreSQL evaluates affected virtual program
 Publishing a virtual field leaves historical inputs in place. If an existing row has a zero or null divisor, a card or query page omits the failed field and reports `calculation_failed` in its readable warnings. A dependent virtual field propagates that failure, including through lookups and aggregates. The [SQL projection](../../mp-backend/internal/postgres/computation_sql.go) evaluates a separate failure predicate so a legitimate null remains distinguishable from a failed result. Correct the input or guard the division with `IF`. Materialization still rejects the invalid definition with `calculation_division_by_zero`.
 
 Publication compares the checked programs and bound paths with the locked previous revision. A label change skips recalculation. A synchronous publication rebuilds changed stored fields and their consumers under the publication lock. An eligible [background schema plan](GO_SCHEMA_PLANS.md) can prepare those results in checkpoints before activation. Existing capture identities preserve historical copies. If a cold publisher cannot compile the prior catalog, it falls back to a full rebuild.
+
+For ordinary formulas the [write step](../../mp-backend/internal/postgres/computation_formula.go) reads evaluated SQL results in bounded pages, checks them with the same codec as the draft preview and writes the normalized attributes together. For example, a fractional result for an integer field fails before PostgreSQL can round it. An invalid target value rejects the transaction with `calculation_failed` when the result can be addressed safely. This adds a read and a write per page. Rebuilding these targets requires synchronous publication because the background plan stages only inferred result columns.
 
 ### Result limits and recovery
 
@@ -134,7 +147,7 @@ Custom types use the same derived `result` attribute. For a lookup or rollup dec
 
 Each computed field has its **own** [read policy](../../mp-backend/internal/postgres/computation_access.go). This applies to built-in and custom result types, stored copies, projections, filters, counts and sorting. Granting access to a result can disclose information derived from its inputs. Administrators must restrict the result itself when necessary. A hidden result is omitted from values and the record schema. Never infer zero or null from omission.
 
-The record schema may include an executable `program` only when the source is shareable and the result, traversed links and all transitive inputs are readable across the relevant objects for every row. The original source is edited in metadata administration. An accessible field without a program is server-evaluated. Render its returned value, avoid reconstructing its inputs and refresh it on subsequent authoritative responses. A client with a program may evaluate it locally only with complete authorized inputs. A partially loaded list cannot establish a full Rollup. Invalidate cached programs on changes to the metadata revision, user or grants.
+The record schema may include an executable `program` only when the source is shareable and the result, traversed links and all transitive inputs are readable across the relevant objects for every row. The original source is edited in metadata administration. An accessible field without a program is server-evaluated. Ordinary formulas use this server-only path so the draft and the saved value follow the same target codec. Render the returned value, avoid reconstructing its inputs and refresh it on subsequent authoritative responses. A client with a program may evaluate it locally only with complete authorized inputs. A partially loaded list cannot establish a full Rollup. Invalidate cached programs on changes to the metadata revision, user or grants.
 
 ### Private draft results
 
@@ -161,6 +174,6 @@ When a draft edit overflows a result and the server can identify submitted input
 
 Replace the previous preview and rule hints on each accepted response, including when a property is absent. Discard out-of-order responses with an older draft revision. Omitted values can mean insufficient access or an unavailable calculation. An explicit null is a known empty value. A preview can omit a result when the draft lacks readable inputs even if the saved result is independently readable. A failed calculation can produce an addressed `issues[]` entry with code `calculation_overflow` for numeric range errors or `calculation_failed` for other evaluation failures. Other independent results remain available.
 
-The [draft evaluator](../../mp-backend/internal/postgres/rule_draft.go) and rule states share the authorized graph, normalized inputs and a cache of computed dependencies within the request. The graph evaluates new nodes and their links, including proposed inverse membership. Only submitted nodes receive preview entries. An existing row outside the edit graph supplies its authorized saved projection. Preview never updates that row or reserves a number.
+The [draft evaluator](../../mp-backend/internal/postgres/rule_draft.go) and rule states share the authorized graph, normalized inputs and a cache of computed dependencies within the request. The evaluator resolves every declared input, including references in both branches of `IF`. Access to those inputs is necessary for preview even though arithmetic executes only in the selected branch. The graph evaluates new nodes and their links, including proposed inverse membership. Only submitted nodes receive preview entries. An existing row outside the edit graph supplies its authorized saved projection. Preview never updates that row or reserves a number.
 
 Go and SQL remove insignificant trailing zeros after decimal arithmetic. A direct lookup can retain a stored value’s decimal scale, such as `"10.50"`. Compare decimal values numerically. A draft revision fences the owner's edits. Live related records, permission changes and metadata publication can affect a fresh projection at the same revision. Server-assigned audit values and final constraints are resolved on save. Use the resulting saved row as the authoritative projection.

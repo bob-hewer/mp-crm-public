@@ -56,6 +56,12 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 		return nil, err
 	}
 	catalog.installationObjects = definitions.installationObjects
+	catalog.factoryCatalogs = definitions.factoryCatalogs
+	for field, binding := range catalog.sharedOptions {
+		if source, ok := catalog.factoryCatalogs[binding.id]; ok && field != source && !catalog.listedFieldAccess(source.object, source.field).Visible {
+			return nil, AtObjectSource(field.object, ErrChangeForbidden)
+		}
+	}
 	catalog.roleKeys, err = indexRoleKeys(roles)
 	if err != nil {
 		return nil, err
@@ -85,6 +91,7 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 type document = map[string]any
 
 type sourceLayer struct {
+	catalogs        map[string]OptionCatalog
 	roleDefinitions map[string]RoleTemplate
 	defaults        document
 	definitions     map[string]document
@@ -101,7 +108,7 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 	return readChanges(factory, custom, objects, nil)
 }
 
-func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage) (sourceDefinitions, error) {
+func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage, catalogChanges ...map[string]json.RawMessage) (sourceDefinitions, error) {
 	if factory == nil {
 		return sourceDefinitions{}, errors.New("missing factory metadata filesystem")
 	}
@@ -164,7 +171,21 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 		}
 		instance.policies[key] = doc
 	}
-	result := Definitions{FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
+	// Derive the same factory catalog keys during preview and after a restart,
+	// including when an installation catalog changes its own key.
+	for _, changes := range catalogChanges {
+		for id, raw := range changes {
+			list, err := decodeCatalog(id, raw)
+			if err != nil {
+				return sourceDefinitions{}, fmt.Errorf("%w: catalog %s: %w", ErrInvalidChange, id, err)
+			}
+			if instance.catalogs == nil {
+				instance.catalogs = map[string]OptionCatalog{}
+			}
+			instance.catalogs[id] = list
+		}
+	}
+	result := Definitions{OptionCatalogs: instance.catalogs, FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
 	for _, file := range slices.Sorted(maps.Keys(base.definitions)) {
 		if err := decodeDefinition(file, base.definitions[file], &result); err != nil {
 			return sourceDefinitions{}, fmt.Errorf("factory definition/%s: %w", file, err)
@@ -237,7 +258,11 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			installationObjects[name] = true
 		}
 	}
-	return sourceDefinitions{roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
+	factoryCatalogs, err := installFactoryCatalogs(&result, base.definitions)
+	if err != nil {
+		return sourceDefinitions{}, err
+	}
+	return sourceDefinitions{factoryCatalogs: factoryCatalogs, roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
 }
 
 // CollectInstanceFiles checks the same tree as the compiler, including
@@ -269,7 +294,7 @@ func walkLayer(root fs.FS, factory bool, visit func(string) error) error {
 			return fmt.Errorf("%s: symlink is not a metadata entry", file)
 		}
 		if entry.IsDir() {
-			if resourceACLDirectory(file) {
+			if resourceACLDirectory(file) || (!factory && file == CatalogDirectory) {
 				return nil
 			}
 			switch file {
@@ -303,6 +328,25 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 	layer := sourceLayer{roleDefinitions: map[string]RoleTemplate{}, definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}, resources: map[string]document{}}
 	err := walkLayer(root, factory, func(file string) error {
 		var err error
+		if !factory && path.Dir(file) == CatalogDirectory {
+			id, ok := strings.CutSuffix(path.Base(file), ".json")
+			if !ok || !ValidCatalogID(id) {
+				return fmt.Errorf("invalid catalog file %s", file)
+			}
+			raw, err := fs.ReadFile(root, file)
+			if err != nil {
+				return err
+			}
+			item, err := decodeCatalog(id, raw)
+			if err != nil {
+				return &SourceFileError{File: file, Err: err}
+			}
+			if layer.catalogs == nil {
+				layer.catalogs = map[string]OptionCatalog{}
+			}
+			layer.catalogs[id] = item
+			return nil
+		}
 		if resourceACLDirectory(path.Dir(file)) {
 			key, ok := strings.CutSuffix(path.Base(file), ".json")
 			if !ok || !validIdentifier(key, fieldName) {

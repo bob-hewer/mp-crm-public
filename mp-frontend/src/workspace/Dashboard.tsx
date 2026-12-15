@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { IconGripVertical, IconStarFilled } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { GridLayout, noCompactor, useContainerWidth } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { z } from 'zod'
@@ -14,7 +14,8 @@ import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSettings'
-import { DashboardSubscriptions, DashboardWidget } from './DashboardWidget'
+import { DashboardWidget } from './DashboardWidget'
+import { DatasetSubscriptions } from './DatasetSubscriptions'
 import {
   dashboard, resolveDashboard, setWidget, updateGeometry,
   type DashboardDocument, type Widget,
@@ -23,19 +24,21 @@ import type { WorkspaceSnapshot } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { schemaQuery, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
+import { useWorkspaceState } from './workspace-state'
 
 type Props = {
   csrfToken: string; dark: boolean; items: CatalogItem[]; preferences: WorkspacePreferences
   open: (object: string, id: string) => void
+  emptyActions?: ReactNode
 }
-type Editor = { layer: 'personal' | 'workspace'; base: WorkspaceSnapshot; value: DashboardDocument }
+type Editor = { layer: 'personal' | 'workspace'; base: WorkspaceSnapshot; value: DashboardDocument; picked?: string }
 type Dialog = { kind: 'addTab' | 'rename' | 'removeTab' | 'reset' } |
   { kind: 'editWidget' | 'removeWidget' | 'expand'; widget: Widget } | { kind: 'addWidget' }
 
 export function Dashboard(props: Props) {
   const { dark, preferences: { read, save, conflict }, items, csrfToken } = props
   const { d, t, action, problem, input, primary, i18n } = useDashboardLabels(dark)
-  const [picked, pick] = useState('')
+  const [savedTab, rememberTab] = useWorkspaceState('dashboard.tab', z.string(), '')
   const [editor, edit] = useState<Editor>()
   const [dialog, show] = useState<Dialog>()
   const { containerRef, width, mounted } = useContainerWidth()
@@ -51,6 +54,12 @@ export function Dashboard(props: Props) {
   const stored = resolveDashboard(shared, personal, d('main'))
   const defaults = resolveDashboard(shared, undefined, d('main'))
   const value = editor?.value ?? stored
+  const picked = editor?.picked ?? savedTab
+  // A new or removed tab exists only in the editor until the save succeeds.
+  function pick(id: string) {
+    if (editor) edit(current => current && { ...current, picked: id })
+    else rememberTab(id)
+  }
   const pending = save.isPending || read.isFetching
   const failed = save.isError && Object.hasOwn(save.variables.patch, 'dashboard')
   const persist = (draft?: Editor, base = draft?.base ?? data) => {
@@ -58,7 +67,11 @@ export function Dashboard(props: Props) {
     const next = draft && dashboard.parse(draft.value)
     save.mutate({ base, layer: draft?.layer ?? 'personal',
       patch: { dashboard: next && z.json().parse(next) } }, {
-      onSuccess: () => { edit(undefined); close() },
+      onSuccess: () => {
+        if (draft?.picked && (draft.layer === 'personal' || personal === undefined)) rememberTab(draft.picked)
+        edit(undefined)
+        close()
+      },
     })
   }
   async function reload(reapply: boolean) {
@@ -124,11 +137,14 @@ export function Dashboard(props: Props) {
       { id: 'remove', label: d('removeWidget'), onClick: () => show({ kind: 'removeWidget', widget }) },
     )
     const label = t('more') + ' · ' + widget.title
-    return <div key={widget.id} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-divider bg-surface">
-      <header className="flex shrink-0 items-center gap-1 px-2 py-1">
+    // Keep the action menu beside a titleless widget. Editing still needs
+    // the full-width drag handle, even when the heading is visually hidden.
+    const sideMenu = widget.hideTitle && !editing
+    return <div key={widget.id} className={`flex min-h-0 min-w-0 overflow-hidden rounded-lg border border-divider bg-surface ${sideMenu ? 'flex-row-reverse' : 'flex-col'}`}>
+      <header className={sideMenu ? 'flex shrink-0 items-start pe-1 pt-1' : 'flex shrink-0 items-center gap-1 px-2 py-1'}>
         <h2 className={editing && !compact ? 'dashboard-grip flex min-w-0 flex-1 cursor-move items-center gap-1 font-semibold' : 'min-w-0 flex-1 font-semibold'}>
           {editing && !compact && <IconGripVertical aria-hidden className="size-icon-sm shrink-0" />}
-          <span className="truncate">{widget.title}</span>
+          <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
         </h2>
         <ActionMenu label={label} appearance={action} items={options} trigger={<MoreButton aria-label={label} />} />
       </header>
@@ -154,10 +170,13 @@ export function Dashboard(props: Props) {
         onClick={() => persist(editor)} />
     </div>}
     {error}
-    <DashboardSubscriptions csrfToken={csrfToken}>
-      <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
+    <DatasetSubscriptions csrfToken={csrfToken} mode="periodic">
+      <section className="min-h-0 flex-1 overflow-auto shell-inset">
         <div ref={containerRef}>
-          {!widgets.length ? <p className="p-6 text-center text-muted">{d('empty')}</p> : mounted && (compact ?
+          {!widgets.length ? <>
+            <p className="p-6 text-center text-muted">{d('empty')}</p>
+            {!editor && props.emptyActions}
+          </> : mounted && (compact ?
             <div className="grid gap-3" style={{ gridAutoRows: 'minmax(14rem, 40dvh)' }}>
               {[...widgets].sort((a, b) => a.y - b.y || a.x - b.x).map(card)}
             </div> :
@@ -173,13 +192,13 @@ export function Dashboard(props: Props) {
       {dialog?.kind === 'expand' && <Modal open onClose={close} title={dialog.widget.title}>
         <div className="flex h-[92dvh] w-[94dvw] flex-col">
           <header className="flex items-center justify-between p-2">
-            <h2 className="font-semibold">{dialog.widget.title}</h2>
+            <h2 className="font-semibold"><span className={dialog.widget.hideTitle ? 'sr-only' : undefined}>{dialog.widget.title}</span></h2>
             <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
           </header>
           <Source {...props} widget={dialog.widget} />
         </div>
       </Modal>}
-    </DashboardSubscriptions>
+    </DatasetSubscriptions>
     {reset}
     {(dialog?.kind === 'addTab' || dialog?.kind === 'rename') &&
       <TabSettings dark={dark} close={close} title={dialog.kind === 'rename' ? tab.title : undefined}
@@ -215,7 +234,7 @@ function Source({ items, dark, csrfToken, widget, open }: Props & { widget: Widg
   const { t, i18n, input, problem } = useDashboardLabels(dark)
   const allowed = items.some(item => item.object === widget.object && item.actions.includes('read'))
   const result = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), enabled: allowed })
-  return <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
     {!allowed ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
       result.isError ? <>
         <Alert dark={dark} tone="warning" title={problem(result.error)} />

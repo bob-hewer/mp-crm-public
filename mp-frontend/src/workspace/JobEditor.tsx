@@ -22,7 +22,7 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
   const catalog = useJobObjects('update')
   const [picked, select] = useState('')
   const [id, setId] = useState('')
-  const [search, setSearch] = useState(false)
+  const [byId, setById] = useState(false)
   const [values, patch] = useState<RecordValues>({})
   const [issues, report] = useState<Record<string, string | undefined>>({})
   const [runAt, defer] = useState<string>()
@@ -32,8 +32,8 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
   const valid = validId.safeParse(id).success
   const load = useMutation({
     ...quiet,
-    mutationFn: async () => {
-      const [row, schema] = await Promise.all([getRecord(object, id),
+    mutationFn: async (target: string) => {
+      const [row, schema] = await Promise.all([getRecord(object, target),
         request('records/' + object + '/schema', { method: 'GET' }).then(raw => recordSchema.extend({ object: z.literal(object) }).parse(raw))])
       const fields = Object.entries(translateSchema(schema, i18n.locale).fields).filter(([name, field]) =>
         field.update && !['attachments', 'image'].includes(field.component ?? field.type) &&
@@ -85,16 +85,21 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
       catalog.isError ? <Alert dark={dark} tone="error" title={problem(catalog.error)} /> :
       catalog.isPending ? <p role="status">{t('loading')}</p> : !catalog.data.length ? <p>{t('denied')}</p> :
       <div className="grid min-w-0 gap-3" inert={save.isPending}>
+        <p className="text-sm text-muted">{op('jobHelp')}</p>
         <Choice dark={dark} label={op('object')} items={catalog.data.map(item => item.object)} value={object}
           display={key => catalog.data.find(item => item.object === key)?.label || key}
           change={key => { if (key !== object) { select(key); setId(''); reset() } }} />
-        <Toggle dark={dark} label={op('chooseRecord')} checked={search} change={checked => { setSearch(checked); change('') }} />
-        {search ? <WorkflowTargets key={object} dark={dark} csrfToken={csrfToken} object={object} multiple={false}
-          disabled={load.isPending} change={ids => change(ids[0] ?? '')} /> :
+        <Toggle dark={dark} label={op('chooseRecord')} checked={byId} change={checked => { setById(checked); change('') }} />
+        {!byId ? <WorkflowTargets key={object} dark={dark} csrfToken={csrfToken} object={object} multiple={false}
+          disabled={load.isPending} change={ids => {
+            change(ids[0] ?? '')
+            if (ids[0]) load.mutate(ids[0])
+          }} /> :
           <TextEntry dark={dark} label={op('recordId')} value={id} change={value => change(value.trim())}
             issue={id && !valid ? op('invalidId') : undefined} disabled={load.isPending} />}
-        {!row && <ButtonControl label={op('load')} appearance={primary} disabled={load.isPending || !object || !valid}
-          onClick={() => load.mutate()} />}
+        {load.isPending && <p role="status">{t('loading')}</p>}
+        {!row && (byId || load.isError) && <ButtonControl label={op('load')} appearance={primary}
+          disabled={load.isPending || !object || !valid} onClick={() => load.mutate(id)} />}
         {load.isError && <Alert dark={dark} tone="error" title={problem(load.error)} />}
         {row && (!fields.length ? <p>{t('noFields')}</p> : <>
           <p className="text-sm text-muted">{op('version')} {row.version} · {op('updateHelp')}</p>

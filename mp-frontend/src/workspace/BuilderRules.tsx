@@ -9,10 +9,10 @@ import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Conditions } from './BuilderConditions'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { optionRecord, sharedCatalogs } from './BuilderOptions'
+import { optionRecord } from './BuilderOptions'
 import { declaredMembers } from './BuilderParameters'
 import {
-  objectValue, setting, withSetting, type Definition, type FieldSummary, type ObjectSummary, type Settings,
+  objectValue, setting, withSetting, type FieldSummary, type Settings,
 } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { recordSchema } from './schema'
@@ -20,7 +20,7 @@ import { recordSchema } from './schema'
 type Context = { dark: boolean; csrfToken: string; object: string }
 type Props = Context & {
   field: FieldSummary; settings: Settings; update: (next: Settings) => void; targets?: string[]
-  objects: ObjectSummary[]; draft: Definition
+  optionValues?: Settings[string][]
 }
 
 const conditions = z.record(z.string(), z.json()).array()
@@ -93,10 +93,9 @@ export function BuilderRules(props: Props) {
   </section>
 }
 
-function Options({ dark, object, objects, settings, update, csrfToken, draft }: Props) {
+function Options({ dark, object, optionValues, settings, update, csrfToken }: Props) {
   const { b, action } = useBuilderLabels(dark)
-  const source = objectValue(settings.optionSource)
-  const items = typeof source.catalogId === 'string' ? sharedCatalogs(objects, object, draft).values[source.catalogId] : settings.options
+  const items = optionValues ?? settings.options
   const labels = Object.fromEntries((Array.isArray(items) ? items : []).flatMap(item => {
     const option = optionRecord(item)
     return option?.active ? [[option.key, option.label]] : []

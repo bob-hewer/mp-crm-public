@@ -1,8 +1,6 @@
 {
   "cardTabs": "Вкладки карточки",
   "history": "История изменений",
-  "commentLink": "Ссылка",
-  "linkPrompt": "Введите URL",
   "commentExample": "Замеры приложила к заказу. Договор лежит в карточке клиента.",
   "measurements": "Замеры фасада.txt",
   "contract": "Договор.txt",

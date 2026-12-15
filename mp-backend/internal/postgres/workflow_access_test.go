@@ -7,10 +7,75 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	wf "mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
+
+func TestWorkflowActionDelegation(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{}`)},
+		"acl/admin/actions.json":       {Data: []byte(`{"general":{"read":{},"create":{},"update":{}}}`)},
+	})
+	editor := discussionMember(t, r, admin, "actions@example.com")
+	general, err := r.Get(ctx, admin, "Role", metadata.GeneralRoleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ChangeLink(ctx, admin, "Role", general.ID, "users", records.Ref{Object: "User", ID: editor.SubjectID}, true, general.Version); err != nil {
+		t.Fatal(err)
+	}
+	basic := wf.Draft{Definition: wf.Definition{Object: "Note", Label: "Manual", Scope: "object", Placements: []string{"button"}, Nodes: map[string]wf.Node{}}}
+	saved, err := r.SaveWorkflow(ctx, editor, "manual", basic)
+	if err != nil || saved.Revision != 1 {
+		t.Fatal(err, saved)
+	}
+	automatic := basic
+	automatic.Definition.Trigger.Events = []string{"create"}
+	if _, err := r.SaveWorkflow(ctx, editor, "automatic", automatic); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveWorkflow(ctx, admin, "automatic", automatic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.WorkflowDraft(ctx, editor, "automatic"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	draft := saved
+	draft.Definition.Nodes = map[string]wf.Node{"finish": {Kind: "end"}}
+	draft.Definition.Start = "finish"
+	if _, err := r.SaveWorkflow(ctx, editor, "manual", draft); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveWorkflow(ctx, admin, "manual", draft); err != nil {
+		t.Fatal(err)
+	}
+	page, err := r.WorkflowDrafts(ctx, editor, "", 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Key != "manual" || page.NextCursor != "" {
+		t.Fatal(err, page)
+	}
+	delegated, err := r.WorkflowDraft(ctx, editor, "manual")
+	if err != nil || delegated.Definition.Start != "" || len(delegated.Definition.Nodes) != 0 {
+		t.Fatal(err, delegated)
+	}
+	delegated.Definition.Label = "Changed"
+	delegated, err = r.SaveWorkflow(ctx, editor, "manual", delegated)
+	if err != nil || len(delegated.Definition.Nodes) != 0 {
+		t.Fatal(err, delegated)
+	}
+	complete, err := r.WorkflowDraft(ctx, admin, "manual")
+	if err != nil || complete.Definition.Label != "Changed" || complete.Definition.Start != "finish" || len(complete.Definition.Nodes) != 1 {
+		t.Fatal(err, complete)
+	}
+	if _, err := r.PublishWorkflow(ctx, editor, "manual", delegated.Revision, true); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err := r.PublishWorkflow(ctx, admin, "manual", delegated.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	ctx := t.Context()

@@ -35,35 +35,36 @@ func stripLocalGroupIDs(doc map[string]any) {
 
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
-func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-	changes := map[string]json.RawMessage{}
+func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
+	changes := ImportDefinitions{Objects: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
 	keep := map[string]bool{}
 	for _, key := range keepExisting {
 		if objects[key] == nil || keep[key] || !current.InstanceObject(key) {
-			return nil, records.ErrInvalid
+			return ImportDefinitions{}, records.ErrInvalid
 		}
 		keep[key] = true
 	}
 	files := current.SourceFiles()
-	owners := packageOptionOwners(packaged)
+	var installed map[string]metadata.OptionCatalog
+	catalogIssues := map[string]string{}
 	for _, key := range slices.Sorted(maps.Keys(objects)) {
 		if !metadata.ValidObjectKey(key) {
-			return nil, records.ErrInvalid
+			return ImportDefinitions{}, records.ErrInvalid
 		}
 		_, exists := current.ObjectACL(key)
 		if exists && (!current.InstanceObject(key) || !current.ObjectAccess(key).Open) {
-			return nil, metadata.ErrChangeForbidden
+			return ImportDefinitions{}, metadata.ErrChangeForbidden
 		}
 		input, err := jsonutil.ParseObject(objects[key])
 		if err != nil {
-			return nil, records.ErrInvalid
+			return ImportDefinitions{}, records.ErrInvalid
 		}
 		stripLocalGroupIDs(input)
 		local := map[string]any{}
 		if exists {
 			local, err = sourceObject(files, key)
 			if err != nil {
-				return nil, err
+				return ImportDefinitions{}, err
 			}
 		}
 		added := !exists
@@ -71,7 +72,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		for _, group := range slices.Sorted(maps.Keys(input)) {
 			members, ok := input[group].(map[string]any)
 			if !ok || (group != "fields" && group != "relations" && group != "settings") {
-				return nil, records.ErrInvalid
+				return ImportDefinitions{}, records.ErrInvalid
 			}
 			prior, _ := local[group].(map[string]any)
 			if prior == nil {
@@ -82,36 +83,37 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 				value := members[name]
 				path := "/" + group + "/" + name
 				if group == "fields" {
-					if old, exists := prior[name]; exists && keep[key] && compatibleMember(group, old, value) {
+					if old, exists := prior[name]; exists && (keep[key] && compatibleMember(group, old, value) || sameGeneratedField(current, key, name, old, value)) {
 						continue
 					}
 					if id := fieldCatalogID(value); id != "" {
-						owner := current.OptionCatalogOwner(id)
-						resolved := owner != ""
-						if !resolved {
-							owner = owners[id]
+						if len(catalogIssues) == 0 {
+							installed = current.Definitions().OptionCatalogs
 						}
-						location := path + "/settings/optionSource/catalogId"
-						if owner == "" {
-							out.Conflicts = append(out.Conflicts, Conflict{key, location, "missing_option_catalog"})
-						} else if owner != key {
-							dependencies[owner] = true
-							if !resolved && objects[owner] == nil {
-								out.Conflicts = append(out.Conflicts, Conflict{key, location, "missing_object"})
+						// Compare a shared list once, then report every affected field.
+						code, checked := catalogIssues[id]
+						if !checked {
+							code, err = changes.includeCatalog(id, installed, packaged)
+							if err != nil {
+								return ImportDefinitions{}, err
 							}
+							catalogIssues[id] = code
+						}
+						if code != "" {
+							out.Conflicts = append(out.Conflicts, Conflict{key, path + "/settings/optionSource/catalogId", code})
 						}
 					}
 				}
 				if group == "relations" {
 					rel, ok := value.(map[string]any)
 					if !ok {
-						return nil, records.ErrInvalid
+						return ImportDefinitions{}, records.ErrInvalid
 					}
 					targets, _ := rel["targets"].([]any)
 					for _, target := range targets {
 						to, _ := target.(string)
 						if !metadata.ValidObjectKey(to) {
-							return nil, records.ErrInvalid
+							return ImportDefinitions{}, records.ErrInvalid
 						}
 						if to == key || dependencies[to] {
 							continue
@@ -150,30 +152,79 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		if added {
 			raw, err := json.Marshal(local)
 			if err != nil {
-				return nil, err
+				return ImportDefinitions{}, err
 			}
-			changes[key] = raw
+			changes.Objects[key] = raw
 		}
 	}
 	return changes, nil
 }
 
-// Keep unselected definitions out of the publisher, but use them to tell the
-// caller which object to include when a referenced catalog is missing.
-func packageOptionOwners(objects map[string]json.RawMessage) map[string]string {
-	owners := map[string]string{}
-	for _, key := range slices.Sorted(maps.Keys(objects)) {
-		var doc struct {
-			Settings struct{ OptionCatalogs map[string]json.RawMessage }
-		}
-		if !metadata.ValidObjectKey(key) || json.Unmarshal(objects[key], &doc) != nil {
-			continue
-		}
-		for id := range doc.Settings.OptionCatalogs {
-			owners[id] = key
-		}
+// On retry the original field may still contain inline options. Accept it
+// only if the generated UUID, the whole option list and every setting match.
+func sameGeneratedField(c *metadata.Catalog, object, field string, previous, incoming any) bool {
+	id := c.OptionSource(object, field)
+	if id == "" || id != metadata.FieldCatalogID(object, field) || c.IsFactoryCatalog(id) {
+		return false
 	}
-	return owners
+	candidate, err := jsonutil.ParseObject(entityJSON(incoming))
+	if err != nil {
+		return false
+	}
+	settings := property(candidate, "settings")
+	if settings == nil {
+		if _, present := candidate["settings"]; present {
+			return false
+		}
+		settings = map[string]any{}
+		candidate["settings"] = settings
+	}
+	if source, present := settings["optionSource"]; present && !reflect.DeepEqual(source, map[string]any{"kind": "local"}) {
+		return false
+	}
+	choices, defined := settings["options"]
+	if !defined {
+		choices = []any{}
+	}
+	f, _, ok := c.RecordField(object, field)
+	if !ok {
+		return false
+	}
+	installed, err := jsonutil.ParseValue(f.Settings["options"])
+	if err != nil || !reflect.DeepEqual(installed, choices) {
+		return false
+	}
+	delete(settings, "options")
+	settings["optionSource"] = map[string]any{"kind": "catalog", "catalogId": id}
+	prior, err := jsonutil.ParseObject(entityJSON(previous))
+	return err == nil && reflect.DeepEqual(prior, candidate)
+}
+
+func (d ImportDefinitions) includeCatalog(id string, installed map[string]metadata.OptionCatalog, packaged map[string]json.RawMessage) (string, error) {
+	catalog, exists := installed[id]
+	raw, included := packaged[id]
+	switch {
+	case !metadata.ValidCatalogID(id) || included && len(raw) == 0:
+		return "", records.ErrInvalid
+	case !exists && !included:
+		return "missing_option_catalog", nil
+	case exists && included && !sameCatalog(catalog, raw):
+		return "different_definition", nil
+	case !exists:
+		d.Catalogs[id] = raw
+	}
+	return "", nil
+}
+
+// Object member order and whitespace are irrelevant. Option order is part
+// of the published definition and must survive a round trip.
+func sameCatalog(current metadata.OptionCatalog, raw json.RawMessage) bool {
+	local, err := jsonutil.ParseObject(entityJSON(current))
+	if err != nil {
+		return false
+	}
+	incoming, err := jsonutil.ParseObject(raw)
+	return err == nil && reflect.DeepEqual(local, incoming)
 }
 
 func fieldCatalogID(field any) string {

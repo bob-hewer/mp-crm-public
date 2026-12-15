@@ -3,6 +3,8 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -150,6 +152,76 @@ func TestLivePageProjection(t *testing.T) {
 		t.Fatal("retained access to restricted card", got.Page, err)
 	}
 	checkBuyer(snapshot(admin, table, other), "Renamed", false)
+}
+
+func TestLivePageRelationChanges(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{
+			"fields":{"people":{"type":"relation_many"},"clients":{"type":"parent_many"},"masked":{"type":"parent_many"},"other":{"type":"relation_many"}},
+			"relations":{"people":{"targets":["Contact"]},"clients":{"targets":["Contact","Order"]},"masked":{"targets":["Contact","Order"]},"other":{"targets":["Contact"]}}
+		}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+	})
+	reader := discussionMember(t, repo, admin, "links@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Viewer", "key": "viewer", "users": []any{map[string]any{"id": reader.SubjectID}}})
+	contact := func(owner string) records.Row {
+		t.Helper()
+		return fCreate(t, repo, admin, "Contact", map[string]any{"name": "Contact", "ownerId": owner})
+	}
+	member, hidden, outsider := contact(reader.SubjectID), contact(admin.SubjectID), contact(reader.SubjectID)
+	parents := []any{map[string]any{"id": member.ID, "parentType": "Contact"}}
+	order := fCreate(t, repo, admin, "Order", map[string]any{
+		"name": "Order", "clients": parents, "masked": parents,
+		"people": []any{map[string]any{"id": member.ID}, map[string]any{"id": hidden.ID}},
+		"other":  []any{map[string]any{"id": member.ID}},
+	})
+	if err := repo.publishACL(ctx, admin, "Contact", records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "own"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.publishACL(ctx, admin, "Order", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{"maskedParentTypes": metadata.AccessNone}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	sub := records.Subscription{Object: "Order", ID: order.ID, Query: &records.Query{Fields: []string{"people", "clients", "masked"}}}
+	read := func(s records.Subscription, want ...string) records.LiveState {
+		t.Helper()
+		got, err := repo.LiveState(ctx, reader, s, "", nil)
+		if err != nil || !slices.Equal(got.Relations, want) {
+			t.Fatal("relation invalidations", got.Relations, want, err)
+		}
+		return got
+	}
+	price := func(row records.Row, value string) records.Row {
+		t.Helper()
+		updated, err := repo.Update(ctx, admin, "Contact", row.ID, records.Change{Version: row.Version, Values: map[string]any{"price": value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return updated
+	}
+	initial := read(sub)
+	sub.After, sub.Sources = &initial.Cursor, initial.Sources
+	price(outsider, "5")
+	price(hidden, "6")
+	unchanged := read(sub)
+	sub.After = &unchanged.Cursor
+	member = price(member, "7")
+	price(member, "8")
+	updated := read(sub, "clients", "people")
+	if updated.Page == nil || !reflect.DeepEqual(initial.Page, updated.Page) {
+		t.Fatal("editing prices should not change the root or its labels")
+	}
+	table := sub
+	table.ID = ""
+	read(table)
+	sub.After = &updated.Cursor
+	if again := read(sub); again.Page != nil {
+		t.Fatal("a consumed member change triggered another read")
+	}
 }
 
 func TestLivePageSkipsUnrelatedCommits(t *testing.T) {

@@ -15,13 +15,13 @@ import { cardEntry } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 
-type Props = Pick<Screen, 'dark' | 'csrfToken'> & { current?: string; compact: boolean; items: CatalogItem[] }
+type Props = Pick<Screen, 'dark' | 'csrfToken'> & { current?: string; items: CatalogItem[] }
 type Match = { object: string; id: string; title: string }
 type Selection = { title: string; groups: Map<string, Match[]>; note?: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
-export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Props) {
+export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
   const labels = useMemo(() => searchLabels(locale), [locale])
   const subject = useSubject()
@@ -50,9 +50,9 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
     const names = new Map(items.map(item => [item.object, item.label]))
     return (object: string) => names.get(object) || object
   }, [items])
-  const empty = !text ? t('start') : invalid ? t('limit') :
+  const empty = invalid ? t('limit') :
     !query || results.isPending ? t('loading') : results.isError ?
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Alert tone="error" dark={dark} title={problem(results.error)} />
         <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
           disabled={results.isFetching} onClick={() => void results.refetch()} />
@@ -61,7 +61,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, compact, items }: Pr
   const close = () => show(undefined)
 
   return <>
-    <SearchCombobox locale={locale} dark={dark} compact={compact} current={current}
+    <SearchCombobox locale={locale} dark={dark} current={current}
       query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
       onSelect={row => void navigate(path(row), { state: cardEntry('search') })}
       onAll={(scope, search, rows) => {

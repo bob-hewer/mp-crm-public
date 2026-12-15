@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name",
     "indexes": {
@@ -30,7 +30,6 @@
           "api",
           "system"
         ],
-        "hidden": true,
         "required": true,
         "systemManaged": true
       }

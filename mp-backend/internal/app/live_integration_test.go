@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ type socketEvent struct {
 	Cursor    int64
 	Selection int64
 	Changes   []records.RecordChange
+	Relations []string
 	Page      *struct {
 		Items  []records.Row
 		Extend []records.Row
@@ -28,12 +30,8 @@ type socketEvent struct {
 	Personal, Comments bool
 }
 
-// Changing the target and changing its title must both replace one complete
-// row. The second update need not change the source record version.
-func testLiveRelationTable(t *testing.T, web recordHTTPFixture, original, replacement records.Row) {
+func dialRecordSocket(ctx context.Context, t *testing.T, web recordHTTPFixture) *websocket.Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
-	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(web.addr, "http")+"/api/web/live", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{graphOrigin}},
 		HTTPClient: &http.Client{Jar: web.client.Jar},
@@ -41,6 +39,42 @@ func testLiveRelationTable(t *testing.T, web recordHTTPFixture, original, replac
 	if err != nil {
 		t.Fatal(err)
 	}
+	return conn
+}
+
+func testLiveCardMemberEdit(t *testing.T, web recordHTTPFixture, team string, ticket records.Row) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	conn := dialRecordSocket(ctx, t, web)
+	defer conn.CloseNow()
+	type body = map[string]any
+	if err := wsjson.Write(ctx, conn, body{"csrfToken": web.csrf, "object": "Team", "id": team, "query": body{"fields": []string{"tickets"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var ready socketEvent
+	if err := wsjson.Read(ctx, conn, &ready); err != nil || ready.Type != "ready" || ready.Page == nil ||
+		len(ready.Page.Items) != 1 || ready.Page.Items[0].ID != team || len(ready.Relations) != 0 {
+		t.Fatal("expected team card", ready, err)
+	}
+	assertLinks(t, ready.Page.Items[0], "tickets", map[string]string{ticket.ID: "Inspect"})
+	// Budget participates in the table but not in the projected link label.
+	web.call("PATCH", web.recordsPath("Ticket")+"/"+ticket.ID, body{"version": ticket.Version,
+		"values": body{"budgetValue": "23.45", "budgetCurrency": "RUB"}}, 200, nil)
+	var event socketEvent
+	if err := wsjson.Read(ctx, conn, &event); err != nil || event.Type != "update" || event.Selection != 1 ||
+		event.Cursor <= ready.Cursor || event.Page != nil || len(event.Changes) != 0 || !slices.Equal(event.Relations, []string{"tickets"}) {
+		t.Fatal("expected only a relation invalidation on the unchanged team card", event, err)
+	}
+}
+
+// Changing the target and changing its title must both replace one complete
+// row. The second update need not change the source record version.
+func testLiveRelationTable(t *testing.T, web recordHTTPFixture, original, replacement records.Row) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	conn := dialRecordSocket(ctx, t, web)
 	defer conn.CloseNow()
 	type body = map[string]any
 	const path = "parent:Tag.name"

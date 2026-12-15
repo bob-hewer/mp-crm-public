@@ -8,10 +8,10 @@ import { Modal } from '../ui/Modal'
 import { CheckboxControl } from '../ui/ValueControls'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
-import { columnTotal, maxTableMeasures, parentFields, tableMeasures, type ViewSettings } from './record-view-settings'
+import { columnTotal, maxTableMeasures, tableMeasures, type ViewKind, type ViewSettings } from './record-view-settings'
 import type { Appearance } from './RecordListRows'
 import { useLabels, type Screen } from './runtime'
-import { label } from './schema'
+import { label, type Schema } from './schema'
 
 type Props = { dark: boolean; close: () => void }
 
@@ -29,35 +29,56 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function ViewDialog({ dark, active, save, close, personal, shared, pending, disabled, error, hasFilter, preset }: Props & {
+export type ViewSubmission = { name: string; scope: string; filterOnly: boolean; mode: ViewKind; groupBy?: string }
+
+export function ViewDialog({ dark, active, save, close, personal, shared, sharedFilter, pending, disabled, error, hasFilter, preset,
+  schema, modes, presentation, groups, group }: Props & {
   active?: { name: string; scope: string }
   personal: boolean
   shared: boolean
+  sharedFilter: boolean
   pending: boolean
   disabled: boolean
   error: unknown
   hasFilter: boolean
   preset: boolean
-  save: (name: string, scope: string, filterOnly: boolean) => void
+  schema: Schema
+  modes: ViewKind[]
+  presentation: ViewKind
+  groups: string[]
+  group?: string
+  save: (value: ViewSubmission) => void
 }) {
-  const { t, primary, problem } = useLabels(dark)
+  const { t, i18n, primary, problem } = useLabels(dark)
   const [name, setName] = useState(active?.name ?? '')
   const [scope, setScope] = useState(active?.scope ?? (personal ? 'personal' : 'shared'))
-  const [filterOnly, setFilterOnly] = useState(hasFilter && preset)
-  const allowed = scope === 'personal' ? personal : shared
+  const [mode, setMode] = useState(presentation)
+  const [groupBy, setGroup] = useState(group ?? groups[0])
+  const [chosenFilterOnly, setFilterOnly] = useState(hasFilter && preset)
+  const canShare = shared || sharedFilter && hasFilter
+  const requireFilter = scope === 'shared' && !shared
+  const filterOnly = requireFilter || chosenFilterOnly
+  const allowed = scope === 'personal' ? personal : canShare
   const title = t(active ? 'updateView' : 'saveView')
   return <Modal open onClose={close} title={title}>
     <FieldSet usage="admin">
       <div className="grid w-96 max-w-full gap-3 p-3">
         <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
-        {!active && personal && shared && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
+        {!active && !filterOnly && <>
+          <Choice dark={dark} label={t('viewType')} items={modes} display={t} value={mode}
+            change={key => setMode(modes.find(mode => mode === key) ?? 'table')} disabled={pending} />
+          {mode === 'board' && <Choice dark={dark} label={i18n._('board.group')} items={groups}
+            display={key => label(key, schema.fields[key])} value={groupBy} change={setGroup} disabled={pending} />}
+        </>}
+        {!active && personal && canShare && <Choice dark={dark} label={t('visibility')} items={['personal', 'shared']}
           value={scope} display={key => t(key + 'View')} change={setScope} disabled={pending} />}
-        {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} change={setFilterOnly} />}
+        {hasFilter && <Toggle dark={dark} label={t('filterOnly')} checked={filterOnly} disabled={pending || requireFilter} change={setFilterOnly} />}
         <p className="text-sm text-muted">{t(filterOnly ? 'filterStorage' : 'viewStorage')}</p>
         {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
         <ButtonControl label={title} appearance={{ ...primary, size: 'md' }}
-          disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128}
-          onClick={() => save(name.trim(), scope, filterOnly)} />
+          disabled={disabled || pending || !allowed || !name.trim() || Array.from(name.trim()).length > 128 ||
+            !filterOnly && (!modes.includes(mode) || mode === 'board' && !groups.includes(groupBy))}
+          onClick={() => save({ name: name.trim(), scope, filterOnly, mode, groupBy: mode === 'board' ? groupBy : undefined })} />
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} disabled={pending} />
       </div>
     </FieldSet>
@@ -116,13 +137,17 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, apply, close }: Props & Screen & {
+export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, relatedTable,
+  canChoose = true, sharedVisibility, busy, apply, close }: Props & Screen & {
   available: string[]
   fields: string[]
   lines?: Appearance['lines']
   styles: ColumnLayout
   settings: ViewSettings
-  list: boolean
+  relatedTable?: boolean
+  canChoose?: boolean
+  sharedVisibility?: boolean
+  busy?: boolean
   apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
 }) {
   const { t, input, primary, action } = useLabels(dark)
@@ -136,7 +161,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   const source = selected && columnTotal(schema.fields[selected])
   const saved = totals ?? settings.totals
   const selectedTotal = saved?.[selected]
-  const overLimit = !!height && Object.keys(saved ?? {}).length > maxTableMeasures
+  const overLimit = (!!height || relatedTable) && Object.keys(saved ?? {}).length > maxTableMeasures
   function setTotal(value: string) {
     // Drop obsolete column choices on an explicit edit, never on a catalog refresh.
     const next = Object.fromEntries(tableMeasures(schema, available, saved).map(item => [item.column, item.op]))
@@ -147,10 +172,8 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   }
   const [width, setWidth] = useState('')
   const valid = !width || /^\d+$/.test(width) && Number(width) >= 40 && Number(width) <= 4096
-  const parents = list ? parentFields(schema) : []
-  const [parent, changeParent] = useState(settings.parentField && parents.includes(settings.parentField) ? settings.parentField : '$none')
   const visible = new Set(draft)
-  const order = [...draft, ...available.filter(key => !visible.has(key))]
+  const order = canChoose ? [...draft, ...available.filter(key => !visible.has(key))] : draft
   const matches = order.filter(key => (key + ' ' + label(key, schema.fields[key])).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   function move(index: number, step: number) {
     const next = [...draft]
@@ -161,14 +184,10 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
     <FieldSet usage="admin">
       <div className="grid w-[30rem] max-w-full min-w-0 grid-cols-1 gap-3 p-3">
         <h2 className="font-semibold">{t('columns')}</h2>
+        {sharedVisibility && <p className="text-sm text-muted">{t('sharedColumnVisibility')}</p>}
         {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
           display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
         {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}
-        {!!parents.length && <>
-          <Choice dark={dark} label={t('hierarchy')} items={['$none', ...parents]} value={parent} change={changeParent}
-            display={key => key === '$none' ? t('flatList') : label(key, schema.fields[key])} />
-          {parent !== '$none' && <p className="text-sm text-muted">{t('hierarchyHint')}</p>}
-        </>}
         {selected && <div className="grid gap-2 rounded-lg border border-divider p-2">
           <h3 className="font-semibold">{label(selected, schema.fields[selected])}</h3>
           <TextEntry dark={dark} label={t('columnWidth')} description={t('widthHint')} required={false} value={width}
@@ -176,9 +195,9 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
               setWidth(value)
               style({ ...layout, [selected]: { ...layout[selected], width: value ? Number(value) : undefined } })
             }} />
-          <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
+          {!relatedTable && <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
             items={['unpinned', 'left', 'right']} display={key => t(key === 'left' ? 'pinLeft' : key === 'right' ? 'pinRight' : key)}
-            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />
+            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />}
           {source && <Choice dark={dark} label={t('columnTotal')}
             value={selectedTotal && source.operations.includes(selectedTotal) ? selectedTotal : 'none'}
             items={['none', ...source.operations]} display={op => t('total.' + op)} change={setTotal} />}
@@ -187,20 +206,20 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
         </div>}
         {overLimit && <Alert dark={dark} tone="warning" title={t('totalLimit')} />}
         <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
-        <div className="flex gap-2">
+        {canChoose && <div className="flex gap-2">
           <ButtonControl label={t('selectAll')} appearance={dialogSecondary(dark)} onClick={() => choose([...new Set([...draft, ...matches])])} />
           <ButtonControl label={t('clear')} appearance={dialogSecondary(dark)} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
-        </div>
+        </div>}
         <div className="grid max-h-[40dvh] grid-cols-1 gap-1 overflow-auto">
           {matches.map(key => {
             const name = label(key, schema.fields[key])
             const index = draft.indexOf(key)
             return <div key={key} className="flex min-w-0 items-center gap-1">
               <div className="min-w-0 flex-1 truncate">
-                <CheckboxControl appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
+                <CheckboxControl disabled={!canChoose} appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
                   onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
               </div>
-              {height && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
+              {(height || relatedTable) && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
                 leading={<IconSettings />} aria-expanded={key === selected} disabled={!valid} onClick={() => {
                   select(key === selected ? '' : key)
                   setWidth(String(layout[key]?.width ?? ''))
@@ -214,12 +233,11 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
             </div>
           })}
         </div>
-        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={!valid || overLimit || !draft.length || draft.length > 1000}
+        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={busy || !valid || overLimit || !draft.length || draft.length > 1000}
           onClick={() => apply(draft, layout, {
             ...(totals && { totals }),
             ...(height && height !== lines && { lines: height }),
             ...(height && locked !== !!settings.locked && { locked }),
-            ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),
           })} />
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>

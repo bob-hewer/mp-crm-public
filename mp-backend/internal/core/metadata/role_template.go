@@ -153,6 +153,14 @@ type RoleView struct {
 	Definition RoleTemplate `json:"definition"`
 }
 
+// RoleInspection gives a delegated reader the selected role only. Unlike
+// the complete object editor it contains no grants for other roles.
+type RoleInspection struct {
+	RoleView
+	RoleID   string               `json:"roleId"`
+	Policies map[string]ObjectACL `json:"policies"`
+}
+
 // RoleDefinition returns a detached copy for the role editor.
 func (c *Catalog) RoleDefinition(key string) (RoleTemplate, bool) {
 	d, ok := c.roleDefinitions[key]

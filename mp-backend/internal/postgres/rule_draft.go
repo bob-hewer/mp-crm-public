@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -22,14 +23,9 @@ func draftFields(c *metadata.Catalog) map[string][]string {
 	for object := range c.RecordObjects() {
 		keys, _ := c.RecordFields(object)
 		for _, key := range keys {
-			f, ft, _ := c.RecordField(object, key)
-			if f.Type == "uuid" || f.Type == "auto_number" {
+			f, _, _ := c.RecordField(object, key)
+			if f.Type == "uuid" || f.Type == "auto_number" || c.HasComputation(object, key) {
 				out[object] = append(out[object], key)
-			}
-			if len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result" {
-				if _, ok := c.Computation(object, key); ok {
-					out[object] = append(out[object], key)
-				}
 			}
 		}
 	}
@@ -131,7 +127,7 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 				case err != nil:
 					return err
 				default:
-					result.Values[key] = value
+					maps.Copy(result.Values, value)
 				}
 			}
 			if len(result.Values) != 0 {
@@ -146,34 +142,47 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 	return out, nil
 }
 
+// Graph consumers address individual attributes. A saved node outside the
+// edit graph contributes its authorized projection rather than a new result.
+func (in *ruleInputs) computedAttribute(ref records.Ref, field, attr string) (any, error) {
+	values := in.values[ref]
+	if _, tracked := in.draft.Lookup(ref); tracked {
+		var err error
+		values, err = in.draftComputed(ref, field)
+		if err != nil {
+			return nil, err
+		}
+	}
+	value, ok := values[attr]
+	if !ok {
+		return nil, records.ErrForbidden
+	}
+	return value, nil
+}
+
 // A draft can reference the same stored calculation via multiple paths.
 // Evaluate each dependency once in the private graph. The publisher has
 // already rejected dependency cycles.
-func (in *ruleInputs) draftComputed(ref records.Ref, field string) (any, error) {
+func (in *ruleInputs) draftComputed(ref records.Ref, field string) (map[string]any, error) {
 	ep := endpoint{ref, field}
 	if v, ok := in.computed[ep]; ok {
 		return v, nil
 	}
 	if in.computed == nil {
-		in.computed = map[endpoint]any{}
+		in.computed = map[endpoint]map[string]any{}
 	}
 	rec, tracked := in.draft.Lookup(ref)
 	if !tracked {
-		v, ok := in.values[ref][field]
-		if !ok {
-			return nil, records.ErrForbidden
-		}
-		return v, nil
+		return nil, records.ErrInvalid
 	}
 	calc, ok := in.t.cat.Computation(ref.Object, field)
 	if !ok {
 		return nil, records.ErrInvalid
 	}
-	permitted, err := in.t.computationAccess(ref.Object, field)
-	if err != nil {
-		return nil, err
-	}
-	if permitted == nil || !permitted(in.masks[ref]) {
+	f, ft, _ := in.t.cat.RecordField(ref.Object, field)
+	if !slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool {
+		return in.available(ref, field, field+a.Suffix)
+	}) {
 		return nil, records.ErrForbidden
 	}
 	if !rec.IsDraft() && calc.Mode != "sync" {
@@ -186,8 +195,8 @@ func (in *ruleInputs) draftComputed(ref records.Ref, field string) (any, error) 
 			if !ok {
 				return nil, records.ErrForbidden
 			}
-			in.computed[ep] = v
-			return v, nil
+			in.computed[ep] = map[string]any{field: v}
+			return in.computed[ep], nil
 		}
 	}
 	inputs := map[string]expressions.Value{}
@@ -213,12 +222,31 @@ func (in *ruleInputs) draftComputed(ref records.Ref, field string) (any, error) 
 		inputs[dep] = expressions.Value{Kind: path.Kind, Data: data}
 		return inputs[dep], nil
 	}
+	// Every dependency must be readable, including inputs in an unselected
+	// IF branch. The evaluator still skips arithmetic in that branch.
+	for _, dep := range calc.Program.Dependencies {
+		if _, err := resolve(dep); err != nil {
+			return nil, err
+		}
+	}
 	result, err := expressions.EvaluateProgramWithResolver(calc.Program, resolve)
 	if err != nil {
 		return nil, err
 	}
-	in.computed[ep] = result.Data
-	return result.Data, nil
+	values := map[string]any{field: result.Data}
+	if calc.SettingKind == metadata.FieldFormula {
+		values, err = records.FormulaColumns(field, f, ft, result.Data)
+		if err != nil {
+			return nil, records.ErrInvalid
+		}
+		for key := range values {
+			if !in.available(ref, field, key) {
+				delete(values, key)
+			}
+		}
+	}
+	in.computed[ep] = values
+	return values, nil
 }
 
 // A captured null has a fingerprint too. Reuse it until the path's identities

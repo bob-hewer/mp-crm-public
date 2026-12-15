@@ -4,12 +4,57 @@ Use the [record API](RECORDS.md#go-record-api) for resource discovery, configura
 
 ## Configuration
 
-- `ResourceSection` groups resources by name. Set `PlanningResource.sectionId` to place a resource in a section.
-- `PlanningResource` requires `name`, `kind` (`place`, `equipment` or `person`), an IANA `timeZone` and an integer `capacity`. Capacity limits simultaneous units. Optional `wipLimit` limits the number of simultaneous reservations independently. All quantities and limits are between 1 and 1,000,000.
-- A person resource may link its `contactId` to a human `User`. Only one active person resource can represent that account. Selecting this resource as the performer assigns its linked user to the task. Service identities cannot be performers.
+- `ResourceSection` is a resource category. Assign a resource directly to one category with `PlanningResource.sectionId`. A category with a `kind` accepts resources of that kind. Existing categories can remain untyped.
+- `PlanningResource` requires `name`, `kind` (`place`, `equipment` or `person`), an IANA `timeZone` and an integer `capacity`. Capacity limits simultaneous units. Optional `wipLimit` limits the number of simultaneous reservations independently. Quantities, capacity and reservation limits are between 1 and 1,000,000.
+- A person resource represents one role. Several roles can link their `contactId` to the same human `User`. Select the specific role to assign its linked user to a booked task. A role without a linked account has its own calendar and cannot supply the task assignee. Service identities cannot be performers.
 - Each `ResourceWorkingHours` record names a local weekly window with `resourceId`, ISO `weekday` (Monday 1 through Sunday 7), `startMinute` and exclusive `endMinute` in the range from 0 to 1440. Split overnight shifts at midnight. The union of the windows defines working time. Without any active windows the resource is open all week.
 
 All request intervals use RFC 3339 instants with explicit offsets and at most microsecond precision, with a maximum span of 366 days. The start is included and the end excluded. Adjacent reservations can share an endpoint. The calendar converts local windows separately for each UTC offset in effect. Skipped local minutes supply no capacity. A repeated minute can be booked at either of its actual instants.
+
+### Ongoing work and attendance
+
+For people, use the category's `requiresPresence` setting to distinguish ongoing work from scheduled attendance. A true value selects attendance. A false value selects ongoing work, so availability returns no free intervals and reservations fail for a resource in that category. An unset mode supports both uses. Changing the mode or moving a role into an ongoing-work category fails if an active booking would become invalid. Releasing a reservation keeps its historical record.
+
+| Mechanism | What counts | Scope |
+| --- | --- | --- |
+| `taskWipLimit` | Active tasks in `in_progress` requesting this role through `Task.requestedPerformers` in WIP mode | Per role, independent of dates |
+| `capacity` and `wipLimit` | Units and concurrent bookings in explicit occupancy windows | Per resource and interval |
+| Attendance | Distinct bookings with overlapping occupancy windows for the same person | Across all roles linked to one user |
+
+The category's explicit mode takes precedence. An ongoing-work category counts every active request for the role. An attendance category counts no requests towards work in progress. For a role without a category mode, `TaskType.personMode` determines whether to count the task. The value `wip` counts, `booking` and `none` skip the count. Tasks without a type use `wip`.
+
+An optional `ResourceSection.wipLimit` of at least one sets a default and upper bound for **each** resource in that category. For people in an ongoing-work category it applies to `PlanningResource.taskWipLimit`. For scheduled attendance, places and equipment it applies to `PlanningResource.wipLimit`. Each member can use a smaller individual limit. Leaving both applicable limits unset removes that WIP bound. An individual `taskWipLimit` of zero prevents active work. With a category limit of three, two arrangers can each work on three active tasks.
+
+Each eligible requested role has its own active task count. A task's assignee alone selects no role. A month of arranging can run alongside mixing for the same account. Only an explicit reservation occupies the user's time, so that person can also attend a recording session.
+
+Two overlapping recording sessions for the same user conflict even if they select different roles. One session can include multiple roles of that user. The calendar merges overlapping allocations within that booking and preserves gaps between separate windows. Every role must still meet its own working hours and quantity constraints.
+
+### Planning views
+
+The task menu creates a category directly. Select people, places or equipment and set an optional per-resource maximum. New resource drafts opened from the category use its identity and type. Editing the category or moving a member rechecks existing limits and bookings in the same transaction. Lowering a maximum below an explicit member limit or the current load fails.
+
+A category opens a list. The timeline and calendar share its page of up to 50 resources. This keeps the per-role membership predicates within the query budget. For ongoing work, both views show visible requested tasks with a start and end. Unscheduled work remains in the task list and still counts toward WIP when in progress. For scheduled resources the views show reservations.
+
+The task workspace, booking choices and calendars use the visible category name alongside a resource name to distinguish different roles for one person. Category views use only the displayed page of accessible members in the list, calendar and timeline. A resource with `showInCalendar: false` stays out of the default calendar selection and can still be selected explicitly. The booking picker, schedule and occupancy requests skip visible ongoing-work roles. The server enforces the category mode even when its settings are hidden from the viewer.
+
+In the combined Gantt view, each role of a person with multiple roles has its own lane. A task with one readable requested role appears there when the assignee matches the role's user or the task has no assignee. An ambiguous assignment stays on a separate user lane. The assignment command accepts user identities only. Moving dates on a role lane preserves the existing assignee.
+
+### Per-resource booking permissions
+
+The standard `PlanningResource` card supports two independent lists of users. Both apply **in addition to** the [record ACL](ACL.md) for all objects involved.
+
+| Resource setting | Effect |
+| --- | --- |
+| `bookingUsers` or `allBookingUsers: true` | Allow the listed users or everyone to reserve the resource. To change or release an existing standalone reservation, the booker must have created it. For a linked task, the task creator or its current assignee qualifies. |
+| `managers` or `allManagers: true` | Allow the listed users or everyone to book and manage other people's reservations on this resource. The resource creator and administrator also qualify. |
+
+Set both flags to `false` to limit booking to the explicit lists, the resource creator and administrators. An empty list grants no access. On creation the graph writer initializes an omitted `allBookingUsers` to true only when the caller supplied no `bookingUsers` list. Even an explicit empty list starts restricted. An omitted `allManagers` grants no additional management permission. The initial booking flag is a system value so the same policy applies to creators who cannot edit protected fields. Resource imports use the graph writer for this reason.
+
+Pre-upgrade Go resources with neither flag set and no list entries retain their original record permissions. The first list edit on an unconfigured resource initializes `allBookingUsers` to false unless explicitly supplied. Removing the last member cannot revert it to the pre-upgrade state. The [v1 restore adapter](GO_LEGACY_IMPORT.md) always writes both flags, treating missing or null values as false. It remaps list entries using the same account mapping as other User relations. A converted `bookingAccess` section uses these four card fields.
+
+All four fields use [protected field access](ACL.md#protected-field-values). Setting an everyone flag also requires permission to write and relate its matching list. Being a booker or manager grants no right to change these settings. Readers without field access receive no list identities or flags. As for any protected field, a shared layout requiring inaccessible fields is unavailable to that reader.
+
+The reservation command checks all original and requested resources together after acquiring their locks. Replacing an allocation must pass the check on the resource being released as well. If a single check fails the entire command fails without changing the task or reservation. Reading the calendar and checking free intervals remain separate operations, so an available interval does not establish a right to reserve it.
 
 ## Browser operations
 
@@ -19,11 +64,13 @@ Send JSON with the session cookie and CSRF header to `POST /api/web/planning/` f
 | --- | --- | --- |
 | `availability` | `start`, `end`, positive `durationSeconds`, `requirements` with `resourceId` and `quantity` | Array of maximal shared free intervals at least as long as requested, in UTC |
 | `calendar` | `start`, `end`, `resourceIds` | Page of readable `Occupancy` rows overlapping the range, ordered by start |
-| `backlog` | Optional pagination | Page of accessible open or in-progress tasks missing either schedule endpoint |
+| `backlog` | Optional pagination and either `sourceObject` or `listId` | Page of accessible open or in-progress tasks missing either schedule endpoint |
 | `assignments` | `taskId` | Page containing the accessible `Booking` for the task, or an empty page |
 | `reservations/create` | New reservation | 201 with the saved `Booking` record |
 | `reservations/change` | Complete replacement including booking `id` and `version` | 200 with the new `Booking` record |
 | `reservations/release` | Booking `id`, `version` and, for a linked task, `taskVersion` | 204 after release |
+
+With neither selector, the backlog contains all eligible tasks the actor can see. A CRM source must be readable, accept task contexts and enable both `tasksEnabled` and `bookingEnabled`. The object catalog exposes eligible sources. The filter uses the same workspace placement and visible context rules as the CRM task list. A list source must be readable with `TaskList.bookingEnabled` set to true. Cursors are specific to the source. Selecting a source does not change any resource permissions.
 
 For example, to reserve two seats, send this body to `reservations/create` with a fresh `Idempotency-Key`.
 
@@ -46,6 +93,12 @@ Select 1 to 100 distinct resources for a query or booking. Each allocation creat
 
 ## Task consistency
 
+A task's `resources` widget groups requests with actual bookings. `requestedPerformers` accepts person resources. `requestedResources` accepts places and equipment. These are standard many-valued relations with their own field and record permissions. The same kind checks apply to imported links and later changes of resource kind. Saving requests alone leaves the assignee and calendar unchanged.
+
+The [task card](../../mp-frontend/src/workspace/TaskResources.tsx) offers a new booking for an active task after `assignments` returns a complete empty page. A failed read offers a refresh. An existing booking can be edited or released, with release alone available on a closed task. The page covers only visible reservations. The unique task index on [Booking](../../mp-backend/resources/metadata/definition/objects/Booking.json) prevents a second reservation even when the first is private or was just created by another user.
+
+Opening a new reservation preselects accessible requested resources except roles in visible ongoing-work categories. The dialog keeps the task fixed, checks availability and submits the user's chosen allocations using the task version captured at opening. Editing or releasing an existing booking uses its saved allocations and versions. The task card refreshes the visible booking and occupancy windows after a successful command.
+
 Include `taskId` and the current `taskVersion` to schedule an existing [task](GO_TASKS.md). A task may have one active booking. Its link remains fixed during edits. The command sets task start, end and whole-second duration. Optional `taskStatus` can set `open` or `in_progress`. A `performerId` identifies an allocated person resource covering the full interval. Omitting a previously selected performer on change clears the corresponding assignment.
 
 Every resource in `TaskBoard.resources` is required for the full task interval. Use an unscheduled task in the backlog, then create its booking with all required resources. A conflicting direct change to a task schedule, board, performer identity or working hours fails atomically. Use the change command to reschedule. Release removes the schedule of an active task. A closed task retains its historical dates and cannot be rescheduled through this command.
@@ -54,6 +107,6 @@ Every resource in `TaskBoard.resources` is required for the full task interval. 
 
 Calendar rows, relation identities and task details use record and field permissions. Availability requires read access to each resource and its capacity, time zone and WIP limit. It includes all occupied capacity, even for private bookings. It returns free intervals only. Neither conflict errors nor availability identify competing records. The command applies normal graph permissions to each create, update and deletion, including task assignment and links. Reads and changes run against one published catalog and one database snapshot.
 
-A free interval is advisory. Each write locks the union of the old and new resources in UUID order, checks submitted versions and rechecks the resulting occupancy set in the same serializable transaction. Capacity, working windows, task constraints, board requirements and WIP must all pass before commit. PostgreSQL serialization retries rebuild the decision against a fresh snapshot. A competing claim or stale version can produce HTTP 409. Refresh the records and availability before submitting a changed command.
+A free interval is advisory. Each write locks the union of the old and new resources in UUID order, checks submitted versions and rechecks the resulting occupancy set in the same serializable transaction. Attendance checks lock affected user rows in UUID order so that changes through different roles contend for the same account. The same calendar check covers changes to the linked user. Capacity, working windows, task constraints, board requirements, attendance and WIP must all pass before commit. PostgreSQL serialization retries rebuild the decision against a fresh snapshot. A competing claim or stale version can produce HTTP 409. Refresh the records and availability before submitting a changed command.
 
 All three write operations require an `Idempotency-Key`. Reuse it with the identical operation and body when retrying after an uncertain response. The transaction stores the result together with the write. A different command must use a new key.

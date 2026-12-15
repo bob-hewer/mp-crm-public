@@ -11,3 +11,13 @@ it.each([
   expect(i18n._('auth.login')).toBe(login)
   expect(i18n._('auth.signOut')).toBe(action)
 })
+
+it.each([
+  ['en', 'Processed rows: 7'],
+  ['ru', 'Обработано строк: 7'],
+])('supplies production-ready messages for import counts in %s', (locale, expected) => {
+  const i18n = createI18n([locale])
+  expect(Array.isArray(i18n.messages['exchange.processed'])).toBe(true)
+  expect(i18n._('exchange.processed', { count: 7 })).toBe(expected)
+  expect(i18n._('workflows.expressionHelp')).toContain('{fetch.amount}')
+})

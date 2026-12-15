@@ -74,6 +74,17 @@ func (g *recordGraph) captureHistory(touched map[endpoint]bool) error {
 			change.Action = "restore"
 		}
 		if node := g.nodes[ref.ID]; node != nil {
+			// A status change also owns the read-only completion time. Capture
+			// the original and final value just like an explicit scalar edit.
+			if ref.Object == "Task" && node.data.Columns["status"] != nil {
+				if _, _, ok := g.t.cat.RecordField("Task", "completedAt"); ok {
+					node.trackCompletion = true
+					change.After.Columns["completedAt"] = nil
+					if _, known := change.Before.Columns["completedAt"]; !known && change.Action != "create" {
+						prior[ref.ID] = change
+					}
+				}
+			}
 			for key := range node.data.Columns {
 				change.After.Columns[key] = nil
 				if _, known := change.Before.Columns[key]; !known && change.Action != "create" {

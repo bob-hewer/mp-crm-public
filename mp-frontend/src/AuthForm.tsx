@@ -121,8 +121,8 @@ function LoginCountdown({ until, onExpire }: { until: number; onExpire: () => vo
   )
 }
 
-// Keep the buttons in native Tab order after submit. The anchor reserves the
-// original space in the caption or input, including when a hint becomes an error.
+// Place diagnostics and password visibility after submit in the native Tab order.
+// Reserve the same space when a skipped hint becomes a focusable diagnostic.
 function FormAction({ target, size, children }: {
   target: HTMLDivElement | null; size: string; children: ReactElement
 }) {

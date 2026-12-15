@@ -150,6 +150,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
     admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
     overrides, snapshot, issue, saving, preview: shellPreview, setPreview,
+    refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }),
     apply: (edit: ThemeEdit) => updateAccount.current?.(edit) ?? Promise.resolve(false),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),
     signedIn: () => { signingIn.current = true },

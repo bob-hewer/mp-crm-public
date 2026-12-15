@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 )
@@ -79,6 +82,46 @@ func (t *recordTx) viewPage(object string, q records.Query) (records.QueryPage, 
 	return t.pageFromSelection(object, q, plan)
 }
 
+// A label-only projection cannot authorize a target's rows or totals. Read just the
+// current source mask and version, leaving even large memberships in SQL.
+// Authorize a board once, then apply the same restriction to each lane.
+func (t *recordTx) viewMembers(target string, source *presentation.Membership) (func(*selection), error) {
+	if source == nil {
+		return nil, nil
+	}
+	if err := t.allow(source.Object, "read"); err != nil {
+		return nil, err
+	}
+	binding, ok := t.cat.RelationBinding(source.Object, source.Field)
+	_, ft, _ := t.cat.RecordField(source.Object, source.Field)
+	if !ok || (ft.Relation != "many" && ft.Relation != "parents") ||
+		!slices.Contains(t.cat.RelationTargets(source.Object, source.Field), target) {
+		return nil, records.ErrInvalid
+	}
+	card := t.baseSelection(source.Object)
+	card.from += " AND o.id=" + addArg(&card.args, source.ID) + "::uuid"
+	var mask metadata.RowScopes
+	var version int64
+	stmt := "SELECT " + card.mask + ",coalesce(l.version,1)" + card.tables + card.from
+	if err := t.QueryRow(t.ctx, stmt, card.args...).Scan(&mask, &version); err != nil {
+		return nil, err
+	}
+	if !t.relationIdentityVisible(source.Object, source.Field, mask) {
+		return nil, records.ErrForbidden
+	}
+	if version != source.Version {
+		return nil, records.ErrVersionConflict
+	}
+	scope, err := json.Marshal(source)
+	if err != nil {
+		return nil, err
+	}
+	return func(plan *selection) {
+		plan.restrictMembers(binding, source.ID)
+		plan.cursorScope = scope
+	}, nil
+}
+
 func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b presentation.Board) (presentation.BoardPage, error) {
 	pages, err := b.Pages()
 	if err != nil {
@@ -86,9 +129,36 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 	}
 	out := presentation.BoardPage{}
 	err = r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(b.Object, "read"); err != nil {
+			return err
+		}
+		if !presentation.BoardField(t.cat, b.Object, b.GroupBy) {
+			return records.ErrInvalid
+		}
 		remaining := queryPageBytes
-		for _, q := range pages {
-			page, err := t.viewPage(b.Object, q)
+		if b.Manual {
+			version, err := t.boardVersion(b.Object, b.GroupBy)
+			if err != nil {
+				return err
+			}
+			out.BoardVersion = version
+		}
+		members, err := t.viewMembers(b.Object, b.MembersOf)
+		if err != nil {
+			return err
+		}
+		for i, q := range pages {
+			plan, err := t.viewPlan(b.Object, q)
+			if err != nil {
+				return err
+			}
+			if members != nil {
+				members(&plan)
+			}
+			if b.Manual {
+				orderBoard(&plan, b.GroupBy, b.Columns[i].Value, out.BoardVersion)
+			}
+			page, err := t.pageFromSelection(b.Object, q, plan)
 			if err != nil {
 				return err
 			}
@@ -97,7 +167,6 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 			}
 			out.Columns = append(out.Columns, page)
 		}
-		var err error
 		out.Scope, err = t.presentationScope()
 		return err
 	})
@@ -105,6 +174,48 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 		return presentation.BoardPage{}, err
 	}
 	return out, nil
+}
+
+// Compare the duration with the distance to the lower boundary. Adding
+// arbitrary integer seconds to a timestamp could overflow PostgreSQL's
+// range. Resolve every input with the regular filter and row-scope checks.
+func (t *recordTx) calendarOverlap(plan *selection, s presentation.Source, from time.Time) error {
+	compiler := filterCompiler{tx: t, object: s.Object, plan: plan, args: &plan.args}
+	start, err := compiler.resolve(s.StartField)
+	if err != nil {
+		return err
+	}
+	duration, err := compiler.resolve(s.DurationField)
+	if err != nil {
+		return err
+	}
+	bound := addArg(&plan.args, from) + "::timestamptz"
+	distance := "extract(epoch FROM (" + bound + " - " + start.sql + "))"
+	guard := "(" + start.guard + ") AND (" + duration.guard + ")"
+	if s.AllDayField != "" {
+		flag, err := compiler.resolve(s.AllDayField)
+		if err != nil {
+			return err
+		}
+		guard += " AND (" + flag.guard + ")"
+		// Subtract local wall times for whole days, including 23/25-hour days.
+		zone := addArg(&plan.args, from.Location().String()) + "::text"
+		distance = "CASE WHEN " + flag.sql + " AND mod(" + duration.sql + ",86400)=0 THEN " +
+			"extract(epoch FROM (timezone(" + zone + "," + bound + ") - timezone(" + zone + "," + start.sql + "))) ELSE " + distance + " END"
+	}
+	overlap := "((" + duration.sql + " IS NULL AND " + start.sql + " >= " + bound + ") OR (" +
+		duration.sql + " > 0 AND " + duration.sql + " > " + distance + "))"
+	if s.EndField != "" {
+		end, err := compiler.resolve(s.EndField)
+		if err != nil {
+			return err
+		}
+		guard += " AND (" + end.guard + ")"
+		overlap = "((" + end.sql + " > " + bound + " AND " + end.sql + " > " + start.sql +
+			") OR (" + end.sql + " IS NULL AND " + overlap + "))"
+	}
+	plan.from += " AND " + guard + " AND " + overlap
+	return nil
 }
 
 func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c presentation.Calendar) (presentation.CalendarPage, error) {
@@ -130,7 +241,23 @@ func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c p
 			if err != nil {
 				return err
 			}
-			pages[i], err = t.viewPage(s.Object, q)
+			plan, err := t.viewPlan(s.Object, q)
+			if err != nil {
+				return err
+			}
+			members, err := t.viewMembers(s.Object, s.MembersOf)
+			if err != nil {
+				return err
+			}
+			if members != nil {
+				members(&plan)
+			}
+			if s.DurationField != "" {
+				if err = t.calendarOverlap(&plan, s, c.Start(loc)); err != nil {
+					return err
+				}
+			}
+			pages[i], err = t.pageFromSelection(s.Object, q, plan)
 			if err != nil {
 				return err
 			}
@@ -163,6 +290,19 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 		if err != nil {
 			return err
 		}
+		if d.RecordID != "" {
+			// Intersect the live selection with the saved card before any
+			// grouping. A filtered or inaccessible card contributes no rows.
+			plan.from += " AND o.id=" + addArg(&plan.args, d.RecordID) + "::uuid"
+			plan.cursorScope = []byte(d.RecordID)
+		}
+		members, err := t.viewMembers(d.Object, d.MembersOf)
+		if err != nil {
+			return err
+		}
+		if members != nil {
+			members(&plan)
+		}
 		switch d.Kind {
 		case "records":
 			var page records.QueryPage
@@ -171,7 +311,11 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 		case "activity":
 			out.Activity, err = t.activityPage(d.Object, plan, d.Before, q.Limit)
 		default:
-			out.Groups, err = t.aggregateGroups(d, plan)
+			if d.PipelineMetric != nil {
+				err = t.pipelineGroups(d, plan, &out)
+			} else {
+				out.Groups, err = t.aggregateGroups(d, plan)
+			}
 		}
 		if err != nil {
 			return err

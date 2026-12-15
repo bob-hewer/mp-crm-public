@@ -11,6 +11,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { useFieldContent } from '../ui/field-presentation'
 import type { RecordInputProps } from './RecordInput'
 import { quiet, useLabels, useSubject } from './runtime'
+import { collectionLimit } from './schema'
 
 const info = z.object({ id: z.guid(), name: z.string() })
 const receipt = info.extend({ value: z.record(z.string(), z.json()).optional() })
@@ -40,7 +41,9 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
   const { field, row, name, mode, onChange, onInvalid, control, dark, csrfToken, editable } = props
   const { t, problem } = useLabels(dark)
   const session = useFieldSession()
-  const image = field.type === 'image'
+  const image = (field.component ?? field.type) === 'image'
+  const maxItems = image ? 1 : collectionLimit(field)
+  const multiple = maxItems > 1
   const key = field.attributes[0].key
   const names = useRef(new Map<string, string>())
   const read = (item: RecordProjection): Value => item.values[key] ?? (image ? null : [])
@@ -56,16 +59,17 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
   const upload = useMutation({
     ...quiet,
     mutationFn: async (files: File[]) => {
-      if (image && files.length !== 1) throw new RangeError()
       const receipts = []
       for (const file of files) {
-        const query = new URLSearchParams({ object: row.object, field: name, name: file.name,
-          [mode === 'create' ? 'draftId' : 'recordId']: row.id })
+        const query = new URLSearchParams({ object: row.object, field: name, name: file.name })
+        // A related node is a new record in the root's graph. Only the root
+        // of a private draft can claim a receipt with draftId.
+        if (mode !== 'createMember') query.set(mode === 'create' ? 'draftId' : 'recordId', row.id)
         const result = receipt.parse(await request('attachments?' + query, { method: 'POST', body: file, csrfToken }))
         names.current.set(result.id, result.name)
         receipts.push(result)
       }
-      if (!image) return [...list, ...receipts.map(file => file.id)]
+      if (!image) return [...(multiple ? list : []), ...receipts.map(file => file.id)]
       const imageValue = receipts[0].value
       if (!imageValue || imageValue.id !== receipts[0].id) throw new Error('Invalid image receipt')
       return imageValue
@@ -77,9 +81,10 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
   return <div className="flex flex-wrap items-center gap-1">
     {list.map((id, i) => <Download key={id} id={id} dark={dark} name={names.current.get(id)} pending={upload.isPending}
       onRemove={editable ? () => commit(image ? null : list.filter((_, n) => n !== i)) : undefined} />)}
-    {editable && <AttachmentControl {...control} iconOnly value={[]} label={t('upload')} disabled={upload.isPending}
+    {editable && <AttachmentControl {...control} multiple={multiple} maxItems={maxItems} storedCount={list.length}
+      value={[]} label={t('upload')} disabled={control.disabled || upload.isPending}
       removeLabel={t('remove')} onValueChange={files => upload.mutate(files)} />}
     {upload.isPending && <span role="status">{t('uploading')}</span>}
-    {upload.isError && <Alert tone="error" dark={dark} title={upload.error instanceof RangeError ? t('single') : problem(upload.error)} />}
+    {upload.isError && <Alert tone="error" dark={dark} title={problem(upload.error)} />}
   </div>
 }

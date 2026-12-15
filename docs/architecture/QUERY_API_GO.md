@@ -40,6 +40,8 @@ Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the 
 
 Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
 
+The optional `icon` and `color` use the same [Tabler glyphs](../../mp-frontend/src/ui/CatalogIcon.tsx) and [palette](../../mp-frontend/src/ui/catalog-colors.ts) as catalog options. A glyph key can start with a digit. Colors can be named hues, theme roles (`primary`, `secondary`, `neutral`) or six-digit `#RRGGBB` values. Resolve theme roles at display time so the same object follows the active palette. An unavailable glyph leaves the menu's default object icon in place.
+
 `actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–200 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
 
 ```json
@@ -62,6 +64,8 @@ Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `d
 Browser clients can request [selected fields or a shared layout](GO_METADATA.md#editor-layouts) with conditional GET. Use the [versioned validation profile](FIELD_VALUES_GO.md#browser-editor) for type limits and pre-submission checks.
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
+
+The full browser schema can include `views` with [object board and calendar defaults](RECORD_VIEWS.md#object-view-defaults). The [projection](../../mp-backend/internal/postgres/object_views.go) takes field references from this reader's schema. It omits secondary schedule roles when the start is unreadable, suppresses the aggregate operation with its field, and exposes creation choices only for the matching readable grouping field with visible options. Partial editor projections and API key clients do not receive these defaults.
 
 For example, a response for Deal can include the following field. The example omits other fields and shortens the revision.
 
@@ -251,10 +255,14 @@ For example, the following request creates a personal view for Invoice.
 }
 ```
 
-* `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Only an administrator can create, edit or delete a `shared` view. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
+* `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
 * `filter` accepts the [JSON condition tree](QUERY_FILTERS_GO.md) for this object, including Fx. `sort` accepts up to five terms in [query format](#query-one-object). Both are optional. A filter-only preset can omit sort and columns. Keep one-off search, `filterText`, open-card references including `$source`, draft state, cursors and pagination outside the definition.
 * `columns` is optional. When supplied, list 1–1,000 distinct logical field keys in display order. Each entry requires `field`. Optional settings are `width` in CSS pixels from 40 to 4,096, `hidden` (default false), and `pinned` (`left` or `right`, omitted for an unpinned column). An omitted list leaves the current column layout to the client.
 * The encoded definition is limited to 64 KiB. Each object supports up to 100 personal views per user and 100 shared views. The saved item adds `id`, `version` and `editable`. Only send the definition and the current version on replacement. Omitted options are cleared.
+
+Administrators can create, edit and delete all shared views. A browser user with `admin/sharedFilters.update` can also manage shared filters on readable objects. A shared filter has `scope: "shared"`, a predicate in `filter`, no columns and no sort terms. A view with just a name still requires an administrator. The [repository](../../mp-backend/internal/postgres/views.go) checks the stored definition under lock for replacement and deletion, including the delegate's access to its field and record references. It checks the incoming definition separately. A delegate therefore cannot replace a full view with a filter, add table settings to a shared filter or clear its predicate. Integration keys retain their personal view permissions.
+
+The list flag `canCreateShared` covers full shared views. [The workspace](RECORD_VIEWS.md#connected-workspace) discovers delegated filter creation through `adminActions.sharedFilters`. The item flag `editable` accounts for the definition and the current reader's permissions.
 
 A list response can look like the following. The two versions have independent owners. Setting a shared view as a favorite leaves its definition unchanged.
 

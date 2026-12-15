@@ -4,7 +4,9 @@ import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
-import { issue, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
+import {
+  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues,
+} from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { RecordFields } from '../ui/field-edit'
@@ -25,19 +27,19 @@ import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
+import { DatasetSubscriptions } from './DatasetSubscriptions'
+import { useCardDisplay, useCardRelations } from './useCardRelations'
+import { detachedMembers, type MemberPatch } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
-import { fieldVisible, label } from './schema'
+import { fieldVisible, label, priorityKey } from './schema'
 
 type Props = Screen & {
+  tasksEnabled?: boolean
   opening: ReturnType<typeof recordOpening>
   requestLeave: Ref<(proceed: () => void) => void>
-  id: string; draft: boolean; admin: boolean; previous?: string; next?: string; refresh: () => void; onClose: () => void
+  id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
 }
-const draftView = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
-  revision: z.int().positive(), issues: issue.array().optional(),
-  preview: z.array(z.object({ id: z.guid(), object: z.string(), values: recordRow.shape.values })).optional(),
-})
 
 // Keep the panel size while paging. Each address owns a fresh edit session.
 export function Card(props: Props) {
@@ -84,6 +86,7 @@ function CardSession(props: Props & {
   const [editing, configure] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [last, remember] = useState<RecordRow>()
+  const [resyncVersion, preserveQueue] = useState<number>()
   const [retry, remount] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const confirmedLink = useRef<HTMLAnchorElement | null>(null)
@@ -91,37 +94,73 @@ function CardSession(props: Props & {
   const draftKey = ['crm', 'draft', draftPath]
   const server = useQuery({
     ...quiet, queryKey: draftKey, enabled: draft, refetchOnWindowFocus: false, refetchOnReconnect: false,
-    queryFn: async ({ signal }) => draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
   })
   const live = useLiveRecords(draft || retry ? null : {
-    object, id, csrfToken, query: { fields: Object.keys(schema.fields) }, onReset: refresh,
+    object, id, csrfToken, query: { fields: Object.keys(schema.fields) },
+    onReset(reason) {
+      const refreshed = refresh()
+      // Publishing an option can retire the subscription before POST returns.
+      // Keep just the write queue, never the old projection. A rejected first
+      // snapshot, revoked access or a protocol error still stops the session.
+      if (reason === 'resync' && last) {
+        preserveQueue(last.version)
+        void refreshed.then(() => remount(true))
+      } else {
+        preserveQueue(undefined)
+        setPending(false)
+      }
+    },
   })
+  useCardRelations(schema, live)
   useLayoutEffect(() => { if (retry) remount(false) }, [retry])
   const paused = live.status === 'reconnecting'
   const snapshot = paused ? last : live.rows[0]
-  useLayoutEffect(() => { remember(snapshot) }, [snapshot])
-  const rights = useCapabilities(props, snapshot ? [id] : [], false, snapshot?.version)
-  const [canEdit, setCanEdit] = useState(false)
-  const grants = rights.data?.find(row => row.id === id && row.version === snapshot?.version)?.actions ?? []
   useLayoutEffect(() => {
-    if (!rights.isFetching) setCanEdit(grants.includes('update'))
-  }, [rights.data, rights.isFetching, snapshot?.version])
+    remember(snapshot)
+    if (snapshot || live.status === 'ready') preserveQueue(undefined)
+    if (!snapshot && live.status === 'ready') setPending(false)
+  }, [snapshot, live.status])
+  const rights = useCapabilities(props, snapshot ? [id] : [], false, snapshot?.version)
+  const currentGrants = rights.isSuccess && snapshot
+    ? rights.data.find(row => row.id === id && row.version === snapshot.version)?.actions : undefined
+  // A new live version needs a fresh grant check. Retain the controls, never
+  // their authority: writes pause and versioned commands remain unavailable.
+  const checking = !!snapshot && rights.isFetching && !rights.isError
+  const grants = useCardDisplay(snapshot && [object, id, schema.revision], currentGrants, checking) ?? []
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
+  function refreshPlanning() {
+    if (object === 'ResourceSection' || object === 'PlanningResource') {
+      void client.invalidateQueries({ queryKey: ['crm', 'planning', 'sections'] })
+      void client.invalidateQueries({ queryKey: ['crm', 'planning', 'category'] })
+      if (object === 'PlanningResource') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'resources'] })
+    }
+  }
   const save = useMutation({
-    mutationFn: async (operation: 'create' | 'draft' | 'discard') => {
+    mutationFn: async (operation: 'create' | 'draft' | 'discard' | MemberPatch | Pick<MemberPatch, 'revision' | 'values'>) => {
       if (!server.data) throw new RecordRequestError(404)
       let { revision } = server.data
       if (operation === 'discard') {
         await request(draftPath + '?revision=' + revision, { method: 'DELETE', csrfToken })
         return
       }
-      if (Object.keys(edits).length) {
-        const accepted = draftView.extend({ id: z.literal(id) }).parse(await request(draftPath, {
-          method: 'PATCH', csrfToken, body: { revision, values: edits },
+      const patch = typeof operation === 'object' ? operation : undefined
+      if (patch && patch.revision !== revision) throw new RecordRequestError(409)
+      const values = patch?.values ?? edits
+      if (Object.keys(values).length) {
+        const removeRelated = detachedMembers(schema, server.data, values)
+        const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, {
+          method: 'PATCH', csrfToken, body: { revision, values, related: patch && 'related' in patch ? patch.related : undefined,
+            removeRelated: removeRelated.length ? removeRelated : undefined },
         }))
         revision = accepted.revision
         client.setQueryData(draftKey, accepted)
-        setEdits({})
+        // Partial patches keep unrelated edits local. A mode from a former
+        // category kind cannot follow it into the saved record.
+        const hideMode = object === 'ResourceSection' && Object.hasOwn(values, 'kind') &&
+          accepted.ruleStates?.requiresPresence?.visible === false
+        setEdits(previous => patch ? Object.fromEntries(Object.entries(previous).filter(([key]) =>
+          !Object.hasOwn(values, key) && !(hideMode && key === 'requiresPresence'))) : {})
       }
       if (operation === 'create') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken, body: { revision } }))
@@ -129,7 +168,10 @@ function CardSession(props: Props & {
     },
     onSuccess(row, operation) {
       if (operation === 'discard') onClose()
-      if (row) void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
+      if (row) {
+        refreshPlanning()
+        void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
+      }
     },
   })
   const blocked = pending || save.isPending || publishing
@@ -165,28 +207,36 @@ function CardSession(props: Props & {
   const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
   const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits } } : snapshot
   const error = server.error ?? save.error ?? rights.error ?? failure
-  const failed = !draft && (['invalid', 'resync', 'revoked'].includes(live.status) || live.status === 'ready' && !row)
+  const failed = !draft && !resyncVersion && (['invalid', 'resync', 'revoked'].includes(live.status) || live.status === 'ready' && !row)
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = save.isPending || invalidInput || editing
+  const disabled = blocked || invalidInput || editing
   const change = (values: RecordValues) => {
     save.reset()
+    // Let the server decide whether this category offers a work mode
+    // before the user commits the draft. Keep other form edits local.
+    if (draft && current && object === 'ResourceSection' && schema.fields.requiresPresence && Object.hasOwn(values, 'kind')) {
+      save.mutate({ revision: current.revision, values })
+      return
+    }
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
-    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked} publishing={setPublishing}
-    focusComments={focusComments} timingFields={timing?.fields}
+    expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked || checking} publishing={setPublishing}
+    historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
     stages={snapshot && !draft && <div inert={editing || pending} className="empty:hidden">
-      <PipelineStrip key={snapshot.version} {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
+      <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
-    writable={rights.isFetching ? canEdit : grants.includes('update')} issues={inputIssues}
+    relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
+    onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
+    writable={grants.includes('update')} issues={inputIssues}
     onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {
-    if (!target || modal || blocked || editing || draft || paused || !snapshot) return
+    if (!target || modal || editing || draft || paused || !snapshot) return
     return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true, state }))
   }
   const close = () => requestLeave(() => {
@@ -197,29 +247,32 @@ function CardSession(props: Props & {
     {draft && current && <>
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
       <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
-        onClick={save.isPending || editing ? undefined : () => confirmDiscard(true)} />
+        onClick={blocked || editing ? undefined : () => confirmDiscard(true)} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />
     </>}
-    {props.admin && !draft && snapshot && !paused && !editing &&
+    {(props.admin || props.canReadRoles) && !draft && snapshot && !paused && !editing &&
       <IdentityActions {...props} row={snapshot} disabled={blocked} />}
     {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
     {!draft && snapshot && !paused && !editing && <>
-      <Presence {...props} panel={panel} discussion={live.discussion} writable={grants.includes('update')} />
+      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
       <Favorite {...props} /><Actions {...props} />
     </>}
     {!draft && snapshot && !paused && !editing && (grants.includes('delete') || grants.includes('archive')) &&
-      <Lifecycle {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />}
+      <div className="contents" inert={checking || blocked}>
+        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />
+      </div>}
   </>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
       <CardHeader layout={layout} t={card} dark={dark} locale={locale} expanded={expanded}
         zoomLabel={expanded ? t('collapse') : t('expand')} closeLabel={t('close')}
         previous={neighbor(props.previous)} next={neighbor(props.next)}
-        expand={editing || blocked || timing?.busy ? undefined : () => expand(!expanded)}
-        close={blocked || timing?.busy ? undefined : close} task={timing?.task} actions={actions} />
+        pending={!draft && (blocked || timing?.busy)}
+        expand={editing || draft && blocked ? undefined : () => expand(!expanded)}
+        close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {timing?.feedback}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)}
@@ -232,29 +285,31 @@ function CardSession(props: Props & {
       })} />}
       {!failed && !row && !error && <ShellLoading>{t('loading')}</ShellLoading>}
       {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={save.isPending}>
-        {content(projected, timing)}
+        <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>
       </div>}
     </>
   }
   function render(projected?: NonNullable<typeof row>) {
-    if (object !== 'Task' || !projected) return contents(projected)
+    if (!projected || object !== 'Task' && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       locale={locale} expanded={expanded} grants={grants} draft={draft} onChange={change} refresh={refresh}
-      disabled={paused || editing || blocked || rights.isFetching}>
+      disabled={paused || editing} pending={blocked || rights.isFetching}>
       {timing => contents(projected, timing)}
     </WithTaskHeader>
   }
+  const record = snapshot ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
     layout={layout} onResize={props.resize} expanded={expanded}>
     <FieldSet usage="card" locale={locale}>
-      {!draft && snapshot ? <RecordFields object={object} csrfToken={csrfToken} snapshot={snapshot}
+      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
         fieldLabel={name => {
-          if (!Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
+          if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]
           if (fieldVisible(field, expanded ? 'detail' : 'compact')) return label(name, field)
         }}
         onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
-        paused={paused || rights.isFetching} error={t('error')} conflict={t('conflict')}>{render}</RecordFields> : render(row)}
+        paused={!snapshot || paused} access={checking ? 'checking' : currentGrants?.includes('update') ? 'granted' : 'denied'}
+        error={t('error')} conflict={t('conflict')} /> : render(row)}
     </FieldSet>
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
       confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}

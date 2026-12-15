@@ -1,4 +1,4 @@
-import { IconPlus } from '@tabler/icons-react'
+import { IconFileExport, IconFileImport, IconPlus } from '@tabler/icons-react'
 import { ButtonControl } from '../ActionControls'
 import { ActionMenu, type Command } from '../ActionMenu'
 import { ControlGroup } from '../ControlGroup'
@@ -19,6 +19,25 @@ export type ShellActionsProps = {
   creating?: boolean
   /** Omit to show Create, or supply the object's complete set of actions. */
   actions?: readonly (Command | ActionGroup)[]
+}
+
+export function ExchangeActions({ dark, t, onImport, onExport }: {
+  dark: boolean
+  t: ShellLabels
+  onImport?: () => void
+  onExport: () => void
+}) {
+  const appearance = { ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'subtle' } as const
+  const command = (label: string, Icon: typeof IconFileImport, onClick: () => void, iconOnly: boolean) =>
+    <Hint content={label} hoverable={false} placement={{ side: 'bottom' }} trigger={
+      <ButtonControl label={label} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
+    } />
+  const download = command(t('exportRecords'), IconFileExport, onExport, false)
+  if (!onImport) return download
+  return <ControlGroup label={t('exchange')} appearance={appearance}>
+    {download}
+    {command(t('importRecords'), IconFileImport, onImport, true)}
+  </ControlGroup>
 }
 
 export function ShellActions({ context, actions, onCreate, createLabel, creating }: ShellActionsProps & {

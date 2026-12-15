@@ -243,12 +243,12 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 }
 
 func (in *queryInputs) scalar(rec *records.Record, a metadata.Attribute) (any, error) {
-	if in.preview != nil && a.Storage == "derived" {
+	if in.preview != nil && in.preview.t.cat.HasComputation(rec.Ref().Object, a.Field) {
 		ref := rec.Ref()
 		if err := in.preview.load([]records.Ref{ref}); err != nil {
 			return nil, err
 		}
-		return in.preview.draftComputed(ref, a.Field)
+		return in.preview.computedAttribute(ref, a.Field, a.Key)
 	}
 	return rec.Current()[a.Key], nil
 }
@@ -320,7 +320,7 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 		rec, ok := in.graph.Lookup(ref)
 		// Read a stored FK before target projection. An inaccessible target
 		// must not look like a missing link to COUNTBLANK.
-		preview := a != nil && a.Storage == "derived" && in.preview != nil
+		preview := a != nil && in.preview != nil && t.cat.HasComputation(object, a.Field)
 		if !ok || (!preview && !rec.IsDraft() && (a == nil || !rec.IsAssigned(a.Key))) {
 			ids = append(ids, ref.ID)
 			continue

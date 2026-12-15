@@ -54,7 +54,7 @@ async function preview() {
     return <Order locale="en" />
   }
   const { default: { component: Fields } } = await import('../src/ui/Fields.stories')
-  return <Fields locale="ru" admin={params.has('admin')} linear={params.has('linear')} />
+  return <Fields locale="ru" admin={params.has('admin')} linear={params.has('linear')} attachmentsOnly={params.has('attachments')} />
 }
 
 const client = new QueryClient()

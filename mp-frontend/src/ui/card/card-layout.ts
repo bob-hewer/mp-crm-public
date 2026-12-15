@@ -29,8 +29,8 @@ export const cardMetrics = {
 export type Metric = keyof typeof cardMetrics
 const cardOptions = {
   modal: false, grid: false, horizontal: false, scheduleBelow: true, navigationFirst: false,
-  favoriteFirst: false, priorityInHeader: true, priorityCentered: false, tagsFirst: false,
-  fieldCopy: false, commentsBottom: true, historyTab: true, showStages: false, showEditor: true, showTags: true,
+  favoriteFirst: false, priorityInHeader: true, priorityCentered: false,
+  fieldCopy: false, commentsBottom: true, tasksTab: true, historyTab: true, showStages: false, showEditor: true, showTags: true,
 }
 export type CardOption = keyof typeof cardOptions
 export type CardLayout = Record<Metric, number> & Record<CardOption, boolean> & {

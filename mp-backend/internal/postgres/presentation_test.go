@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"reflect"
 	"slices"
@@ -47,6 +48,28 @@ func TestPresentationBoardAndAnalytics(t *testing.T) {
 	}
 
 	query := records.Query{Search: "Deal", FilterText: "rank > 0"}
+	// A current-card widget includes only the named row and still respects
+	// search, filters and the lifecycle. Its scope is not a table filter.
+	card := presentation.Dataset{Object: "Deal", RecordID: early.ID, Query: query, Kind: "metric",
+		Measures: []presentation.Measure{{Op: "count"}, {Op: "sum", Field: "price"}}}
+	checkCard := func(want string) {
+		t.Helper()
+		data, err := r.Analytics(ctx, p, card)
+		raw, _ := json.Marshal(data.Groups)
+		if err != nil || len(data.Groups) != 1 || data.Groups[0].Drilldown != nil || !strings.Contains(string(raw), want) {
+			t.Fatal(string(raw), err)
+		}
+	}
+	checkCard(`"values":[1,"1.001"]`)
+	card.Query.FilterText = "rank > 1"
+	checkCard(`"values":[0,"0"]`)
+	card.Query, card.RecordID = query, deleted.ID
+	checkCard(`"values":[0,"0"]`)
+	card.Kind, card.RecordID, card.Query.Fields, card.Measures = "records", late.ID, []string{"name"}, nil
+	rows, err := r.Analytics(ctx, p, card)
+	if err != nil || rows.Records == nil || len(rows.Records.Items) != 1 || rows.Records.Items[0].ID != late.ID {
+		t.Fatal(rows, err)
+	}
 	board := presentation.Board{Object: "Deal", GroupBy: "phase", Query: query, Columns: []presentation.Column{{Value: "new"}, {Value: "done"}, {Value: nil}}}
 	board.Query.Fields = []string{"name"}
 	board.Query.Sort = []records.QuerySort{{Field: "rank"}}
@@ -84,7 +107,10 @@ func TestPresentationBoardAndAnalytics(t *testing.T) {
 		t.Fatal(data, err)
 	}
 	for _, g := range data.Groups {
-		detail, err := r.Query(ctx, p, "Deal", g.Drilldown)
+		if g.Drilldown == nil {
+			t.Fatal("missing chart drilldown", g)
+		}
+		detail, err := r.Query(ctx, p, "Deal", *g.Drilldown)
 		if err != nil || int64(len(detail.Items)) != g.Values[0] {
 			t.Fatalf("drilldown %+v page %+v err %v", g, detail, err)
 		}
@@ -221,6 +247,244 @@ func TestPresentationSharesVirtualRollup(t *testing.T) {
 	check(d, 0, int64(3), "10")
 }
 
+func TestPresentationRelationTotals(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"members":{"type":"parent_many"}},"relations":{"members":{"targets":["Contact","Order"]}}}`)},
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{"price":{"type":"decimal"},"active":{"type":"boolean"},"phase":{"type":"enum","settings":{"options":["new","done"]}},"day":{"type":"date"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)},
+	})
+	p := discussionMember(t, r, admin, "metric.reader")
+	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Viewer", "key": "viewer", "users": []any{map[string]any{"id": p.SubjectID}}})
+	contact := func(price, owner string) records.Row {
+		return fCreate(t, r, admin, "Contact", map[string]any{"name": "Name", "ownerId": owner, "price": price, "day": "2026-03-11", "active": true, "phase": "new"})
+	}
+	closed, open := contact("420", admin.SubjectID), contact("0.001", p.SubjectID)
+	contact("1500", p.SubjectID)
+	other := fCreate(t, r, admin, "Order", map[string]any{"name": "Second"})
+	order := fCreate(t, r, admin, "Order", map[string]any{"name": "First", "members": []any{
+		map[string]any{"id": closed.ID, "parentType": "Contact"}, map[string]any{"id": open.ID, "parentType": "Contact"},
+		map[string]any{"id": other.ID, "parentType": "Order"},
+	}})
+	grant := func(object, scope, owner string, fields, attrs map[string]metadata.AccessLevel) {
+		t.Helper()
+		policy := records.ObjectACL{OwnerField: owner, Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: scope, FieldAccess: fields, AttributeAccess: attrs},
+		}}
+		if err := r.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("Order", "all", "", nil, nil)
+	grant("Contact", "own", "owner", nil, nil)
+	// A linked row can be unreadable, and a readable row can be unrelated.
+	source := &presentation.Membership{Target: presentation.Target{Object: "Order", ID: order.ID, Version: order.Version}, Field: "members"}
+	board := presentation.Board{Object: "Contact", GroupBy: "phase", MembersOf: source, Query: records.Query{Fields: []string{}, FilterText: "active = true"}, Columns: []presentation.Column{{Value: "new"}, {Value: "done"}}}
+	calendar := presentation.Calendar{From: "2026-03-01", To: "2026-04-01", TimeZone: "UTC", Sources: []presentation.Source{{
+		Object: "Contact", StartField: "day", MembersOf: source, Query: records.Query{IncludeTotal: true},
+	}}}
+	checkViews := func(want error) {
+		t.Helper()
+		lanes, err := r.Kanban(ctx, p, board)
+		if !errors.Is(err, want) || want == nil && (len(lanes.Columns) != 2 || *lanes.Columns[0].Total != 1 || *lanes.Columns[1].Total != 0 ||
+			lanes.Columns[0].Items[0].ID != open.ID || !slices.Equal(lanes.Scope.Objects, []string{"Contact", "Order"})) {
+			t.Fatal("related board", lanes, err)
+		}
+		events, err := r.Calendar(ctx, p, calendar)
+		if !errors.Is(err, want) || want == nil && (len(events.Items) != 1 || *events.Sources[0].Total != 1 ||
+			events.Items[0].Row.ID != open.ID || !slices.Equal(events.Scope.Objects, []string{"Contact", "Order"})) {
+			t.Fatal("related calendar", events, err)
+		}
+	}
+	checkViews(nil)
+	source.Version++
+	checkViews(records.ErrVersionConflict)
+	source.Version--
+	base := `{"object":"Contact","membersOf":{"object":"Order","id":"` + order.ID + `","field":"members","version":1},`
+	body := base + `"kind":"metric","measures":[{"op":"count"},{"op":"sum","field":"price"},{"op":"count","field":"price"}]}`
+	page := base + `"kind":"records","query":{"fields":[],"includeAvatar":false,"includeTotal":true,"limit":200}}`
+	route, ok := recordhttp.Match("/presentation/analytics")
+	if !ok {
+		t.Fatal("analytics route")
+	}
+	handler := recordhttp.Handler{Repository: r, Snapshot: r.snapshot}
+	run := func(raw string, wantErr error) presentation.DatasetPage {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/presentation/analytics", strings.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		result, err := handler.Execute(httptest.NewRecorder(), req, p, route)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("relation dataset returned %v, want %v", err, wantErr)
+		}
+		if wantErr != nil {
+			return presentation.DatasetPage{}
+		}
+		got := result.Body.(presentation.DatasetPage)
+		if result.Status != 200 || !slices.Equal(got.Scope.Objects, []string{"Contact", "Order"}) {
+			t.Fatal(result)
+		}
+		return got
+	}
+	request := func(raw string, wantErr error, want ...any) {
+		t.Helper()
+		got := run(raw, wantErr)
+		if wantErr != nil {
+			return
+		}
+		if len(got.Groups) != 1 || !reflect.DeepEqual(got.Groups[0].Values, want) {
+			t.Fatal(got)
+		}
+		wire, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(wire), "drilldown") || !strings.Contains(string(wire), `"keys":[]`) {
+			t.Fatal("a record query cannot replay a membership restriction", string(wire), err)
+		}
+	}
+	request(body, nil, int64(1), "0.001", int64(1))
+	rows := run(page, nil).Records
+	if rows == nil || rows.Total == nil || *rows.Total != 1 || rows.NextCursor != "" || len(rows.Items) != 1 ||
+		rows.Items[0].ID != open.ID || rows.Items[0].Version != open.Version || rows.Items[0].Values == nil || len(rows.Items[0].Values) != 0 {
+		t.Fatal("only readable member identities", rows)
+	}
+	run(strings.Replace(page, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	run(strings.Replace(page, `"fields":[],`, "", 1), records.ErrInvalid)
+	run(strings.Replace(page, `"fields":[]`, `"fields":[],"filter":{"field":"missing","op":"isNull"}`, 1), records.ErrInvalid)
+	request(strings.Replace(body, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	request(strings.Replace(body, `"kind":"metric"`, `"kind":"metric","query":{"filterText":"price > 5"}`, 1), nil, int64(0), "0", int64(0))
+	grant("Contact", "all", "owner", map[string]metadata.AccessLevel{"price": metadata.AccessOwn}, nil)
+	request(body, nil, int64(2), "0.001", int64(1))
+	prices := strings.Replace(page, `"fields":[]`, `"fields":["price"],"sort":[{"field":"price","desc":true}]`, 1)
+	rows = run(prices, nil).Records
+	if len(rows.Items) != 2 || rows.Items[0].ID != open.ID || rows.Items[0].Values["price"] != "0.001" ||
+		rows.Items[1].ID != closed.ID || len(rows.Items[1].Values) != 0 {
+		t.Fatal("sort and projection must mask restricted values", rows)
+	}
+	grant("Contact", "all", "owner", map[string]metadata.AccessLevel{"price": metadata.AccessNone}, nil)
+	request(body, records.ErrInvalid)
+	run(prices, records.ErrInvalid)
+	grant("Contact", "all", "owner", nil, nil)
+	board.Manual, board.Query.Limit = true, 1
+	calendar.Sources[0].Query.Limit = 1
+	lanes, err := r.Kanban(ctx, p, board)
+	if err != nil || len(lanes.Columns) != 2 || lanes.Columns[0].NextCursor == "" || *lanes.Columns[0].Total != 2 {
+		t.Fatal("related manual page", lanes, err)
+	}
+	events, err := r.Calendar(ctx, p, calendar)
+	if err != nil || len(events.Sources) != 1 || events.Sources[0].NextCursor == "" || *events.Sources[0].Total != 2 {
+		t.Fatal("related events page", events, err)
+	}
+	board.Columns[0].Cursor = lanes.Columns[0].NextCursor
+	calendar.Sources[0].Query.Cursor = events.Sources[0].NextCursor
+	if next, err := r.Kanban(ctx, p, board); err != nil || len(next.Columns[0].Items) != 1 || next.Columns[0].Items[0].ID == lanes.Columns[0].Items[0].ID {
+		t.Fatal("board continuation", next, err)
+	}
+	if next, err := r.Calendar(ctx, p, calendar); err != nil || len(next.Items) != 1 || next.Items[0].Row.ID == events.Items[0].Row.ID {
+		t.Fatal("calendar continuation", next, err)
+	}
+	board.MembersOf, calendar.Sources[0].MembersOf = nil, nil
+	checkViews(records.ErrInvalid)
+	board.MembersOf, calendar.Sources[0].MembersOf = source, source
+	filtered := strings.Replace(page, `"fields":[]`, `"fields":[],"search":"Nam","filter":{"field":"price","op":"gt","value":"5"}`, 1)
+	rows = run(filtered, nil).Records
+	if *rows.Total != 1 || len(rows.Items) != 1 || rows.Items[0].ID != closed.ID {
+		t.Fatal("filter must narrow membership", rows)
+	}
+	rows = run(strings.Replace(filtered, `"Nam"`, `"Unmatched"`, 1), nil).Records
+	if *rows.Total != 0 || len(rows.Items) != 0 {
+		t.Fatal("search must narrow filtered members", rows)
+	}
+	for _, key := range []string{"membersIds", "membersParentTypes"} {
+		grant("Order", "all", "", nil, map[string]metadata.AccessLevel{key: metadata.AccessNone})
+		request(body, records.ErrForbidden)
+		run(page, records.ErrForbidden)
+		checkViews(records.ErrForbidden)
+	}
+	grant("Order", "all", "", map[string]metadata.AccessLevel{"members": metadata.AccessNone}, nil)
+	request(body, records.ErrForbidden)
+	run(page, records.ErrForbidden)
+	checkViews(records.ErrForbidden)
+	grant("Order", "own", "", nil, nil)
+	request(body, records.ErrNotFound)
+	run(page, records.ErrNotFound)
+	checkViews(records.ErrNotFound)
+}
+
+func TestPresentationRelationTotalsAcrossPages(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"},"extras":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"project"},"extras":{"targets":["Item"]}}}`)},
+		"definition/objects/Item.json":    {Data: []byte(`{"fields":{"project":{"type":"relation"},"amount":{"type":"decimal"}},"relations":{"project":{"targets":["Project"]}}}`)},
+	})
+	project := fCreate(t, r, p, "Project", map[string]any{"name": "Project"})
+	item := func(amount string) records.Row {
+		return fCreate(t, r, p, "Item", map[string]any{"name": "Line", "projectId": project.ID, "amount": amount})
+	}
+	for range records.MaxRequestRecords {
+		item("0.001")
+	}
+	extra := item("1.234")
+	deleted := item("100")
+	if err := r.Delete(ctx, p, "Item", deleted.ID, deleted.Version); err != nil {
+		t.Fatal(err)
+	}
+	project, err := r.Get(ctx, p, "Project", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := presentation.Membership{Target: presentation.Target{Object: "Project", ID: project.ID, Version: project.Version}, Field: "items"}
+	d := presentation.Dataset{Object: "Item", Kind: "metric", MembersOf: &source,
+		Measures: []presentation.Measure{{Op: "count"}, {Op: "sum", Field: "amount"}, {Op: "max", Field: "amount"}}}
+	result, err := r.Analytics(ctx, p, d)
+	if err != nil || len(result.Groups) != 1 || !reflect.DeepEqual(result.Groups[0].Values, []any{int64(201), "1.434", "1.234"}) {
+		t.Fatal(result, err)
+	}
+	list := presentation.Dataset{Object: "Item", Kind: "records", MembersOf: &source, Query: records.Query{
+		Fields: []string{}, Sort: []records.QuerySort{{Field: "amount", Desc: true}}, Limit: 200, IncludeTotal: true,
+	}}
+	first, err := r.Analytics(ctx, p, list)
+	if err != nil || first.Records == nil || first.Records.Total == nil || *first.Records.Total != 201 ||
+		len(first.Records.Items) != 200 || first.Records.Items[0].ID != extra.ID || first.Records.NextCursor == "" {
+		t.Fatal(first, err)
+	}
+	list.Query.Cursor = first.Records.NextCursor
+	list.Query.IncludeTotal = false
+	second, err := r.Analytics(ctx, p, list)
+	if err != nil || second.Records == nil || second.Records.Total != nil || len(second.Records.Items) != 1 || second.Records.NextCursor != "" ||
+		slices.ContainsFunc(first.Records.Items, func(row records.Row) bool { return row.ID == second.Records.Items[0].ID }) {
+		t.Fatal(second, err)
+	}
+	other := fCreate(t, r, p, "Project", map[string]any{"name": "Other"})
+	for _, alt := range []*presentation.Membership{
+		nil,
+		{Target: source.Target, Field: "extras"},
+		{Target: presentation.Target{Object: "Project", ID: other.ID, Version: other.Version}, Field: "items"},
+	} {
+		mismatch := list
+		mismatch.MembersOf = alt
+		if _, err := r.Analytics(ctx, p, mismatch); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("cursor reused outside its original relation", alt, err)
+		}
+	}
+	renamed, err := r.Update(ctx, p, "Project", project.ID, records.Change{Version: project.Version, Values: map[string]any{"name": "Revised"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Analytics(ctx, p, list); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("source changed between pages", err)
+	}
+	source.Version = renamed.Version
+	if _, err := r.Analytics(ctx, p, list); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("cursor reused across source versions", err)
+	}
+	d.Object = "Project"
+	d.Measures = []presentation.Measure{{Op: "count"}}
+	if _, err := r.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("wrong target type", err)
+	}
+	source = presentation.Membership{Target: presentation.Target{Object: "Item", ID: extra.ID, Version: extra.Version}, Field: "project"}
+	if _, err := r.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("singular endpoint", err)
+	}
+}
+
 func viewMove(t *testing.T, r *RecordRepository, p iam.Principal, mode, body, key string, want error) records.Row {
 	t.Helper()
 	path := "/presentation/" + mode + "/move"
@@ -312,10 +576,58 @@ func TestPresentationCalendar(t *testing.T) {
 	}
 }
 
+func TestPresentationCalendarDuration(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Visit.json": {Data: []byte(`{"fields":{
+		"starts":{"type":"datetime"},"ends":{"type":"datetime"},"whole":{"type":"boolean"},
+		"seconds":{"type":"duration"},"privateSeconds":{"type":"integer","settings":{"query":{"filter":false}}}
+	}}`)}})
+	add := func(start, end string, seconds int, allDay bool) records.Row {
+		t.Helper()
+		values := map[string]any{"name": "Visit", "starts": start, "whole": allDay, "seconds": json.Number(fmt.Sprint(seconds))}
+		if end != "" {
+			values["ends"] = end
+		}
+		return fCreate(t, repo, p, "Visit", values)
+	}
+	// At midnight after the spring shift, one full day has ended but
+	// 86400 elapsed seconds since the previous midnight still overlap.
+	add("2026-03-08T05:00:00Z", "", 86400, true)
+	timed := add("2026-03-08T05:00:00Z", "", 86400, false)
+	add("2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 172800, true)
+	whole := add("2026-03-09T04:00:00Z", "", 86400, true)
+	cal := presentation.Calendar{From: "2026-03-09", To: "2026-03-10", TimeZone: "America/New_York",
+		Sources: []presentation.Source{{Object: "Visit", StartField: "starts", EndField: "ends", DurationField: "seconds",
+			AllDayField: "whole", Query: records.Query{Limit: 1, IncludeTotal: true}}}}
+	page, err := repo.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != timed.ID || page.Items[0].AllDay ||
+		page.Sources[0].Total == nil || *page.Sources[0].Total != 2 || page.Sources[0].NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = page.Sources[0].NextCursor
+	page, err = repo.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != whole.ID || !page.Items[0].AllDay {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = ""
+	cal.Sources[0].DurationField = "privateSeconds"
+	if _, err := repo.Calendar(ctx, p, cal); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("filter permission required", err)
+	}
+	move := `{"object":"Visit","id":"` + whole.ID + `","version":1,"startField":"starts","start":"2026-03-08T05:00:00Z",
+		"durationField":"seconds","end":"2026-03-09T04:00:00Z","dayZone":"America/New_York"}`
+	viewMove(t, repo, p, "calendar", strings.Replace(move, "T04:", "T05:", 1), "wrongDay", records.ErrInvalid)
+	row := viewMove(t, repo, p, "calendar", move, "wholeDay", nil)
+	if fmt.Sprint(row.Values["seconds"]) != "86400" || row.Values["ends"] != nil || row.Values["starts"] != "2026-03-08T05:00:00Z" {
+		t.Fatal(row)
+	}
+}
+
 func TestPresentationPermissions(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
         "fields":{"owner":{"type":"relation"},"price":{"type":"decimal"},"due":{"type":"date","settings":{"presentation":{"detail":false}}},"secret":{"type":"short_text"},
+        "phase":{"type":"enum","settings":{"options":["new","done"],"presentation":{"detail":false}}},
         "doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{price} * 2"}}}},
         "relations":{"owner":{"targets":["User"]}}
     }`)}})
@@ -335,7 +647,7 @@ func TestPresentationPermissions(t *testing.T) {
 	var ownDeal string
 	for i, id := range []string{actor.SubjectID, p.SubjectID} {
 		deal, err := r.Create(ctx, p, "Deal", records.Change{Values: map[string]any{
-			"name": "Name", "ownerId": id, "price": []string{"1.23", "999.99"}[i], "due": "2026-10-10", "secret": "private",
+			"name": "Name", "ownerId": id, "price": []string{"1.23", "999.99"}[i], "due": "2026-10-10", "phase": "new", "secret": "private",
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -344,7 +656,7 @@ func TestPresentationPermissions(t *testing.T) {
 			ownDeal = deal.ID
 		}
 	}
-	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "doubled": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn}
+	rights := map[string]metadata.AccessLevel{"price": metadata.AccessOwn, "doubled": metadata.AccessOwn, "secret": metadata.AccessNone, "due": metadata.AccessOwn, "phase": metadata.AccessOwn}
 	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: rights}
 	publish := func(extra ...records.RoleGrant) {
 		t.Helper()
@@ -401,7 +713,7 @@ func TestPresentationPermissions(t *testing.T) {
 	if _, err := r.Analytics(ctx, actor, d); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("denied group", err)
 	}
-	board := presentation.Board{Object: "Deal", Query: records.Query{Fields: []string{}}, GroupBy: "due", Columns: []presentation.Column{{Value: "2026-10-10"}, {Value: nil}}}
+	board := presentation.Board{Object: "Deal", Query: records.Query{Fields: []string{}}, GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}, {Value: nil}}}
 	page, err := r.Kanban(ctx, actor, board)
 	if err != nil || len(page.Columns) != 2 || *page.Columns[0].Total != 1 || *page.Columns[1].Total != 0 {
 		t.Fatal(page, err)
@@ -411,7 +723,7 @@ func TestPresentationPermissions(t *testing.T) {
 	if err != nil || len(events.Items) != 1 {
 		t.Fatal(events, err)
 	}
-	rights["due"], rights["price"] = metadata.AccessNone, metadata.AccessNone
+	rights["due"], rights["price"], rights["phase"] = metadata.AccessNone, metadata.AccessNone, metadata.AccessNone
 	publish()
 	detail, err := r.Get(ctx, actor, "Deal", ownDeal)
 	if err != nil {
@@ -447,14 +759,14 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Company.json": {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
 		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
-			"day":{"type":"date"},"customer":{"type":"relation"},
+			"day":{"type":"date"},"customer":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
 			"customerLimit":{"type":"lookup","settings":{"calculation":{"path":"customer.limit","mode":"sync"}}},
 			"doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{customerLimit} * 2"}}},
 			"captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.limit","mode":"copy_once"}}}
 		},"relations":{"customer":{"targets":["Company"]}}}`)},
 	})
 	customer := fCreate(t, repo, admin, "Company", map[string]any{"name": "Supplier", "limit": 2})
-	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID})
+	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "phase": "new"})
 	reader, role := costActor(t, repo, admin)
 	grant := records.RoleGrant{RoleID: role, Action: "read", Scope: "all"}
 	publish := func(object string, g records.RoleGrant) {
@@ -510,11 +822,11 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	read(rows, "Company", "Purchase")
 
 	board, err := repo.Kanban(ctx, reader, presentation.Board{
-		Object: "Purchase", GroupBy: "customerLimit", Columns: []presentation.Column{{Value: int64(3)}},
-		Query: records.Query{Fields: []string{"name"}},
+		Object: "Purchase", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}},
+		Query: records.Query{Fields: []string{"name"}, FilterText: "customerLimit > 2"},
 	})
 	if err != nil || len(board.Columns[0].Items) != 1 || !slices.Equal(board.Scope.Objects, []string{"Company", "Purchase"}) {
-		t.Fatal("board group input", board, err)
+		t.Fatal("board filter input", board, err)
 	}
 	calendar, err := repo.Calendar(ctx, reader, presentation.Calendar{
 		From: "2026-03-01", To: "2026-03-02", TimeZone: "UTC",

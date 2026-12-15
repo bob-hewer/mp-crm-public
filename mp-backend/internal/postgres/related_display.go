@@ -411,7 +411,7 @@ func (in *ruleInputs) projectDraftPath(ref records.Ref, path *displayPath, root 
 			v = []any{}
 		}
 		if in.t.cat.HasComputation(ref.Object, path.field) {
-			value, err := in.draftComputed(ref, path.field)
+			value, err := in.computedAttribute(ref, path.field, attr)
 			if errors.Is(err, records.ErrInvalid) {
 				continue
 			} // already reported in the preview

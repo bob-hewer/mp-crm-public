@@ -1,14 +1,44 @@
 # Tasks in Go
 
-[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard, TaskType and TaskTag are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. Use [presentation queries](GO_PRESENTATION.md) for the board and calendar. The browser has additional workspace and planning operations below. All examples use the `/api/web` prefix.
+[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard and TaskType are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. Use [presentation queries](GO_PRESENTATION.md) for the board and calendar. The browser has additional workspace and planning operations below. All examples use the `/api/web` prefix.
 
-[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) retains source-only state in hidden, read-only Task fields. These include the source completion time, root flag, workflow state, deadline rollup flag and original workspace placement. They describe the task at transfer time. Scheduling and list membership use the current typed fields and edges. Native edits never refresh historical fields.
+The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
+
+## Imported task fields
+
+[Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) restores the original completion time and CRM root flag in the native fields. The [factory policy](GO_METADATA.md#factory-protection) also lists six read-only fields for source values. Record and field permissions apply to their values. Reading their history also requires feed access.
+
+| Field | Source value |
+| --- | --- |
+| `importedWorkflowStatus`, `importedRollUpDueDate` | Historical workflow status and deadline rollup flag |
+| `importedLocation`, `importedLocationObject` | Original task workspace and its CRM object key, when present. Access to linked records is checked separately. |
+| `importedCompletedAt`, `importedCrmRoot` | Snapshots retained from installations restored before the native fields were introduced |
+
+On those earlier installations, the first publication adding the native fields copies explicit snapshot values into empty columns. The task must still be completed and its history must show no later status change for the completion time to carry over. The root flag alone creates no CRM link and triggers no synchronization. The upgrade keeps the old snapshots and history unchanged. Subsequent publications leave the native values alone, including cleared completion times.
 
 ## Visibility and assignments
 
-A list may belong to a folder. A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
+A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
 
-The ordinary ACL applies first. The factory ownership setting includes the task's `assignee` alongside the creator. A private list restricts visibility of the list and its tasks to the list creator, its `members` and human administrators. Assignment in that list requires the creator or a member. An inaccessible private list or task supplies no display label through another record. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
+Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurring tasks use the ordered keys in `tags`. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
+
+Tasks use the [shared priority catalog](GO_METADATA.md#object-priority) and an `allDay` flag. Both follow the ordinary field access rules. Existing low and urgent keys remain readable as retired options. Repeated tasks keep active priorities and fall back to Normal for a retired choice. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
+
+The ordinary ACL applies first. The factory ownership setting includes the task's `assignee` alongside the creator. A private list restricts visibility of the list and its tasks to the list owner, its `members` and human administrators. Assignment in that list requires the owner or a member. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) use the explicit `owner` restored from v1, falling back to the creator for native lists. The read-only owner relation on lists and folders keeps the original owner distinct from members and authorship. An inaccessible private list or task supplies no display label through another record. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
+
+The read-only collections `subtasks` and `successors` are the inverses of `parentTask` and `predecessors`. Editing the owning relation can change the version of the task on the other end. A plan checks all submitted versions in a single record graph so a change within the plan cannot invalidate a later edit to the same endpoint.
+
+## Synchronizing a CRM record and its root task
+
+The [object settings](../../mp-backend/internal/core/metadata/schedule.go) map dates on any ordinary record independently of its calendar view. Use `scheduleStartField` and an optional `scheduleEndField` of the same type. A datetime schedule can bind `scheduleDurationField` in seconds and a boolean `scheduleAllDayField`. The separate `taskDeadlineField` accepts a date or datetime. Each role requires a distinct active field. The booking backlog uses `bookingEnabled` on task-enabled sources.
+
+An object with `tasksEnabled`, a pipeline, a start binding and a deadline binding participates in [root synchronization](../../mp-backend/internal/postgres/task_crm.go). A graph save creates the owning task if missing. Changing metadata alone does not scan existing records. A unique owning context identifies each end, independently of other links. A live source prevents independent archival of its root. Ordinary context links cannot replace that ownership.
+
+The record supplies the title. Dates flow in both directions. Date-only values use UTC midnight and an inclusive source end becomes an exclusive task end. A reverse write that loses a time of day fails. A start plus duration supplies the task end when the source end is unbound or empty. The computed end leaves an empty source cell untouched. If an explicit end disagrees with the duration, the transaction fails.
+
+Success and failure complete and cancel the task respectively. Reopening the record reopens a finished task. A task status change that affects the outcome uses the source pipeline's authorized transition. Missing or ambiguous transitions fail the change. The optional `outcome` text holds the user's result and does not determine the pipeline stage.
+
+The two writes share the record transaction, caller permissions and preview rollback. The second graph cannot recursively mirror the first. A change to synchronized fields requires the corresponding access on both sides. Unrelated edits to an already linked CRM record do not resave the task. This preserves independent access checks and prevents partial updates when a private task or a transition rule blocks the command.
 
 ## Browser workspace
 
@@ -24,9 +54,18 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
-| `{"scope":"context","object":"Order","id":"<order UUID>"}` | Task roots linked to a readable CRM record |
+| `{"scope":"crm","object":"Order"}` | Tasks placed in this CRM source or linked to its readable records without an explicit placement |
+| `{"scope":"context","object":"Order","id":"<order UUID>"}` | Tasks linked to a readable CRM record |
 
-Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen`. To attach the task to an ordinary CRM record, send `{"id":"<task UUID>","version":2,"object":"Order","recordId":"<order UUID>","remove":false}` to `POST /tasks/context`. Set `remove` to true to detach. These commands are idempotent and return 204. A context requires permission to relate both ends and update the task. Linking uses existing record identities. A custom field cannot target a factory task through the metadata manager.
+Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen`. To attach the task to an ordinary CRM record, send `{"id":"<task UUID>","version":2,"object":"Order","recordId":"<order UUID>","remove":false}` to `POST /tasks/context`. Set `remove` to true to detach an ordinary link. Detaching the owning CRM link of a root task returns 403. Successful commands are idempotent and return 204. A context requires permission to relate both ends and update the task. Linking uses existing record identities. A custom field cannot target a factory task through the metadata manager.
+
+### CRM links and task templates
+
+The [task card](../../mp-frontend/src/workspace/CardLayout.tsx) shares one request between the CRM links widget and layout selection. Send `{"id":"<task UUID>","offset":0}` to `POST /tasks/contexts`. The [repository](../../mp-backend/internal/postgres/task_contexts.go) requires a readable task and applies the active record and row permissions to every linked object before pagination. Each of up to 50 `items` contains `object`, `id` and a permitted `title` when available. Follow `nextOffset` while present. The optional `canAttach` flag indicates permission on the task. Each link has its own optional `removable` flag. The write command rechecks both ends.
+
+The first page can return `templates.compact` and `templates.detail`. Each names an independently versioned [card layout](LAYOUTS.md). A readable list takes priority. Without a list, an explicit imported CRM or inbox location takes precedence over links. For a task without an explicit location, one page of links to a single object type selects its CRM template. No visible links selects the inbox. Multiple types or a continuation leave the common layout in place. The server checks list access again on layout reads. A withheld or removed template returns 404 and the renderer loads the common card. Creation uses the ordinary creation layout.
+
+The [adapter](../../mp-backend/internal/core/transfer/layouts.go) applies v1 field scopes to actual placements before storing each distinct variant. Fields scoped to a list stay out of the common card. The [layout keys](../../mp-backend/internal/core/tasks/layouts.go) encode inbox, list or CRM scope separately so the shared document never contains an inventory of private lists. The adapter reserves three of the 100 task layout slots for ordinary cards and creation. Excess templates and unsupported board-specific conditions produce import warnings.
 
 ## Preview and commit
 
@@ -82,6 +121,8 @@ The schedule anchor is `start`, falling back to `deadline` and then `end`. A rem
 [Calendar arithmetic](../../mp-backend/internal/core/tasks/repeat.go) retains the original local day and wall clock. A short month clamps the day to its last day. A series starting on January 31 returns to March 31 after February. Overlaps use the earlier instant. Gaps advance by the size of the offset change. The remaining timestamps shift by the same elapsed interval. With `afterCompletion` the next occurrence is calculated from completion and waits until the task has actually completed.
 
 The [timer worker](../../mp-backend/internal/postgres/task_jobs.go) records the series, ordinal, revision, anchor and next due instant alongside the task. Queue admission commits with the record. A stale ticket is a no-op. The successor, its next ticket and the previous job's completion commit together. The successor starts open and retains the scheduling template, tags and active CRM contexts. The worker rechecks the scheduling actor’s current permissions. A hidden value or an inaccessible context must never silently disappear from the successor. A failed check rolls back creation. Previous outcomes and predecessor links do not carry over.
+
+The worker copies the system tag keys in their selected order. Legacy tag links are ignored. If the actor loses read access, the worker verifies only that the stored collection is empty before omitting it. Normal creation checks still apply to the successor, including write permissions and availability of every selected tag in the current catalog.
 
 For a positive interval on a board with [required resources](GO_RESOURCES.md#task-consistency), the worker checks the whole shifted interval and books every required resource in the same transaction. It retains the required quantities, the booking name and a performer if that person is a required resource. Optional allocations do not repeat. If a completed task has released its booking, each required resource gets one unit and the readable board name labels the booking. This keeps private task titles out of shared calendars.
 

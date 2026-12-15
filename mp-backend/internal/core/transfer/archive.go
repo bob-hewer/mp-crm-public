@@ -31,6 +31,7 @@ type Archive struct {
 	sections map[string][]byte
 	hints    map[string]string
 	checksum [sha256.Size]byte
+	tags     legacyTags
 }
 
 var hint = regexp.MustCompile("^(user:(administrator|system)|role:[a-zA-Z0-9_-]{1,63})$")
@@ -96,6 +97,7 @@ func Decode(data []byte) (*Archive, error) {
 		}
 		archive.sections[key] = payload
 	}
+	archive.omitLegacyTags()
 	return archive, nil
 }
 
@@ -116,24 +118,26 @@ func readMember(file *zip.File) ([]byte, error) {
 }
 
 type Review struct {
-	Warnings    []string `json:"warnings,omitempty"`
-	Digest      string   `json:"digest"`
-	Revision    string   `json:"revision"`
-	Selected    []string `json:"selected"`
-	Unsupported []string `json:"unsupported"`
-	Objects     []string `json:"objects"`
-	Records     int      `json:"records"`
+	WarningDetails []WarningDetail `json:"warningDetails,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
+	Digest         string          `json:"digest"`
+	Revision       string          `json:"revision"`
+	Selected       []string        `json:"selected"`
+	Unsupported    []string        `json:"unsupported"`
+	Objects        []string        `json:"objects"`
+	Catalogs       []string        `json:"catalogs,omitempty"`
+	Records        int             `json:"records"`
 }
 
 func supported(key string) bool {
 	kind, name, _ := strings.Cut(key, ":")
-	if kind != "entity" && kind != "records" || !metadata.ValidObjectKey(name) {
+	if kind != "entity" && kind != "records" || !metadata.ValidObjectKey(name) || legacyTagObject(name) {
 		return false
 	}
 	// A v1 account or task has its own lifecycle, private grants and
 	// supplementary tables. Importing just its data row would lose them.
 	switch name {
-	case "User", "Role", "Group", "Task", "TaskList", "TaskBoard", "TaskFolder", "TaskTag", "TaskType", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
+	case "User", "Role", "Group", "Task", "TaskList", "TaskBoard", "TaskFolder", "TaskType", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
 		return false
 	}
 	return true
@@ -192,6 +196,9 @@ func (a *Archive) Select(current *metadata.Catalog, actor string, choice Selecti
 	}
 	out.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	if confirm != "" && confirm != out.Digest {
+		if choice.Restore {
+			return out, nil, ErrRestorePreviewStale
+		}
 		return out, nil, records.ErrConflict
 	}
 	return out, selected, nil

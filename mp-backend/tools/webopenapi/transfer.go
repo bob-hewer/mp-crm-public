@@ -25,7 +25,43 @@ func transferSchemas() map[string]obj {
 	schemas := map[string]obj{
 		"LegacySections": {"type": "object", "required": []string{"selected", "unsupported"}, "properties": obj{"restoreAvailable": obj{"type": "boolean"}, "selected": list, "unsupported": list}},
 		"LegacyArchive":  {"type": "string", "format": "binary", "description": "MP_CRM v1 ZIP, up to 128 MiB compressed and 512 MiB expanded."},
-		"LegacyReview":   {"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"}, "properties": obj{"warnings": list, "digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list}},
+		"LegacyConflict": {
+			"type": "object", "additionalProperties": false, "required": []string{"error"},
+			"properties": obj{"error": obj{"type": "string", "enum": []string{
+				"import_conflict", "restore_already_applied", "restore_not_empty", "restore_task_trash", "restore_preview_stale", "restore_conflict",
+			}}},
+		},
+		"LegacyWarningLocation": {
+			"type": "object", "additionalProperties": false,
+			"description": "Distinct configuration keys and affected Kanban record identifiers. Locations exclude free-form values, labels and expressions.",
+			"properties": obj{
+				"object":        obj{"type": "string", "maxLength": 128},
+				"field":         obj{"type": "string", "maxLength": 160},
+				"section":       obj{"type": "string", "maxLength": 160},
+				"setting":       obj{"type": "string", "maxLength": 160},
+				"role":          obj{"type": "string", "maxLength": 128},
+				"recordId":      ref("RecordId"),
+				"savedColumn":   obj{"type": "string", "maxLength": 65, "description": "Previous position column, u for empty or v: followed by a key."},
+				"currentColumn": obj{"type": "string", "maxLength": 65, "description": "Current source column, u for empty or v: followed by a key."},
+				"tab":           obj{"type": "integer", "minimum": 1, "maximum": 50, "description": "One-based tab index in the source dashboard."},
+				"widget":        obj{"type": "integer", "minimum": 1, "maximum": 100, "description": "One-based widget index within the source tab."},
+			},
+		},
+		"LegacyWarningDetail": {
+			"type": "object", "additionalProperties": false, "required": []string{"code", "count"},
+			"properties": obj{
+				"code":     obj{"type": "string"},
+				"count":    obj{"type": "integer", "minimum": 1, "description": "Occurrences during this conversion. A single record or placement may contribute more than once."},
+				"examples": obj{"type": "array", "uniqueItems": true, "items": ref("LegacyWarningLocation")},
+			},
+		},
+		"LegacyReview": {
+			"type": "object", "additionalProperties": false, "required": []string{"digest", "revision", "objects", "records", "selected", "unsupported"},
+			"properties": obj{
+				"catalogs": list, "warnings": list, "warningDetails": obj{"type": "array", "items": ref("LegacyWarningDetail")},
+				"digest": obj{"type": "string"}, "revision": obj{"type": "string"}, "objects": list, "records": obj{"type": "integer"}, "selected": list, "unsupported": list,
+			},
+		},
 	}
 	configurationSchemas(schemas)
 	return schemas
@@ -58,7 +94,7 @@ func configurationSchemas(s map[string]obj) {
 	definitions["maxProperties"] = records.MaxRequestRecords
 	s["ConfigurationPackage"] = object(obj{
 		"format": obj{"const": "mpcrm.configuration"}, "version": obj{"const": 1},
-		"objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
+		"catalogs": dictionary(id, ref("OptionCatalog")), "objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
 	}, "format", "version", "objects", "records")
 	s["ConfigurationPackage"]["description"] = "Portable logical definitions and writable record values, up to 16 MiB."
 	preview := obj{
@@ -81,7 +117,7 @@ func configurationSchemas(s map[string]obj) {
 		"unique": obj{"type": "boolean"}, "groupId": ref("IndexGroupId"),
 	}, "id", "version", "fields", "unique")
 	s["ConfigurationReview"] = object(obj{
-		"revision": digest, "digest": digest, "objects": list(key), "records": obj{"type": "integer", "minimum": 0},
+		"revision": digest, "digest": digest, "objects": list(key), "catalogs": list(id), "records": obj{"type": "integer", "minimum": 0},
 		"dependencies": dictionary(key, list(key)), "external": dictionary(id, key),
 		"matches": dictionary(id, list(ref("ConfigurationMatch"))), "conflicts": list(ref("ConfigurationConflict")),
 	}, "revision", "objects", "dependencies", "external", "records", "matches", "conflicts")
@@ -108,6 +144,10 @@ func transferParameters(r endpoint, params []any, success, responses obj) []any 
 	if r.path == transferPath+"sections" {
 		success["content"] = jsonContent(ref("LegacySections"))
 		return params
+	}
+	responses["409"] = obj{
+		"description": "Selective imports return import_conflict. A full restore distinguishes a completed migration, an occupied destination, tasks in the trash as the sole blocker, a stale preview and other data conflicts.",
+		"content":     jsonContent(ref("LegacyConflict")),
 	}
 	values := obj{"type": "array", "items": obj{"type": "string"}}
 	params = append(params, obj{"name": "restore", "in": "query", "description": "Transfer the complete system to a fresh installation. Cannot be combined with section or replace.", "schema": obj{"type": "boolean", "enum": []bool{true}}}, obj{"name": "section", "in": "query", "description": "Repeat for each entity:name or records:name section. Explicit selection is required to apply when unsupported sections are present.", "schema": values}, obj{"name": "replace", "in": "query", "description": "Repeat sourceUUID:targetUUID for external references.", "schema": values})

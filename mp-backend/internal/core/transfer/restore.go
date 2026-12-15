@@ -2,7 +2,7 @@ package transfer
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -11,6 +11,15 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
+)
+
+// Keep the ordinary conflict category for callers that do not distinguish
+// reasons for refusing a whole-system restore.
+var (
+	ErrRestoreTaskTrash      = fmt.Errorf("%w: only trashed tasks remain", records.ErrConflict)
+	ErrRestoreNotEmpty       = fmt.Errorf("%w: restore target is not empty", records.ErrConflict)
+	ErrRestoreAlreadyApplied = fmt.Errorf("%w: whole-system restore already applied", records.ErrConflict)
+	ErrRestorePreviewStale   = fmt.Errorf("%w: restore preview no longer matches", records.ErrConflict)
 )
 
 // System transfers and additive imports have separate authority and conflict
@@ -53,6 +62,7 @@ func SectionError(code string) error {
 // A restore is consumed inside one publication transaction. Raw rows stay
 // in memory only. They are never included in an API response or journal.
 type RestorePlan struct {
+	tags                legacyTags
 	Presentation        Presentation
 	AdministratorAvatar any
 	administratorID     string
@@ -67,32 +77,38 @@ type RestorePlan struct {
 
 	Identities map[string]string
 	Sections   map[string][]byte
-	Objects    map[string]json.RawMessage
-	Roles      metadata.RoleKeys
-	Policies   map[string]metadata.ObjectACL
-	Warnings   []string
-	Count      int
+	ImportDefinitions
+	Roles    metadata.RoleKeys
+	Policies map[string]metadata.ObjectACL
+	warningReport
+	Count int
 }
 
 type systemPublisher interface {
 	RestoreArchive(context.Context, access.Principal, string, *RestorePlan, bool) (string, error)
 }
 
-func (p *RestorePlan) Warn(code string) {
-	if !slices.Contains(p.Warnings, code) {
-		p.Warnings = append(p.Warnings, code)
-	}
+type systemRepository interface {
+	InspectRestore(context.Context, access.Principal, string) error
 }
 
-func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher Publisher, review Review, apply bool) (Review, error) {
+func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher Publisher, repo Repository, review Review, apply bool) (Review, error) {
 	service, ok := publisher.(systemPublisher)
-	if !ok {
+	destination, canInspect := repo.(systemRepository)
+	if !ok || !canInspect {
 		return Review{}, records.ErrUnavailable
 	}
 	if actor.KeyID != "" || !records.ValidID(actor.SubjectID) || actor.SubjectID == access.SystemUserID {
 		return Review{}, records.ErrForbidden
 	}
-	plan, err := a.prepareRestore(publisher.Snapshot(), actor.SubjectID)
+	if err := destination.InspectRestore(ctx, actor, review.Revision); err != nil {
+		return Review{}, err
+	}
+	current := publisher.Snapshot()
+	if current == nil || current.Digest() != review.Revision {
+		return Review{}, ErrRestorePreviewStale
+	}
+	plan, err := a.prepareRestore(current, actor.SubjectID)
 	if err != nil {
 		return Review{}, err
 	}
@@ -102,9 +118,12 @@ func (a *Archive) restore(ctx context.Context, actor access.Principal, publisher
 	}
 	review.Revision = revision
 	review.Objects = append([]string{}, slices.Sorted(maps.Keys(plan.Objects))...)
+	review.Catalogs = slices.Sorted(maps.Keys(plan.Catalogs))
 	review.Records = plan.Count
+	plan.sortLocations()
 	slices.Sort(plan.Warnings)
-	review.Warnings = slices.Compact(plan.Warnings)
+	review.Warnings = plan.Warnings
+	review.WarningDetails = plan.WarningDetails
 	return review, nil
 }
 
@@ -113,11 +132,14 @@ func (a *Archive) prepareRestore(current *metadata.Catalog, admin string) (*Rest
 	if err != nil {
 		return nil, err
 	}
-	plan := &RestorePlan{Identities: ids, Sections: maps.Clone(a.sections), Roles: metadata.RoleKeys{}, Policies: map[string]metadata.ObjectACL{}}
+	plan := &RestorePlan{tags: a.tags, Identities: ids, Sections: maps.Clone(a.sections), Roles: metadata.RoleKeys{}, Policies: map[string]metadata.ObjectACL{}}
 	if err = PreparePlanning(plan); err != nil {
 		return nil, err
 	}
 	if err = plan.resolveIdentities(ids, admin); err != nil {
+		return nil, err
+	}
+	if err = plan.tags.omitMetadata(plan.Sections); err != nil {
 		return nil, err
 	}
 	definitions := maps.Clone(plan.Sections)
@@ -127,11 +149,14 @@ func (a *Archive) prepareRestore(current *metadata.Catalog, admin string) (*Rest
 	if err = plan.adaptDefinitions(current, definitions); err != nil {
 		return nil, err
 	}
-	plan.Objects, err = ConvertEntities(current, definitions)
+	plan.ImportDefinitions, err = convertEntities(current, definitions, true)
 	if err != nil {
 		return nil, err
 	}
 	if err = TranslateObjects(current, plan.Objects, plan.Sections); err != nil {
+		return nil, err
+	}
+	if err = plan.splitCatalogs(current); err != nil {
 		return nil, err
 	}
 	if err = plan.permissions(); err != nil {
@@ -260,6 +285,10 @@ func (p *RestorePlan) resolveIdentities(ids map[string]string, admin string) err
 				return SectionError("legacy_record")
 			}
 			if !recordsSection {
+				if p.tags.omitSupplement(section, key, row) {
+					delete(rows, key)
+					continue
+				}
 				rebind(row, ids, "recipient", "assignee", "user_id", "source_id", "target_id", "role_id", "actor_id", "author_id", "created_by", "updated_by", "created_by_user_id", "updated_by_user_id", "owner_id", "recipient_id", "record_id", "assignee_id", "published_by")
 				if row["kind"] == "record_feed" {
 					rebind(property(row, "payload"), ids, "recordId")
@@ -269,6 +298,7 @@ func (p *RestorePlan) resolveIdentities(ids map[string]string, admin string) err
 				}
 				continue
 			}
+			p.tags.removeBindings(object, row)
 			ident, values, links := property(row, "identity"), property(row, "values"), property(row, "relations")
 			if !records.ValidID(key) || ident["id"] != key || values["record_id"] != key || links == nil {
 				return SectionError("legacy_record")

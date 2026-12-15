@@ -482,9 +482,13 @@ test('Escape restores deleted rows, Shift+Enter inserts a newline, Enter accepts
   const genres = page.locator('[data-field-type="multi_enum"]')
   const input = genres.getByRole('combobox')
   await input.fill('Дж')
+  await expect(page.getByRole('option', { name: 'Добавить вариант · Дж', exact: true })).toHaveAttribute('data-highlighted', '')
+  await input.press('ArrowDown')
+  await expect(page.getByRole('option', { name: 'Джаз', exact: true })).toHaveAttribute('data-highlighted', '')
   await expect(input).toHaveAttribute('aria-activedescendant', /.+/)
   await input.press('Enter')
-  await expect(genres.getByText('Джаз')).toBeVisible()
+  await expect(genres.getByText('Джаз', { exact: true })).toBeVisible()
+  await expect(genres.getByText('Дж', { exact: true })).toHaveCount(0)
   await expect(input).not.toBeFocused()
   await expect(genres).toHaveAttribute('data-field-mode', 'view')
 })
@@ -511,6 +515,39 @@ test('schema-backed draft relations use the private revision, remote search and 
   await page.getByRole('checkbox', { name: 'Марина' }).click()
   await page.getByRole('button', { name: 'Применить' }).click()
   await expect(page.locator('output')).toContainText('"people":[{"id":"' + id + '"}]')
+})
+
+test('a schema-backed linear contact keeps its three segments on one line and collections stay tiled', async ({ page }) => {
+  await page.goto('/e2e/relations.html?schema&linear')
+  const field = page.locator('[data-field-type=contact]')
+  const controls = field.locator('[data-field-controls]')
+  const address = field.locator('input[inputmode=email]')
+  const note = field.getByRole('textbox', { name: 'Метка контакта' })
+  const kind = field.getByRole('combobox', { name: 'Способ связи' })
+  await expect(field).toHaveAttribute('data-field-layout', 'linear')
+  for (const type of ['multi_contact', 'multi_email']) {
+    await expect(page.locator(`[data-field-type=${type}]`)).toHaveAttribute('data-field-layout', 'tile')
+  }
+  await page.evaluate(() => document.fonts.ready)
+  async function singleRowWidth() {
+    const centres = await Promise.all([address, note, kind].map(item => item.evaluate(element => {
+      const { top, height } = element.getBoundingClientRect()
+      return top + height / 2
+    })))
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThan(1)
+    return controls.evaluate(element => element.getBoundingClientRect().width)
+  }
+  const emptyWidth = await singleRowWidth()
+  await address.fill('Studio@EXAMPLE.ORG')
+  await note.fill('Office')
+  expect(await singleRowWidth()).toBeGreaterThan(emptyWidth)
+  await note.press('Enter')
+  await expect(field).toHaveAttribute('data-field-mode', 'view')
+  await expect(address).toHaveValue('Studio@example.org')
+  expect(await singleRowWidth()).toBeGreaterThan(emptyWidth)
+  expect(JSON.parse(await page.locator('output').innerText())).toMatchObject({
+    officeKind: 'email', officeValue: 'Studio@example.org', officeLabel: 'Office',
+  })
 })
 
 test('schema-backed collections keep the last pending row and normalize it before a form submit', async ({ page }) => {

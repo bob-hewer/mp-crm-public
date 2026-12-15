@@ -1,13 +1,12 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name",
     "indexes": {
       "fields": [
         {
-          "field": "contact",
-          "unique": true
+          "field": "contact"
         }
       ]
     }
@@ -63,6 +62,47 @@
       "settings": {
         "required": false
       }
+    },
+    "allBookingUsers": {
+      "type": "boolean",
+      "settings": {
+        "protected": true,
+        "nullable": false
+      }
+    },
+    "bookingUsers": {
+      "type": "relation_many",
+      "settings": {
+        "protected": true
+      }
+    },
+    "allManagers": {
+      "type": "boolean",
+      "settings": {
+        "protected": true,
+        "nullable": false
+      }
+    },
+    "managers": {
+      "type": "relation_many",
+      "settings": {
+        "protected": true
+      }
+    },
+    "taskWipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 1000000,
+        "required": false
+      }
+    },
+    "showInCalendar": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": true,
+        "displayMode": "checkbox"
+      }
     }
   },
   "relations": {
@@ -72,6 +112,16 @@
       ]
     },
     "contact": {
+      "targets": [
+        "User"
+      ]
+    },
+    "bookingUsers": {
+      "targets": [
+        "User"
+      ]
+    },
+    "managers": {
       "targets": [
         "User"
       ]

@@ -18,7 +18,7 @@ const groups = [
   { tab: 'titleLine', sizes: ['titleHeight', 'titleSize', 'titleWeight', 'titleInset', 'titleGap', 'priorityHeight', 'priorityOffset'],
     options: ['priorityInHeader', 'priorityCentered'] },
   { tab: 'blocks', sizes: ['rowHeight', 'labelWidth', 'tagHeight', 'sectionHeight', 'editorHeight'],
-    options: ['fieldCopy', 'twoColumns', 'showStages', 'showTags', 'tagsFirst', 'showEditor', 'historyTab', 'commentsBottom'] },
+    options: ['fieldCopy', 'twoColumns', 'showStages', 'showTags', 'showEditor', 'tasksTab', 'historyTab', 'commentsBottom'] },
 ] as const
 
 type Props = {

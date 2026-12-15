@@ -6,12 +6,37 @@ import { label, options, type Schema } from './schema'
 
 export type Attribute = {
   key: string; kind: string; title: string; ops: string[]; items: Record<string, string>; collection?: boolean
+  target?: string; canFollow?: boolean; linked?: boolean
 }
 type Rule = {
   kind: 'rule'; attr: Attribute; op: string; values: string[]
   unselected?: boolean; leftFx?: boolean; leftExpression?: string
-  rightField?: Attribute; rightFx?: boolean; rightExpression?: string
+  rightField?: Attribute; rightFx?: boolean; rightExpression?: string; context?: ContextValue
 }
+const periods = ['currentWeek', 'currentMonth', 'currentQuarter', 'currentYear',
+  'previousWeek', 'previousMonth', 'previousQuarter', 'previousYear'] as const
+const parameter = z.discriminatedUnion('context', [
+  z.strictObject({ context: z.literal('actor') }),
+  z.strictObject({ context: z.literal('now') }),
+  z.strictObject({ context: z.enum(['today', ...periods]), timeZone: z.string().min(1).max(96).refine(zone => {
+    try {
+      return !!new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
+    } catch { return false }
+  }).optional() }),
+])
+export type ContextValue = z.infer<typeof parameter>
+
+export function contextChoices({ attr, op, leftFx }: Rule): ContextValue[] {
+  if (leftFx || attr.collection || op === 'isNull' || list(op)) return []
+  if (op === 'has') return attr.target === 'User' ? [{ context: 'actor' }] : []
+  if (attr.kind !== 'date' && attr.kind !== 'datetime') return []
+  // An omitted zone always means UTC. A viewer's calendar preferences
+  // affect literal editing, never the meaning of a shared predicate.
+  const choices: ContextValue[] = [attr.kind === 'date' ? { context: 'today' } : { context: 'now' }]
+  if (op === 'eq' || op === 'ne') choices.push(...periods.map(context => ({ context })))
+  return choices
+}
+
 export type Draft = { id: string; negated: boolean } & (
   | Rule
   | { kind: 'group'; op: 'and' | 'or'; args: Draft[] }
@@ -42,7 +67,10 @@ export function attributes(schema: Schema) {
         const targets = field.relation === 'parent' || field.relation === 'parents' ? field.targets ?? [] : ['']
         for (const target of targets) {
           const key = target ? name + ':' + target : name
-          result.set(key, { key, kind: 'uuid', title: target ? title + ' · ' + target : title, ops: ['has'], items: {} })
+          const object = target || (field.targets?.length === 1 ? field.targets[0] : undefined)
+          const canFollow = schema.maxHops > 0 && !!object && !field.multiple && (field.relation === 'one' || field.relation === 'parent')
+          result.set(key, { key, kind: 'uuid', title: target ? title + ' · ' + target : title,
+            ops: ['has'], items: {}, target: object, canFollow })
         }
       }
     }
@@ -53,11 +81,13 @@ export function attributes(schema: Schema) {
 const fxOps = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'isNull'])
 const numeric = (attr: Attribute) => attr.kind === 'integer' || attr.kind === 'decimal'
 export function allowFx(attr: Attribute, op: string) {
-  return !attr.collection && attr.kind !== 'objectType' && fxOps.has(op)
+  return !attr.collection && !attr.linked && attr.kind !== 'objectType' && fxOps.has(op)
 }
 
 export function compatible({ attr, op, leftFx }: Rule, target: Attribute) {
-  if (op === 'has' || op === 'isNull' || target.ops[0] === 'has' || !!target.collection !== list(op)) return false
+  if (op === 'has' || op === 'isNull') return false
+  if (target.linked) return !list(op) && !attr.collection
+  if (target.ops[0] === 'has' || !!target.collection !== list(op)) return false
   return attr.kind === target.kind || !!leftFx && numeric(attr) && numeric(target)
 }
 
@@ -100,6 +130,17 @@ export function operand(attr: Attribute, text: string) {
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
+// A saved comparison has passed the per-reader query check. Keep its exact
+// one-hop operand and null tests without inventing target types or loading
+// every related schema when opening a list.
+function linkedAttribute(path: string, fields: Map<string, Attribute>): Attribute | undefined {
+  const [link, key, extra] = path.split('.')
+  const origin = fields.get(link)
+  if (origin?.canFollow && key && extra === undefined && /^[a-z][A-Za-z0-9]{0,127}$/.test(key)) {
+    return { linked: true, key: path, title: origin.title + ' → ' + key, kind: 'unknown', ops: ['isNull'], items: {} }
+  }
+}
+
 export function restore(value: object, fields: Map<string, Attribute>): Draft {
   // Only restore editable shapes that round-trip exactly. Unknown paths
   // and operand formats survive edits to sibling conditions in saved views.
@@ -118,7 +159,7 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
   const left = typeof value.expr === 'string' ? value.expr : undefined
   // Recover the literal editor's kind from a local operand. Unknown paths,
   // source cards and unrecognized shapes stay opaque, including on re-save.
-  const attr = typeof field === 'string' ? fields.get(field) : left?.match(/[a-zA-Z_][\w.:]*/g)
+  const attr = typeof field === 'string' ? fields.get(field) ?? (op === 'isNull' && linkedAttribute(field, fields)) : left?.match(/[a-zA-Z_][\w.:]*/g)
     ?.map(key => fields.get(key)).find(item => item && allowFx(item, op) && item.ops.includes(op))
   if (!attr || !attr.ops.includes(op) || !('field' in value || 'expr' in value) ||
       ('field' in value && 'expr' in value) || (left !== undefined && !allowFx(attr, op))) return saved
@@ -126,9 +167,16 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
   if (op === 'isNull') return draft
   if (!('value' in value)) return saved
   if (isObject(value.value)) {
+    // Keep dynamic comparisons intact. The query service supplies the reader
+    // and clock at evaluation time, including on a later use of this preset.
+    if ('context' in value.value && !left && !attr.collection && !list(op)) {
+      const { data } = parameter.safeParse(value.value)
+      if (data && contextChoices(draft).some(item => item.context === data.context)) return { ...draft, context: data }
+      return saved
+    }
     if (Object.keys(value.value).length !== 1) return saved
     const { field, expr } = value.value
-    const target = typeof field === 'string' && fields.get(field)
+    const target = typeof field === 'string' && (fields.get(field) ?? (!left && linkedAttribute(field, fields)))
     if (target && compatible(draft, target)) return { ...draft, rightField: target }
     if (typeof expr === 'string' && expr.trim() && allowFx(attr, op)) return { ...draft, rightFx: true, rightExpression: expr }
     return saved
@@ -159,6 +207,9 @@ export function encode(draft: Draft): object | undefined {
     if (op !== 'isNull' && draft.rightFx) {
       if (!draft.rightExpression?.trim() || !allowFx(attr, op)) return
       condition = { ...condition, value: { expr: draft.rightExpression } }
+    } else if (op !== 'isNull' && draft.context) {
+      if (!contextChoices(draft).some(item => item.context === draft.context?.context)) return
+      condition = { ...condition, value: draft.context }
     } else if (op !== 'isNull' && draft.rightField) {
       if (!compatible(draft, draft.rightField)) return
       condition = { ...condition, value: { field: draft.rightField.key } }
@@ -174,6 +225,12 @@ export function encode(draft: Draft): object | undefined {
 export function fits(value: object) {
   let count = 0
   function visit(expr: object, depth: number): boolean {
+    // The server compiles a calendar period to a pair of ordered comparisons.
+    const operand = 'value' in expr && expr.value
+    if (isObject(operand) && periods.some(period => period === operand.context)) {
+      count += 2
+      depth++
+    }
     if (++count > 64 || depth > 10) return false
     return !('args' in expr && Array.isArray(expr.args)) || expr.args.every(arg => !isObject(arg) || visit(arg, depth + 1))
   }

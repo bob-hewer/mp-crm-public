@@ -138,6 +138,9 @@ for (const layout of ['tile', 'linear'] as const) {
     const row = field(page, 'short_text')
     await expect(row.locator('label')).toHaveCSS('font-size', layout === 'linear' ? '14px' : '12px')
     const hint = row.getByRole('button', { name: /Название записи/ })
+    await expect(hint).toHaveJSProperty('tabIndex', -1)
+    await expect(row.getByRole('textbox')).toHaveAccessibleDescription(/Название записи/)
+    await expect(page.locator('[data-field-help=info]:not([tabindex="-1"])')).toHaveCount(0)
     await expect(field(page, 'email').locator('[data-field-help]')).toHaveCount(0)
     for (const type of ['short_text', 'expression']) {
       const offset = await field(page, type).locator('[data-field-help]').evaluate(icon => {
@@ -153,7 +156,7 @@ for (const layout of ['tile', 'linear'] as const) {
     }
     if (layout === 'linear') await page.getByRole('radio', { name: 'Тёмная тема' }).click()
     await hint.hover()
-    await expect(page.getByRole('tooltip')).toContainText('Название записи')
+    await expect(page.getByRole('tooltip')).toContainText('Название записи', { timeout: 600 })
     const tooltip = page.getByRole('tooltip')
     await expect(hint).toHaveCSS('cursor', 'default')
     await expect(hint.locator('svg')).toHaveCSS('width', '14px')
@@ -163,8 +166,13 @@ for (const layout of ['tile', 'linear'] as const) {
     await field(page, 'enum').getByRole('combobox').click()
     const menu = page.getByRole('listbox')
     await expect(menu).toBeVisible()
-    expect(await menu.evaluate(surface)).toEqual(colors)
+    // Combobox.Popup paints the surface around the transparent Combobox.List.
+    const popup = page.locator('.ring-popup-border').filter({ has: menu })
+    await expect(popup).toBeVisible()
+    expect(await popup.evaluate(surface)).toEqual(colors)
+    await expect(menu).toHaveCSS('color', colors[1])
     await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
     await hint.focus()
     await expect(tooltip).toBeVisible()
     await expect(row).toHaveAttribute('data-field-mode', 'view')

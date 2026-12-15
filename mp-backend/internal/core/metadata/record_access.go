@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"maps"
 	"slices"
 
 	"mpcrm/internal/core/access"
@@ -12,8 +13,7 @@ type RecordAccess struct {
 	Admin  bool
 	Groups []string
 	ObjectACL
-	// Nil for administrators, callers with the additional permission and
-	// objects with no protected fields. This is a read-only catalog index.
+	// A shared catalog index unless the actor has additional restrictions.
 	restricted map[string]bool
 }
 
@@ -125,13 +125,27 @@ func (d RecordAccess) AllowsObject(object, action string) bool {
 	return d.Permits(action, AnyScope, "")
 }
 
+// Module access and object grants are independent. Shared identities
+// remain subject to their own ACL in either workspace.
+func (c *Catalog) allowsObjectModule(object string, actor access.Membership) bool {
+	module := "crm"
+	switch object {
+	case "User", "Role", "Group":
+		return true
+	case "Task", "TaskFolder", "TaskList", "TaskBoard", "TaskType",
+		"PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
+		module = "tasks"
+	}
+	return c.AllowsResource("admin", module, "read", actor)
+}
+
 // RecordPermissions selects just the role grants needed to serve this actor.
 func (c *Catalog) RecordPermissions(object string, actor access.Membership) (RecordAccess, bool) {
 	if !c.HasRecordObject(object) {
 		return RecordAccess{}, false
 	}
 	roles := actor.Roles
-	if actor.Administrator {
+	if actor.Administrator || !c.allowsObjectModule(object, actor) {
 		roles = nil
 	}
 	policy, ok := c.RecordACL(object, roles)
@@ -142,6 +156,26 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 	// Resolve the extra object-wide permission once for all row masks.
 	if protected := c.recordFields[object].protected; protected != nil && d.Scopes(ProtectedFieldsAction)&ScopeAll == 0 {
 		d.restricted = protected
+	}
+	// Identity labels and ordinary links keep their record permissions.
+	// All six endpoints of the membership graph need the same additional
+	// grant, including the inverse fields shown on a user card.
+	var memberships []string
+	switch object {
+	case "User":
+		memberships = []string{"roles", "groups"}
+	case "Group":
+		memberships = []string{"roles", "users"}
+	case "Role":
+		memberships = []string{"groups", "users"}
+	}
+	if memberships != nil && !c.AllowsResource("admin", "roles", "read", actor) {
+		hidden := map[string]bool{}
+		maps.Copy(hidden, d.restricted)
+		for _, name := range memberships {
+			hidden[name] = true
+		}
+		d.restricted = hidden
 	}
 	return d, true
 }

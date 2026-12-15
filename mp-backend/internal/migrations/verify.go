@@ -33,6 +33,9 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, p schema.Publication, inspe
 			return ErrMissingPublication
 		}
 		model := p.Model
+		if _, err := previous.prepareTagUpgrade(p, digest); err != nil {
+			return err
+		}
 		if err := previous.checkProjection(&model, p.Definition, digest, p.CheckTransition); err != nil {
 			return err
 		}

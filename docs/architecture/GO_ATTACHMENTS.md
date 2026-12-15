@@ -73,7 +73,9 @@ Send `{}` for the first page. An order with an image, receipts, a readable discu
 }
 ```
 
-Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. Render the optional label with the field key as a fallback. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
+Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
+
+The [file tree](../../mp-frontend/src/workspace/Activity.tsx) resolves folder captions from the localized schema of the record at the end of the current path. It reads a related schema only when that record is expanded. If the field has no caption, use the tree label, the localized catalog name of a single relation target when available, then the field key. Only the tree response determines which folders exist. Navigation continues to use the original keys.
 
 Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
 

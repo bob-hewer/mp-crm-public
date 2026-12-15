@@ -4,16 +4,20 @@ import {
   IconPlus, IconSettings,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
+import { Modal } from '../ui/Modal'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { optionKey } from '../ui/catalog-model'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Choice } from './BuilderFields'
+import { Choice, TextEntry } from './BuilderFields'
 import type { Definition } from './builder-model'
 import { PipelineDialog, type Selection } from './PipelineDialog'
 import { paint } from './pipeline'
 import {
-  activatePipeline, eligibleFields, graphIssue, readGraph, stageOptions, terminal, type Catalogs, type Graph,
+  activatePipeline, addPipeline, eligibleFields, graphIssue, pipelineOptions, readGraph, stageOptions, terminal, type Catalogs, type Graph,
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 
@@ -33,13 +37,69 @@ export const stageIcons = { start: IconPlayerPlay, normal: IconCircle, success: 
 
 export function PipelineSettings(props: PipelineProps) {
   const { object, definition, dark } = props
-  const { t, locale } = usePipelineLabels(dark)
-  const graph = readGraph(definition)
+  const { t, locale, input } = usePipelineLabels(dark)
+  const [selected, select] = useWorkspaceState('settings.pipeline.' + object, z.string().optional(), undefined)
+  const [creating, create] = useState(false)
+  const root = readGraph(definition)
+  const graph = selected && root?.alternatives?.some(item => item.key === selected) ? readGraph(definition, selected) : root
+  const options = root?.selector ? stageOptions(definition, root.selector, props.catalogs) : []
+  const names = new Map(options.map(option => [option.key, option.label]))
+  const keys = root?.key ? [root.key, ...(root.alternatives ?? []).map(item => item.key)] : []
+  const unused = options.filter(option => option.active && !keys.includes(option.key)).map(option => option.key)
+  const canAppend = root?.selector ? pipelineOptions(definition, root.selector, props.catalogs).canAppend : props.allowNewField !== false
+  const canAdd = root && keys.length < 30 && !graphIssue(root) && (canAppend || unused.length > 0)
   if (['User', 'Role', 'Group'].includes(object)) return <Alert dark={dark} tone="info" title={t('unsupported')} />
   if (definition.settings?.pipeline != null && !graph) return <Alert dark={dark} tone="error" title={t('invalid')} />
   return <FieldSet usage="admin" locale={locale}>
-    {graph ? <Editor {...props} graph={graph} /> : <Activate {...props} />}
+    {graph ? <div className="grid gap-3">
+      <div className="flex flex-wrap items-end gap-3">
+        {graph.key && <div className="min-w-52 flex-1"><Choice dark={dark} label={t('title')} items={keys}
+          display={key => names.get(key) ?? key} value={graph.key} change={select} /></div>}
+        {canAdd && <ButtonControl label={t('addPipeline')} appearance={input} leading={<IconPlus />} onClick={() => create(true)} />}
+      </div>
+      {creating && canAdd && <NewPipeline {...props} names={names} unused={unused} canAppend={canAppend}
+        close={() => create(false)} choose={select} />}
+      {graph.selector && <Alert dark={dark} tone="info" title={t('sharedStages')} />}
+      <Editor key={graph.key} {...props} graph={graph} />
+    </div> : <Activate {...props} />}
   </FieldSet>
+}
+
+function NewPipeline({ dark, definition, catalogs, onChange, close, choose, names, unused, canAppend }: PipelineProps & {
+  names: Map<string, string>; unused: string[]; canAppend: boolean; close: () => void; choose: (key: string) => void
+}) {
+  const { t, primary } = usePipelineLabels(dark)
+  const [first, setFirst] = useState(t('primary'))
+  const [name, rename] = useState('')
+  const [key, setKey] = useState('')
+  const [selected, select] = useState(canAppend ? '$new' : unused[0])
+  const adding = selected === '$new'
+  const validKey = optionKey.test(key) && !names.has(key) && (names.size > 0 || key !== 'main')
+  const valid = adding ? canAppend && validKey && name.trim() && [...name.trim()].length <= 120 &&
+    first.trim() && [...first.trim()].length <= 120 : unused.includes(selected)
+  return <Modal title={t('addPipeline')} open onClose={close}>
+    <div className="grid w-96 max-w-full gap-3 p-3">
+      <h2 className="font-semibold">{t('addPipeline')}</h2>
+      {!names.size && <TextEntry dark={dark} label={t('primaryName')} value={first} change={setFirst} />}
+      {unused.length > 0 && <Choice dark={dark} label={t('title')} value={selected}
+        items={canAppend ? ['$new', ...unused] : unused} display={key => names.get(key) ?? t('newOption')} change={select} />}
+      {adding && <>
+        <TextEntry dark={dark} label={t('pipelineName')} value={name} change={rename} />
+        <TextEntry dark={dark} label={t('pipelineKey')} value={key} change={setKey}
+          issue={key && !validKey ? t('invalidPipelineKey') : undefined} />
+      </>}
+      <p className="text-sm text-muted">{t('selectorHint')}</p>
+      <footer className="flex justify-end gap-2">
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        <ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={() => {
+          const next = adding ? key : selected
+          onChange(addPipeline(definition, next, name.trim(), first.trim(), t('title'), catalogs))
+          choose(next)
+          close()
+        }} />
+      </footer>
+    </div>
+  </Modal>
 }
 
 function Activate({ definition, onChange, dark, catalogs, allowNewField = true }: PipelineProps) {
@@ -75,9 +135,10 @@ function Activate({ definition, onChange, dark, catalogs, allowNewField = true }
 function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
   const { dark, definition } = props
   const { t, input, action, primary } = usePipelineLabels(dark)
-  const [tab, select] = useState('graph')
+  const [tab, select] = useWorkspaceState('settings.pipelineTab.' + props.object, z.enum(['graph', 'stages', 'transitions']), 'graph')
   const [editing, edit] = useState<Selection>()
   const [disabling, confirm] = useState(false)
+  const disableLabel = t(graph.selector ? 'disableAll' : 'disable')
   function disable() {
     const settings = { ...definition.settings }
     delete settings.pipeline
@@ -88,8 +149,8 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
   const name = (key: string) => options.get(key)?.label ?? key
   const color = (key: string) => paint(options.get(key)?.color)?.backgroundColor
   const stages = new Map(graph.stages.map(stage => [stage.key, stage]))
-  const shared = !Array.isArray(definition.fields?.[graph.field]?.settings?.options)
-  const canAdd = !shared || [...options.values()].some(option => option.active && !stages.has(option.key))
+  const { linked, canAppend } = pipelineOptions(definition, graph.field, props.catalogs)
+  const canAdd = canAppend || [...options.values()].some(option => option.active && !stages.has(option.key))
   const final = (key: string) => stages.has(key) && terminal(stages.get(key)!)
   const stage = (key?: string) => edit({ type: 'stage', key })
   const edge = (index?: number, from?: string, to?: string) => edit({ type: 'edge', index, from, to })
@@ -103,7 +164,7 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
         disabled={graph.transitions.length >= 2000} onClick={() => edge()} />
     </header>
     {issue && <Alert tone="warning" dark={dark} title={t(issue)} />}
-    {shared && <Alert tone="info" dark={dark} title={t('shared')} />}
+    {linked && <Alert tone="info" dark={dark} title={t('shared')} />}
     <Tabs.Root value={tab} onValueChange={select} className="grid min-w-0 gap-2">
       <ViewTabList label={t('title')} variant="pill" dark={dark}>
         {(['graph', 'stages', 'transitions'] as const).map(key =>
@@ -137,9 +198,9 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
         </ul>
       </Tabs.Panel>
     </Tabs.Root>
-    <div><ButtonControl label={t('disable')} appearance={action} onClick={() => confirm(true)} /></div>
-    {disabling && <MessageDialog open dark={dark} tone="warning" size="md" title={t('disableQuestion')}
-      description={t('disableHint')} cancelLabel={t('cancel')} confirm={{ label: t('disable'), onClick: disable }}
+    <div><ButtonControl label={disableLabel} appearance={action} onClick={() => confirm(true)} /></div>
+    {disabling && <MessageDialog open dark={dark} tone="warning" size="md" title={t(graph.selector ? 'disableAllQuestion' : 'disableQuestion')}
+      description={t(graph.selector ? 'disableAllHint' : 'disableHint')} cancelLabel={t('cancel')} confirm={{ label: disableLabel, onClick: disable }}
       onClose={() => confirm(false)} />}
     {editing && <PipelineDialog {...props} graph={graph} editing={editing} close={() => edit(undefined)} />}
   </div>

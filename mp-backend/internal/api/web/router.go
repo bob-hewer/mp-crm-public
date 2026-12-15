@@ -132,6 +132,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.issueInvitation)
 	case "/documents/convert":
 		method, action = "POST", rt.sessionAction(convertDocument)
+	case "/options":
+		method, action = "POST", rt.sessionAction(rt.browserOptions)
+	case "/tags":
+		method, action = "GET, POST, PUT", rt.sessionAction(rt.browserTags)
 	case "/theme", "/workspace":
 		method, action = "GET", rt.sessionAction(rt.browserPreferences)
 	case "/admin/theme", "/theme/preferences", "/admin/workspace", "/workspace/preferences":
@@ -142,6 +146,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.legacyImport)
 	case "/admin/configuration/export", "/admin/configuration/preview", "/admin/configuration/apply":
 		method, action = "POST", rt.sessionAction(rt.nativeTransfer)
+	case "/admin/metadata/catalogs":
+		method, action = "PUT", rt.adminMetadata
 	case "/admin/metadata/preview":
 		method, action = "POST", rt.adminMetadata
 	case "/admin/metadata":

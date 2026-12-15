@@ -13,6 +13,7 @@ import (
 
 const (
 	MaxHops         = formula.MaxHops
+	MaxQueryJoins   = 8 // Shared by the SQL compiler and imported query filters.
 	maxFilterBytes  = formula.MaxBytes
 	maxFilterDepth  = formula.MaxDepth
 	maxFilterNodes  = formula.MaxNodes
@@ -32,6 +33,24 @@ type Node struct {
 }
 
 func validPath(path string) bool { return formula.ValidPath(path) }
+
+// MembershipList recognizes alternatives on exactly one link and target.
+// Retain the original nodes so view publication still checks each ID and
+// in-memory rules can evaluate the same alternatives independently.
+func (n *Node) MembershipList() (string, []any) {
+	if n.Op != "or" || len(n.Args) < 2 {
+		return "", nil
+	}
+	field := n.Args[0].Field
+	values := make([]any, 0, len(n.Args))
+	for _, child := range n.Args {
+		if child.Op != "has" || child.Field != field {
+			return "", nil
+		}
+		values = append(values, child.Value)
+	}
+	return field, values
+}
 
 // Parse accepts the visual editor's JSON or its textual equivalent. An absent
 // condition has no tree. Binding the field types happens after path resolution.
@@ -109,6 +128,13 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 			value, err := parseParameter(v)
 			if err != nil || n.Op == "oneOf" || n.Op == "notOneOf" {
 				return nil, records.ErrInvalid
+			}
+			if value.kind == "period" {
+				*nodes += 2
+				if depth >= maxFilterDepth || *nodes > maxFilterNodes {
+					return nil, records.ErrInvalid
+				}
+				return periodComparison(n, value)
 			}
 			n.Value = value
 			break

@@ -1,8 +1,11 @@
-import { act, renderHook } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { usePresentationUpdates } from './presentation'
+import { DatasetSubscriptions, useDatasetUpdates } from './DatasetSubscriptions'
+import type { LiveRecords } from '../record-live'
+import { useCardRelations } from './useCardRelations'
 
 class Socket {
   constructor() { current.push(this) }
@@ -39,6 +42,64 @@ it('follows all scope objects from the committed cursor and ignores retired stre
   act(() => account.receive({ type: 'update', cursor: 11, changes: [{ eventId: 11 }] }))
   expect(refresh).toHaveBeenCalledTimes(1)
   expect(account.close).toHaveBeenCalled()
+})
+
+it('shares only indirect membership dependencies and never polls idle card tables', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  const selection = vi.fn()
+  const totals = vi.fn()
+  const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Order', 'Item', 'Rate'] }
+  const membership = { source: 'Order', target: 'Item' }
+  const { unmount } = renderHook(() => {
+    useDatasetUpdates(scope, 'token', selection, membership)
+    useDatasetUpdates(scope, 'token', totals, membership)
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client },
+    createElement(DatasetSubscriptions, { csrfToken: 'token', mode: 'changes', children })) })
+  expect(current).toHaveLength(1)
+  const [rate] = current
+  rate.onopen?.()
+  expect(JSON.parse(rate.send.mock.calls[0][0])).toEqual({ object: 'Rate', csrfToken: 'token', after: 9 })
+  act(() => rate.receive({ type: 'ready', cursor: 9 }))
+  act(() => vi.advanceTimersByTime(60000))
+  expect(selection).not.toHaveBeenCalled()
+  expect(totals).not.toHaveBeenCalled()
+  act(() => rate.receive({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }))
+  expect(selection).toHaveBeenCalledTimes(1)
+  expect(totals).toHaveBeenCalledTimes(1)
+  unmount()
+  expect(rate.close).toHaveBeenCalled()
+})
+
+it('replaces an in-flight membership read and catches up once per card reconnect', async () => {
+  const client = new QueryClient()
+  const schema = { revision: 'r', maxHops: 1, object: 'Order', fields: {
+    people: { type: 'relation_many', multiple: true, create: false, update: false, attributes: [],
+      relation: 'many', targets: ['Person'] },
+  } }
+  const row = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 1, values: { people: [] } }
+  const ready: LiveRecords = { status: 'ready', rows: [row] }
+  const pending = new Promise<number>(() => {})
+  const read = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(1)
+  const { rerender, result, unmount } = renderHook((live: LiveRecords) => {
+    useCardRelations(schema, live)
+    const membersOf = { object: 'Order', id: row.id, field: 'people', version: live.rows[0]?.version ?? 1 }
+    return useQuery({ queryKey: ['crm', 'analytics', 'Person', 'r', { membersOf, kind: 'metric' }], queryFn: read })
+  }, { initialProps: ready, wrapper: ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client, children }) })
+  expect(read).toHaveBeenCalledTimes(1)
+  rerender({ ...ready, relationCursors: new Map([['people', 3]]) })
+  await waitFor(() => expect(result.current.data).toBe(1))
+  expect(read).toHaveBeenCalledTimes(2)
+  rerender({ status: 'reconnecting', rows: [] })
+  rerender(ready)
+  expect(read).toHaveBeenCalledTimes(3)
+  rerender({ status: 'reconnecting', rows: [] })
+  rerender({ ...ready, rows: [{ ...row, version: 2 }] })
+  expect(read).toHaveBeenCalledTimes(4)
+  unmount()
+  client.clear()
 })
 
 it('limits connections, catches up after transport failures and rereads all sources on the visible-page timer', () => {

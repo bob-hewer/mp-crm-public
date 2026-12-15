@@ -3,7 +3,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { color } from '../ui/order-theme'
 import { useBoardLabels } from './Boards'
 import { quantity, type Group } from './board-model'
-import type { Widget } from './dashboard-model'
+import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
 import { paint } from './pipeline'
 import { options, type FieldInfo } from './schema'
@@ -11,9 +11,9 @@ import { options, type FieldInfo } from './schema'
 const palette = ['blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'lime', 'orange', 'fuchsia', 'teal'] as const
 const axis = { stroke: 'var(--color-muted)', fontSize: 11, tickLine: false, axisLine: false }
 
-export function DashboardChart({ widget, field, groups, dark, measure, select }: {
-  widget: Widget; field: FieldInfo; groups: Group[]; dark: boolean; measure: string
-  select: (group: Group, title: string) => void
+export function DashboardChart<T extends Pick<Group, 'keys' | 'values'>>({ widget, field, groups, dark, measure, select }: {
+  widget: WidgetSource; field: FieldInfo; groups: T[]; dark: boolean; measure: string
+  select?: (group: T, title: string) => void
 }) {
   const { i18n, b, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
@@ -49,7 +49,7 @@ export function DashboardChart({ widget, field, groups, dark, measure, select }:
     {tooltip}
   </>
   const open = (index: number) => {
-    if (groups[index]) select(groups[index], data[index].label)
+    if (groups[index]) select?.(groups[index], data[index].label)
   }
   const unavailable = kind === 'donut' && data.some(entry => (entry.value ?? 0) < 0) ? b('negative') :
     kind === 'donut' && !data.some(entry => (entry.value ?? 0) > 0) ? b('noSlices') : undefined
@@ -60,7 +60,7 @@ export function DashboardChart({ widget, field, groups, dark, measure, select }:
         <ResponsiveContainer width="100%" height="100%">
           {kind === 'donut' ? <PieChart>
             <Pie nameKey="label" dataKey="value" data={data} innerRadius="57%" outerRadius="95%" stroke="var(--color-surface)"
-              isAnimationActive={false} cursor="pointer" onClick={(_, index) => open(index)} />
+              isAnimationActive={false} cursor={select ? "pointer" : "default"} onClick={(_, index) => open(index)} />
             {tooltip}
           </PieChart> : kind === 'line' ?
             <LineChart data={data} onClick={({ activeTooltipIndex }) => {
@@ -68,16 +68,20 @@ export function DashboardChart({ widget, field, groups, dark, measure, select }:
             }}>
               {axes}
               <Line dataKey="value" stroke="var(--color-accent)" strokeWidth={2} dot={{ r: 3 }}
-                activeDot={{ r: 5, cursor: 'pointer' }} isAnimationActive={false} />
+                activeDot={{ r: 5, cursor: select ? 'pointer' : 'default' }} isAnimationActive={false} />
             </LineChart> :
             <BarChart data={data} layout={horizontal ? 'vertical' : 'horizontal'}>
               {axes}
-              <Bar dataKey="value" isAnimationActive={false} maxBarSize={56} cursor="pointer" onClick={(_, index) => open(index)} />
+              <Bar dataKey="value" isAnimationActive={false} maxBarSize={56} cursor={select ? "pointer" : "default"} onClick={(_, index) => open(index)} />
             </BarChart>}
         </ResponsiveContainer>
       </div>}
     <div role="group" aria-label={b('legend')} className="flex max-h-1/3 shrink-0 flex-wrap gap-1 overflow-y-auto">
-      {data.map((item, index) => <ButtonControl key={JSON.stringify(groups[index].keys)} onClick={() => open(index)}
+      {data.map((item, index) => !select ?
+        <span key={JSON.stringify(groups[index].keys)} className="inline-flex items-center gap-1 text-xs tabular-nums">
+          <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.fill }} />
+          {item.label} {item.text}
+        </span> : <ButtonControl key={JSON.stringify(groups[index].keys)} onClick={() => open(index)}
         appearance={{ ...action, size: 'xs', fontSize: 'xs' }} label={`${item.label} ${item.text}`}
         leading={<span className="size-2.5 rounded-full" style={{ backgroundColor: item.fill }} />}
         className="h-auto! min-h-control-xs max-w-full text-start whitespace-normal! wrap-anywhere tabular-nums" />)}

@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"image/color"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +46,7 @@ type workflowActions struct {
 	documents   map[string]map[string]any
 	used        map[string]bool
 	children    map[string]RestoredWorkflow
+	workflowID  string
 	parent      string
 	depth       int
 	stageFields map[string]string
@@ -151,7 +154,7 @@ func ConvertWorkflows(sections map[string][]byte) ([]RestoredWorkflow, error) {
 		if _, ok := w.draft["name"]; !ok {
 			w.draft["name"] = w.name
 		}
-		actions.parent = workflowKey(id)
+		actions.workflowID, actions.parent = id, workflowKey(id)
 		draft, err := actions.definition(w.draft, false)
 		if err != nil {
 			return nil, bad
@@ -184,10 +187,19 @@ func ConvertWorkflows(sections map[string][]byte) ([]RestoredWorkflow, error) {
 		}
 		result[out.Key] = out
 	}
-	for id := range actions.documents {
-		if !actions.used[id] {
+	for id, action := range actions.documents {
+		if actions.used[id] {
+			continue
+		}
+		// v1 allowed saving an action before attaching it to a workflow.
+		// Use a disjoint namespace so neither an identical workflow UUID nor
+		// a mutable action key can redirect a pipeline hook or subprocess.
+		key := "action" + strings.ReplaceAll(id, "-", "")
+		d := workflows.Definition{Label: stringValue(action, "label"), Nodes: map[string]workflows.Node{}}
+		if convertAction(&d, action) != nil || d.ValidateDraft() != nil {
 			return nil, bad
 		}
+		result[key] = RestoredWorkflow{Key: key, Draft: d}
 	}
 	maps.Copy(result, actions.children)
 	// Publication binds calls to an already published child revision.
@@ -445,24 +457,31 @@ func (a workflowActions) trigger(d *workflows.Definition, t map[string]any, publ
 		if !entityKeys(cfg, "enabled", "publisherId", "actionId", "action") {
 			return bad
 		}
-		action := property(cfg, "action")
-		if id := stringValue(cfg, "actionId"); id != "" {
+		// v1 configured_action overlays the current catalogue on the published
+		// graph too. Its frozen snapshot may still expose a now API-only action.
+		id := a.workflowID
+		if cfg["actionId"] != nil {
+			id = stringValue(cfg, "actionId")
 			if !records.ValidID(id) || a.documents[id] == nil {
 				return bad
 			}
-			// Published versions freeze the action. An editable draft follows
-			// the current separately exported action, which can differ.
-			if !published || action == nil {
-				action = a.documents[id]
-				a.used[id] = true
-			}
 		}
+		if action := a.documents[id]; action != nil {
+			a.used[id] = true
+			return convertAction(d, action)
+		}
+		action := property(cfg, "action")
 		if action == nil {
-			if published || cfg["actionId"] != nil || cfg["action"] != nil {
+			if published || cfg["action"] != nil {
 				return bad
 			}
 			d.Placements = []string{"button"}
 			return nil
+		}
+		// v1 publication required embedded actions to match their trigger.
+		// Only a separate catalogue entry could subsequently change the object.
+		if published && stringValue(action, "object_key") != stringValue(t, "object_key") {
+			return bad
 		}
 		return convertAction(d, action)
 	case "subworkflow":
@@ -504,7 +523,118 @@ func (a workflowActions) trigger(d *workflows.Definition, t map[string]any, publ
 	return nil
 }
 
+var (
+	legacyActionKey     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	legacyActionSurface = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+)
+
+func actionRGB(value string) (color.RGBA, bool) {
+	if len(value) != 7 || value[0] != '#' {
+		return color.RGBA{}, false
+	}
+	rgb, err := strconv.ParseUint(value[1:], 16, 24)
+	return color.RGBA{R: uint8(rgb >> 16), G: uint8(rgb >> 8), B: uint8(rgb), A: 255}, err == nil
+}
+
+// v1 AppearancePicker saved #RRGGBB, even for the default blue button.
+// Retain the family of every standard swatch, folding families absent from
+// workflow buttons into the closest supported tone. Palette.Index selects
+// the nearest swatch for a custom RGB value. The UI chooses the theme shade.
+var actionSwatches, actionTones = func() (color.Palette, []string) {
+	var swatches color.Palette
+	var tones []string
+	add := func(tone string, values ...string) {
+		for _, value := range values {
+			rgb, _ := actionRGB(value)
+			swatches = append(swatches, rgb)
+			tones = append(tones, tone)
+		}
+	}
+	aliases := map[string]string{
+		"yellow": "orange", "lime": "green", "cyan": "teal", "sky": "blue", "indigo": "blue", "zinc": "slate",
+	}
+	for _, column := range legacyAccentColumns {
+		add(cmp.Or(aliases[column.palette], column.palette), column.base, column.light, column.pale, column.dark)
+	}
+	// Native button tones with no dedicated column in the v1 picker.
+	add("pink", "#ec4899")
+	add("slate", "#64748b", "#ffffff")
+	return swatches, tones
+}()
+
+func actionSurfaceScope(surface string) string {
+	switch surface {
+	case "list", "kanban", "calendar":
+		return "object"
+	case "compact", "modal":
+		return "record"
+	case "bulk":
+		return "selection"
+	}
+	return surface
+}
+
+// v1 upgraded individual surfaces into a single position. Even an explicit
+// position did not bypass validation of the superseded placements.
+func legacyActionPosition(raw any, scope string) (int, error) {
+	bad := SectionError("legacy_workflow")
+	placements, ok := raw.([]any)
+	if !ok || len(placements) > 32 {
+		return 0, bad
+	}
+	seen := map[string]bool{}
+	position, matched := 10, false
+	for i, item := range placements {
+		placement, _ := item.(map[string]any)
+		surface := stringValue(placement, "surface")
+		if !entityKeys(placement, "surface", "position") || !legacyActionSurface.MatchString(surface) || seen[surface] {
+			return 0, bad
+		}
+		seen[surface] = true
+		value := 10
+		if raw, exists := placement["position"]; exists {
+			number, _ := raw.(json.Number)
+			n, err := number.Int64()
+			if err != nil || n < -100 || n > 100 {
+				return 0, bad
+			}
+			value = int(n)
+		}
+		inScope := actionSurfaceScope(surface) == scope
+		if !matched && (i == 0 || inScope) {
+			position, matched = value, inScope
+		}
+	}
+	return position, nil
+}
+
 func convertAction(d *workflows.Definition, data map[string]any) error {
+	bad := SectionError("legacy_workflow")
+	data = maps.Clone(data)
+	delete(data, "grouped") // v1 delegated grouping to the responsive UI.
+	for _, value := range data {
+		if value == nil {
+			return bad
+		}
+	}
+	if _, exists := data["target"]; exists {
+		scope := map[string]string{"entity": "object", "record": "record", "selection": "selection"}[stringValue(data, "target")]
+		if scope == "" || data["scope"] != nil && data["scope"] != scope {
+			return bad
+		}
+		data["scope"] = scope
+		delete(data, "target")
+	}
+	if placements, exists := data["placements"]; exists {
+		position, err := legacyActionPosition(placements, cmp.Or(stringValue(data, "scope"), "record"))
+		if err != nil {
+			return bad
+		}
+		if data["position"] == nil {
+			data["position"] = position
+		}
+		delete(data, "placements")
+	}
 	var action struct {
 		Key      string `json:"key"`
 		Label    string `json:"label"`
@@ -518,11 +648,15 @@ func convertAction(d *workflows.Definition, data map[string]any) error {
 		Position int    `json:"position"`
 	}
 	action.Scope, action.Mode, action.Position, action.Icon, action.Variant = "record", "button_api", 10, "bolt", "outline"
-	if jsonv2.Unmarshal(entityJSON(data), &action, jsonv2.RejectUnknownMembers(true)) != nil || !metadata.ValidObjectKey(action.Object) || action.Label == "" || action.Key == "" {
-		return SectionError("legacy_workflow")
+	if jsonv2.Unmarshal(entityJSON(data), &action, jsonv2.RejectUnknownMembers(true)) != nil ||
+		!metadata.ValidObjectKey(action.Object) || strings.TrimSpace(action.Label) == "" || !legacyActionKey.MatchString(action.Key) ||
+		action.Scope == "" || action.Variant == "" {
+		return bad
 	}
 	if action.Color == "primary" {
 		action.Color = ""
+	} else if rgb, ok := actionRGB(action.Color); ok {
+		action.Color = actionTones[actionSwatches.Index(rgb)]
 	}
 	d.Object, d.Scope = DestinationObject(action.Object), action.Scope
 	d.Button = workflows.Button{Label: action.Label, Icon: action.Icon, IconOnly: action.IconOnly, Color: action.Color, Variant: action.Variant, Position: action.Position}
@@ -532,7 +666,7 @@ func convertAction(d *workflows.Definition, data map[string]any) error {
 	case "button_api":
 		d.Placements = []string{"button", "api"}
 	default:
-		return SectionError("legacy_workflow")
+		return bad
 	}
 	return nil
 }

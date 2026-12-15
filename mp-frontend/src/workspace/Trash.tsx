@@ -1,17 +1,19 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
+import { buttonTone } from '../ui/button-preview'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { RecordInput } from './RecordInput'
+import { states } from './jobs-model'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
-import { display } from './schema'
+import { display, type CatalogItem } from './schema'
 
 export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss }: Screen & {
   row: RecordRow; operation: 'delete' | 'archive' | 'restore'; done: () => void
@@ -127,20 +129,74 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   </>
 }
 
-export function Trash(props: Screen) {
-  const { schema, dark, csrfToken } = props
+const purgeReport = z.object({
+  action: z.literal('purge'), mode: z.literal('chunked'), state: z.enum(states),
+  jobId: z.guid().optional(), total: z.int().nonnegative(), processed: z.int().nonnegative(),
+}).refine(result => result.jobId || result.state === 'succeeded' && !result.total && !result.processed)
+
+type PurgeTarget = RecordRow | 'all'
+type PurgeReport = z.infer<typeof purgeReport>
+const running = (report?: PurgeReport) => report?.state === 'queued' || report?.state === 'running'
+
+function PurgeProgress({ dark, report }: { dark: boolean; report: PurgeReport }) {
+  const { t } = useLabels(dark)
+  if (!report.jobId) return <Alert dark={dark} tone="success" title={t('trashAlreadyEmpty')} />
+  const progress = ' · ' + report.processed + ' / ' + report.total
+  if (running(report)) return <Alert dark={dark} tone="info" title={t('emptyingTrash') + progress} />
+  if (report.state === 'succeeded') return <Alert dark={dark} tone="success" title={t('purged') + progress} />
+  return <Alert dark={dark} tone="error" title={t('emptyTrashStopped')} description={t('purged') + progress} />
+}
+
+export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
+  const { schema, dark, csrfToken, admin, item } = props
   const { t, action, problem, i18n } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
+  const client = useQueryClient()
   const [offset, setOffset] = useState(0)
+  const [target, confirm] = useState<PurgeTarget>()
+  const path = 'records/' + schema.object
   const page = useQuery({
     ...quiet, queryKey: ['crm', 'trash', schema.object, offset],
     queryFn: async ({ signal }) => z.object({ items: recordRow.extend({ deletedAt: z.string() }).array() })
-      .parse(await request('records/' + schema.object + '/trash?limit=50&offset=' + offset, { method: 'GET' }, signal)),
+      .parse(await request(path + '/trash?limit=50&offset=' + offset, { method: 'GET' }, signal)),
   })
-  const permissions = useCapabilities(props, page.data?.items.map(r => r.id) ?? [], true)
+  const permissions = useCapabilities(props, page.data?.items.map(r => r.id) ?? [], true, page.data?.items.map(r => r.version))
   const title = schema.titleField && schema.fields[schema.titleField]
-  const { refetch } = page
-  const { data: grants } = permissions
+  const grants = permissions.isError || page.isError ? undefined : permissions.data
+  const canEmpty = admin && item.object === schema.object && item.actions.includes('purge')
+  // Deletion and restoration shift every later offset, even when a job
+  // stops after committing just one batch. Always read the first page again.
+  const refresh = useCallback(() => {
+    setOffset(0)
+    void client.invalidateQueries({ queryKey: ['crm', 'trash', schema.object, 0] })
+  }, [client, schema.object])
+  const purge = useMutation({
+    ...quiet,
+    mutationFn: async (target: PurgeTarget) => {
+      const options = { method: 'POST', csrfToken, idempotencyKey: crypto.randomUUID() } as const
+      if (target === 'all') return purgeReport.parse(await request(path + '/trash/empty', { ...options, body: { confirm: true } }))
+      await request(path + '/trash/' + target.id + '/purge', { ...options, body: { version: target.version, confirm: true } })
+    },
+    onSettled: result => { if (!running(result)) refresh() },
+  })
+  const job = purge.data?.jobId
+  const status = useQuery({
+    ...quiet, queryKey: ['crm', 'trash-job', schema.object, job], enabled: !!job && running(purge.data),
+    queryFn: async ({ signal }) => {
+      const report = purgeReport.parse(await request(path + '/bulk/' + job, { method: 'GET' }, signal))
+      if (report.jobId !== job) throw new RecordRequestError(409)
+      return report
+    },
+    refetchInterval: query => query.state.status !== 'error' && running(query.state.data) ? 1000 : false,
+    refetchOnWindowFocus: false, refetchOnReconnect: false,
+  })
+  useEffect(() => {
+    if (status.isError || status.data && !running(status.data)) refresh()
+  }, [refresh, status.data, status.isError])
+  const current = status.data ?? purge.data
+  const busy = purge.isPending || running(current)
+  const destructive = useMemo(() => ({ ...dialogSecondary(dark), variant: 'ghost' as const, tone: buttonTone(dark, 'red') }), [dark])
+  const permanent = t('purge')
   const record = t('record')
   const deleted = t('deleted')
   const actions = t('recordActions')
@@ -151,18 +207,46 @@ export function Trash(props: Screen) {
     { id: 'record', header: record, enableSorting: false, accessorFn: row => title && display(title, row.values) || row.id },
     { id: 'deleted', header: deleted, enableSorting: false, cell: ({ row: { original } }) =>
       <time dateTime={original.deletedAt}>{new Date(original.deletedAt).toLocaleString(locale, { timeZone })}</time> },
-    { id: 'actions', header: actions, enableSorting: false, cell: ({ row: { original } }) =>
-      grants?.some(r => r.id === original.id && original.version === r.version && r.actions.includes('restore')) &&
-        <Lifecycle key={original.version} schema={schema} dark={dark} csrfToken={csrfToken} row={original} operation="restore"
-          done={() => void refetch()} /> },
-  ], [record, title, deleted, locale, timeZone, actions, grants, schema, dark, csrfToken, refetch])
+    { id: 'actions', header: actions, enableSorting: false, cell: ({ row: { original } }) => {
+      const allowed = grants?.find(r => r.id === original.id && r.version === original.version)?.actions
+      return <fieldset disabled={busy} className="flex items-center gap-1">
+        {allowed?.includes('restore') && <Lifecycle key={original.version} schema={schema} dark={dark} csrfToken={csrfToken}
+          row={original} operation="restore" done={refresh} />}
+        {canEmpty && allowed?.includes('purge') &&
+          <ButtonControl label={permanent} appearance={destructive} onClick={() => confirm(original)} />}
+      </fieldset>
+    } },
+  ], [record, title, deleted, locale, timeZone, actions, grants, schema, dark, csrfToken, refresh, busy, permanent, canEmpty, destructive])
+  const confirmedTarget = canEmpty && target && !page.isError && (target === 'all' ||
+    grants?.some(r => r.id === target.id && r.version === target.version && r.actions.includes('purge')))
   return <section className="flex-1 overflow-auto p-3">
-    <h2 className="font-semibold">{t('trash')}</h2>
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-semibold">{t('trash')}</h2>
+      {canEmpty && <ButtonControl label={t('emptyTrash')} appearance={destructive} disabled={busy || page.isError || !page.data?.items.length}
+        onClick={() => confirm('all')} />}
+    </header>
     <p className="my-2 text-sm text-muted">{t('retention')}</p>
+    {target && confirmedTarget && <MessageDialog open dark={dark} tone="error" title={target === 'all' ? t('emptyTrash') : permanent}
+      description={target === 'all' ? i18n._('crm.emptyTrashWarning', { object: item.pluralLabel || item.label || schema.object }) :
+        i18n._('crm.purgeWarning', { record: title && display(title, target.values) || target.id })}
+      cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
+      confirm={{ label: t('confirm'), onClick: () => {
+        if (busy) return
+        confirm(undefined)
+        purge.mutate(target)
+      } }} />}
+    {purge.isPending && <p role="status">{t('loading')}</p>}
+    {purge.isError && <Alert dark={dark} tone="error" title={purge.error instanceof RecordRequestError &&
+      purge.error.code === 'record_in_use' ? t('trashInUse') : problem(purge.error)} />}
+    {status.isError ? <>
+      <Alert dark={dark} tone="error" title={t('trashStatusError')} />
+      <ButtonControl label={t('retry')} appearance={action} disabled={status.isFetching} onClick={() => void status.refetch()} />
+    </> : current ? <PurgeProgress dark={dark} report={current} /> :
+      purge.isSuccess && <Alert dark={dark} tone="success" title={t('purged')} />}
     {(page.isError || permissions.isError) && <Alert dark={dark} title={problem(page.error ?? permissions.error)} tone="error" />}
     {page.data && <RecordTable data={page.data.items} rowId={row => row.id}
       columns={columns} label={t('trash')} emptyLabel={t('empty')} />}
-    <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={!offset} onClick={() => setOffset(offset - 50)} />
-    <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={page.data?.items.length !== 50} onClick={() => setOffset(offset + 50)} />
+    <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={busy || !offset} onClick={() => setOffset(offset - 50)} />
+    <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={busy || page.data?.items.length !== 50} onClick={() => setOffset(offset + 50)} />
   </section>
 }

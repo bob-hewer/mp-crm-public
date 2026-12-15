@@ -78,6 +78,7 @@ func TestNormalizedDraftQuerySource(t *testing.T) {
 		"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
  "mail":{"type":"email"},"number":{"type":"phone"},"stages":{"type":"multi_enum","settings":{"options":["a","b"]}},
  "stageCount":{"type":"expression","settings":{"expressionTemplate":{"source":"COUNT({stages})"}}},
+ "stageCopy":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{stageCount}"}}},
  "parent":{"type":"relation"}},"relations":{"parent":{"targets":["Proposal"]}}}`)},
 	})
 	create := func(values map[string]any) records.Row {
@@ -98,6 +99,7 @@ func TestNormalizedDraftQuerySource(t *testing.T) {
 		`{"field":"mail","op":"eq","value":{"source":"mail"}}`,
 		`{"field":"number","op":"eq","value":{"source":"number"}}`,
 		`{"field":"stageCount","op":"eq","value":{"source":"stageCount"}}`,
+		`{"field":"stageCopy","op":"eq","value":{"source":"stageCopy"}}`,
 		`{"field":"mail","op":"eq","value":{"source":"parent.mail"}}`,
 	} {
 		q.Filter = json.RawMessage(filter)

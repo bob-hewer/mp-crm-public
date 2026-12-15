@@ -60,6 +60,9 @@ func planValues(c *metadata.Catalog, object string, entity []byte) (valuePlan, e
 	p.columns = map[string]legacyColumn{}
 	keys, _ := c.RecordFields(object)
 	for _, key := range keys {
+		if key == "tags" {
+			continue
+		}
 		f, ft, ok := c.RecordField(object, key)
 		if !ok || ft.Relation != "" {
 			continue

@@ -1,11 +1,13 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Analytics, Board, canBoard } from './Boards'
-import { moveCard } from './board-model'
+import { Analytics, Board } from './Boards'
+import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
+import { shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -39,9 +41,123 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   return { fetcher, open }
 }
 
+it('inherits board defaults and creates a draft only from an active allowed column', async () => {
+  const createInLane = vi.fn()
+  const views = { kanbanEnabled: true, kanbanField: 'phase', kanbanCreateInOptions: ['new'],
+    kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
+  const { fetcher } = mount(Board, body => 'kind' in body ? { scope, groups: [] } :
+    { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] },
+  { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
+  fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
+  expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
+  expect(screen.queryByRole('button', { name: 'New record · Done' })).toBeNull()
+  const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
+  expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
+})
+
+it('offers readable filterable single-choice fields, including empty and extensible catalogs', () => {
+  const flag = { ...common, type: 'boolean', attributes: [{ ...attribute, key: 'flag', kind: 'boolean' }] }
+  const tags = { ...schema.fields.phase, type: 'multi_enum', multiple: true, attributes: [{ ...attribute, key: 'tags' }] }
+  const custom = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'custom' }],
+    settings: { ...schema.fields.phase.settings, allowCustomOptions: true } }
+  const empty = { ...custom, attributes: [{ ...attribute, key: 'empty' }], settings: { options: [] } }
+  const hidden = { ...custom, attributes: [{ ...attribute, key: 'hidden' }], settings: { ...custom.settings, presentation: { list: false } } }
+  const withheld = { ...custom, attributes: [{ ...attribute, key: 'withheld' }], settings: {} }
+  const model = { ...schema, fields: { name: schema.fields.name, flag, tags, custom, hidden, withheld, empty }, views: { kanbanEnabled: false } }
+  expect(boardFields(model)).toEqual(['custom', 'empty'])
+  expect(shareableSettings(model, [], { groupBy: 'custom' })).toBe(true)
+  expect(shareableSettings(model, [], { groupBy: 'flag' })).toBe(false)
+  expect(boardFields({ ...model, fields: { ...model.fields, phase: schema.fields.phase } })).toEqual(['custom', 'empty', 'phase'])
+})
+
+it('keeps the tab grouping independent from the pipeline and permits creation at its start', async () => {
+  const priority = { ...schema.fields.phase, attributes: [{ ...attribute, key: 'priority' }], settings: { options: ['low', 'high'] } }
+  const views = { kanbanEnabled: false, kanbanField: 'priority', kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
+  const model = { ...schema, fields: { priority, ...schema.fields }, views }
+  expect(boardFields(model)[0]).toBe('priority')
+  const pipeline = { ...model, pipelines: [{ field: 'phase', start: 'new', stages: ['new', 'done'], key: 'main', label: 'Main' }] }
+  expect(boardFields(pipeline)).toEqual(['priority', 'phase'])
+  const lane = { value: 'new', active: true, label: 'New' }
+  expect(boardPreset(pipeline, 'phase', lane)).toEqual({ phase: 'new' })
+  expect(boardPreset(pipeline, 'phase', { ...lane, value: 'done' })).toBeUndefined()
+  expect(boardPreset(pipeline, 'phase', { ...lane, active: false })).toBeUndefined()
+  const first = { ...pipeline.pipelines[0], selector: 'route' }
+  const route = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'route' }], settings: { options: ['main', 'second'] } }
+  const routes = { ...pipeline, fields: { ...model.fields, route },
+    pipelines: [first, { ...first, key: 'second', start: 'done' }] }
+  expect(boardPreset(routes, 'phase', { ...lane, value: 'done' })).toEqual({ phase: 'done', route: 'second' })
+  expect(boardPreset(routes, 'phase', lane, 'second')).toBeUndefined()
+  const restricted = { ...routes, fields: { ...routes.fields, route: { ...route, create: false } } }
+  expect(boardPreset(restricted, 'phase', { ...lane, value: 'done' })).toBeUndefined()
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
+    { schema: pipeline, options: { groupBy: 'priority', boardTotal: null } })
+  await screen.findByRole('region', { name: 'Kanban' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ groupBy: 'priority' })
+})
+
+it('clears field-specific settings when choosing an extensible catalog and saves its creation columns', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn()
+  const channel = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'channel' }],
+    settings: { label: 'Channel', options: ['Online', 'Offline'], allowCustomOptions: true } }
+  mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }), {
+    schema: { ...schema, fields: { ...schema.fields, channel } }, settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
+    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'] },
+  })
+  await user.click(await screen.findByRole('combobox', { name: 'Group by' }))
+  await user.click(await screen.findByRole('option', { name: 'Channel' }))
+  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
+  await user.click(await screen.findByRole('option', { name: 'Online' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+  expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+    groupBy: 'channel', hidden: [], laneOrder: [], laneColors: [], createInOptions: ['Online'],
+  }))
+})
+
+it.each(['', 'main'])('limits automatic pipeline %j to its own stages in the view and settings', async key => {
+  const pipelines = [{ field: 'phase', start: 'new', stages: ['new'], key, label: 'Main' }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }] }), {
+    schema: { ...schema, pipelines }, fixedPipeline: true, settingsOpen: true, onCloseSettings: vi.fn(),
+    options: { groupBy: 'phase', boardPipeline: key },
+  })
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({ query: criteria, columns: [{ value: 'new' }] })
+  expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Done' })).toBeNull()
+  expect(screen.getByRole('checkbox', { name: 'New' })).toBeChecked()
+})
+
+it('loads a large catalog in order without merging different permission or manual order revisions', async () => {
+  const values = Array.from({ length: 34 }, (_, index) => ({ value: 'key' + index }))
+  const model = { ...schema, fields: { phase: { ...schema.fields.phase, settings: { options: values.map(column => column.value) } } } }
+  expect(boardFields(model)).toEqual(['phase'])
+  const base = { object: 'Deal', groupBy: 'phase', manual: true, query: { fields: ['phase'], includeAvatar: false as const, limit: 6 } }
+  let acl = scope.acl
+  let version = 5
+  const fetcher = vi.fn(async (_: string, init: RequestInit) => {
+    const { columns } = JSON.parse(String(init.body)) as { columns: typeof values }
+    const first = columns[0].value === 'key0'
+    return Response.json({ scope: first ? scope : { ...scope, acl, cursor: 15 }, boardVersion: first ? 5 : version,
+      columns: columns.map(({ value }) => ({ items: [], total: Number(value.slice(3)) })) })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const result = await readBoard(props, base, values)
+  expect(fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)).columns.length)).toEqual([32, 2])
+  expect(result.columns.map(item => item.total)).toEqual(values.map((_, index) => index))
+  expect(result.scope.cursor).toBe(scope.cursor)
+  acl++
+  await expect(readBoard(props, base, values)).rejects.toMatchObject({ status: 409 })
+  acl--
+  version++
+  await expect(readBoard(props, base, values)).rejects.toMatchObject({ status: 409 })
+})
+
 it('uses the server totals, opens records and continues one column with unchanged criteria', async () => {
-  expect(canBoard(schema)).toBe(true)
-  expect(canBoard({ ...schema, fields: { name: schema.fields.name } })).toBe(false)
+  expect(boardFields(schema)).toEqual(['phase'])
+  expect(boardFields({ ...schema, fields: { name: schema.fields.name } })).toEqual([])
   const { fetcher, open } = mount(Board, body => JSON.stringify(body).includes('cursor') ?
     { scope, columns: [{ items: [{ ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', values: { name: 'Second' } }], total: 25 }] } :
     { scope, columns: [{ items: [row], nextCursor: 'next', total: 25 }, { items: [], total: 0 }, { items: [], total: 0 }] })
@@ -79,6 +195,31 @@ it('restores personal lanes by option key, drops inaccessible fields, and retain
   })
 })
 
+it('orders lanes by stable key and requests one precise total for all matching records per lane', async () => {
+  const price = { ...common, type: 'currency', settings: { currency: 'EUR' },
+    attributes: [{ ...attribute, key: 'priceValue', kind: 'decimal' }] }
+  const model = { ...schema, fields: { ...schema.fields, price } }
+  const boardTotal = { field: 'price', op: 'sum' as const }
+  const options = { groupBy: 'phase', laneOrder: ['done', null], boardTotal }
+  expect(shareableSettings(model, [], options)).toBe(true)
+  expect(shareableSettings(model, [], { ...options, laneOrder: ['missing'] })).toBe(false)
+  expect(shareableSettings(model, [], { ...options, boardTotal: { field: 'name', op: 'sum' } })).toBe(false)
+  const { fetcher } = mount(Board, body => 'kind' in body ?
+    { scope, groups: [{ keys: ['new'], values: ['9007199254740993.25'], drilldown: {} }] } :
+    { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [row], total: 25 }] },
+  { schema: model, options: { ...options, laneOrder: ['deleted', 'done', null, 'done'] } })
+  expect(await screen.findByRole('region', { name: 'New' })).toHaveTextContent('Acme')
+  await screen.findByText(/9,007,199,254,740,993.25 EUR/)
+  expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Sum · 0 EUR')
+  expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['Kanban', 'Done', 'No value', 'New'])
+  const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
+  expect(calls).toHaveLength(2)
+  expect(calls.find(call => call.kind === 'chart')).toMatchObject({
+    query: criteria, groupBy: ['phase'], measures: [{ op: 'sum', field: 'priceValue' }],
+  })
+  expect(calls.find(call => call.columns).columns).toEqual([{ value: 'done' }, { value: null }, { value: 'new' }])
+})
+
 it('projects color dependencies once without exposing them as card details, and hides rule-suppressed fields', async () => {
   const flag = { ...common, type: 'enum', attributes: [{ ...attribute, key: 'flag' }],
     settings: { options: [{ key: 'urgent', color: '#FFD700' }] } }
@@ -114,6 +255,75 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   expect(move[1].body).toBe(preview[1].body)
   expect(move[1].headers).toHaveProperty('Idempotency-Key')
   expect(preview[1].headers).not.toHaveProperty('Idempotency-Key')
+})
+
+it('projects sort inputs for optimistic drops without adding them to card details', async () => {
+  const fee = { ...common, type: 'currency', attributes: [{ ...attribute, key: 'feeValue', kind: 'decimal' }] }
+  const model = { ...schema, fields: { ...schema.fields, fee } }
+  const order = [{ field: 'feeValue', desc: true }, { field: 'name' }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [{ ...row, values: { ...row.values, feeValue: '5.005' } }], total: 1 }] }),
+    { schema: model, order, item: { object: 'Deal', actions: ['read', 'update'], navigation: true }, options: { groupBy: 'phase', hidden: ['done', null] } })
+  expect(await screen.findByRole('article')).not.toHaveTextContent('5.005')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'fee'])
+  const terms = boardTerms(model, order)
+  const card = (feeValue: string | null, name = 'Acme') => ({ ...row, values: { feeValue, name } })
+  const tied = { ...card('87.000'), id: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  const records = [card('87.000000000000000001'), card('87', 'Ab'), tied, card(null)]
+  expect(automaticSlot(terms, card('87.0'), records)).toBe(2)
+  expect(automaticSlot(terms, card('-100'), records)).toBe(3)
+  expect(automaticSlot(terms, { ...row, values: { name: 'Zoo' } }, records)).toBe(4)
+  expect(automaticSlot(terms, { ...card('100', 'Zoo'), ruleStates: { fee: { visible: false } } }, records)).toBe(4)
+  expect(automaticSlot([], row, [tied])).toBe(0)
+})
+
+it('keeps sort rules on automatic boards and anchors manual drops to the loaded slice', async () => {
+  const sort = [{ field: 'name', desc: true }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }),
+    { order: sort, options: { groupBy: 'phase', hidden: ['done', null], boardOrder: 'automatic' } })
+  await screen.findByText('Acme')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.sort).toEqual(sort)
+  const second = { ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  expect(dropPosition(5, row, [row, second], 1)).toEqual({ boardVersion: 5, after: second.id })
+  expect(dropPosition(5, second, [row, second], 0)).toEqual({ boardVersion: 5, before: id })
+  expect(dropPosition(5, second, [], 0)).toEqual({ boardVersion: 5 })
+})
+
+it('scopes a manual board to the default pipeline, including older records without a selector', async () => {
+  const model = { ...schema, fields: { ...schema.fields, route: { ...schema.fields.phase, attributes: [{ ...attribute, key: 'route' }] } },
+    pipelines: ['retail', 'trade'].map(key => ({ key, label: key, selector: 'route', field: 'phase', stages: ['new'], start: 'new' })) }
+  const { fetcher } = mount(Board, () => ({ scope, boardVersion: 7, columns: [{ items: [row], total: 1 }] }),
+    { schema: model, order: [{ field: 'name' }], options: { groupBy: 'phase', boardOrder: 'manual', boardPipeline: 'retail' } })
+  await screen.findByText('Acme')
+  const body = JSON.parse(String(fetcher.mock.calls[0][1].body))
+  expect(body.manual).toBe(true)
+  expect(body.query.sort).toBeUndefined()
+  expect(body.columns).toEqual([{ value: 'new' }])
+  expect(body.query.filter).toEqual({ op: 'and', args: [criteria.filter, { op: 'or', args: [
+    { field: 'route', op: 'eq', value: 'retail' }, { field: 'route', op: 'isNull' },
+  ] }] })
+})
+
+it('loads required transition values from the full record, previews and commits the transition with its position', async () => {
+  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name'] }
+  const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start', transitions: [edge], history: [] }
+  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  vi.stubGlobal('fetch', calls)
+  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
+  const position = { boardVersion: 2 }
+  const partial = { ...row, values: { phase: 'new' } }
+  const pending = await moveCard(screen, partial, 'phase', 'done', position)
+  expect(pending).toMatchObject({ edge, detail: { ...row, object: 'Deal' } })
+  expect(calls.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
+  const values = { name: 'Final' }
+  await moveCard(screen, partial, 'phase', 'done', position, values)
+  const [preview, commit] = calls.mock.calls.slice(-2)
+  expect(preview[0]).toMatch(/\/transition-preview$/)
+  expect(JSON.parse(String(preview[1].body))).toEqual({ modelRevision: 'v1', version: 3, to: 'done', values })
+  expect(commit[0]).toMatch(/\/kanban\/move$/)
+  expect(JSON.parse(String(commit[1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase', value: 'done',
+    position: { boardVersion: 2, modelRevision: 'v1', values } })
+  await moveCard(screen, partial, 'phase', 'new', position)
+  expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1].body)).position).toEqual(position)
 })
 
 it('groups on the server and uses its exact drilldown instead of sampling loaded rows', async () => {

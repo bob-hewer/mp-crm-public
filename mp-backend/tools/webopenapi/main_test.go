@@ -67,9 +67,115 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("catalog option commands", func(t *testing.T) {
+		for _, name := range []string{"Publication", "PreviewDefinitions"} {
+			if dump(schemas[name]["properties"].(obj)["catalogOptions"]) != dump(ref("CatalogOptionEdits")) {
+				t.Fatal(name)
+			}
+		}
+		route := op("/options", "post")
+		if !strings.Contains(dump(route["requestBody"]), "CreateOption") || !strings.Contains(dump(route["responses"]), "CreatedOption") ||
+			!slices.Contains(schemas["CreateOption"]["required"].([]string), "field") || schemas["CreateOption"]["properties"].(obj)["catalogId"] != nil ||
+			schemas["CreatedOption"]["properties"].(obj)["options"] == nil {
+			t.Fatal(route)
+		}
+	})
+	t.Run("shared tags", func(t *testing.T) {
+		for _, tc := range []struct{ method, body, result string }{
+			{"get", "", "TagCatalog"}, {"post", "CreateTag", "CreatedTag"}, {"put", "TagCatalogChange", "TagCatalog"},
+		} {
+			route := op("/tags", tc.method)
+			responses := route["responses"].(obj)
+			security := route["security"].([]obj)[0]
+			if security["session"] == nil || responses["403"] == nil ||
+				dump(responses["200"].(obj)["content"]) != dump(jsonContent(ref(tc.result))) {
+				t.Fatal(tc, route)
+			}
+			if tc.body == "" {
+				if route["requestBody"] != nil || security["csrf"] != nil {
+					t.Fatal(tc, route)
+				}
+			} else if security["csrf"] == nil || responses["409"] == nil ||
+				dump(route["requestBody"].(obj)["content"]) != dump(jsonContent(ref(tc.body))) {
+				t.Fatal(tc, route)
+			}
+		}
+		input := schemas["CreateTag"]
+		properties := input["properties"].(obj)
+		if input["additionalProperties"] != false || properties["draftRevision"] == nil || properties["draft"] != nil ||
+			slices.Contains(input["required"].([]string), "draftRevision") || slices.Contains(input["required"].([]string), "locale") ||
+			dump(properties["locale"].(obj)["enum"]) != `["ru","en"]` ||
+			schemas["OptionKey"]["pattern"] != "^[A-Za-z][A-Za-z0-9_-]{0,62}$" ||
+			!slices.Contains(schemas["CreatedTag"]["required"].([]string), "key") ||
+			schemas["TagCatalogChange"]["properties"].(obj)["key"] != nil ||
+			schemas["RecordSchema"]["properties"].(obj)["tagField"] == nil {
+			t.Fatal("inconsistent tag creation or catalog schema")
+		}
+		for name, limit := range map[string]string{"TagLabels": "128", "OptionLabels": "120"} {
+			for _, locale := range []string{"ru", "en"} {
+				if dump(schemas[name]["properties"].(obj)[locale].(obj)["maxLength"]) != limit {
+					t.Fatal("wrong translation limit", name, locale)
+				}
+			}
+		}
+		for _, name := range []string{"TagOption", "TagOptionInput"} {
+			fields := schemas[name]["properties"].(obj)
+			if fields["icon"] == nil || dump(fields["labels"]) != dump(ref("TagLabels")) || !strings.Contains(dump(fields["color"]), "neutral") {
+				t.Fatal("missing tag presentation settings", name, fields)
+			}
+		}
+		for _, name := range []string{"OptionCatalog", "OptionCatalogView", "CatalogChange"} {
+			props := schemas[name]["properties"].(obj)
+			if !strings.Contains(dump(props["key"]), "[a-zA-Z0-9_]{0,127}") || props["names"] == nil ||
+				(props["multiUse"] != nil) != (name == "OptionCatalogView") ||
+				(props["pipelineBound"] != nil) != (name == "OptionCatalogView") ||
+				(props["readOnly"] != nil) != (name == "OptionCatalogView") {
+				t.Fatal("invalid catalog key or usage projection", name, props)
+			}
+		}
+	})
+	t.Run("legacy restore conflicts", func(t *testing.T) {
+		for _, action := range []string{"preview", "apply"} {
+			response := op("/admin/imports/legacy/"+action, "post")["responses"].(obj)["409"]
+			if !strings.Contains(dump(response), "LegacyConflict") {
+				t.Fatal(action, response)
+			}
+		}
+		for _, code := range []string{"import_conflict", "restore_already_applied", "restore_task_trash", "restore_not_empty", "restore_preview_stale", "restore_conflict"} {
+			if !strings.Contains(dump(schemas["LegacyConflict"]), code) {
+				t.Fatal(code, schemas["LegacyConflict"])
+			}
+		}
+	})
+	t.Run("legacy warning details", func(t *testing.T) {
+		review := schemas["LegacyReview"]["properties"].(obj)
+		if review["warnings"] == nil || !strings.Contains(dump(review["warningDetails"]), "LegacyWarningDetail") {
+			t.Fatal("the legacy review must describe codes and diagnostic samples")
+		}
+		details := schemas["LegacyWarningDetail"]["properties"].(obj)
+		if details["count"].(obj)["minimum"] != 1 || details["examples"].(obj)["maxItems"] != nil || details["examples"].(obj)["uniqueItems"] != true ||
+			!strings.Contains(dump(schemas["LegacyWarningLocation"]), "currentColumn") {
+			t.Fatal(details)
+		}
+	})
 	t.Run("delegated workspace actions", func(t *testing.T) {
 		if !strings.Contains(dump(schemas["WorkspaceState"]), "adminActions") || strings.Contains(dump(schemas["ThemeState"]), "adminActions") {
 			t.Fatal("missing or misplaced delegation hints")
+		}
+		admin := schemas["WorkspaceState"]["properties"].(obj)["adminActions"].(obj)["properties"].(obj)
+		for resource, action := range map[string]string{"users": "read", "roles": "read", "sharedFilters": "update"} {
+			allowed := admin[resource].(obj)["items"].(obj)["enum"]
+			if dump(allowed) != dump([]string{action}) {
+				t.Fatal(resource, allowed)
+			}
+		}
+	})
+	t.Run("trash summary", func(t *testing.T) {
+		trash := op("/trash", "get")
+		if dump(trash["security"]) != `[{"session":[]}]` || !strings.Contains(dump(trash["responses"]), "TrashSummary") ||
+			!strings.Contains(dump(schemas["TrashSummary"]), "TrashCount") ||
+			schemas["TrashCount"]["properties"].(obj)["total"].(obj)["minimum"] != 1 || strings.Contains(string(raw), `"/api/v1/trash"`) {
+			t.Fatal("expected browser-only positive trash counts")
 		}
 	})
 	t.Run("deferred browser update", func(t *testing.T) {
@@ -116,7 +222,7 @@ func TestWebContract(t *testing.T) {
 			"LiveSubscribe": {"csrfToken", "after", "query"},
 			"LiveQuery":     {"fields", "relatedFields", "cursor", "offset", "includeTotal"},
 			"LiveReselect":  {"query"},
-			"LiveFrame":     {"cursor", "changes", "selection", "page"},
+			"LiveFrame":     {"cursor", "changes", "relations", "selection", "page"},
 			"LivePage":      {"items", "order", "extend", "nextCursor", "total"},
 		} {
 			props, _ := schemas[name]["properties"].(obj)
@@ -173,6 +279,70 @@ func TestWebContract(t *testing.T) {
 		if strings.Count(schema, "#/components/schemas/RecordQuery") != strings.Count(schema, `"relatedFields":false`) {
 			t.Errorf("%s must exclude relatedFields on each embedded query", name)
 		}
+	}
+	if dump(schemas["DatasetQuery"]["not"]) != `{"required":["membersOf","recordId"]}` {
+		t.Fatal("recordId and membersOf must be mutually exclusive")
+	}
+	foundPipeline := false
+	for _, branch := range schemas["DatasetQuery"]["oneOf"].([]any) {
+		props := branch.(obj)["properties"].(obj)
+		if props["recordId"] == nil {
+			t.Fatal("card dataset requires a recordId option", props)
+		}
+		if metric, ok := props["pipelineMetric"].(obj); ok {
+			foundPipeline = true
+			if props["measures"] != nil || props["groupBy"] != nil || !slices.Contains(metric["required"].([]string), "operation") ||
+				!slices.Contains(metric["required"].([]string), "field") {
+				t.Fatal("invalid pipeline metric", props)
+			}
+		}
+		source, ok := props["membersOf"].(obj)
+		kind := props["kind"].(obj)["const"]
+		if ok != (kind == "metric" || kind == "records") {
+			t.Fatal("only metric and records accept membersOf", props)
+		}
+		if ok {
+			for _, name := range []string{"object", "id", "version", "field"} {
+				if source["additionalProperties"] != false || !slices.Contains(source["required"].([]string), name) {
+					t.Fatal("incomplete membership constraint", source)
+				}
+			}
+		}
+	}
+	foundTotal, foundChart, foundVisits := false, false, false
+	for _, branch := range schemas["DatasetPage"]["oneOf"].([]any) {
+		groups, ok := branch.(obj)["properties"].(obj)["groups"].(obj)
+		if !ok {
+			continue
+		}
+		group := groups["items"].(obj)["properties"].(obj)
+		if group["drilldown"] != nil {
+			continue
+		}
+		keys := group["keys"].(obj)
+		if branch.(obj)["properties"].(obj)["historyAvailable"] != nil {
+			foundVisits = true
+			required := branch.(obj)["required"].([]string)
+			if !slices.Contains(required, "historyAvailable") || !slices.Contains(required, "historyComplete") ||
+				keys["maxItems"] != 1 || group["values"].(obj)["maxItems"] != 1 {
+				t.Fatal("history aggregates must report coverage and one measure per stage", branch)
+			}
+			continue
+		}
+		if groups["minItems"] != 1 || groups["maxItems"] != 1 {
+			t.Fatal("nonempty card and membership totals have just one group", groups)
+		}
+		switch {
+		case keys["maxItems"] == 0:
+			foundTotal = true
+		case keys["minItems"] == 1 && keys["maxItems"] == 4:
+			foundChart = true
+		default:
+			t.Fatal("invalid scoped group", group)
+		}
+	}
+	if !foundTotal || !foundChart || !foundVisits || !foundPipeline {
+		t.Fatal("missing relation, record or history dataset contract")
 	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
 		props := schemas[name]["properties"].(obj)
@@ -331,7 +501,13 @@ func TestWebContract(t *testing.T) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
-	for _, name := range []string{"RoleDefinition", "ObjectPolicy"} {
+	readRole := dump(op("/admin/acl/roles/{key}", "get")["responses"])
+	saveRole := dump(op("/admin/acl/roles/{key}", "put")["requestBody"])
+	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(readRole, "RoleDefinition") ||
+		!strings.Contains(saveRole, "RoleDefinition") || strings.Contains(saveRole, "RoleInspection") {
+		t.Fatal("delegated role projection belongs only to role reads")
+	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection"} {
 		if !strings.Contains(dump(schemas[name]), "protected_fields") {
 			t.Fatalf("missing protected field grant in %s", name)
 		}
@@ -360,6 +536,16 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing editor contract")
 	}
 	delete(editor["properties"].(obj), "validation")
+	views, ok := editor["properties"].(obj)["views"].(obj)
+	if !ok {
+		t.Fatal("missing browser view defaults")
+	}
+	for name, kind := range map[string]string{"historyEnabled": "boolean", "priorityEnabled": "boolean", "priorityField": "string"} {
+		if setting, ok := views["properties"].(obj)[name].(obj); !ok || setting["type"] != kind {
+			t.Errorf("missing browser setting %s (%s)", name, kind)
+		}
+	}
+	delete(editor["properties"].(obj), "views")
 	if dump(editor) != dump(public.Components.Schemas["RecordSchema"]) {
 		t.Fatal("unrelated shared record schema changes")
 	}

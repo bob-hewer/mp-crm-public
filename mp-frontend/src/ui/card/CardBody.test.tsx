@@ -2,6 +2,8 @@ import { act, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
+import { useFieldPresentation } from '../field-presentation'
+import { CardFieldSlot } from './CardFrame'
 import { assignSelf, CardPreviewBody, initialBody } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
 import { fileTree, previewDocument, previewFileRecords } from './card-files'
@@ -23,6 +25,37 @@ function Card({ task = true, locale = 'ru' }: { task?: boolean; locale?: 'ru' | 
       discussion={{ messages, composer }} tags={null} editor={null} stages={null} layout={initialCardLayout} />
   </>
 }
+
+it('uses the available main field width without remounting an active editor', async () => {
+  let resize!: (width: number) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(update: (entries: { contentRect: { width: number } }[]) => void) {
+      resize = width => update([{ contentRect: { width } }])
+    }
+    observe() {}
+    disconnect() {}
+  })
+  function Editor() {
+    const { layout } = useFieldPresentation()
+    return <input data-layout={layout} />
+  }
+  try {
+    render(<CardFieldSlot><Editor /></CardFieldSlot>)
+    const input = screen.getByRole('textbox')
+    act(() => resize(640))
+    expect(input).toHaveAttribute('data-layout', 'linear')
+    await userEvent.type(input, 'draft')
+    act(() => resize(320))
+    expect(input).toHaveAttribute('data-layout', 'tile')
+    expect(input).toHaveFocus()
+    act(() => resize(630))
+    expect(input).toHaveAttribute('data-layout', 'linear')
+    expect(input).toHaveValue('draft')
+    expect(input).toHaveFocus()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
 
 it('keeps the assigned record and restores a cleared relation on Escape', async () => {
   const user = userEvent.setup()
@@ -60,6 +93,9 @@ it('opens an audit contact without offering relation edits and keeps read-only d
   render(<Card task={false} locale="en" />)
   expect(screen.getByText('Created at')).toBeVisible()
   expect(screen.getByText('Updated at')).toBeVisible()
+  for (const name of ['Created at', 'Created by', 'Updated at', 'Updated by']) {
+    expect(screen.getByText(name).closest('[data-field-type]')).toHaveAttribute('data-field-layout', 'tile')
+  }
   const author = within(screen.getByText('Created by').closest('[data-field-type]')!)
   expect(author.queryByRole('button')).not.toBeInTheDocument()
   await user.click(author.getByRole('link'))

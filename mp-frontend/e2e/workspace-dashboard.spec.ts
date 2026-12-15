@@ -84,6 +84,113 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await expect(page.getByRole('tab', { name: 'Sales' })).toHaveCount(0)
 })
 
+test('dashboard preserves imported date metrics and filters when adding another group and measure', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
+  }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
+  } }))
+  const field = (key: string, label: string, type: string, kind = type) => ({
+    type, create: true, update: true, multiple: false, settings: { label },
+    attributes: [{ key, role: 'value', kind, sortable: true, operators: ['eq', 'isNull'] }],
+  })
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object, revision, titleField: 'name', maxHops: 2, fields: {
+      name: field('name', 'Name', 'short_text', 'text'), phase: field('phase', 'Phase', 'short_text', 'text'),
+      day: field('day', 'Day', 'date'), amount: field('amount', 'Amount', 'decimal'),
+    },
+  } }))
+  const filter = { field: 'name', op: 'eq', value: 'Echo Studios' }
+  const latest = { op: 'max', field: 'day' }
+  const widgets = [
+    { id: 'm', object, title: 'First date', kind: 'metric', op: 'min', field: 'day', x: 0, y: 0, w: 4, h: 5,
+      alignment: 'right', textColor: '#88AaDD', hideTitle: true },
+    { id: 's', object, title: 'Deadlines', kind: 'summary', x: 4, y: 0, w: 8, h: 7, filter,
+      summary: { groupBy: ['phase'], measures: [latest] } },
+  ]
+  const dashboard = { tabs: [{ id: 'home', title: 'Home', widgets }], startTab: 'home' }
+  const snapshot = {
+    workspace: { formatVersion: 1, revision: 1, values: { dashboard } },
+    personal: { revision: 0, values: {} }, canManage: true,
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: snapshot }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    snapshot.personal = { revision: snapshot.personal.revision + 1, values: route.request().postDataJSON().values }
+    return route.fulfill({ json: snapshot })
+  })
+  const drilldown = { filter: { op: 'and', args: [filter, { field: 'phase', op: 'eq', value: 'New' },
+    { field: 'day', op: 'eq', value: '2026-03-16' }] } }
+  await page.route('**/api/web/presentation/analytics', async route => {
+    const body = route.request().postDataJSON()
+    if (body.kind === 'metric') {
+      expect(body.measures).toEqual([{ op: 'min', field: 'day' }])
+      return route.fulfill({ json: { scope, groups: [{ keys: [], values: ['2026-03-01'], drilldown: {} }] } })
+    }
+    if (body.kind === 'chart') {
+      expect(body.query.filter).toEqual(filter)
+      const expanded = body.groupBy.length === 2
+      expect(body.groupBy).toEqual(expanded ? ['phase', 'day'] : ['phase'])
+      expect(body.measures).toEqual(expanded ? [latest, { op: 'sum', field: 'amount' }] : [latest])
+      const keys = expanded ? ['New', '2026-03-16'] : ['New']
+      const values = expanded ? ['2026-03-16', '9007199254740993.05'] : ['2026-03-31']
+      return route.fulfill({ json: { scope, groups: [{ keys, values, drilldown }] } })
+    }
+    expect(body.kind).toBe('records')
+    expect(body.query).toMatchObject(drilldown)
+    await route.fulfill({ json: { scope, records: { items: [
+      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name: 'Echo Studios' } },
+    ] } } })
+  })
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await page.goto('/crm/dashboard')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const checkMetric = async (title: string) => {
+    const value = page.getByText('03/01/2026', { exact: true })
+    await expect(value).toBeVisible()
+    await expect(value).toHaveCSS('color', 'rgb(136, 170, 221)')
+    await expect(value).toHaveCSS('text-align', 'right')
+    await expect(page.getByRole('heading', { name: title })).toHaveCount(1)
+    await expect(page.getByText(title, { exact: true })).toHaveClass(/\bsr-only\b/)
+    await expect(button('More · ' + title)).toBeVisible()
+  }
+  await checkMetric('First date')
+  await expect(page.getByRole('cell', { name: '03/31/2026' })).toBeVisible()
+  await page.getByRole('tab', { selected: true }).hover()
+  await button('View options').click()
+  await page.getByRole('menuitem', { name: 'Customize for me' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Configure widget' })
+  await button('More · First date').click()
+  await page.getByRole('menuitem', { name: 'Configure widget' }).click()
+  await dialog.getByRole('textbox', { name: 'Widget title' }).fill('First entry')
+  await button('Apply').click()
+  await button('More · Deadlines').click()
+  await page.getByRole('menuitem', { name: 'Configure widget' }).click()
+  await dialog.getByRole('combobox', { name: 'Group by up to 4 fields' }).click()
+  await page.getByRole('option', { name: 'Day', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await button('Add metric').click()
+  await dialog.getByRole('textbox', { name: 'Unit' }).fill('USD')
+  await button('Apply').click()
+  const response = page.waitForResponse('**/api/web/workspace/preferences')
+  await button('Save').click()
+  const { values } = (await response).request().postDataJSON()
+  expect(values.dashboard.tabs[0].widgets[0]).toMatchObject({
+    title: 'First entry', alignment: 'right', textColor: '#88AaDD', hideTitle: true,
+  })
+  expect(values.dashboard.tabs[0].widgets[1]).toMatchObject({
+    filter, summary: { groupBy: ['phase', 'day'], measures: [latest, { op: 'sum', field: 'amount', unit: 'USD' }] },
+  })
+  await expect(button('Save')).toHaveCount(0)
+  await page.reload()
+  await checkMetric('First entry')
+  const row = page.getByRole('row').filter({ hasText: 'New' })
+  await expect(row).toContainText('9,007,199,254,740,993.05 USD')
+  await row.press('Enter')
+  await expect(page.getByRole('row').filter({ hasText: 'Echo Studios' })).toBeVisible()
+})
+
 test('dashboard keeps the draft on conflict and only reapplies it over fresh settings after an explicit choice', async ({ iam, page }) => {
   iam.state = 'authenticated'
   const snapshot = {
@@ -123,4 +230,51 @@ test('dashboard keeps the draft on conflict and only reapplies it over fresh set
   expect(writes).toBe(2)
   await page.reload()
   await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
+})
+
+test('dashboard selects a pipeline and stage for a historic duration and restores the selection', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
+  }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
+  } }))
+  const options = [{ key: 'new', label: 'New' }, { key: 'sent', label: 'Sent' }, { key: 'done', label: 'Closed' }]
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object, revision, maxHops: 2, pipelines: [
+      { key: 'sales', label: 'Sales', field: 'phase', selector: 'route', stages: ['new', 'done'], start: 'new' },
+      { key: 'delivery', label: 'Delivery', field: 'phase', selector: 'route', stages: ['sent', 'done'], start: 'sent' },
+    ], fields: { phase: { type: 'enum', create: false, update: false, multiple: false, settings: { options, label: 'Phase' },
+      attributes: [{ key: 'phase', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] } },
+  } }))
+  await page.route('**/api/web/presentation/analytics', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ object, kind: 'metric', pipelineMetric: {
+      field: 'phase', pipeline: 'delivery', operation: 'stage_duration_avg', stage: 'sent',
+    } })
+    expect(body.measures).toBeUndefined()
+    return route.fulfill({ json: { scope, groups: [{ keys: [], values: ['125.75'] }], historyAvailable: true, historyComplete: false } })
+  })
+  await page.goto('/crm/dashboard')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  for (const name of ['Customize for me', 'Add widget']) {
+    await page.getByRole('tab', { selected: true }).hover()
+    await button('View options').click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  const dialog = page.getByRole('dialog', { name: 'Add widget' })
+  await dialog.getByRole('textbox', { name: /Widget title/ }).fill('Transit')
+  await dialog.getByRole('switch', { name: 'Pipeline history' }).click()
+  for (const [name, value] of [['Pipeline', 'Delivery'], ['Measure', 'Average time in stage'], ['Destination stage', 'Sent']]) {
+    await dialog.getByRole('combobox', { name, exact: true }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await button('Apply').click()
+  await expect(page.getByText('125.75 s')).toBeVisible()
+  await button('Save').click()
+  await expect(button('Save')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('125.75 s')).toBeVisible()
+  await expect(page.getByText(/history is incomplete/i)).toBeVisible()
 })

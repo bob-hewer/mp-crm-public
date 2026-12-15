@@ -1,6 +1,10 @@
 import { setupI18n } from '@lingui/core'
 import { useMemo } from 'react'
+import exchangeEn from '../../../resources/i18n/en/exchange.json'
+import workspaceEn from '../../../resources/i18n/en/workspace.json'
 import appEn from '../../../resources/i18n/en/app.json'
+import exchangeRu from '../../../resources/i18n/ru/exchange.json'
+import workspaceRu from '../../../resources/i18n/ru/workspace.json'
 import appRu from '../../../resources/i18n/ru/app.json'
 import en from '../../../resources/i18n/en/shell.json'
 import ru from '../../../resources/i18n/ru/shell.json'
@@ -20,8 +24,10 @@ function recordLabels({
 }
 
 const messages = {
-  en: { ...en, brand: appEn['app.name'], ...recordLabels(recordsEn) },
-  ru: { ...ru satisfies typeof en, brand: appRu['app.name'], ...recordLabels(recordsRu) },
+  en: { ...en, brand: appEn['app.name'], profile: workspaceEn['crm.profile'], signOut: appEn['auth.signOut'],
+    exchange: exchangeEn['exchange.title'], importRecords: exchangeEn['exchange.import'], exportRecords: exchangeEn['exchange.export'], ...recordLabels(recordsEn) },
+  ru: { ...ru satisfies typeof en, brand: appRu['app.name'], profile: workspaceRu['crm.profile'], signOut: appRu['auth.signOut'],
+    exchange: exchangeRu['exchange.title'], importRecords: exchangeRu['exchange.import'], exportRecords: exchangeRu['exchange.export'], ...recordLabels(recordsRu) },
 }
 
 export function useShellLabels(locale: InterfaceLocale) {

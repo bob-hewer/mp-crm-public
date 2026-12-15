@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 7,
   "settings": {
     "titleField": "name"
   },
@@ -27,6 +27,19 @@
         "defaultValue": "open"
       }
     },
+    "priority": {
+      "type": "enum",
+      "settings": {
+        "defaultValue": "normal",
+        "options": [
+          {"key": "normal", "label": "Normal", "labels": {"ru": "Обычный", "en": "Normal"}, "color": "neutral", "icon": "flag-filled"},
+          {"key": "medium", "label": "Medium", "labels": {"ru": "Средний", "en": "Medium"}, "color": "amber", "icon": "flag-filled"},
+          {"key": "high", "label": "High", "labels": {"ru": "Высокий", "en": "High"}, "color": "red", "icon": "flag-filled"},
+          {"key": "low", "label": "Low", "labels": {"ru": "Низкий", "en": "Low"}, "color": "#64748b", "icon": "flag-filled", "active": false},
+          {"key": "urgent", "label": "Urgent", "labels": {"ru": "Срочный", "en": "Urgent"}, "color": "#dc2626", "icon": "flag-filled", "active": false}
+        ]
+      }
+    },
     "position": {
       "type": "integer",
       "settings": {
@@ -48,6 +61,13 @@
       "settings": {
         "min": 0,
         "max": 315360000
+      }
+    },
+    "allDay": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": false,
+        "displayMode": "checkbox"
       }
     },
     "milestone": {
@@ -120,11 +140,33 @@
     "taskType": {
       "type": "relation"
     },
-    "tags": {
-      "type": "relation_many"
-    },
     "assignee": {
       "type": "relation"
+    },
+    "completedAt": {
+      "type": "datetime",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
+    "isCrmRoot": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": false,
+        "editability": "read_only"
+      }
+    },
+    "subtasks": {
+      "type": "relation_many",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
+    "successors": {
+      "type": "relation_many",
+      "settings": {
+        "editability": "read_only"
+      }
     },
     "parentTask": {
       "type": "relation"
@@ -132,24 +174,49 @@
     "predecessors": {
       "type": "relation_many"
     },
+    "requestedPerformers": {
+      "type": "relation_many",
+      "settings": {
+        "filters": {
+          "PlanningResource": [
+            {
+              "field": "kind",
+              "op": "eq",
+              "value": "person"
+            }
+          ]
+        }
+      }
+    },
+    "requestedResources": {
+      "type": "relation_many",
+      "settings": {
+        "filters": {
+          "PlanningResource": [
+            {
+              "field": "kind",
+              "op": "ne",
+              "value": "person"
+            }
+          ]
+        }
+      }
+    },
     "importedCompletedAt": {
       "type": "datetime",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedCrmRoot": {
       "type": "boolean",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedWorkflowStatus": {
       "type": "enum",
       "settings": {
-        "hidden": true,
         "editability": "read_only",
         "options": [
           "form",
@@ -162,14 +229,12 @@
     "importedRollUpDueDate": {
       "type": "boolean",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     },
     "importedLocation": {
       "type": "enum",
       "settings": {
-        "hidden": true,
         "editability": "read_only",
         "options": [
           "list",
@@ -181,7 +246,6 @@
     "importedLocationObject": {
       "type": "short_text",
       "settings": {
-        "hidden": true,
         "editability": "read_only"
       }
     }
@@ -202,15 +266,22 @@
         "TaskType"
       ]
     },
-    "tags": {
-      "targets": [
-        "TaskTag"
-      ]
-    },
     "assignee": {
       "targets": [
         "User"
       ]
+    },
+    "subtasks": {
+      "targets": [
+        "Task"
+      ],
+      "inverseOf": "parentTask"
+    },
+    "successors": {
+      "targets": [
+        "Task"
+      ],
+      "inverseOf": "predecessors"
     },
     "parentTask": {
       "targets": [
@@ -220,6 +291,16 @@
     "predecessors": {
       "targets": [
         "Task"
+      ]
+    },
+    "requestedPerformers": {
+      "targets": [
+        "PlanningResource"
+      ]
+    },
+    "requestedResources": {
+      "targets": [
+        "PlanningResource"
       ]
     }
   }

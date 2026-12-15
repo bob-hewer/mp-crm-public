@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Actions } from './Actions'
+import { CardActionWidget } from './CardActionWidget'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const processId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
@@ -81,4 +82,53 @@ it('only sends an explicit decision for a matching assignment using its current 
   await userEvent.click(reject)
   await waitFor(() => expect(screen.getByText('Answer sent')).toBeVisible())
   expect(attempts).toBe(2)
+})
+
+it('checks and runs a ready record button once without editor or queue grants, reusing the key after response loss', async () => {
+  const keys: (string | null)[] = []
+  const mock = vi.fn(async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
+    expect(JSON.parse(String(init.body))).toEqual({ id })
+    if (url === '/api/web/actions/quote/preview') return Response.json({ version: 3 })
+    expect(url).toBe('/api/web/actions/quote/run')
+    keys.push(new Headers(init.headers).get('Idempotency-Key'))
+    if (keys.length === 1) throw new TypeError('network')
+    return Response.json({ id: processId, version: 3 }, { status: 202 })
+  })
+  vi.stubGlobal('fetch', mock)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  const button = await screen.findByRole('button', { name: 'Make offer' })
+  expect(mock).toHaveBeenCalledTimes(1)
+  await userEvent.click(button)
+  await screen.findByRole('alert')
+  await userEvent.click(button)
+  expect(await screen.findByText('Process started')).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0]])
+  expect(mock.mock.calls.map(([url]) => url)).toEqual([
+    '/api/web/actions', '/api/web/actions/quote/preview', '/api/web/actions/quote/run', '/api/web/actions/quote/run',
+  ])
+})
+
+it('holds a record button during reconnect and rejects a different publication at preview', async () => {
+  const mock = vi.fn(async (url: string) => {
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
+    if (url === '/api/web/actions/quote/preview') return Response.json({ version: 4 })
+    throw new Error('Unreviewed action')
+  })
+  vi.stubGlobal('fetch', mock)
+  const client = new QueryClient()
+  const card = (disabled: boolean) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} disabled={disabled} />
+  </QueryClientProvider></I18nProvider>
+  const view = render(card(true))
+  const button = await screen.findByRole('button', { name: 'Make offer' })
+  expect(button).toBeDisabled()
+  view.rerender(card(false))
+  await userEvent.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent('process changed')
+  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
 })

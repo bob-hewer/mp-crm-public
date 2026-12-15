@@ -57,6 +57,9 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err := installAudit(&object); err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		if err := installTags(&object, defs.FieldTypes); err != nil {
+			return nil, AtObjectSource(name, err)
+		}
 		attrs, err := compileObject(defs, object)
 		if err != nil {
 			return nil, AtObjectSource(name, err)
@@ -116,6 +119,11 @@ func Compile(input Definitions) (*Catalog, error) {
 		return nil, err
 	}
 	catalog.indexActiveMembers()
+	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
+		if err := catalog.validateObjectViews(name); err != nil {
+			return nil, AtObjectSource(name, err)
+		}
+	}
 	if err := catalog.updateDigest(); err != nil {
 		return nil, err
 	}
@@ -351,6 +359,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if _, ok := o.Fields[key]; !ok {
 			return nil, invalidRelation(key, "", "missing_relation_field", fmt.Errorf("relation %q has no corresponding field", key))
 		}
+	}
+	if err := validateSchedule(o); err != nil {
+		return nil, err
 	}
 	if err := validateObjectTitle(o, d.FieldTypes); err != nil {
 		return nil, err

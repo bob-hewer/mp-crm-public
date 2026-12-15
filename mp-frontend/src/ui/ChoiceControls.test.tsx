@@ -57,7 +57,7 @@ it('allows filtering, empty results and keyboard selection with no Combobox trig
   expect(screen.queryByRole('option', { name: 'Closed' })).not.toBeInTheDocument()
   await user.keyboard('{Enter}')
   await waitFor(() => expect(input).toHaveValue('Ready'))
-  expect(change).toHaveBeenLastCalledWith('Ready', expect.anything())
+  expect(change).toHaveBeenLastCalledWith('Ready', expect.objectContaining({ reason: 'item-press' }))
 })
 
 it('can resize or remove arrows independently of the selected value', () => {
@@ -96,7 +96,7 @@ it.each([SelectControl, ComboboxControl])('renders decorated choices and selects
   const option = await screen.findByRole('option', { name: 'Ready' })
   expect(option.querySelector('strong')).toHaveTextContent('Ready')
   await user.click(option)
-  expect(onValueChange).toHaveBeenLastCalledWith('Ready', expect.anything())
+  expect(onValueChange).toHaveBeenLastCalledWith('Ready', expect.objectContaining({ reason: 'item-press' }))
   await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   expect(within(container).getByText('Ready').tagName).toBe('STRONG')
 })

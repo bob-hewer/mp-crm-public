@@ -22,6 +22,10 @@ type RecordACL interface {
 	SubmitACL(context.Context, iam.Principal, string, string, records.ObjectACL) error
 }
 
+type roleInspector interface {
+	InspectRole(context.Context, iam.Principal, string) (metadata.RoleInspection, error)
+}
+
 const aclPrefix = "/admin/acl/"
 const roleACLPrefix = aclPrefix + "roles/"
 
@@ -45,6 +49,22 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !allowed {
+		// The delegated reader never receives the full editable object ACL.
+		// Its repository checks roles.read and the requested role together.
+		if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok && r.Method == http.MethodGet && rt.records != nil && metadata.ValidRoleKey(key) {
+			repo, ok := rt.records.Repository.(roleInspector)
+			if !ok {
+				reject(w, 503, "acl_unavailable")
+				return
+			}
+			role, err := repo.InspectRole(r.Context(), session.Principal, key)
+			if err != nil {
+				aclError(w, err)
+				return
+			}
+			reply(w, 200, role)
+			return
+		}
 		reject(w, 403, "acl_forbidden")
 		return
 	}

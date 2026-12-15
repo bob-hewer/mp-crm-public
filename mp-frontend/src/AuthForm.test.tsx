@@ -61,20 +61,21 @@ it.each([
   { mode: 'login', fields: ['Login', 'Password'], hints: 1 },
   { mode: 'setup', fields: ['Full Name', 'Email', 'Login', 'Password'], hints: 3 },
   { mode: 'invitation', fields: ['Full Name', 'Login', 'Password'], hints: 2 },
-] as const)('tabs through the $mode fields and submit before the secondary actions, in both directions', async ({ mode, fields, hints }) => {
+] as const)('skips field hints in both directions when tabbing through $mode', async ({ mode, fields, hints }) => {
   const user = userEvent.setup()
   const form = mode === 'invitation' ? { mode, invitation: { email: 'alex@example.org' } } : { mode }
   render(<I18nProvider i18n={createI18n(['en'])}>
     <AuthForm {...form} dark={false} submit={vi.fn()} />
     <button>After form</button>
   </I18nProvider>)
-  const help = Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-field-help]'))
+  const help = document.querySelectorAll<HTMLButtonElement>('button[data-field-help=info]')
   expect(help).toHaveLength(hints)
+  for (const hint of help) expect(hint.tabIndex).toBe(-1)
   const sequence = [
     ...fields.map(label => screen.getByLabelText(label)),
     screen.getByRole('checkbox', { name: 'Remember me' }),
     screen.getByRole('button', { name: mode === 'login' ? 'Sign in' : 'Register' }),
-    ...help, screen.getByRole('button', { name: 'Show password' }),
+    screen.getByRole('button', { name: 'Show password' }),
     screen.getByRole('button', { name: 'After form' }),
   ]
   for (const element of sequence) {

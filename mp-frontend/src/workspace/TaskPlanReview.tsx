@@ -4,11 +4,12 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { RecordDetails } from '../ui/records/RecordCard'
 import { useFieldDisplay } from './field-display'
 import { label, options, type FieldInfo, type Schema } from './schema'
+import { useTagCatalog } from './tag-catalog'
 import { taskName, type TaskChange } from './task-model'
 
 export type TaskPreview = { changes: TaskChange[]; rows: RecordRow[]; key: string }
 const taskIssues = ['task_schedule', 'task_cycle', 'task_parent', 'task_dependency', 'task_destination',
-  'task_assignment', 'task_outcome', 'task_wip', 'task_recurrence']
+  'task_assignment', 'task_outcome', 'task_wip', 'task_performer_wip', 'task_recurrence']
 
 export function taskIssueText(issues: RecordRequestError['issues'], i18n: ReturnType<typeof useLingui>['i18n']) {
   const feedback = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -29,6 +30,9 @@ export function TaskPlanReview({ schema, preview, source }: {
   const display = useFieldDisplay()
   const { i18n } = useLingui()
   const text = (key: string) => i18n._('tasks.' + key)
+  const { tagField } = schema
+  // Creating a tag updates the shared options without changing the schema revision.
+  const tags = useTagCatalog(!!tagField && preview.changes.some(change => Object.hasOwn(change.values, tagField)))
   return <>
     <h3 className="text-sm font-semibold">{text('proposal')}</h3>
     {preview.rows.map((row, i) => {
@@ -36,7 +40,8 @@ export function TaskPlanReview({ schema, preview, source }: {
       const previous = source(row.id)
       const fields = Object.entries(schema.fields).flatMap(([name, field]) => {
         if (!Object.hasOwn(change, name) && !field.attributes.some(item => Object.hasOwn(change, item.key))) return []
-        const localized = taskField(name, field, text)
+        const localized = name !== tagField ? taskField(name, field, text) :
+          tags.data ? { ...field, settings: { ...field.settings, options: tags.data.items } } : field
         const before = previous && display(localized, previous, name)
         const after = display(localized, row.values, name)
         return [{ key: name, label: label(name, localized), value: (before ? before + ' → ' : '') + (after || text('cleared')) }]

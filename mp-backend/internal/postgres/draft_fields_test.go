@@ -103,6 +103,10 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
   "secret":{"type":"integer","settings":{"defaultValue":42}},
+  "privateFormula":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{count} * 3"}}},
+  "publicFormula":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{secret} * 2"}}},
+  "conditional":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"IF({count} > 0, 5, {secret})"}}},
+  "derived":{"type":"expression","settings":{"expressionTemplate":{"source":"{publicFormula} + 1"}}},
   "restricted":{"type":"integer","settings":{"defaultValue":100}},
   "net":{"type":"expression","settings":{"expressionTemplate":{"source":"{secret} + 1"}}},
   "label":{"type":"expression","settings":{"expressionTemplate":{"source":"Result {{ {net} * 3 }}"}}},
@@ -123,11 +127,15 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := records.ObjectACL{Grants: []records.RoleGrant{
-		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"secret": metadata.AccessNone}},
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"secret": metadata.AccessNone, "privateFormula": metadata.AccessNone}},
 		{RoleID: role.ID, Action: "create", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"restricted": metadata.AccessNone}},
 	}}
 	if err := repo.publishACL(ctx, admin, "Proposal", policy); err != nil {
 		t.Fatal(err)
+	}
+	view, err := repo.RecordSchema(ctx, actor, "Proposal")
+	if _, leaked := view.Fields["privateFormula"]; err != nil || leaked || view.Fields["derived"].Program != nil || view.Fields["publicFormula"].Create {
+		t.Fatal("formula disclosure", err, view.Fields)
 	}
 	n := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": "Private"}}
 	preview, err := repo.ProjectDraft(ctx, actor, n, nil, nil)
@@ -138,8 +146,12 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, err := repo.Get(ctx, admin, n.Object, n.ID)
-	if err != nil || row.Values["restricted"] != nil || row.Values["secret"] != nil || row.Values["count"] != int64(2) {
+	if err != nil || row.Values["restricted"] != nil || row.Values["secret"] != nil || row.Values["count"] != int64(2) || row.Values["privateFormula"] != int64(6) {
 		t.Fatal(row, err)
+	}
+	visible, err := repo.Get(ctx, actor, n.Object, n.ID)
+	if _, leaked := visible.Values["privateFormula"]; err != nil || leaked || visible.Values["conditional"] != int64(5) {
+		t.Fatal("hidden formula result", visible, err)
 	}
 }
 
@@ -154,7 +166,7 @@ func TestDraftPreviewReportsOnlyFailedCalculation(t *testing.T) {
 	root := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"amount": strings.Repeat("9", 501)}}
 	out, err := repo.ProjectDraft(t.Context(), p, root, nil, nil)
 	want := []records.FieldError{{Object: root.Object, ID: root.ID, Field: "square", Code: "calculation_overflow", CausedBy: []records.IssueCause{{Object: root.Object, ID: root.ID, Field: "amount", Action: "create"}}}}
-	if err != nil || !reflect.DeepEqual(out.Issues, want) || len(out.Preview) != 1 || !reflect.DeepEqual(out.Preview[0].Values, map[string]any{"mirror": nil}) {
+	if err != nil || !reflect.DeepEqual(out.Issues, want) || len(out.Preview) != 1 || !reflect.DeepEqual(out.Preview[0].Values, map[string]any{"other": int64(2), "mirror": int64(2)}) {
 		t.Fatalf("preview = %+v, error %v", out, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -95,7 +96,7 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	post := func(actor iam.Principal, ref records.Ref, in records.CommentInput) records.Comment {
 		t.Helper()
 		c, err := repo.PostComment(ctx, actor, ref, in)
-		if err != nil || c.ID != in.ID || c.CreatedAt.IsZero() {
+		if err != nil || c.ID != in.ID || c.CreatedAt.IsZero() || !slices.Equal(c.Format, in.Format) {
 			t.Fatal(c, err)
 		}
 		return c
@@ -105,7 +106,11 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	if _, err := repo.PostComment(ctx, member, card, records.CommentInput{ID: records.NewID(), Text: "mention", Mentions: []string{admin.SubjectID}}); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("inaccessible mention", err)
 	}
-	reply := records.CommentInput{ID: records.NewID(), ReplyTo: root.ID, Text: "confidential reply"}
+	reply := records.CommentInput{ID: records.NewID(), ReplyTo: root.ID, Text: "confidential 💬 reply", Format: []records.CommentSpan{
+		{From: 0, To: 12, Bold: true, Italic: true},
+		{From: 13, To: 14, Code: true},
+		{From: 15, To: 20, Strike: true, Href: "https://example.test/discussion"},
+	}}
 	if _, err := repo.PostComment(ctx, admin, other, reply); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("cross-record reply", err)
 	}
@@ -113,8 +118,19 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	if again := post(admin, card, reply); !again.CreatedAt.Equal(first.CreatedAt) {
 		t.Fatal("retry changed creation time")
 	}
-	reply.Text = "changed"
-	if _, err := repo.PostComment(ctx, admin, card, reply); !errors.Is(err, records.ErrConflict) {
+	changed := reply
+	changed.Format = slices.Clone(reply.Format)
+	changed.Format[2].Href = "https://example.test/other"
+	if _, err := repo.PostComment(ctx, admin, card, changed); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("ID reused for different formatting", err)
+	}
+	changed.Format = nil
+	if _, err := repo.PostComment(ctx, admin, card, changed); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("retry removed formatting", err)
+	}
+	changed = reply
+	changed.Text = "confidential 💬 other"
+	if _, err := repo.PostComment(ctx, admin, card, changed); !errors.Is(err, records.ErrConflict) {
 		t.Fatal("ID reused for different content", err)
 	}
 	notification := inbox(member, "", 1, 1)[0]
@@ -149,6 +165,9 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	if err != nil || len(older.Items) != 2 || older.Items[0].ReplyTo != root.ID || older.Items[1].AuthorID != member.SubjectID || older.NextCursor != "" {
 		t.Fatal(older, err)
 	}
+	if older.Items[0].Text != reply.Text || !slices.Equal(older.Items[0].Format, reply.Format) || older.Items[1].Format != nil {
+		t.Fatal("formatted reply or plain comment changed", older)
+	}
 	token, rev, err := repo.CollaborationCursors(ctx, member, card)
 	if err != nil || token != mention.ID || rev < 1 {
 		t.Fatal(token, rev, err)
@@ -159,9 +178,9 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	if _, err := repo.Update(ctx, admin, other.Object, other.ID, records.Change{Version: 1, Values: map[string]any{"name": "confidential update"}}); err != nil {
 		t.Fatal(err)
 	}
-	changed := inbox(member, records.FavoriteChange, 1, 1)[0]
-	if changed.RecordID != other.ID || changed.CommentID != "" {
-		t.Fatal(changed)
+	favoriteChange := inbox(member, records.FavoriteChange, 1, 1)[0]
+	if favoriteChange.RecordID != other.ID || favoriteChange.CommentID != "" {
+		t.Fatal(favoriteChange)
 	}
 	check(repo.ReadAllNotifications(ctx, member, records.Mention))
 	inbox(member, "", 3, 1)
@@ -246,6 +265,24 @@ func TestCollaborationBoundAttachments(t *testing.T) {
 		if err != nil || !slices.Equal(c.Attachments, in.Attachments) {
 			t.Fatal("bind or replay", c, err)
 		}
+	}
+	// Simulate the original store with an existing file-only comment. Startup
+	// must request migration and a replay must recognize its original binding.
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+recordComments+" DROP COLUMN body_format"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.service.VerifyCatalog(ctx, repo.catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("old comment store accepted without migration", err)
+	}
+	if err := repo.service.PublishCatalog(ctx, repo.catalog, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.service.VerifyCatalog(ctx, repo.catalog); err != nil {
+		t.Fatal(err)
+	}
+	in.Format = []records.CommentSpan{}
+	if c, err := repo.PostComment(ctx, admin, ref, in); err != nil || c.Format != nil || !slices.Equal(c.Attachments, in.Attachments) {
+		t.Fatal("plain comment changed during migration", c, err)
 	}
 	in.ID = records.NewID()
 	if _, err := repo.PostComment(ctx, admin, ref, in); !errors.Is(err, records.ErrNotFound) {

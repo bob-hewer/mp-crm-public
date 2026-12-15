@@ -11,7 +11,7 @@ test('text entries expose a single clear action during the edit and Escape resto
   for (const type of ['short_text', 'long_text', 'integer', 'decimal', 'duration', 'currency', 'phone', 'email', 'url', 'date', 'datetime', 'time', 'dateRange', 'datetimeRange']) {
     const row = field(page, type)
     const input = row.locator('input[aria-label]:not([aria-hidden=true]), textarea')
-    const previous = await input.inputValue()
+    const previous = type === 'url' ? await row.getByRole('link').innerText() : await input.inputValue()
     expect(previous).not.toBe('')
     await row.hover()
     await expect(clear(row)).toHaveCount(0)
@@ -21,7 +21,8 @@ test('text entries expose a single clear action during the edit and Escape resto
     await expect(input).toBeFocused()
     await expect(clear(row)).toBeDisabled()
     await input.press('Escape')
-    await expect(input).toHaveValue(previous)
+    if (type === 'url') await expect(row.getByRole('link')).toHaveText(previous)
+    else await expect(input).toHaveValue(previous)
     await expect(clear(row)).toHaveCount(0)
   }
 })
@@ -76,10 +77,10 @@ test('rows keep their remove button, while the entry can clear a draft without a
   for (const type of ['string_array', 'multi_email', 'multi_url', 'multi_phone', 'multi_contact']) {
     const row = field(page, type)
     const entries = row.getByRole('textbox')
-    const initial = await entries.first().inputValue()
     const draft = type === 'multi_contact' ? row.locator('input[inputmode=email]').last() : entries.last()
     const remove = row.getByRole('button', { name: /^Удалить / })
     await entries.first().focus()
+    const initial = await entries.first().inputValue()
     await expect(clear(row)).toHaveCount(0)
     await draft.fill(type === 'multi_phone' ? '+79991234567' : 'draft@example.org')
     await clear(row).first().click()

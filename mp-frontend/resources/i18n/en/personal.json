@@ -52,6 +52,7 @@
   "noComment": "The comment is unavailable.",
   "mentionPeople": "Mention users",
   "addFile": "Attach files",
+  "commentFormatLimit": "Use at most 256 formatted ranges and 16 KiB of link addresses in a comment.",
   "commentLimit": "Comments allow up to 16 KiB of text, 50 people and 20 files.",
   "messageConflict": "A different comment is already stored under this ID. Reload the discussion before sending.",
   "attachmentOnly": "Attached files",

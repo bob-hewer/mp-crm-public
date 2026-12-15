@@ -11,6 +11,7 @@ import { GroupSegment, useControlDisabled } from './ControlGroup'
 import { ControlPortalContext, popupSurface } from './control-portal'
 import { controlSizeClasses } from './control-size'
 import { textSize, type TextSize } from './typography'
+import { useChoiceCreation, type ChoiceCreation } from './useChoiceCreation'
 
 type ChoiceProps = {
   appearance: ControlAppearance
@@ -20,7 +21,6 @@ type ChoiceProps = {
   renderItem?: (value: string) => ReactNode
   defaultValue?: string
   value?: string | null
-  onValueChange?: (value: string | null) => void
   placeholder?: string
   arrow?: TextSize | 'none'
   emptyLabel: string
@@ -39,6 +39,7 @@ export function SelectControl({
   triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
+  onValueChange?: Select.Root.Props<string>['onValueChange']
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
   showValueHint?: boolean
@@ -162,24 +163,39 @@ export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; ch
 }
 
 export function ComboboxControl({
-  appearance, label, items, width, renderItem, itemDescription, arrow, emptyLabel, placeholder, ref, ...root
+  appearance, label, items, width, renderItem, itemDescription, arrow, emptyLabel, placeholder, ref, create, clearLabel, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLInputElement>
+  onValueChange?: Combobox.Root.Props<string>['onValueChange']
+  create?: ChoiceCreation
+  clearLabel?: string
   itemToStringLabel?: (value: string) => string
   itemDescription?: (value: string) => string
   filter?: (value: string, query: string) => boolean
 }) {
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
+  const display = root.itemToStringLabel ?? ((key: string) => key)
+  const creation = useChoiceCreation(items, display, create)
+  // Base UI restores the selected label when items change before the first
+  // non-space character. Keep the entered search intact while filtering.
+  const inputValue = creation ? creation.query ?? (root.value == null ? '' : display(root.value)) : undefined
   return (
-    <Combobox.Root<string> items={items} autoHighlight {...root} disabled={disabled}>
-      <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref }} />
+    <Combobox.Root<string> items={items} autoHighlight {...root} {...creation?.root} inputValue={inputValue} disabled={disabled}
+      onValueChange={(next, details) => {
+        // Clearing the search to type a replacement must not erase the old
+        // selection if creation fails. Only the clear button unsets it.
+        if (creation && (details.reason === 'input-clear' || details.reason === 'escape-key')) return details.cancel()
+        if (!creation?.handle(next)) root.onValueChange?.(next, details)
+      }}>
+      <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref, clearLabel }}
+        onFocus={creation ? event => event.currentTarget.select() : undefined} />
       <ComboboxPopup emptyLabel={emptyLabel}>
         <Combobox.List>
           {(value: string) => {
             const name = root.itemToStringLabel?.(value) ?? value
             const description = itemDescription?.(value)
-            const content = renderItem ? renderItem(value) : name
+            const content = creation?.caption(value) ?? (renderItem ? renderItem(value) : name)
             return <Combobox.Item key={value} value={value} className={description ? item + ' h-auto! py-2!' : item}
               aria-label={description ? name : undefined} aria-description={description}>
               {description ? <span className="grid gap-1 whitespace-normal wrap-anywhere">

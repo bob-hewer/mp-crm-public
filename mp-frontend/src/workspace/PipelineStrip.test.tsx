@@ -22,7 +22,35 @@ const base = {
   transitions: ['review', 'transfer', 'hold', 'recheck'].map(to => ({ from: 'start', to, kind: 'move' })),
 }
 
-function mount(reply: () => Response, state = base) {
+it('keeps the same visible stage inert while refreshing a card version and clears a denied pipeline', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const calls = vi.fn(async (_url: string, _init: RequestInit) => Response.json(base))
+  calls.mockImplementationOnce(async () => Response.json(base))
+    .mockImplementationOnce(async () => { await pending; return Response.json({ ...base, version: 4 }) })
+    .mockImplementationOnce(async () => new Response(null, { status: 403 }))
+  vi.stubGlobal('fetch', calls)
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const strip = (version: number) => <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
+    <PipelineStrip schema={schema} dark={false} csrfToken="token" row={row} version={version} paused={false} refresh={vi.fn()} />
+  </QueryClientProvider></I18nProvider>
+  const { rerender } = render(strip(3))
+  const move = await screen.findByRole('button', { name: 'review' })
+  rerender(strip(4))
+  expect(move).toBeVisible()
+  expect(move.closest('[inert]')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(move)
+  expect(calls).toHaveBeenCalledTimes(2)
+  release()
+  await waitFor(() => expect(move.closest('[inert]')).toBeNull())
+  expect(move).toBeEnabled()
+  rerender(strip(5))
+  await waitFor(() => expect(move).not.toBeInTheDocument())
+})
+
+function mount(reply: () => Response, state: unknown = base) {
   const calls = vi.fn(async (_url: string, init: RequestInit) =>
     init.method === 'GET' ? Response.json(state) : reply())
   vi.stubGlobal('fetch', calls)
@@ -55,9 +83,26 @@ it('shows entry and exit guard failures rather than a generic invalid stage valu
   expect(alert).toHaveTextContent('The current stage exit conditions are not met.')
 })
 
+const visit = { stage: 'start', enteredAt: '2026-03-20T08:30:00Z', durationSeconds: 3781 }
+
+it('shows entry and duration from the current visit with no extra fetch', async () => {
+  const { calls } = mount(() => Response.json({}), { ...base, history: [visit] })
+  expect(await screen.findByRole('time')).toHaveAttribute('datetime', visit.enteredAt)
+  expect(screen.getByText('01:03:01')).toBeVisible()
+  expect(calls).toHaveBeenCalledOnce()
+})
+
+it.each([[], [{ ...visit, exitedAt: '2026-03-20T09:33:01Z' }], [{ ...visit, stage: 'hold' }, visit]].map(history => ({ history })))(
+  'does not substitute old or unavailable stage history for current data ($history)', async ({ history }) => {
+    mount(() => Response.json({}), { ...base, history })
+    await screen.findByRole('button', { name: 'review' })
+    expect(screen.queryByRole('time')).toBeNull()
+  })
+
 it('blocks commands against a stale model and offers a refresh', async () => {
-  const { calls, refresh } = mount(() => Response.json({}), { ...base, modelRevision: 'r2' })
+  const { calls, refresh } = mount(() => Response.json({}), { ...base, modelRevision: 'r2', history: [visit] })
   expect(await screen.findByRole('button', { name: 'review' })).toBeDisabled()
+  expect(screen.queryByRole('time')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
   expect(calls.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)

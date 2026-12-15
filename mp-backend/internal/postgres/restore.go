@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,6 +14,49 @@ import (
 )
 
 var rollbackPreview = errors.New("archive preview completed")
+
+// A completed import may itself have installed objects or roles that would
+// otherwise stop the publisher before it can check the registration row.
+func (r *RecordRepository) InspectRestore(ctx context.Context, p access.Principal, base string) error {
+	return r.run(ctx, p, func(t *recordTx) error {
+		if err := t.authorizeImport(base); err != nil {
+			return err
+		}
+		var applied bool
+		if err := t.QueryRow(ctx, "SELECT archive_restored FROM "+accountRegistration+" WHERE singleton").Scan(&applied); err != nil {
+			return err
+		}
+		if applied {
+			return transfer.ErrRestoreAlreadyApplied
+		}
+		return nil
+	})
+}
+
+// Diagnose a rejected claim under the same publication lock. An identity
+// without a lifecycle row still blocks the restore and cannot qualify as trash.
+func restoreBlocker(ctx context.Context, tx pgx.Tx, actor string) error {
+	var applied, onlyTrashedTasks bool
+	err := tx.QueryRow(ctx, `SELECT archive_restored,
+ NOT EXISTS (SELECT FROM `+layouts+`)
+ AND NOT EXISTS (SELECT FROM `+workflowDrafts+`)
+ AND EXISTS (SELECT FROM `+accountIdentities+` WHERE id NOT IN ($1,$2,$3))
+ AND NOT EXISTS (
+   SELECT FROM `+accountIdentities+` i LEFT JOIN `+lifecycle+` l USING (id)
+   WHERE i.id NOT IN ($1,$2,$3) AND (i.object_key <> 'Task' OR l.deleted_at IS NULL)
+ )
+ FROM `+accountRegistration+` WHERE singleton`, actor, access.SystemUserID, metadata.GeneralRoleID).Scan(&applied, &onlyTrashedTasks)
+	switch {
+	case err != nil:
+		return err
+	case applied:
+		return transfer.ErrRestoreAlreadyApplied
+	case onlyTrashedTasks:
+		return transfer.ErrRestoreTaskTrash
+	default:
+		return transfer.ErrRestoreNotEmpty
+	}
+}
 
 // PublishRestore accepts only a human administrator on a new installation.
 // The exclusive publication lock protects both the emptiness check and all
@@ -43,7 +87,7 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 			return err
 		}
 		if tag.RowsAffected() != 1 {
-			return records.ErrConflict
+			return restoreBlocker(ctx, tx, p.SubjectID)
 		}
 		restore = newRecordTx(ctx, tx, newRecordModel(c), p, records.GraphRules{})
 		restore.suppressWorkflows = true
@@ -72,7 +116,10 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 		if err := restore.restoreRows(plan, rows); err != nil {
 			return err
 		}
-		if err := rebuildComputations(ctx, tx, c, nil); err != nil {
+		// Ordinary formulas already have validated source columns. Restore
+		// their historical values and rebuild only inferred result caches.
+		steps := slices.DeleteFunc(changedComputations(c, nil), func(s calculationStep) bool { return len(s.columns) != 0 })
+		if err := rebuildComputations(ctx, tx, c, steps); err != nil {
 			return err
 		}
 		if err := restore.restorePresentation(plan.Presentation); err != nil {

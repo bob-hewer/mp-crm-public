@@ -129,6 +129,8 @@ type ResourceCatalog = {
   hours?: ReadonlyMap<string, WorkingHours>
 }
 
+type Panes = { treeOpen: boolean; resourcesOpen: boolean; hidden: string[] }
+
 type Props<T extends GanttTask> = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {
   tasks: readonly T[]
   assigneeName: CellProps['assigneeName']
@@ -140,19 +142,24 @@ type Props<T extends GanttTask> = Pick<CalendarPreviewProps, 'context' | 'today'
   onResourceDates?: CalendarOptions['datesSet']
   enforceCapacity?: boolean
   canAuto?: boolean
+  panes?: Panes
+  onPanesChange?: (panes: Panes) => void
 }
 
 const noBookings: readonly SharedBooking[] = []
 const noCapacity: ReadonlyMap<string, number> = new Map()
 
 export function GanttView<T extends GanttTask>({ context, text, today, tasks, assigneeName, open, onPropose,
-  catalog, reservations = noBookings, resourceLaneDidMount, onResourceDates, enforceCapacity, canAuto = true }: Props<T>) {
+  catalog, reservations = noBookings, resourceLaneDidMount, onResourceDates, enforceCapacity, canAuto = true,
+  panes, onPanesChange }: Props<T>) {
   const combined = !!catalog
   const taskOrder = useTimelineOrder()
-  const resourceView = useResourceView()
   const [timelineLink] = useState(createTimelineLink)
-  const [treeOpen, setTreeOpen] = useState(true)
-  const [resourcesOpen, setResourcesOpen] = useState(true)
+  const [local, setLocal] = useState<Panes>({ treeOpen: true, resourcesOpen: true, hidden: [] })
+  const settings = panes ?? local
+  const update = onPanesChange ?? setLocal
+  const { treeOpen, resourcesOpen, hidden } = settings
+  const resourceView = useResourceView({ hidden, setHidden: ids => update({ ...settings, hidden: ids }) })
   const [draft, setDraft] = useState<{ tasks: readonly GanttTask[]; fromResources: boolean }>()
   const [enabled, setAuto] = useState(false)
   const auto = canAuto && enabled
@@ -296,10 +303,10 @@ export function GanttView<T extends GanttTask>({ context, text, today, tasks, as
 
   return (
     <div className="flex min-h-64 flex-1 flex-col gap-2">
-      <PlanningPane label={text('gantt')} fitRows={!resourcesOpen} expanded={treeOpen} toggle={() => setTreeOpen(value => !value)}>
+      <PlanningPane label={text('gantt')} fitRows={!resourcesOpen} expanded={treeOpen} toggle={() => update({ ...settings, treeOpen: !treeOpen })}>
         {gantt}
       </PlanningPane>
-      <PlanningPane label={text('assignments')} expanded={resourcesOpen} toggle={() => setResourcesOpen(value => !value)}>
+      <PlanningPane label={text('assignments')} expanded={resourcesOpen} toggle={() => update({ ...settings, resourcesOpen: !resourcesOpen })}>
         {heading => <ResourceTimeline context={context} today={today} text={text} limits={catalog.limits} resources={catalog.rows} datesSet={onResourceDates}
           view={resourceView}
           drag={resourceDrag} reservations={reservations} tasks={draft?.tasks ?? tasks} setup={{ toolbar, timelineLink, heading, hideTimelineHeader: treeOpen }} />}

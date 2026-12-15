@@ -231,8 +231,50 @@ func newACLFixture(s *Service, c *metadata.Catalog, files fstest.MapFS) *aclFixt
 	}
 	f := &aclFixture{service: s, catalog: c, files: maps.Clone(files)}
 	snapshot := func() *metadata.Catalog { return f.catalog }
-	f.RecordRepository = s.Records(snapshot).WithRolePublication(fixtureRoleAcceptance(s, snapshot))
+	f.RecordRepository = s.Records(snapshot).WithRolePublication(f.initializeRecordRoles)
 	return f
+}
+
+// SQL fixtures choose their record grants explicitly. Seed the two module
+// grants in the same publication, as the normal role publisher does.
+func (f *aclFixture) initializeRecordRoles(ctx context.Context) error {
+	pending, err := f.service.PendingRoleKeys(ctx)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	roles, err := f.service.RoleKeys(ctx)
+	if err != nil {
+		return err
+	}
+	factory := resources.Factory()
+	template, err := metadata.ReadGeneralRoleTemplate(factory)
+	if err != nil {
+		return err
+	}
+	source := map[string][]byte{}
+	for name, file := range f.files {
+		source[name] = file.Data
+	}
+	admin, _, err := f.catalog.SeedRoleResources(roles, slices.Sorted(maps.Keys(pending)), template, source)
+	if err != nil {
+		return err
+	}
+	files := maps.Clone(f.files)
+	for _, name := range []string{"crm", "tasks"} {
+		if admin[name] != nil {
+			files["acl/admin/"+name+".json"] = &fstest.MapFile{Data: admin[name]}
+		}
+	}
+	c, err := metadata.LoadWithRoleKeys(factory, files, roles)
+	if err != nil {
+		return err
+	}
+	if err = f.service.PublishCatalogExpected(ctx, c.WithInitializedRoles(pending, true), false, f.catalog.Digest()); err != nil {
+		return err
+	}
+	f.catalog, f.files = c, files
+	f.service.PrepareRecordModel(c)
+	return nil
 }
 func (f *aclFixture) candidate(ctx context.Context, object string, p records.ObjectACL) (*metadata.Catalog, json.RawMessage, error) {
 	factory := resources.Factory()

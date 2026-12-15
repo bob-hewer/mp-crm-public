@@ -139,23 +139,26 @@ test('keeps edits and favorites per record, including a two-line title and separ
   await expect(title).toHaveValue('Новое имя')
 })
 
-test('shows enum pills, many-to-many tags, editor tools and stage controls', async ({ page }) => {
+test('shows enum pills, multi-select tags, editor tools and stage controls', async ({ page }) => {
   const priority = page.getByRole('combobox', { name: 'Приоритет' })
   await expect(priority.locator('.tag-frame svg')).toHaveCount(1)
   await priority.hover()
   await expect(priority).toHaveAccessibleDescription('Высокий')
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await priority.click()
-  await page.getByRole('option', { name: 'Без приоритета' }).click()
+  await expect(page.getByRole('option')).toHaveCount(3)
+  await page.getByRole('option', { name: 'Обычный' }).click()
   await priority.hover()
-  await expect(priority).toHaveText('Приоритет')
-  await expect(priority).toHaveAccessibleDescription('Без приоритета')
+  await expect(priority).toHaveText('Обычный')
+  await expect(priority).toHaveAccessibleDescription('Обычный')
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await priority.click()
-  await expect(page.getByRole('option', { name: 'Срочный' }).locator('.tag-frame svg')).toHaveCount(1)
-  await page.getByRole('option', { name: 'Срочный' }).click()
-  await expect(priority).toHaveText('Срочный')
+  await expect(page.getByRole('option', { name: 'Средний' }).locator('.tag-frame svg')).toHaveCount(1)
+  await page.getByRole('option', { name: 'Средний' }).click()
+  await expect(priority).toHaveText('Средний')
   const plus = page.getByRole('button', { name: 'Добавить тег' })
+  const main = page.locator('[data-card-block=main]')
+  await expect(main.locator('[data-card-tags]:last-child')).toBeVisible()
   const tag = page.getByRole('combobox', { name: 'Название тега' })
   await plus.click()
   await tag.fill('печать')
@@ -172,10 +175,11 @@ test('shows enum pills, many-to-many tags, editor tools and stage controls', asy
   await page.getByRole('tab', { name: 'Блоки' }).click()
   await expect(tools).toHaveCount(0)
   await page.getByRole('switch', { name: 'Полоса стадий' }).click()
+  await expect(main.locator('[data-card-tags] + [data-card-stages]:last-child')).toBeVisible()
   const stage = page.getByRole('button', { name: 'Согласование' })
   await stage.click()
   await expect(stage).toHaveAttribute('aria-pressed', 'true')
-  await expect(priority).toHaveText('Срочный')
+  await expect(priority).toHaveText('Средний')
 })
 
 test('the schedule places unmodified admin fields in a four-column grid', async ({ page }) => {
@@ -191,7 +195,11 @@ test('the schedule places unmodified admin fields in a four-column grid', async 
   })
   const types = ['dateRange', 'duration', 'time', 'datetime']
   await page.goto('/e2e/components.html?fields&admin')
-  const admin = await Promise.all(types.map(type => appearance(page.locator('[data-field-type="' + type + '"]'))))
+  const admin = await Promise.all(types.map(async type => {
+    const field = page.locator('[data-field-type="' + type + '"]')
+    await expect(field.locator('.control-frame').first()).toBeVisible()
+    return appearance(field)
+  }))
   await page.goto('/e2e/components.html?card')
   const trigger = page.getByRole('button', { name: 'Даты и напоминания' })
   const popup = page.getByRole('dialog', { name: 'Даты и напоминания' })
@@ -295,10 +303,12 @@ test('keeps entered text across locales and offers manual settings export when c
 })
 
 test('opening the tag editor in place preserves the chip and field positions without a visible caption', async ({ page }) => {
-  const field = page.locator('[data-field-type="relation_many"]')
+  // The floating Storybook settings panel covers the tag trigger at 280px.
+  await page.getByRole('button', { name: 'Свернуть панель' }).click()
+  const field = page.locator('[data-card-tags] [data-field-type="multi_enum"]')
   const add = field.getByRole('button', { name: 'Добавить тег' })
   const input = field.getByRole('combobox', { name: 'Название тега' })
-  const geometry = () => page.locator('[data-field-type="relation_many"] .tag-frame, [data-field-type="rich_text"]')
+  const geometry = () => page.locator('[data-card-tags] .tag-frame, [data-field-type="rich_text"]')
     .evaluateAll(nodes => nodes.map(node => {
       const { x, y, width, height } = node.getBoundingClientRect()
       return { x, y, width, height }
@@ -379,11 +389,14 @@ test('card hosts share the page background, surface blocks and list tabs without
     if (modal) await page.getByRole('switch', { name: 'Открывать в модалке' }).click()
     for (const name of ['Светлая тема', 'Тёмная тема']) {
       await page.getByRole('radio', { name }).click()
+      // The taller upload control brings the dialog tabs behind the preview settings.
+      if (modal) await page.getByRole('button', { name: 'Свернуть панель' }).click()
       const background = await page.locator('main[lang]').evaluate(node => getComputedStyle(node).backgroundColor)
       const surface = await card.locator('[data-card-title]').evaluate(node => getComputedStyle(node).backgroundColor)
       expect(surface).not.toBe(background)
       const host = modal ? page.getByRole('dialog', { name: 'Карточка записи' }) : page.locator('[data-record-panel]')
       await expect(host).toHaveCSS('background-color', background)
+      await expect(host).toHaveCSS('border-radius', modal ? '8px' : '0px')
       await expect(list.locator('..')).toHaveCSS('background-color', background)
       await expect(list).toHaveCSS('height', '36px')
       // Compare the rendered overlay against its page, independent of the CSS color syntax.
@@ -407,7 +420,7 @@ test('card hosts share the page background, surface blocks and list tabs without
       }
       await expect(panel).toHaveCSS('row-gap', '5px')
       await expect(card.locator('[data-card-block=comments]')).toHaveCSS('background-color', surface)
-      for (const block of [host, list, card.locator('[data-card-block=comments]')]) {
+      for (const block of [list, card.locator('[data-card-block=comments]')]) {
         await expect(block).toHaveCSS('border-radius', '8px')
       }
       // The title stays pinned above the scrollable fields. They form one surface.
@@ -425,13 +438,14 @@ test('card hosts share the page background, surface blocks and list tabs without
       await tab.hover()
       expect(await tab.evaluate(node => getComputedStyle(node.parentElement!, '::after').content)).toBe('none')
       await expect(panel.getByRole('button', { name: 'Сведения о записи' })).toBeVisible()
-      for (const name of ['Файлы', 'Задачи', 'История изменений']) {
+      for (const name of ['Задачи', 'Файлы', 'История изменений']) {
         await list.locator('[aria-selected=true]').press('ArrowRight')
         await expect(card.getByRole('tabpanel', { name })).toBeVisible()
       }
       await expect(panel).toBeHidden()
       await expect.poll(alignment).toBeLessThan(1)
       await tab.click()
+      if (modal) await page.getByRole('button', { name: 'Настроить карточку' }).click()
     }
   }
 })
@@ -443,16 +457,19 @@ test('card sections keep their expansion across tabs and follow the configured b
   await page.getByRole('tab', { name: 'История изменений' }).click()
   await page.getByRole('slider', { name: 'Между блоками, px' }).press('ArrowRight')
   await page.getByRole('tab', { name: 'Блоки' }).click()
-  await page.getByRole('switch', { name: 'История на отдельной вкладке' }).click()
+  await page.getByRole('switch', { name: 'Показывать вкладку истории' }).click()
   await expect(info).toHaveAttribute('aria-expanded', 'true')
   await expect(panel).toHaveCSS('row-gap', '6px')
-  const sections = panel.locator(':scope > section')
-  await expect(sections).toHaveCount(2)
-  const [first, second] = await sections.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()))
-  expect(second.top - first.bottom).toBe(6)
+  await expect(panel.locator(':scope > section')).toHaveCount(1)
+  const first = (await page.locator('[data-card-block=main]').boundingBox())!
+  const second = (await page.getByRole('tablist', { name: 'Вкладки карточки' }).boundingBox())!
+  expect(second.y - first.y - first.height).toBe(6)
   await expect(page.getByRole('tab', { name: 'История изменений' })).toHaveCount(0)
-  await panel.getByRole('button', { name: 'История изменений' }).click()
-  await expect(panel.getByText('Запись создана')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'История изменений' })).toHaveCount(0)
+  await expect(panel.getByText('Запись создана')).toHaveCount(0)
+  await page.getByRole('switch', { name: 'Показывать вкладку задач' }).click()
+  await expect(page.getByRole('tab', { name: 'Задачи' })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Файлы' })).toBeVisible()
 })
 
 test('the active pill slides and resizes, respects reduced motion and exports its tone', async ({ page }) => {
@@ -672,11 +689,62 @@ test('task tab counts context tasks and direct children and opens the same edita
   await tasks.click()
   await expect(tasks).toHaveAccessibleDescription('2')
   await page.getByRole('tab', { name: 'Блоки' }).click()
-  await page.getByRole('switch', { name: 'История на отдельной вкладке' }).click()
+  await page.getByRole('switch', { name: 'Показывать вкладку истории' }).click()
   const list = page.getByRole('tabpanel', { name: 'Задачи' })
   await expect(list.getByRole('listitem')).toHaveCount(2)
   await list.getByRole('checkbox').first().click()
   await list.getByRole('button', { name: 'Согласовать макет вывески' }).click()
   await expect(page.getByRole('checkbox', { name: 'Завершить' })).toBeChecked()
   await expect(tasks).toHaveAccessibleDescription('1')
+})
+
+test('a file drag temporarily replaces the message editor and keeps the text, reply and paperclip', async ({ page }) => {
+  const panel = page.locator('[data-card-block="comments"]')
+  const composer = panel.locator('form')
+  const editor = composer.getByRole('textbox')
+  const file = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['a'], 'demo.txt', { type: 'text/plain' }))
+    return data
+  })
+  const prompt = composer.locator('[data-drop-prompt]')
+  const clip = composer.getByRole('button', { name: 'Прикрепить файлы' })
+  await expect(editor).not.toBeFocused()
+  await expect(clip).not.toBeVisible()
+  await editor.hover()
+  await expect(prompt).not.toBeVisible()
+  const collapsed = (await composer.boundingBox())!
+  const previous = panel.getByRole('article').first()
+  const message = await previous.boundingBox()
+  await editor.dispatchEvent('dragenter', { dataTransfer: file })
+  await expect(prompt).toBeVisible()
+  await expect(prompt.locator('svg')).toHaveCount(1)
+  const expanded = (await prompt.boundingBox())!
+  expect(expanded.height).toBeGreaterThan(collapsed.height)
+  expect(expanded.y + expanded.height).toBe(collapsed.y + collapsed.height)
+  expect(await previous.boundingBox()).toEqual(message)
+  expect(await composer.boundingBox()).toEqual(collapsed)
+  await expect(editor).not.toBeFocused()
+  await expect(clip).not.toBeVisible()
+  await composer.dispatchEvent('dragleave', { dataTransfer: file })
+  await expect(prompt).not.toBeVisible()
+  await composer.dispatchEvent('dragenter', { dataTransfer: file })
+  await prompt.dispatchEvent('drop', { dataTransfer: file })
+  await expect(editor).toBeFocused()
+  await expect(clip).toBeVisible()
+  await expect(composer.getByText('demo.txt')).toBeVisible()
+  await composer.getByRole('button', { name: 'Убрать вложение' }).click()
+  expect(await composer.boundingBox()).toEqual(expanded)
+  await editor.dispatchEvent('drop', { dataTransfer: file })
+  await panel.getByRole('button', { name: 'Ответить' }).first().click()
+  await editor.fill('Проверка')
+  await editor.dispatchEvent('dragover', { dataTransfer: file })
+  await expect(prompt).toBeVisible()
+  await editor.dispatchEvent('drop', { dataTransfer: file })
+  await expect(prompt).not.toBeVisible()
+  await expect(editor).toHaveText('Проверка')
+  await expect(composer.getByText('demo.txt')).toHaveCount(2)
+  await expect(composer.getByText('Ответ Анна Котова')).toBeVisible()
+  await expect(clip).toBeVisible()
+  await expect(composer.locator('[data-file-zone]')).toHaveCount(0)
 })

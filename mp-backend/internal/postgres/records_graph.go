@@ -15,10 +15,11 @@ import (
 )
 
 type plannedRecord struct {
-	ref     records.Ref
-	create  bool
-	trashed bool
-	data    records.Input
+	ref             records.Ref
+	create          bool
+	trashed         bool
+	data            records.Input
+	trackCompletion bool
 }
 type endpoint struct {
 	anchor records.Ref
@@ -33,20 +34,22 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
-	transition     *pipelines.Transition
-	ruleEdits      map[endpoint][]endpoint
-	relationScopes relationScopes
-	merge          *mergePlan
-	batchRoots     []string
-	t              *recordTx
-	root           records.Ref
-	nodes          map[string]*plannedRecord
-	scopes         map[endpoint][]records.Ref
-	baselines      map[endpoint][]records.Ref
-	single         map[endpoint]records.Ref
-	edges          map[edge]bool
-	changed        map[records.Ref]bool
-	readable       map[records.Ref]bool
+	createCRMRoot   bool
+	transition      *pipelines.Transition
+	transitionGraph *pipelines.Model
+	ruleEdits       map[endpoint][]endpoint
+	relationScopes  relationScopes
+	merge           *mergePlan
+	batchRoots      []string
+	t               *recordTx
+	root            records.Ref
+	nodes           map[string]*plannedRecord
+	scopes          map[endpoint][]records.Ref
+	baselines       map[endpoint][]records.Ref
+	single          map[endpoint]records.Ref
+	edges           map[edge]bool
+	changed         map[records.Ref]bool
+	readable        map[records.Ref]bool
 }
 
 func (t *recordTx) newGraph(root records.Ref) *recordGraph {
@@ -416,6 +419,9 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		return err
 	}
 	if err := g.writeGenerated(); err != nil {
+		return err
+	}
+	if err := g.initializeBookingGrants(plan.touched); err != nil {
 		return err
 	}
 	for b, owners := range plan.fks {

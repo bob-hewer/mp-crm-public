@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 3,
   "settings": {
     "titleField": "name"
   },
@@ -10,6 +10,9 @@
       "settings": {
         "required": true
       }
+    },
+    "bookingEnabled": {
+      "type": "boolean"
     },
     "private": {
       "type": "boolean"
@@ -29,6 +32,12 @@
     },
     "board": {
       "type": "relation"
+    },
+    "owner": {
+      "type": "relation",
+      "settings": {
+        "editability": "read_only"
+      }
     }
   },
   "relations": {
@@ -45,6 +54,11 @@
     "board": {
       "targets": [
         "TaskBoard"
+      ]
+    },
+    "owner": {
+      "targets": [
+        "User"
       ]
     }
   }

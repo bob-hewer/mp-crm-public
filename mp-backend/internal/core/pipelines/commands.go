@@ -36,6 +36,7 @@ type Visit struct {
 }
 
 type State struct {
+	Pipeline      string   `json:"pipeline,omitempty"`
 	ModelRevision string   `json:"modelRevision"`
 	Version       int64    `json:"version"`
 	Field         string   `json:"field"`

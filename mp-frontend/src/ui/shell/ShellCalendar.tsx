@@ -12,7 +12,7 @@ import {
   IconClock, IconLayoutGrid, IconList, IconX,
 } from '@tabler/icons-react'
 import { addDays } from 'date-fns'
-import { memo, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import '@fullcalendar/react/skeleton.css'
 import '@fullcalendar/react/themes/classic/theme.css'
 import '@fullcalendar/react/themes/classic/palette.css'
@@ -40,6 +40,7 @@ export type CalendarViewGroup = {
 
 export type CalendarSetup = {
   timeline?: 'gantt' | 'mpTimeline'
+  allDayHeight?: number
   toolbar?: ReactNode
   heading?: ReactNode
   timelineLink?: ReturnType<typeof createTimelineLink>
@@ -99,6 +100,7 @@ const appearance = {
   dayLaneInnerClass: info => info.isStack || info.isNarrow ? '' : 'mx-0.5!',
   nowIndicator: true,
   allDayDividerClass: 'calendar-all-day-divider',
+  allDayHeaderDidMount: ({ el }) => el.closest('[role="row"]')?.classList.add('calendar-all-day-row'),
   displayEventEnd: true,
   eventTimeFormat: clock,
   eventInnerClass: 'calendar-event-inner',
@@ -159,7 +161,28 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
-  const views = useMemo(() => ({ ...appearance.views, ...setup?.options.views }), [setup?.options.views])
+  const grid = useRef<HTMLDivElement>(null)
+  const [available, setAvailable] = useState(0)
+  const requested = setup?.allDayHeight
+  useLayoutEffect(() => {
+    const node = grid.current
+    if (!node || requested === undefined) return
+    const measure = () => setAvailable(node.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [requested])
+  // Limit only the rendered band. The user's pixel preference survives a
+  // temporary reduction of the viewport, including an open side panel.
+  const allDayHeight = requested && Math.max(24, Math.min(requested, Math.floor(available / 4)))
+  const views = useMemo(() => {
+    const current = { ...appearance.views, ...setup?.options.views }
+    if (!allDayHeight) return current
+    // FullCalendar's automatic event limit takes precedence over a row count.
+    return { ...current, timeGrid: { ...current.timeGrid, dayMaxEvents: false,
+      dayMaxEventRows: Math.max(1, Math.floor(allDayHeight / 22)) } }
+  }, [setup?.options.views, allDayHeight])
   const groups = setup?.groups(mode) ?? workspaceViews
   const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
     : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
@@ -228,7 +251,9 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
           ))}
         </div>
       </div>
-      <div ref={timeline?.host} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
+      <div ref={timeline?.host ?? grid} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
+        data-manual-all-day={allDayHeight ? true : undefined}
+        style={allDayHeight ? { '--calendar-all-day-height': allDayHeight + 'px' } as CSSProperties : undefined}
         onPointerDownCapture={setup?.rowDates ? event => {
           const id = taskRow(event.target)
           pressedRow.current = id ? { id, x: event.clientX, y: event.clientY } : null

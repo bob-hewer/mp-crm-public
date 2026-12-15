@@ -13,10 +13,19 @@ import (
 // ManagerView is the public read model of the configuration manager. It
 // contains metadata and no record values. Caller authorization is separate.
 type ManagerView struct {
-	Revision        string              `json:"revision"`
-	Objects         []ManagerObjectView `json:"objects"`
-	FieldTypes      []ManagerTypeView   `json:"fieldTypes"`
-	RelationTargets []string            `json:"relationTargets"`
+	OptionCatalogs  map[string]ManagerOptionCatalog `json:"optionCatalogs,omitempty"`
+	Revision        string                          `json:"revision"`
+	Objects         []ManagerObjectView             `json:"objects"`
+	FieldTypes      []ManagerTypeView               `json:"fieldTypes"`
+	RelationTargets []string                        `json:"relationTargets"`
+}
+type ManagerOptionCatalog struct {
+	OptionCatalog
+	MultiUse      bool   `json:"multiUse,omitempty"`
+	PipelineBound bool   `json:"pipelineBound,omitempty"`
+	ReadOnly      bool   `json:"readOnly,omitempty"`
+	FactoryObject string `json:"factoryObject,omitempty"`
+	FactoryField  string `json:"factoryField,omitempty"`
 }
 type ManagerObjectView struct {
 	Key          string             `json:"key"`
@@ -69,6 +78,23 @@ func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
 
 func (c *Catalog) ManagerView() ManagerView {
 	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	if len(c.definitions.OptionCatalogs) != 0 {
+		// Warn about shared edits without exposing any hidden references.
+		uses := c.catalogUsage()
+		v.OptionCatalogs = map[string]ManagerOptionCatalog{}
+		for id, list := range c.definitions.OptionCatalogs {
+			source, fixed := c.factoryCatalogs[id]
+			if fixed && !c.listedFieldAccess(source.object, source.field).Visible {
+				continue
+			}
+			list.Names = maps.Clone(list.Names)
+			list.Options = slices.Clone(list.Options)
+			v.OptionCatalogs[id] = ManagerOptionCatalog{
+				OptionCatalog: list, MultiUse: uses[id] > 1, PipelineBound: c.pipelineCatalogs[id],
+				ReadOnly: c.readOnlyCatalog(id), FactoryObject: source.object, FactoryField: source.field,
+			}
+		}
+	}
 	if v.RelationTargets == nil {
 		v.RelationTargets = []string{}
 	}
@@ -101,8 +127,8 @@ func (c *Catalog) ManagerView() ManagerView {
 		}
 		for _, field := range slices.Sorted(maps.Keys(obj.Fields)) {
 			f := obj.Fields[field]
-			a := c.FieldAccess(key, field)
-			if !a.Visible || !fieldKeyVisible(policy.Fields[field], c.definitions.Protection["field-types/"+f.Type]) {
+			a := c.listedFieldAccess(key, field)
+			if !a.Visible {
 				continue
 			}
 			entry := ManagerFieldView{Key: field, Open: a.Open, Attributes: byField[field]}
@@ -181,11 +207,19 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				}
 			}
 		}
-		if key == "titleField" && raw != nil {
+		if objectFieldSetting(key) && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its
 			// identifier, even when the object allows choosing a different title.
 			var title string
 			if json.Unmarshal(raw, &title) != nil || !slices.Contains(desc.Choices, title) {
+				raw = nil
+			}
+		}
+		if key == "kanbanCreateInOptions" && raw != nil {
+			var group string
+			if json.Unmarshal(o.Settings["kanbanField"], &group) != nil ||
+				!slices.Contains(declarations["kanbanField"].Choices, group) ||
+				!c.FieldSetting(object, group, "/settings/options").Visible {
 				raw = nil
 			}
 		}

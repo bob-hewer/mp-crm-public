@@ -22,6 +22,9 @@ func CheckTransition(previous, next []byte) error {
 	if err != nil {
 		return fmt.Errorf("decode proposed metadata: %w", err)
 	}
+	if err := checkCatalogTransition(before, after); err != nil {
+		return err
+	}
 	// User's protected inverse is introduced with its factory membership object.
 	// Older business objects could use the same name and even the same edge
 	// shape. Adopting their existing user links would silently grant authority.
@@ -62,6 +65,14 @@ func CheckTransition(previous, next []byte) error {
 			if newField.Type != field.Type {
 				return migrationRequired(key, fmt.Errorf("retyping %s.%s requires a migration", key, name), "fields", name, "type")
 			}
+			if (field.Type == "enum" || field.Type == "multi_enum") && inlineCatalogMove(key, name, field, newField, before, after) {
+				field.Settings = maps.Clone(field.Settings)
+				if field.Settings == nil {
+					field.Settings = map[string]json.RawMessage{}
+				}
+				delete(field.Settings, "options")
+				field.Settings["optionSource"] = newField.Settings["optionSource"]
+			}
 			ft := before.FieldTypes[field.Type]
 			if err := stableSettings(key, name, field.Settings, newField.Settings, &ft); err != nil {
 				return fmt.Errorf("field %s.%s: %w", key, name, err)
@@ -80,6 +91,58 @@ func CheckTransition(previous, next []byte) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// A one-time source split can only point to the catalog derived for this
+// exact field. Existing bindings and published option identities stay fixed.
+func inlineCatalogMove(object, field string, old, next metadata.Field, before, after metadata.Definitions) bool {
+	if next.Settings["optionSource"] == nil || next.Settings["options"] != nil {
+		return false
+	}
+	var prior, source struct{ Kind, CatalogID string }
+	if raw := old.Settings["optionSource"]; raw != nil && (json.Unmarshal(raw, &prior) != nil || prior.Kind != "local") {
+		return false
+	}
+	if json.Unmarshal(next.Settings["optionSource"], &source) != nil || source.Kind != "catalog" || source.CatalogID != metadata.FieldCatalogID(object, field) {
+		return false
+	}
+	if _, exists := before.OptionCatalogs[source.CatalogID]; exists {
+		return false
+	}
+	items := old.Settings["options"]
+	if items == nil {
+		items = json.RawMessage("[]")
+	}
+	return compatibleOptions(items, after.OptionCatalogs[source.CatalogID].Options, migratingOptions)
+}
+
+// The UUID outlives each consumer. Removing an option from an independent
+// catalog leaves its key on existing records for a possible later return.
+// Moving older embedded lists into standalone sources must remain lossless.
+func checkCatalogTransition(before, after metadata.Definitions) error {
+	for id, prior := range before.OptionCatalogs {
+		next, ok := after.OptionCatalogs[id]
+		if !ok || prior.Key != "" && next.Key == "" || !compatibleOptions(prior.Options, next.Options, standaloneOptions) {
+			return fmt.Errorf("incompatible change to catalog %s", id)
+		}
+	}
+	for key, object := range before.Objects {
+		raw := object.Settings["optionCatalogs"]
+		if raw == nil || after.Objects[key].Settings["optionCatalogs"] != nil {
+			continue
+		}
+		var catalogs map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &catalogs); err != nil {
+			return err
+		}
+		for id, options := range catalogs {
+			if !compatibleOptions(options, after.OptionCatalogs[id].Options, migratingOptions) {
+				return migrationRequired(key, fmt.Errorf("missing options in catalog %s", id), "settings", "optionCatalogs", id)
+			}
+		}
+		delete(object.Settings, "optionCatalogs")
 	}
 	return nil
 }
@@ -103,24 +166,6 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 		old, next := before[key], after[key]
 		if string(old) == string(next) || key == "label" || key == "description" {
 			continue
-		}
-		if ft == nil && key == "optionCatalogs" {
-			var prev, candidate map[string]json.RawMessage
-			if len(old) == 0 {
-				continue
-			}
-			if json.Unmarshal(old, &prev) == nil && json.Unmarshal(next, &candidate) == nil {
-				keep := true
-				for id, items := range prev {
-					if !retainsOptions(items, candidate[id], true) {
-						keep = false
-						break
-					}
-				}
-				if keep {
-					continue
-				}
-			}
 		}
 		if ft != nil && key == "optionSource" {
 			var previous, proposed struct{ CatalogID string }
@@ -148,7 +193,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			if decl, declared := ft.Settings[key]; declared {
 				switch key {
 				case "options":
-					if (decl.Kind == "textList" || decl.Kind == "optionList") && retainsOptions(old, next, false) {
+					if (decl.Kind == "textList" || decl.Kind == "optionList") && compatibleOptions(old, next, inlineOptions) {
 						continue
 					}
 				case "access", "systemManaged", "pipelineRole", "pipelinePolicyRevision", "workflowService", "version":
@@ -170,13 +215,20 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 	return nil
 }
 
-// An existing finite list can be reordered or extended without invalidating
-// a stored key. Introducing a first inline list may narrow an unrestricted
-// field. A shared UUID already names a finite list, even when it is empty.
-func retainsOptions(before, after json.RawMessage, shared bool) bool {
+type optionTransition int
+
+const (
+	inlineOptions optionTransition = iota
+	migratingOptions
+	standaloneOptions
+)
+
+// Introducing a first inline list may narrow an unrestricted field. A shared
+// UUID already names a finite list, even when it is empty.
+func compatibleOptions(before, after json.RawMessage, change optionTransition) bool {
 	index := func(raw json.RawMessage) (map[string]string, bool) {
 		var items []json.RawMessage
-		if json.Unmarshal(raw, &items) != nil || items == nil || !shared && len(items) == 0 {
+		if json.Unmarshal(raw, &items) != nil || items == nil || change == inlineOptions && len(items) == 0 {
 			return nil, false
 		}
 		options := make(map[string]string, len(items))
@@ -208,7 +260,11 @@ func retainsOptions(before, after json.RawMessage, shared bool) bool {
 		return false
 	}
 	for key, id := range old {
-		if newID, exists := next[key]; !exists || id != newID {
+		newID, exists := next[key]
+		if !exists && change == standaloneOptions {
+			continue
+		}
+		if !exists || id != newID {
 			return false
 		}
 	}

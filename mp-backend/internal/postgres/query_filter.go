@@ -133,7 +133,7 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 	return stmt, err
 }
 
-const maxQueryJoins = 8
+const maxQueryJoins = expressions.MaxQueryJoins
 
 type filterCompiler struct {
 	tx          *recordTx
@@ -239,6 +239,9 @@ func availableLink(fk, alias string) string {
 
 func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 	if len(n.Args) > 0 {
+		if field, values := n.MembershipList(); field != "" && c.inverse == nil {
+			return c.has(field, values)
+		}
 		parts := make([]string, 0, len(n.Args))
 		for _, child := range n.Args {
 			stmt, err := c.node(child)

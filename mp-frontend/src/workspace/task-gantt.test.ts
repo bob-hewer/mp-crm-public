@@ -95,3 +95,50 @@ it('splits a multi-year resource timeline at both planning boundaries, starting 
     for (const [i, period] of intervals.entries()) if (i) expect(period.start).toEqual(intervals[i - 1].end)
   }
 })
+
+it('keeps occupations separate from long work when one person has several resource roles', () => {
+  const role = (n: number) => ({ ...row(n), values: { name: 'Role ' + n, kind: 'person', contactId: id(20), sectionId: id(30) },
+    relationAccess: { contact: { canOpen: true }, section: { canOpen: true } } })
+  const folder = { ...row(30), values: { name: 'Sessions' } }
+  const task = { ...person, values: { ...person.values, requestedPerformers: [{ id: id(6), canOpen: true }] } }
+  const model = ganttModel([task])
+  const data = resourceModel(model, [role(5), role(6)], [{ ...row(7), values: { ...row(7).values, resourceId: id(5) } }],
+    key => key, new Map([[folder.id, folder]]))
+  expect(data.rows.find(row => row.title === 'Role 6')?.category.title).toBe('Sessions')
+  expect(data.tasks[0].assignee).toBe('resource:' + id(6))
+  expect(data.reservations[0].assignee).toBe('resource:' + id(5))
+  expect(data.users.has('resource:' + id(6))).toBe(false)
+  expect(changesForPlan(schema, { ...model, tasks: data.tasks }, data.tasks, grants, data.users)).toEqual([])
+  expect(changesForPlan(schema, { ...model, tasks: data.tasks }, [{ ...data.tasks[0], end: new Date(+data.tasks[0].end + 60000) }],
+    grants, data.users)).toEqual([{ id: person.id, version: person.version,
+      values: { end: new Date(+data.tasks[0].end + 60000).toISOString(), duration: 7260 } }])
+  expect(changesForPlan(schema, { ...model, tasks: data.tasks }, [{ ...data.tasks[0], assignee: 'resource:' + id(5) }],
+    grants, data.users)).toBeUndefined()
+  for (const roles of [[role(5), role(6)], [role(6), role(5)]]) {
+    const user = resourceModel(ganttModel([person]), roles, [], key => key)
+    expect(user.tasks[0].assignee).toBe(id(20))
+    expect(user.rows.find(item => item.id === id(20))?.title).toBe('Alex')
+    const requested = (values: RecordRow['values']) =>
+      resourceModel(ganttModel([{ ...task, values: { ...task.values, ...values } }]), roles, [], key => key).tasks[0]
+    expect(requested({ assigneeId: null, assigneeName: null }).assignee).toBe('resource:' + id(6))
+    expect(requested({ assigneeId: id(21) }).assignee).toBe(id(21))
+    expect(requested({ requestedPerformers: [{ id: id(5), canOpen: false }] }).assignee).toBe(id(20))
+    expect(requested({ requestedPerformers: [{ id: id(5), canOpen: true }, { id: id(6), canOpen: true }] }).assignee).toBe(id(20))
+  }
+})
+
+it('shows category WIP per role and honours individual limits including zero', () => {
+  const sections = new Map([
+    [id(30), { ...row(30), values: { requiresPresence: false, wipLimit: 3 } }],
+    [id(31), { ...row(31), values: { requiresPresence: true, wipLimit: 4 } }],
+  ])
+  const role = (n: number, section: number, values: RecordRow['values'] = {}, canOpen = true) => ({
+    ...row(n), values: { kind: 'person', capacity: 5, sectionId: id(section), ...values },
+    relationAccess: { section: { canOpen } },
+  })
+  const data = resourceModel(ganttModel([]), [
+    role(1, 30, { wipLimit: 1 }), role(2, 30, { taskWipLimit: 0 }), role(3, 31, { taskWipLimit: 1 }),
+    role(4, 31, { kind: 'equipment', wipLimit: 2 }), role(5, 31, {}, false), role(6, 31, { capacity: 1 }),
+  ], [], key => key, sections)
+  expect([...data.limits.values()]).toEqual([3, 0, 4, 2, 5, 1])
+})

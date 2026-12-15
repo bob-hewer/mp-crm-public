@@ -1,11 +1,11 @@
 import { useLingui } from '@lingui/react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
 import { defaultAppearance } from '../ui/control-appearance'
-import { recordSchema, translateSchema, type Schema } from './schema'
+import { catalog, recordSchema, translateCatalog, translateSchema, type Schema } from './schema'
 
 const authKey = ['web', 'iam', 'auth'] as const
 
@@ -40,6 +40,14 @@ export function useAccount(session: BrowserSession) {
 
 export type Screen = { dark: boolean; csrfToken: string; schema: Schema }
 export const quiet = { retry: false, gcTime: 0, networkMode: 'always' } as const
+
+export function catalogQuery(subject: string | undefined, locale: string) {
+  return {
+    ...quiet, queryKey: ['crm', 'catalog', subject],
+    select: (data: z.infer<typeof catalog>) => translateCatalog(data, locale),
+    queryFn: async ({ signal }: { signal: AbortSignal }) => catalog.parse(await request('records', { method: 'GET' }, signal)),
+  }
+}
 
 export function schemaQuery(subject: string | undefined, object: string, locale: string) {
   return {
@@ -95,10 +103,11 @@ export const capabilities = z.object({
   revision: z.string(),
   items: z.array(z.object({ id: z.guid(), version: z.int(), actions: z.string().array() })),
 })
-export function useCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, version?: number | readonly number[]) {
+export function useCapabilities(screen: Screen | undefined, ids: string[], trash = false, version?: number | readonly number[]) {
   return useQuery({
-    ...quiet, enabled: ids.length > 0, queryKey: ['crm', 'rights', schema.object, schema.revision, ids, trash, version],
-    queryFn: async ({ signal }) => {
+    ...quiet, queryKey: ['crm', 'rights', screen?.schema.object, screen?.schema.revision, ids, trash, version],
+    queryFn: !screen || !ids.length ? skipToken : async ({ signal }) => {
+      const { schema, csrfToken } = screen
       const result = capabilities.parse(await request('records/' + schema.object + '/capabilities', {
         method: 'POST', csrfToken, body: trash ? { ids, trash } : { ids },
       }, signal))

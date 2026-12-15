@@ -115,6 +115,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		shared.Components["schemas"][name] = schema
 	}
 	extendEditorSchemas(shared.Components["schemas"])
+	extendTagSchemas(shared.Components["schemas"])
 	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
 	for name, schema := range planningSchemas() {
 		shared.Components["schemas"][name] = schema
@@ -319,6 +320,12 @@ func browserSchemas() map[string]obj {
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
+		"TrashCount": object([]string{"object", "total"}, obj{
+			"object": str, "total": obj{"type": "integer", "minimum": 1},
+		}),
+		"TrashSummary": object([]string{"items"}, obj{
+			"items": obj{"type": "array", "items": ref("TrashCount")},
+		}),
 		"UpsertConflict": {
 			"type": "object", "additionalProperties": false,
 			"required": []string{"id", "createdAt", "values", "actorId", "reason"},
@@ -361,8 +368,9 @@ func browserSchemas() map[string]obj {
 		"Login": object([]string{"login", "password"}, obj{"login": obj{"type": "string", "description": "Account login or email address."}, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Publication": object([]string{"revision", "objects"}, obj{
 			"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}},
-			"background": obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes."},
-			"retypes":    obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
+			"catalogOptions": ref("CatalogOptionEdits"),
+			"background":     obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes or catalogOptions."},
+			"retypes":        obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
 		}),
 		"RetypeConfirmation": obj{"type": "object", "additionalProperties": false,
 			"description": "Confirm an irreversible change of a stored calculation result at the submitted revision. The old column is archived. Review the old and new result types before confirming.",
@@ -374,6 +382,13 @@ func browserSchemas() map[string]obj {
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
+		"RoleInspection": obj{"allOf": []any{ref("RoleDefinition"), obj{
+			"type": "object", "description": "Delegated readers receive only the selected role's grants. Administrators edit full object policies separately.",
+			"required": []string{"roleId", "policies"},
+			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants"}, obj{
+				"grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
+			})}},
+		}}},
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
 		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
@@ -393,8 +408,12 @@ func themeSchemas() map[string]obj {
 		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
 	}
 	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
-		"jobs": actions("read", "update"), "storage": actions("read", "update"),
-		"metadata": actions("read", "update"), "apiKeys": actions("update"),
+		"users": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
+		"audit": actions("read"), "automations": actions("read", "create", "update"),
+		"webhooks": actions("update"), "triggers": actions("update"),
+		"jobs": actions("read", "create", "update"), "storage": actions("read", "update"),
+		"metadata": actions("read", "update"), "apiKeys": actions("read", "create", "update"),
+		"actions": actions("read", "create", "update"), "crm": actions("read"), "tasks": actions("read"),
 	}}
 	revision := obj{"type": "integer", "minimum": 0, "maximum": preferences.MaxRevision}
 	values := obj{"type": "object", "maxProperties": preferences.MaxKeys, "propertyNames": obj{"type": "string", "maxLength": preferences.MaxKeyLength, "pattern": preferences.KeyPattern}, "additionalProperties": true, "description": "Flat map of atomic setting keys to opaque JSON values. An empty map clears this layer."}
@@ -415,7 +434,7 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("ObjectPolicy"))
 	}
 	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
-		success["content"] = jsonContent(ref("RoleDefinition"))
+		success["content"] = jsonContent(obj{"anyOf": []any{ref("RoleDefinition"), ref("RoleInspection")}})
 	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {
@@ -452,7 +471,7 @@ func browserOperation(r endpoint) obj {
 		}
 	}
 
-	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
+	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
 		responses["409"] = webError("409")
 	}
 	if r.path == "/admin/metadata" && r.method == http.MethodPost {
@@ -470,6 +489,11 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/trash":
+		success["content"] = jsonContent(ref("TrashSummary"))
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
 	case "/admin/api-keys":
 		if r.method == http.MethodGet {
 			success["content"] = jsonContent(ref("KeyPage"))
@@ -481,6 +505,29 @@ func browserOperation(r endpoint) obj {
 			for _, code := range []string{"400", "401", "403", "503"} {
 				responses[code] = webError(code)
 			}
+		}
+	case "/options":
+		success["content"] = jsonContent(ref("CreatedOption"))
+		op["description"] = "Find or append a choice through an editable field with allowCustomOptions. The server resolves the catalog and private draft. Store the returned key with the record in a separate save."
+		for _, code := range []string{"400", "401", "403", "404", "409", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
+	case "/tags":
+		success["content"] = jsonContent(ref("TagCatalog"))
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method != "GET" {
+			for _, code := range []string{"409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
+		if r.method == "POST" {
+			op["description"] = "Send up to 16 KiB. Supply draftRevision for a private draft. The response key identifies the active option. Save it separately in the record's tagField array."
+			success["content"] = jsonContent(ref("CreatedTag"))
+			responses["404"] = webError("404")
+		} else if r.method == "PUT" {
+			op["description"] = "Send the complete catalog at its observed version, up to 1 MiB. Omit a tag to remove its definition. Stored keys remain on records."
 		}
 	case "/workspace", "/admin/workspace", "/workspace/preferences":
 		success["content"] = jsonContent(ref("WorkspaceState"))

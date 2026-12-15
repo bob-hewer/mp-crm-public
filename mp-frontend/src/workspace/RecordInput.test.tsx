@@ -7,7 +7,7 @@ import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordInput } from './RecordInput'
 import { PreferencesContext, resolvePreferences } from './preferences'
-import type { FieldInfo } from './schema'
+import { translateSchema, type FieldInfo } from './schema'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const row = { object: 'Order', id, version: 4, values: { amount: '11.00', unit: 'EUR' } }
@@ -23,6 +23,169 @@ const edit = (value: string) => fireEvent.change(screen.getByRole('textbox'), { 
 const commit = () => fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
 
 afterEach(() => vi.unstubAllGlobals())
+
+const office: FieldInfo = { type: 'contact', create: true, update: true, multiple: false,
+  settings: { label: 'Office' },
+  attributes: [
+    { key: 'officeKind', role: 'kind', kind: 'text', sortable: true },
+    { key: 'officeValue', role: 'value', kind: 'text', sortable: true },
+    { key: 'officeLabel', role: 'label', kind: 'text', sortable: true },
+  ],
+}
+const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
+const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
+
+it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const phone = { ...office, type: 'phone', attributes: [office.attributes[1]] }
+  const renderPhone = (officeValue: string, displayFormat?: string) =>
+    <PreferencesContext.Provider value={{ ...resolvePreferences(), defaultCountry: 'RU', displayFormat: 'compact' }}>
+      <FieldSet locale="en" layout="linear" copy={copy}>
+        <RecordInput {...props} name="office" field={{ ...phone, settings: displayFormat ? { ...phone.settings, displayFormat } : phone.settings }}
+          row={{ ...row, values: { officeValue } }} mode="create" onChange={change} />
+      </FieldSet>
+    </PreferencesContext.Provider>
+  const { rerender } = render(renderPhone(''))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  await user.click(input)
+  expect(screen.getByRole('combobox')).toHaveTextContent('+7')
+  expect(input).toHaveFocus()
+  await user.keyboard('{Escape}')
+  rerender(renderPhone('+7'))
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  rerender(renderPhone('+12025550129'))
+  expect(input).toHaveValue('+12025550129')
+  const compact = parseFloat(input.style.width)
+  rerender(renderPhone('+12025550129', 'parentheses'))
+  expect(input).toHaveValue('+1 (202) 555-0129')
+  expect(parseFloat(input.style.width)).toBeGreaterThan(compact)
+  await user.click(input)
+  expect(screen.getByRole('combobox')).toHaveTextContent('+1')
+  expect(input).toHaveValue('202 555 0129')
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('keeps URL display links and editing separate, including after Escape', async () => {
+  const user = userEvent.setup()
+  const url = 'http://example.org/Mix'
+  const renderUrl = (officeValue: string, editable = true) => <FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={{ ...office, type: 'url', create: editable, attributes: [office.attributes[1]] }}
+      row={{ ...row, values: { officeValue } }} mode="create" />
+  </FieldSet>
+  const { rerender } = render(renderUrl('https://'))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByText('https://')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  rerender(renderUrl(url))
+  const link = screen.getByRole('link', { name: url })
+  expect(link).toHaveAttribute('href', url)
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  link.addEventListener('click', event => event.preventDefault())
+  await user.click(link)
+  expect(link.closest('[data-field-mode]')).toHaveAttribute('data-field-mode', 'view')
+  await user.click(input)
+  expect(input).toHaveFocus()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(input).toHaveValue('example.org/Mix')
+  expect(input).toHaveAttribute('aria-description', 'http://')
+  await user.clear(input)
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('link', { name: url })).toBeVisible()
+  rerender(renderUrl(url, false))
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByRole('link', { name: url })).toHaveAttribute('href', url)
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeVisible()
+  for (const raw of ['javascript:alert(1)', 'ftp://example.org', 'https://user@example.org', 'https://']) {
+    rerender(renderUrl(raw, false))
+    expect(screen.queryByRole('link')).toBeNull()
+  }
+})
+
+it('shows contact labels and applies the field or account phone format without exposing kind codes', () => {
+  const phone = '+12025550129'
+  const values = { officeKind: 'phone', officeValue: phone, officeLabel: 'Office',
+    contacts: [{ kind: 'email', value: 'hello@example.org', label: 'Work' }, { kind: 'phone', value: phone, label: 'Home' }] }
+  const contacts = { ...office, type: 'multi_contact', multiple: true, update: false, settings: { displayFormat: 'spaced' } }
+  render(<PreferencesContext.Provider value={{ ...resolvePreferences(), displayFormat: 'compact' }}>
+    <FieldSet locale="en" layout="linear">
+      <RecordInput {...props} name="office" field={{ ...office, update: false }} row={{ ...row, values }} mode="saved" />
+      <RecordInput {...props} name="contacts" field={contacts} row={{ ...row, values }} mode="saved" />
+    </FieldSet>
+  </PreferencesContext.Provider>)
+  expect(screen.getByText('+12025550129 · Office')).toBeVisible()
+  expect(screen.getByText('hello@example.org · Work, +1 202 555 0129 · Home')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it.each([
+  ['label', officeValues.officeValue, officeValues.officeLabel],
+  ['value', officeValues.officeLabel, officeValues.officeValue],
+])('shows only the visible part of a contact when the schema withholds the %s', (role, visible, hidden) => {
+  const partial = { ...office, attributes: office.attributes.filter(attr => attr.role !== role) }
+  render(<RecordInput {...props} name="office" field={partial} row={{ ...row, values: officeValues }} mode="saved" />)
+  expect(screen.getByText(visible)).toBeVisible()
+  expect(screen.queryByText(hidden)).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it.each(['linear', 'tile'] as const)('keeps the contact segments in the %s layout through edit and cancellation', async layout => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(<FieldSet layout={layout} locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={office} row={{ ...row, values: officeValues }} mode="create" onChange={change} />
+  </FieldSet>)
+  const address = screen.getByRole('textbox', { name: 'Office' })
+  const note = screen.getByRole('textbox', { name: 'Contact label' })
+  const group = screen.getByRole('group', { name: 'Office' })
+  expect(group).toContainElement(address)
+  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Contact type' }))
+  expect(group.contains(note)).toBe(layout === 'linear')
+  expect(group).toContainElement(screen.getByRole('button', { name: 'Copy' }))
+  await user.click(note)
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
+  expect(note).toHaveValue('')
+  expect(address).toHaveValue(officeValues.officeValue)
+  expect(change).toHaveBeenLastCalledWith({ ...officeValues, officeLabel: '' })
+  await user.keyboard('{Escape}')
+  expect(note).toHaveValue(officeValues.officeLabel)
+  expect(change).toHaveBeenLastCalledWith(officeValues)
+})
+
+it('retains a pasted website and contact label when the user changes the kind', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(<FieldSet locale="en">
+    <RecordInput {...props} name="office" field={office} row={{ ...row, values: officeValues }} mode="admin" onChange={change} />
+  </FieldSet>)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Office' }), { target: { value: 'example.org' } })
+  await user.click(screen.getByRole('combobox', { name: 'Contact type' }))
+  await user.click(screen.getByRole('option', { name: 'URL' }))
+  expect(change).toHaveBeenLastCalledWith({ ...officeValues, officeKind: 'url', officeValue: 'https://example.org' })
+})
+
+it('shows a contact entry hint and keeps the kind selector and clear actions local to editing', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  const contacts = { ...office, type: 'multi_contact', multiple: true }
+  const saved = { kind: 'email', value: 'first@example.org', label: 'First' }
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={contacts} row={{ ...row, values: { office: [saved] } }} mode="create" onChange={change} />
+  </FieldSet>)
+  const entry = screen.getByPlaceholderText('Add a contact')
+  expect(screen.getAllByRole('combobox')).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(1)
+  await user.type(entry, 'A@EXAMPLE.ORG')
+  expect(screen.getAllByRole('combobox')).toHaveLength(2)
+  expect(change).toHaveBeenLastCalledWith({ office: [saved, { kind: 'email', value: 'A@example.org', label: '' }] })
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[0])
+  expect(change).toHaveBeenLastCalledWith({ office: [saved] })
+})
 
 it.each(['createdAt', 'updatedAt', 'formula'])('renders %s instants in the selected zone without changing ordinary text', type => {
   const raw = '2026-12-14T22:25:59.677007Z'
@@ -199,6 +362,40 @@ it('guards the card from blur through the last queued save and notifies the owne
   expect(input).toHaveValue('13')
 })
 
+it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for the grant check and handles %s', async outcome => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ id, version: 6, values: { amount: '12', unit: 'EUR' } }))
+  vi.stubGlobal('fetch', fetch)
+  const failed = vi.fn()
+  const pending = vi.fn()
+  const view = (access: 'checking' | 'granted' | 'denied', snapshot = row) =>
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict"
+      access={access} onPendingChange={pending} onFailure={failed}>
+      <RecordInput {...props} row={snapshot} mode="saved" />
+    </RecordFields>
+  const { rerender } = render(view('granted'))
+  edit('12')
+  rerender(view('checking', { ...row, version: 5 }))
+  commit()
+  expect(pending).toHaveBeenLastCalledWith(true)
+  expect(failed).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+  expect(screen.getByRole('textbox')).toHaveValue('12')
+  const next = { ...row, id: outcome === 'switched' ? person : row.id, version: 5,
+    values: { ...row.values, amount: outcome === 'changed' ? '13.00' : row.values.amount } }
+  rerender(view(outcome === 'denied' ? 'denied' : 'granted', next))
+  await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
+  if (outcome === 'granted') {
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ version: 5, values: { amount: '12', unit: 'EUR' } })
+    expect(failed).not.toHaveBeenCalled()
+  } else {
+    expect(fetch).not.toHaveBeenCalled()
+    if (outcome === 'switched') expect(screen.getByRole('textbox')).not.toHaveValue('12')
+    else expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === 'denied' ? 403 : 409 }))
+  }
+})
+
 it('keeps withheld roles out of writes and applies visibility hints to the complete field', () => {
   const { rerender } = render(<RecordInput {...props} mode="saved" row={{ ...row, values: { amount: '25.00' } }} />)
   expect(screen.queryByRole('textbox')).toBeNull()
@@ -249,6 +446,23 @@ it('respects per-field boolean presentation and preserves a false selection in a
   expect(change).toHaveBeenLastCalledWith({ active: false })
 })
 
+it('keeps both, presence and work-in-progress modes distinct in a resource category draft', async () => {
+  const change = vi.fn()
+  const mode = translateSchema({ revision: 'r', maxHops: 2, object: 'ResourceSection', fields: {
+    requiresPresence: { ...field, type: 'boolean', settings: { displayMode: 'select', nullable: true },
+      attributes: [{ key: 'requiresPresence', kind: 'boolean', role: 'value', sortable: true }] },
+  } }, 'en').fields.requiresPresence
+  render(<FieldSet locale="en"><RecordInput {...props} name="requiresPresence" field={mode} mode="create"
+    row={{ object: 'ResourceSection', id, values: { requiresPresence: null } }} onChange={change} /></FieldSet>)
+  const select = screen.getByRole('combobox', { name: 'Work mode' })
+  expect(select).toHaveTextContent('Both modes')
+  for (const [name, value] of [['Presence required', true], ['Long-running work without booking (WIP)', false], ['Both modes', null]] as const) {
+    await userEvent.click(select)
+    await userEvent.click(screen.getByRole('option', { name }))
+    expect(change).toHaveBeenLastCalledWith({ requiresPresence: value })
+  }
+})
+
 it('keeps a non-inline field readable and honors its copy preference', () => {
   const time: FieldInfo = { ...field, type: 'date', settings: { label: 'Start', displayFormat: 'yyyy/MM/dd',
     presentation: { inlineEditable: false, copyable: false } },
@@ -259,4 +473,216 @@ it('keeps a non-inline field readable and honors its copy preference', () => {
   expect(screen.getByText('2026/03/19')).toBeVisible()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+})
+
+it('keeps option publication out of previews, restricted fields and protected catalogs', () => {
+  const source = { kind: 'catalog', catalogId: id }
+  const style: FieldInfo = { ...office, type: 'enum', attributes: [office.attributes[1]],
+    settings: { label: 'Style', options: ['plain'], optionSource: source, allowCustomOptions: true } }
+  const record = { ...row, values: { officeValue: 'plain' } }
+  const input = { ...props, field: style, row: record }
+  const { rerender } = render(<RecordInput {...input} mode="admin" row={{ ...record, id: '' }} />)
+  const select = () => expect(screen.getByRole('combobox', { name: 'Style' }).tagName).toBe('BUTTON')
+  select()
+  rerender(<RecordInput {...input} mode="admin" />)
+  select()
+  rerender(<RecordInput {...input} mode="create" />)
+  select()
+  rerender(<RecordInput {...input} mode="saved" row={{ ...record, ruleStates: { price: { optionKeys: ['plain'] } } }} />)
+  select()
+  rerender(<RecordInput {...input} mode="saved"
+    field={{ ...style, settings: { label: 'Style', options: ['plain'], optionSource: source } }} />)
+  select()
+})
+
+it('creates custom choices on drafts and keeps a saved multi-selection through a live resync', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  const catalogId = '09781dce-9372-4ecd-83ab-b65ffa0e3c9f'
+  const options = ['plain', { key: 'design', label: 'Design', active: true }, { key: 'old', label: 'Retired', active: false }]
+  const single: FieldInfo = { type: 'enum', multiple: false, create: true, update: true,
+    attributes: [{ key: 'style', role: 'value', kind: 'text', sortable: true }],
+    settings: { label: 'Style', allowCustomOptions: true, optionSource: { kind: 'catalog', catalogId }, options } }
+  const multi: FieldInfo = { ...single, type: 'multi_enum', multiple: true }
+  client.setQueryData(['crm', 'schema', undefined, 'Order'], { object: 'Order', revision: 'r1', fields: { style: single, other: multi } })
+  const posts: object[] = []
+  const patches: object[] = []
+  let release!: () => void
+  const published = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url === '/api/web/options' && init.method === 'POST') {
+      posts.push(body)
+      if (body.label === 'Unavailable') return Response.json({}, { status: 403 })
+      if (!body.draftRevision) await published
+      const key = body.draftRevision ? 'print' : 'cut'
+      return Response.json({ key, catalogId, revision: 'r' + posts.length,
+        options: [...options, { key, label: key, labels: { en: body.label }, active: true }] })
+    }
+    expect(url).toBe('/api/web/records/Order/' + id)
+    expect(init.method).toBe('PATCH')
+    patches.push(body)
+    return Response.json({ id, version: 6, values: body.values })
+  })
+  const change = vi.fn()
+  const draft = { ...row, values: { style: 'plain' } }
+  const input = { ...props, field: single, name: 'style', row: draft }
+  const { rerender } = render(<QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordInput {...input} mode="create" revision={3} onChange={change} />
+  </FieldSet></QueryClientProvider>)
+  const type = async (label: string) => {
+    const input = screen.getByRole('combobox', { name: 'Style' })
+    await user.click(input)
+    await user.clear(input)
+    await user.keyboard(label + '{Enter}')
+  }
+  await type('Retired')
+  expect(change).not.toHaveBeenCalled()
+  await type('dESIGN')
+  expect(change).toHaveBeenLastCalledWith({ style: 'design' })
+  expect(posts).toHaveLength(0)
+  await type('Unavailable')
+  expect(await screen.findByText(/Could not add the option/)).toBeVisible()
+  expect(change).toHaveBeenCalledOnce()
+  await type('  Print  ')
+  await waitFor(() => expect(change).toHaveBeenLastCalledWith({ style: 'print' }))
+  expect(posts[1]).toEqual({ object: 'Order', id, draftRevision: 3, field: 'style', label: 'Print', locale: 'en' })
+  expect(screen.getByRole('combobox', { name: 'Style' })).toHaveValue('Print')
+  expect(client.getQueryData(['crm', 'schema', undefined, 'Order'])).toMatchObject({
+    revision: 'r2', fields: { other: { settings: { options: expect.arrayContaining([expect.objectContaining({ key: 'print' })]) } } },
+  })
+  expect(patches).toHaveLength(0)
+  const snapshot = { ...row, values: { style: ['design', 'legacy'] } }
+  const saved = (paused: boolean, version = 4) => <QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordFields object="Order" csrfToken="test" snapshot={{ ...snapshot, version }} paused={paused} error="error" conflict="conflict">
+      {!paused && <RecordInput {...input} field={multi} mode="saved" row={snapshot} />}
+    </RecordFields>
+  </FieldSet></QueryClientProvider>
+  rerender(saved(false))
+  await type('Cut')
+  expect(posts[2]).toEqual({ object: 'Order', id, field: 'style', label: 'Cut', locale: 'en' })
+  rerender(saved(true))
+  release()
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(patches).toHaveLength(0)
+  rerender(saved(false, 5))
+  await waitFor(() => expect(patches).toEqual([{ version: 5, values: { style: ['design', 'legacy', 'cut'] } }]))
+})
+
+it('marks a rejected title or tag on its own field, permits another edit, and reports write conflicts', async () => {
+  const user = userEvent.setup()
+  const title = { ...office, type: 'short_text', attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
+  const tags = { ...title, type: 'multi_enum', multiple: true,
+    attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
+  const snapshot = { ...row, values: { ...row.values, name: 'Before', tags: ['red'] } }
+  const changes = vi.fn()
+  const failed = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/tags')) return Response.json({ version: 1, items: [
+      { key: 'red', label: 'Red', color: '#64748b', active: true },
+    ] })
+    const body = JSON.parse(String(init.body))
+    changes(body)
+    if ('amount' in body.values) return Response.json({ ...snapshot, version: 5, values: { ...snapshot.values, ...body.values } })
+    if (body.version === 5) return Response.json({ error: 'conflict' }, { status: 409 })
+    const field = Object.keys(body.values)[0]
+    return Response.json({ error: 'validation_failed', issues: [
+      { field, code: 'invalid_when', params: { message: 'Rejected ' + field } },
+    ] }, { status: 400 })
+  })
+  render(<QueryClientProvider client={new QueryClient()}><FieldSet locale="en">
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict" onFailure={failed}>
+      <RecordInput {...props} mode="saved" row={snapshot} field={title} name="name" cardTitle />
+      <RecordInput {...props} mode="saved" row={snapshot} field={tags} name="tags" cardTags hideLabel />
+      <RecordInput {...props} mode="saved" row={snapshot} />
+    </RecordFields>
+  </FieldSet></QueryClientProvider>)
+  const name = screen.getByDisplayValue('Before')
+  const save = (target: HTMLElement, value: string) => {
+    fireEvent.change(target, { target: { value } })
+    fireEvent.keyDown(target, { key: 'Enter' })
+  }
+  save(name, 'After')
+  const titleError = await screen.findByRole('button', { name: 'Rejected name' })
+  expect(titleError.closest('[data-field-type]')).toBe(name.closest('[data-field-type]'))
+  await user.click(await screen.findByRole('button', { name: 'Remove tag Red' }))
+  const tagError = await screen.findByRole('button', { name: 'Rejected tags' })
+  expect(tagError.closest('[data-field-type]')).toHaveAttribute('data-field-type', 'multi_enum')
+  expect(titleError).toBeVisible()
+  save(screen.getByRole('textbox', { name: 'Price' }), '12')
+  await waitFor(() => expect(changes).toHaveBeenCalledTimes(3))
+  save(name, 'Revised')
+  await waitFor(() => expect(failed).toHaveBeenLastCalledWith(expect.objectContaining({ status: 409 })))
+  expect(changes).toHaveBeenLastCalledWith({ version: 5, values: { name: 'Revised' } })
+  expect(await screen.findByRole('button', { name: 'conflict' })).toBeVisible()
+  expect(name).toHaveValue('Revised')
+  expect(tagError).toBeVisible()
+})
+
+it('saves tag keys on a draft and an existing record, creating only new labels on Enter', async () => {
+  const user = userEvent.setup()
+  const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,
+    attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
+  const option = (key: string, label: string, active = true) => ({ key, label, active, color: '#64748b' })
+  const items = [option('design', 'Design'), option('old', 'Retired', false)]
+  let release!: () => void
+  const publishing = new Promise<void>(resolve => { release = resolve })
+  const posts: object[] = []
+  const patches: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/tags' && init.method === 'GET') return Response.json({ version: items.length, items })
+    const body = JSON.parse(String(init.body))
+    if (url === '/api/web/tags' && init.method === 'POST') {
+      posts.push(body)
+      const key = posts.length === 1 ? 'pechat' : 'ofis'
+      if (key === 'ofis') await publishing
+      items.push(option(key, body.label))
+      return Response.json({ key, version: items.length, items })
+    }
+    expect(url).toBe('/api/web/records/Order/' + id)
+    expect(init.method).toBe('PATCH')
+    patches.push(body)
+    return Response.json({ id, version: row.version + patches.length, values: body.values })
+  })
+  const client = new QueryClient()
+  const change = vi.fn()
+  const input = { ...props, field, name: 'tags', hideLabel: true, cardTags: true }
+  const { rerender } = render(<QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordInput {...input} mode="create" row={{ object: 'Order', id, values: {} }} revision={3} onChange={change} />
+  </FieldSet></QueryClientProvider>)
+  const open = async () => user.click(await screen.findByRole('button', { name: 'Add tag' }))
+  await open()
+  await user.keyboard('Retired{Enter}')
+  expect(screen.getByText('This tag is unavailable')).toBeVisible()
+  expect(change).not.toHaveBeenCalled()
+  await user.clear(screen.getByRole('combobox'))
+  await user.keyboard('dESIGN{Enter}')
+  expect(change).toHaveBeenLastCalledWith({ tags: ['design'] })
+  expect(posts).toHaveLength(0)
+  await open()
+  await user.keyboard('  Печать  {Enter}')
+  await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
+  expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать', locale: 'en' }])
+  expect(screen.getByText('Печать')).toBeVisible()
+  expect(patches).toHaveLength(0)
+
+  const snapshot = { ...row, values: { tags: ['old', 'pechat'] } }
+  rerender(<QueryClientProvider client={client}><FieldSet locale="en">
+    <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict">
+      <RecordInput {...input} mode="saved" row={snapshot} />
+    </RecordFields>
+  </FieldSet></QueryClientProvider>)
+  await open()
+  await user.keyboard('Офис{Enter}')
+  await waitFor(() => expect(posts).toHaveLength(2))
+  expect(screen.getByRole('button', { name: 'Add tag' })).toBeVisible()
+  expect(screen.queryByText('Loading')).toBeNull()
+  release()
+  await waitFor(() => expect(patches).toEqual([{ version: 4, values: { tags: ['old', 'pechat', 'ofis'] } }]))
+  expect(posts[1]).toEqual({ object: 'Order', id, label: 'Офис', locale: 'en' })
+  expect(screen.getByText('Офис').closest<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe('#64748b')
+  await user.click(screen.getByRole('button', { name: 'Remove tag Печать' }))
+  await waitFor(() => expect(patches[1]).toEqual({ version: 5, values: { tags: ['old', 'ofis'] } }))
+  expect(screen.getByText('Retired')).toBeVisible()
+  expect(posts).toHaveLength(2)
 })

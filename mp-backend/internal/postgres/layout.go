@@ -13,6 +13,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
 )
 
@@ -49,7 +50,7 @@ func reconcileLayouts(ctx context.Context, tx pgx.Tx) error {
 // The digest includes the live grants as well as the publication. Never
 // acknowledge a browser cache hit on the basis of the catalog revision alone.
 func (t *recordTx) editorTag(object, key string, fields, relatedFields []string) string {
-	raw, _ := json.Marshal([]any{"editor-v1", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
+	raw, _ := json.Marshal([]any{"editor-v2", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
 	return fmt.Sprintf(`"%x-`, sha256.Sum256(raw))
 }
 
@@ -63,7 +64,28 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
+		if object == "Task" {
+			target := tasks.LayoutTarget(key)
+			if target.ID != "" {
+				err = t.readableTarget(target)
+			} else if target.Object != "" {
+				err = t.allow(target.Object, "read")
+			}
+			if errors.Is(err, records.ErrForbidden) || errors.Is(err, pgx.ErrNoRows) {
+				return records.ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
+		if name := t.cat.TagField(object); name != "" && (fields == nil || key != "" || slices.Contains(fields, name)) {
+			list, err := t.tagCatalog()
+			if err != nil {
+				return err
+			}
+			prefix += strconv.FormatInt(list.Version, 10) + "-"
+		}
 		var version int64
 		if key != "" {
 			var known int64

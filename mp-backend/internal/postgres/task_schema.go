@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/metadata"
 )
 
 const (
@@ -16,10 +18,11 @@ const (
 // tables hold only personal state, context identities and scheduling fences.
 func reconcileTasks(ctx context.Context, tx pgx.Tx) error {
 	var installed bool
-	if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", taskState).Scan(&installed); err != nil || installed {
+	if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", taskState).Scan(&installed); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `CREATE TABLE `+taskState+`(
+	if !installed {
+		_, err := tx.Exec(ctx, `CREATE TABLE `+taskState+`(
  id uuid PRIMARY KEY REFERENCES `+accountIdentities+` ON DELETE CASCADE,
  assignee uuid, seen_at timestamptz, series uuid NOT NULL, ordinal bigint NOT NULL,
  generation bigint NOT NULL, anchor_at timestamptz,next_at timestamptz, reminder_at timestamptz,
@@ -33,5 +36,54 @@ func reconcileTasks(ctx context.Context, tx pgx.Tx) error {
  ALTER TABLE `+recordInbox+` DROP CONSTRAINT inbox_category_check,DROP CONSTRAINT inbox_check,
  ADD CONSTRAINT inbox_category_check CHECK(category IN ('mention','reply','favorite','task_assignment','task_reminder','task_digest')),
  ADD CONSTRAINT inbox_check CHECK(category IN ('favorite','task_assignment','task_reminder','task_digest') OR comment_id IS NOT NULL);`)
+		if err != nil {
+			return err
+		}
+	}
+	// Previous installations only recorded plain links. Never infer a root
+	// from the number of links or the legacy snapshot flag alone.
+	var upgraded bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass AND attname='crm_root' AND NOT attisdropped)", taskContexts).Scan(&upgraded); err != nil || upgraded {
+		return err
+	}
+	_, err := tx.Exec(ctx, `ALTER TABLE `+taskContexts+` ADD COLUMN crm_root boolean NOT NULL DEFAULT false;
+ CREATE UNIQUE INDEX ON `+taskContexts+`(context_id) WHERE crm_root;
+ CREATE UNIQUE INDEX ON `+taskContexts+`(task_id) WHERE crm_root;`)
 	return err
+}
+
+// Earlier archive restores used hidden snapshots. Promote each value only
+// when adding its native field. A later NULL may mean a deliberate reset.
+func upgradeTaskSnapshots(ctx context.Context, tx pgx.Tx, prior *metadata.Catalog, task metadata.Object) error {
+	if prior == nil {
+		return nil
+	}
+	added := func(source, target, kind string) bool {
+		_, _, exists := prior.RecordField("Task", target)
+		old, _, ok := prior.RecordField("Task", source)
+		return !exists && ok && old.Type == kind && string(old.Settings["hidden"]) == "true" &&
+			task.Fields[source].Type == kind && task.Fields[target].Type == kind &&
+			string(task.Fields[target].Settings["editability"]) == `"read_only"`
+	}
+	promote := func(source, target, condition string) error {
+		_, err := tx.Exec(ctx, "UPDATE "+objectTable("Task")+" t SET "+attr(target)+"=t."+attr(source)+
+			" WHERE t."+attr(target)+" IS NULL AND t."+attr(source)+" IS NOT NULL"+
+			" AND EXISTS (SELECT FROM "+accountRegistration+" WHERE singleton AND archive_restored)"+condition)
+		return err
+	}
+	if added("importedCrmRoot", "isCrmRoot", "boolean") {
+		// Only task_contexts.crm_root can confer ownership of a CRM link.
+		if err := promote("importedCrmRoot", "isCrmRoot", ""); err != nil {
+			return err
+		}
+	}
+	if task.Fields["status"].Type == "enum" && added("importedCompletedAt", "completedAt", "datetime") {
+		// Reopening and completing the task again invalidates its snapshot.
+		return promote("importedCompletedAt", "completedAt", " AND t."+attr("status")+`='completed'
+ AND NOT EXISTS (SELECT FROM `+recordChanges+` h WHERE h.record_id=t.id AND h.object_key='Task'
+   AND h.action IN ('update','restore') AND h.changed_at>t.`+attr("importedCompletedAt")+`
+   AND h.values_after->'columns' ? 'status'
+   AND h.values_before->'columns'->'status' IS DISTINCT FROM h.values_after->'columns'->'status')`)
+	}
+	return nil
 }

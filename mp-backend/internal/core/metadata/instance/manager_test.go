@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"mpcrm/internal/core/access"
@@ -16,6 +17,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 	testmetadata "mpcrm/internal/testutil/metadata"
 	"mpcrm/resources"
 )
@@ -61,6 +63,12 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		PublishObjectACL: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, object string) error {
 			return f.db.PublishObjectACL(ctx, c, revision, p, object)
 		},
+		PublishFieldOption: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, input records.OptionRequest) error {
+			return f.db.PublishFieldOption(ctx, c, revision, p, input)
+		},
+		PublishObjectDefinitions: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
+			return f.db.PublishObjectDefinitions(ctx, c, revision, p, retypes...)
+		},
 	}, func(c *metadata.Catalog) { f.preparedRecords = c.Digest() })
 	if err := f.service.Publish(t.Context()); err != nil {
 		t.Fatal(err)
@@ -81,6 +89,168 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		t.Fatal("expected distinct initial and candidate revisions")
 	}
 	return f
+}
+
+func TestSubmitCatalogAsUsesIndependentVersionedSource(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	const id = "a4326ff0-310a-4fdb-ab1d-c6d3ab8d29a6"
+	const file = "definition/catalogs/" + id + ".json"
+	user := access.Principal{SubjectID: records.NewID()}
+	doc := json.RawMessage(`{"key":"regions","name":"Regions","options":[{"key":"north","label":"North"}]}`)
+	reject := true
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, expected string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
+		if expected != f.accepted || p.SubjectID != user.SubjectID || len(retypes) != 0 {
+			t.Fatal("wrong catalog publication preconditions")
+		}
+		if reject {
+			return records.ErrForbidden
+		}
+		f.accepted = next.Digest()
+		return nil
+	}
+	submit := func(expected string) (string, error) {
+		return f.service.SubmitCatalogAs(ctx, user, expected, id, doc)
+	}
+	for _, invalid := range []string{
+		`{"name":"Regions","options":[]}`,
+		`{"key":"Regions","name":"Regions","options":[]}`,
+		`{"key":"regions","name":"Regions","options":[{"key":"north","label":"North","icon":"IconNorth"}]}`,
+		`{"key":"regions","name":"Regions","options":[{"key":"north","label":"North","color":"blue-500"}]}`,
+		`{"key":"regions","name":"Regions","options":[{"key":"north","label":"North","labels":{"fr":"Nord"}}]}`,
+	} {
+		if _, err := f.service.SubmitCatalogAs(ctx, user, f.base, id, json.RawMessage(invalid)); !errors.Is(err, metadata.ErrInvalidChange) {
+			t.Fatal("accepted invalid catalog", invalid, err)
+		}
+	}
+	if _, err := submit(f.base); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	f.checkJournal(t, false)
+	if raw, err := f.files.ReadOverride(publication.CatalogDefinitions, id); err != nil || raw != nil {
+		t.Fatal("rejected publication wrote a catalog", err)
+	}
+	reject = false
+	revision, err := submit(f.base)
+	if err != nil || revision == f.base || revision != f.accepted {
+		t.Fatal(revision, err)
+	}
+	testmetadata.AssertSource(t, f.service.Snapshot().SourceFiles()[file], 1, doc)
+	if _, err := f.service.SubmitCatalogAs(ctx, user, revision, records.NewID(), doc); !errors.Is(err, metadata.ErrInvalidChange) {
+		t.Fatal("duplicate catalog key accepted", err)
+	}
+	if _, err := submit(f.base); !errors.Is(err, metadata.ErrRevisionConflict) {
+		t.Fatal("stale revision accepted", err)
+	}
+	reject = true
+	if _, err := submit(revision); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unchanged catalog skipped authorization", err)
+	}
+	reject = false
+	doc = json.RawMessage(`{"key":"areas","name":"Regions","options":[{"key":"north","label":"Northern","labels":{"ru":"Север","en":"North"},"color":"primary","icon":"map-pin-filled"}]}`)
+	if next, err := submit(revision); err != nil || next == revision {
+		t.Fatal(next, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.files.directory, file))
+	if err != nil || !bytes.Equal(raw, f.service.Snapshot().SourceFiles()[file]) {
+		t.Fatal("accepted snapshot differs from disk", err)
+	}
+	testmetadata.AssertSource(t, raw, 2, doc)
+	f.checkJournal(t, false)
+	f.checkFiles(t, false)
+}
+
+func TestStandaloneOptionsKeepStoredKeys(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	p := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(ctx context.Context, next *metadata.Catalog, base string, actor access.Principal, _ ...metadata.RetypeConfirmation) error {
+		if base != f.accepted || actor.SubjectID != p.SubjectID {
+			t.Fatal("lost publication preconditions")
+		}
+		return schema.Publish(ctx, next, base, func(_ context.Context, change schema.Publication) (string, error) {
+			prior, err := json.Marshal(f.service.Snapshot().Definitions())
+			if err != nil {
+				return "", err
+			}
+			if err = change.CheckTransition(prior, change.Definition); err != nil {
+				return "", err
+			}
+			f.accepted = next.Digest()
+			return f.accepted, nil
+		})
+	}
+	id := metadata.FieldCatalogID("Inquiry", "channel")
+	doc := json.RawMessage(`{"settings":{"label":"Inquiry","pluralLabel":"Inquiries","translations":{"ru":{"label":"Заявка","fields":{"channel":"Канал"}}}},"fields":{
+		"note":{"type":"short_text"},
+		"channel":{"type":"enum","settings":{"label":"Channel","options":["web","phone"],"required":true}},
+		"channels":{"type":"multi_enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}},
+		"extra":{"type":"multi_enum","settings":{"allowCustomOptions":true}}
+	}}`)
+	objects := map[string]json.RawMessage{"Inquiry": doc}
+	preview, err := f.service.PreviewObjects(ctx, f.base, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := preview.ManagerView().OptionCatalogs[id]
+	if !generated.MultiUse || generated.Key != "inquiryChannel" || generated.Name != "Inquiry · Channel" || generated.Names["ru"] != "Заявка · Канал" {
+		t.Fatal("missing generated catalog", generated)
+	}
+	digest, err := f.service.SubmitAs(ctx, p, f.base, objects)
+	if err != nil || digest != preview.Digest() {
+		t.Fatal("preview and acceptance differ", digest, err)
+	}
+	if _, err := records.DecodeValues(preview, p, "Inquiry", map[string]any{"extra": []any{"custom"}}, false); err != nil {
+		t.Fatal("empty list lost allowCustomOptions", err)
+	}
+	publish := func(doc string) *metadata.Catalog {
+		t.Helper()
+		if _, err := f.service.SubmitCatalogAs(ctx, p, f.accepted, id, json.RawMessage(doc)); err != nil {
+			t.Fatal(err)
+		}
+		return f.service.Snapshot()
+	}
+	c := publish(`{"name":"Channels","key":"channels","options":["web"]}`)
+	row := records.Row{ID: records.NewID(), Version: 2, Values: map[string]any{
+		"channel": "phone", "channels": []any{"phone", "web"},
+	}}
+	g, err := records.NewGraph(c, "Inquiry", row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Root().Assign(map[string]any{"note": "updated"}); err != nil {
+		t.Fatal(err)
+	}
+	decoder := records.NewCommandDecoder(c)
+	if _, err := decoder.NormalizeDraftRecord(p, g.Root()); err != nil {
+		t.Fatal(err)
+	}
+	input, err := decoder.ValidateGraph(g, p)
+	if err != nil || !reflect.DeepEqual(input[g.Root().Ref()].Columns, map[string]any{"note": "updated"}) {
+		t.Fatal("patch revalidated or rewrote an untouched option", input, err)
+	}
+	for key, value := range row.Values {
+		if !reflect.DeepEqual(g.Root().Current()[key], value) {
+			t.Fatal("lost original value", key)
+		}
+		if _, err := records.DecodeValues(c, p, "Inquiry", map[string]any{key: value}, false); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("assigned a removed key", key, err)
+		}
+	}
+	c = publish(`{"name":"Channels","key":"sources","options":["web",{"key":"phone","label":"Call","labels":{"ru":"Звонок","en":"Call"},"color":"primary","icon":"phone-filled"}]}`)
+	if _, err := records.DecodeValues(c, p, "Inquiry", row.Values, false); err != nil {
+		t.Fatal("recreated key unavailable", err)
+	}
+	list := c.ManagerView().OptionCatalogs[id]
+	if !list.MultiUse || list.Key != "sources" {
+		t.Fatal("missing shared catalog metadata", list)
+	}
+	for key := range row.Values {
+		field, _, ok := c.RecordField("Inquiry", key)
+		if !ok || c.OptionSource("Inquiry", key) != id || !reflect.DeepEqual(field.Settings["options"], list.Options) {
+			t.Fatal("shared field lacks current options", key)
+		}
+	}
 }
 
 func (f *submitRecoveryFixture) checkFiles(t *testing.T, committed bool) {

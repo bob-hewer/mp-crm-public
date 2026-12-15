@@ -18,7 +18,7 @@ const pipelineVisits = recordNamespace + ".pipeline_visits"
 
 // Each active card has one open visit. A purge removes the history, including
 // when a future create reuses the same UUID. A lost history store fails closed.
-func reconcilePipelineStore(ctx context.Context, tx pgx.Tx) error {
+func reconcilePipelineStore(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
  WHERE attrelid=$1::regclass AND attname='pipeline_visit_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
@@ -29,6 +29,7 @@ func reconcilePipelineStore(ctx context.Context, tx pgx.Tx) error {
  visit_id bigint GENERATED ALWAYS AS IDENTITY (MAXVALUE 9007199254740991 CACHE 1) PRIMARY KEY,
  record_id uuid NOT NULL REFERENCES `+lifecycle+`(id) ON DELETE CASCADE,
  object_key text NOT NULL, field_key text NOT NULL, stage text NOT NULL,
+ pipeline_key text NOT NULL DEFAULT '', origin text NOT NULL DEFAULT 'unknown',
  entered_at timestamptz NOT NULL, exited_at timestamptz CHECK(exited_at>=entered_at));
  CREATE UNIQUE INDEX ON `+pipelineVisits+`(record_id) WHERE exited_at IS NULL;
  CREATE INDEX ON `+pipelineVisits+`(record_id,field_key,visit_id);
@@ -46,7 +47,35 @@ func reconcilePipelineStore(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("pipeline visit storage was lost or replaced")
 	}
+	// Installations predating visit metrics lack reliable provenance. Do
+	// not turn old activation snapshots into invented transitions.
+	if installed {
+		var ready bool
+		if err := tx.QueryRow(ctx, `SELECT count(*)=2 FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname IN ('pipeline_key','origin') AND NOT attisdropped`, pipelineVisits).Scan(&ready); err != nil {
+			return err
+		}
+		if ready {
+			return nil
+		}
+		if !migrate {
+			return migrationNeeded("pipeline visit provenance")
+		}
+		_, err := tx.Exec(ctx, `ALTER TABLE `+pipelineVisits+`
+ ADD COLUMN IF NOT EXISTS pipeline_key text NOT NULL DEFAULT '',
+ ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'unknown'`)
+		return err
+	}
 	return nil
+}
+
+// Store the primary graph under the original visit key. Existing rows
+// with an unset selector continue to participate in the primary graph.
+func visitKeySQL(m *pipelines.Model, args *[]any) string {
+	if m.Selector == "" {
+		return "''::text"
+	}
+	return "coalesce(nullif(o." + attr(m.Selector) + "," + addArg(args, m.Key) + "::text),'')"
 }
 
 // Activation cannot manufacture a business transition. Existing cards must
@@ -62,9 +91,11 @@ func checkPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs me
 	for _, object := range objects {
 		m := models[object]
 		fields = append(fields, m.Field)
-		for _, e := range m.Transitions {
-			for _, role := range e.Roles {
-				roles[role] = true
+		for _, graph := range m.Variants() {
+			for _, e := range graph.Transitions {
+				for _, role := range e.Roles {
+					roles[role] = true
+				}
 			}
 		}
 	}
@@ -77,9 +108,22 @@ func checkPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs me
 	}
 	for _, object := range objects {
 		m := models[object]
-		field := attr(m.Field)
+		field := "o." + attr(m.Field)
+		var args []any
+		selector := visitKeySQL(m, &args)
+		var valid []string
+		for _, graph := range m.Variants() {
+			key := addArg(&args, m.VisitKey(graph.Key))
+			keys := addArg(&args, sortedKeys(graph.Stages))
+			valid = append(valid, "("+selector+"="+key+" AND "+field+"=ANY("+keys+"::text[]))")
+		}
+		// Changing the selector or removing a graph must not silently
+		// move an existing open visit into another pipeline.
+		stmt := "SELECT EXISTS(SELECT FROM " + objectTable(object) + " o LEFT JOIN " + pipelineVisits +
+			" v ON v.record_id=o.id AND v.field_key=" + addArg(&args, m.Field) + " AND v.exited_at IS NULL WHERE " +
+			field + " IS NULL OR NOT (" + strings.Join(valid, " OR ") + ") OR v.pipeline_key<>" + selector + ")"
 		var invalid bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+objectTable(object)+" WHERE "+field+" IS NULL OR "+field+"<>ALL($1::text[]))", sortedKeys(m.Stages)).Scan(&invalid); err != nil {
+		if err := tx.QueryRow(ctx, stmt, args...).Scan(&invalid); err != nil {
 			return err
 		}
 		if invalid {
@@ -94,9 +138,11 @@ func checkPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs me
 		if !migrate {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at)
- SELECT $1,$2,o.id,o.`+field+`,statement_timestamp() FROM `+objectTable(object)+` o JOIN `+lifecycle+` l USING(id)
- WHERE l.deleted_at IS NULL AND NOT EXISTS (SELECT FROM `+pipelineVisits+` v WHERE v.record_id=o.id AND v.exited_at IS NULL)`, object, m.Field); err != nil {
+		args = []any{object, m.Field}
+		selector = visitKeySQL(m, &args)
+		if _, err := tx.Exec(ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at,pipeline_key,origin)
+ SELECT $1,$2,o.id,`+field+`,statement_timestamp(),`+selector+`,'activation' FROM `+objectTable(object)+` o JOIN `+lifecycle+` l USING(id)
+ WHERE l.deleted_at IS NULL AND NOT EXISTS (SELECT FROM `+pipelineVisits+` v WHERE v.record_id=o.id AND v.exited_at IS NULL)`, args...); err != nil {
 			return err
 		}
 	}
@@ -108,6 +154,15 @@ func checkPipelines(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, defs me
 // Competing writers of the last slot conflict and retry the whole command.
 // The caller learns only that the graph cannot be admitted.
 func checkPipelineCapacity(ctx context.Context, tx pgx.Tx, object string, m *pipelines.Model) error {
+	for _, graph := range m.Variants() {
+		if err := checkGraphCapacity(ctx, tx, object, m, graph); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkGraphCapacity(ctx context.Context, tx pgx.Tx, object string, root, m *pipelines.Model) error {
 	stage := "o." + attr(m.Field)
 	assignee := "NULL::uuid"
 	if m.Assignee != "" {
@@ -142,7 +197,11 @@ func checkPipelineCapacity(ctx context.Context, tx pgx.Tx, object string, m *pip
 		return nil
 	}
 	var full bool
-	stmt := "WITH cards AS (SELECT " + stage + " AS stage," + assignee + " AS assignee FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) WHERE l.deleted_at IS NULL) SELECT EXISTS(" + strings.Join(checks, " UNION ALL ") + ")"
+	where := "l.deleted_at IS NULL"
+	if root.Selector != "" {
+		where += " AND " + visitKeySQL(root, &args) + "=" + addArg(&args, root.VisitKey(m.Key))
+	}
+	stmt := "WITH cards AS (SELECT " + stage + " AS stage," + assignee + " AS assignee FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) WHERE " + where + ") SELECT EXISTS(" + strings.Join(checks, " UNION ALL ") + ")"
 	if err := tx.QueryRow(ctx, stmt, args...).Scan(&full); err != nil {
 		return err
 	}
@@ -160,10 +219,12 @@ func (t *recordTx) leaveStages(ids []string) error {
 	return err
 }
 
-func (t *recordTx) enterStages(object string, ids []string) error {
+func (t *recordTx) enterStages(object string, ids []string, origin string) error {
 	m := t.pipelines[object]
-	tag, err := t.Exec(t.ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at)
- SELECT $1,$2,id,`+attr(m.Field)+`,$3 FROM `+objectTable(object)+` WHERE id=ANY($4::text[]::uuid[])`, object, m.Field, t.evaluationTime, ids)
+	args := []any{object, m.Field, t.evaluationTime, ids, origin}
+	selector := visitKeySQL(m, &args)
+	tag, err := t.Exec(t.ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at,pipeline_key,origin)
+ SELECT $1,$2,o.id,o.`+attr(m.Field)+`,$3,`+selector+`,$5 FROM `+objectTable(object)+` o WHERE o.id=ANY($4::text[]::uuid[])`, args...)
 	if err == nil && tag.RowsAffected() != int64(len(ids)) {
 		return records.ErrUnavailable
 	}
@@ -181,7 +242,7 @@ func (t *recordTx) pipelineLifecycle(object string, ids []string, restoring bool
 	if err := checkPipelineCapacity(t.ctx, t.Tx, object, m); err != nil {
 		return err
 	}
-	return t.enterStages(object, ids)
+	return t.enterStages(object, ids, "restore")
 }
 
 func (t *recordTx) stageHistory(ref records.Ref, before int64, state *pipelines.State) error {
@@ -195,9 +256,13 @@ func (t *recordTx) stageHistory(ref records.Ref, before int64, state *pipelines.
 	if !view.allowed(state.Field, state.Field) || !view.allowed(state.Field, "") {
 		return nil
 	}
+	m := t.pipelines[ref.Object]
+	if m.Selector != "" && (!view.allowed(m.Selector, m.Selector) || !view.allowed(m.Selector, "")) {
+		return nil
+	}
 	rows, err := t.Query(t.ctx, `SELECT visit_id,stage,entered_at,exited_at FROM `+pipelineVisits+`
- WHERE record_id=$1 AND field_key=$2 AND ($3::bigint=0 OR visit_id<$3)
- ORDER BY visit_id DESC LIMIT $4`, ref.ID, state.Field, before, records.DefaultPageSize+1)
+ WHERE record_id=$1 AND field_key=$2 AND pipeline_key=$5 AND ($3::bigint=0 OR visit_id<$3)
+ ORDER BY visit_id DESC LIMIT $4`, ref.ID, state.Field, before, records.DefaultPageSize+1, m.VisitKey(state.Pipeline))
 	if err != nil {
 		return err
 	}

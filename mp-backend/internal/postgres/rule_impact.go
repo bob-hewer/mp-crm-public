@@ -124,7 +124,7 @@ func (in *ruleInputs) impact(g *recordGraph, ref records.Ref, rule expressions.F
 		if linksOnly {
 			return nil
 		}
-		if a.Storage != "derived" {
+		if !in.t.cat.HasComputation(r.Object, a.Field) {
 			impact.add(in, g, ep)
 			return nil
 		}
@@ -182,7 +182,7 @@ func (g *recordGraph) hasPathEdits(ref records.Ref, path metadata.FieldPath) boo
 		if ep.anchor == ref {
 			continue
 		}
-		if path.Attribute.Storage == "derived" || path.Object == ep.anchor.Object && path.Attribute.Field == ep.field {
+		if g.t.cat.HasComputation(path.Object, path.Attribute.Field) || path.Object == ep.anchor.Object && path.Attribute.Field == ep.field {
 			return true
 		}
 		for _, step := range path.Steps {

@@ -15,7 +15,13 @@ const definition = {
     create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
     archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
   } },
-  admin: { metadata: { read: true, update: false } }, files: { logs: { read: false, delete: false } },
+  admin: {
+    users: { read: false }, roles: { read: true }, sharedFilters: { update: false },
+    audit: { read: false }, automations: { read: true, create: false, update: false },
+    webhooks: { update: false }, triggers: { update: false }, jobs: { create: false, update: false },
+    metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true },
+    actions: { read: true, create: false, update: false }, apiKeys: { read: true, create: false, update: false },
+  }, files: { logs: { read: false, delete: false } },
 }
 const catalog = { revision, items: ['Role', 'User', 'Group'].map(object => ({
   object, navigation: false, actions: ['read', 'update'],
@@ -27,7 +33,8 @@ const group = { id, version: 9, values: { name: 'Team' } }
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: RequestInit) => Response, subject = 'admin') {
+function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: RequestInit) => Response,
+  subject = 'admin', rights = { admin: true, canReadRoles: false }) {
   const calls = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     if (url === '/api/web/records') return Response.json(catalog)
@@ -40,7 +47,7 @@ function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: R
   const client = new QueryClient()
   client.setQueryData(['web', 'iam', 'auth'], { subjectId: subject })
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <IdentityActions dark={false} csrfToken="csrf" disabled={false}
+    <IdentityActions dark={false} csrfToken="csrf" disabled={false} {...rights}
       schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? role : object === 'Group' ? group : user} />
   </QueryClientProvider></I18nProvider>)
   return calls
@@ -55,12 +62,77 @@ it('edits the materialized template by role key, preserving unrelated resources 
   const read = await screen.findByRole('combobox', { name: 'Read' })
   await userEvent.click(read)
   await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  for (const name of ['Read · CRM access', 'Create · API keys', 'Edit · Workflow actions', 'Read · Audit log', 'Create · Automations',
+    'Edit · Automation triggers', 'Edit · Incoming webhooks', 'Create · Background jobs',
+    'Create queues and configure job groups and schedules', 'Read · User directory', 'Read · Roles and groups', 'Edit · Shared filters']) {
+    await userEvent.click(screen.getByRole('checkbox', { name }))
+  }
+  expect(screen.getByRole('checkbox', { name: 'Read · Task workspace access' })).toBeChecked()
   await click('Save permissions')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
+    admin: { ...definition.admin, crm: { read: false }, audit: { read: true },
+      users: { read: true }, roles: { read: false }, sharedFilters: { update: true },
+      automations: { ...definition.admin.automations, create: true }, triggers: { update: true }, webhooks: { update: true }, jobs: { create: true, update: true },
+      apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } },
     objects: { ...definition.objects, actions: { ...definition.objects.actions, read: 'own' } } } })
+})
+
+const reader = { admin: false, canReadRoles: true }
+
+it('reads the selected role only without requesting the metadata manager or editable object policies', async () => {
+  const calls = mount('Role', () => Response.json({
+    revision, definition, roleId: id, policies: {
+      Invoice: { ownerField: 'assignedUser', grants: [
+        { roleId: id, action: 'read', scope: 'all', fields: ['name'], fieldAccess: { cost: 'own' },
+          attributeAccess: { costCurrency: 'none' } },
+        { roleId: id, action: 'read', scope: 'own', fields: [] },
+      ] },
+      Task: { grants: [] },
+    },
+  }), userId, reader)
+  await click('Role permissions')
+  const checkbox = await screen.findByRole('checkbox', { name: 'Read · Roles and groups' })
+  expect(checkbox).toBeChecked()
+  await userEvent.click(checkbox)
+  expect(checkbox).toBeChecked()
+  expect(screen.queryByRole('button', { name: 'Save permissions' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Object permissions' }))
+  expect(screen.getByText('assignedUser')).toBeVisible()
+  expect(screen.getByText(/Field access · name.*cost · Own records.*costCurrency · No access/)).toHaveTextContent(
+    /Own records.*Field access · No access/)
+  expect(screen.queryByRole('button', { name: 'Save permissions' })).toBeNull()
+  await userEvent.click(screen.getByRole('combobox'))
+  await userEvent.click(await screen.findByRole('option', { name: 'Task' }))
+  expect(screen.queryByText('assignedUser')).toBeNull()
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([['/api/web/admin/acl/roles/report_editor', 'GET']])
+})
+
+it('rejects delegated policies containing another role', async () => {
+  mount('Role', () => Response.json({ revision, definition, roleId: id, policies: {
+    Task: { grants: [{ roleId, action: 'read', scope: 'all' }] },
+  } }), userId, reader)
+  await click('Role permissions')
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByRole('checkbox')).toBeNull()
+})
+
+it('shows existing members without candidate lookups or write actions for a role reader', async () => {
+  const calls = mount('Group', () => Response.json({ ...group, values: { users: [
+    { id: userId, name: 'Jordan', canOpen: true },
+  ] } }), userId, reader)
+  await click('Members and roles')
+  expect(await screen.findByText('Jordan')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Assign|Remove/ })).toBeNull()
+  expect(calls.mock.calls.every(([url, init]) => init.method === 'GET' && !url.includes('capabilities'))).toBe(true)
+})
+
+it.each([true, false])('keeps account actions administrator-only and gates user memberships with roles.read = %s', canReadRoles => {
+  mount('User', () => Response.json({}), roleId, { admin: false, canReadRoles })
+  expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull()
+  expect(!!screen.queryByRole('button', { name: 'Roles and groups' })).toBe(canReadRoles)
 })
 
 it('keeps unsaved permission edits after a publication conflict and asks before leaving', async () => {

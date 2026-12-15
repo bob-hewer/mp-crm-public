@@ -11,6 +11,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/schema"
 	testmetadata "mpcrm/internal/testutil/metadata"
 	"mpcrm/resources"
 )
@@ -92,6 +93,94 @@ func TestExplicitCustomDirMustExist(t *testing.T) {
 
 func newTestService(dir, state string, apply func(context.Context, *metadata.Catalog, bool, string) error, current func(context.Context) (string, error)) *publication.Service {
 	return publication.New(resources.Factory(), NewFiles(dir, state), publication.Acceptance{Apply: apply, Current: current}, nil)
+}
+
+func TestPublishMovesEmbeddedCatalogWithItsConsumers(t *testing.T) {
+	ctx := t.Context()
+	f := newSubmitRecoveryFixture(t)
+	const id = "3b28cd81-8342-4507-826c-df714200aa2a"
+	const owner = "definition/objects/Lead.json"
+	const list = "definition/catalogs/" + id + ".json"
+	const choices = `[{"key":"two","label":"Second","active":false,"color":"#334455"},"one"]`
+	const field = `"fields":{"choice":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}`
+	const extra = `,"extra":{"type":"multi_enum","settings":{"label":"Extra","allowCustomOptions":true,`
+	inline := metadata.FieldCatalogID("Lead", "extra")
+	before := []byte(`{"FormatVersion":1,"RevisionVersion":4,"settings":{"label":"Lead","optionCatalogs":{"` + id + `":` + choices + `}},` + field + extra + `"options":` + choices + `}}}}`)
+	files := f.service.Snapshot().SourceFiles()
+	files[owner] = before
+	path := filepath.Join(f.files.directory, owner)
+	if err := os.WriteFile(path, before, 0660); err != nil {
+		t.Fatal(err)
+	}
+	reject := true
+	f.db.SourceFiles = func(context.Context) (string, map[string][]byte, error) { return f.accepted, files, nil }
+	f.db.Verify = func(context.Context, *metadata.Catalog) error { return nil }
+	f.db.Apply = func(_ context.Context, c *metadata.Catalog, install bool, expected string) error {
+		if install || expected != f.accepted {
+			t.Fatal("lost migration precondition")
+		}
+		// The receipt can predate both factory and installation catalogs.
+		// Reconstruct the prior layout from the same authorized fields.
+		old := c.Definitions()
+		lead := old.Objects["Lead"]
+		lead.Settings["optionCatalogs"] = json.RawMessage(`{"` + id + `":` + choices + `}`)
+		delete(old.OptionCatalogs, id)
+		for object, obj := range old.Objects {
+			for key, field := range obj.Fields {
+				catalog := c.OptionSource(object, key)
+				if catalog != inline && !c.IsFactoryCatalog(catalog) {
+					continue
+				}
+				delete(field.Settings, "optionSource")
+				field.Settings["options"] = old.OptionCatalogs[catalog].Options
+				delete(old.OptionCatalogs, catalog)
+			}
+		}
+		prior, err := json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposed, err := json.Marshal(c.Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = schema.CheckTransition(prior, proposed); err != nil {
+			t.Fatal("incompatible catalog source migration", err)
+		}
+		if reject {
+			return metadata.ErrInvalidChange
+		}
+		files, f.accepted = c.SourceFiles(), c.Digest()
+		return nil
+	}
+	start := func() *publication.Service { return publication.New(resources.Factory(), f.files, f.db, nil) }
+	if err := start().LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("expected a pending migration", err)
+	}
+	if err := start().Publish(ctx); !errors.Is(err, metadata.ErrInvalidChange) {
+		t.Fatal("expected a rejected migration", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, before) {
+		t.Fatal("rejected migration rewrote the object", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.files.directory, list)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("uncommitted catalog became visible", err)
+	}
+	reject = false
+	if err := start().Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertSource(t, files[owner], 5, []byte(`{"settings":{"label":"Lead"},`+field+extra+`"optionSource":{"kind":"catalog","catalogId":"`+inline+`"}}}}}`))
+	testmetadata.AssertSource(t, files[list], 1, []byte(`{"key":"leadChoice","name":"Lead · choice","options":`+choices+`}`))
+	testmetadata.AssertSource(t, files[metadata.CatalogDirectory+"/"+inline+".json"], 1, []byte(`{"key":"leadExtra","name":"Lead · Extra","options":`+choices+`}`))
+	restarted := start()
+	if err := restarted.LoadAccepted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, ok := restarted.Snapshot().RecordField("Lead", "choice")
+	if !ok || !bytes.Equal(got.Settings["options"], restarted.Snapshot().Definitions().OptionCatalogs[id].Options) {
+		t.Fatal("field lost its catalog on restart")
+	}
 }
 
 func TestLoadAcceptedIsReadOnly(t *testing.T) {

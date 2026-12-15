@@ -123,6 +123,10 @@ func TestProjectionOnlyPublishesDetachedJSONData(t *testing.T) {
 
 func TestProjectionHonorsIndependentSystemUseForFieldsAndAttributes(t *testing.T) {
 	defs := testCatalog(t).Definitions()
+	user := defs.Protection["objects/User"]
+	kind := user.Fields["userType"]
+	kind.Use = &metadata.UseAccess{Filterable: true}
+	user.Fields["userType"] = kind
 	for key, rule := range map[string]string{
 		"field-types/lines":       `{"use":{"visible":false,"filterable":true,"calculable":true}}`,
 		"field-types/parent_many": `{"use":{"visible":true,"filterable":true,"calculable":true},"attributes":{"name":{"use":{"visible":false,"filterable":true}},"type":{"use":{"visible":false,"calculable":true}}}}`,
@@ -168,6 +172,44 @@ func TestProjectionHonorsIndependentSystemUseForFieldsAndAttributes(t *testing.T
 	}
 }
 
+func TestSystemFieldRecordAccess(t *testing.T) {
+	c, err := metadata.LoadWithRoleKeys(resources.Factory(), fstest.MapFS{
+		"acl/objects/User.json": {Data: []byte(`{"reader":{"read":{"all":{"fieldAccess":{"userType":false}}}}}`)},
+		"acl/admin/crm.json":    {Data: []byte(`{"reader":{"read":{}}}`)},
+	}, metadata.RoleKeys{"reader": firstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, keys := range map[string][]string{
+		"User": {"userType", "createdBy", "createdAt", "updatedBy", "updatedAt"},
+		"Task": {"importedCompletedAt", "importedCrmRoot", "importedWorkflowStatus", "importedRollUpDueDate", "importedLocation", "importedLocationObject"},
+	} {
+		for _, key := range keys {
+			for _, actor := range []access.Principal{{}, {KeyID: secondID}} {
+				if !ReadableField(c, actor, object, key) || WritableField(c, actor, object, key, true) || WritableField(c, actor, object, key, false) {
+					t.Errorf("expected read-only field %s.%s", object, key)
+				}
+			}
+		}
+	}
+	user := AuthorizedValues{"name": {{"value": "Ana"}}, "userType": {{"value": "user"}}}
+	projector := NewProjector(c)
+	if got, err := projector.Project("User", user); err != nil || got["userType"] != "user" {
+		t.Fatal("missing authorized user type", got, err)
+	}
+	policy, ok := c.RecordPermissions("User", access.Membership{Roles: map[string]bool{firstID: true}})
+	if !ok {
+		t.Fatal("missing reader role")
+	}
+	var row Row
+	err = projector.ProjectRow(&row, "User", user, func(field, attribute string) bool {
+		return policy.PermitsValue("read", metadata.ScopeAll, field, attribute)
+	})
+	if err != nil || !reflect.DeepEqual(row.Values, map[string]any{"name": "Ana"}) {
+		t.Fatal("system field escaped the reader's field ACL", row.Values, err)
+	}
+}
+
 func TestProjectionChecksObjectVisibilityWithoutUsingNavigationAsAuthorization(t *testing.T) {
 	d := testCatalog(t).Definitions()
 	user := d.Protection["objects/User"]
@@ -203,6 +245,7 @@ func TestConcurrentRowProjectionsRespectCallerAndOwnership(t *testing.T) {
 	const trusted = secondID
 	catalog, err := metadata.LoadWithRoleKeys(resources.Factory(), fstest.MapFS{
 		"definition/objects/Order.json": {Data: []byte(`{"fields":{"amount":{"type":"currency"},"reference":{"type":"short_text","settings":{"protected":true}}}}`)},
+		"acl/admin/crm.json":            {Data: []byte(`{"sales":{"read":{}}}`)},
 		"acl/objects/Order.json": {Data: []byte(`{
             "sales":{"read":{"all":{"fieldAccess":{"amount":"own"}}}},
             "trusted":{"protected_fields":{"all":{}}}

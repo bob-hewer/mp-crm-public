@@ -15,7 +15,7 @@ import { catalog, recordSchema } from './schema'
 import { quiet, type Screen, useCapabilities, useLabels, useSubject } from './runtime'
 
 type Identity = 'User' | 'Role' | 'Group'
-type Props = Pick<Screen, 'dark' | 'csrfToken'> & { id: string; close: () => void; owner?: Identity }
+type Props = Pick<Screen, 'dark' | 'csrfToken'> & { id: string; close: () => void; owner?: Identity; readOnly?: boolean }
 type Binding = {
   id: string; field: 'users' | 'roles'; target: Identity; search: string; canChange: boolean
 }
@@ -68,10 +68,10 @@ export function Memberships(props: Props) {
                 {objects.map(name => <ViewTab key={name} value={name}
                   name={name === 'User' ? i18n._('identity.members') : text(name)} active={object === name} />)}
               </ViewTabList>
-              <p className="text-sm text-muted">{text('assignHint')}</p>
+              {!props.readOnly && <p className="text-sm text-muted">{text('assignHint')}</p>}
               {objects.map(name => <Tabs.Panel value={name} key={name}>
                 {name === object && <Assignments {...props} object={source} inverse={inverse} field={field} target={candidate}
-                  editable={!!result.data.items.find(item => item.object === source)?.actions.includes('update')} />}
+                  editable={!props.readOnly && !!result.data.items.find(item => item.object === source)?.actions.includes('update')} />}
               </Tabs.Panel>)}
             </Tabs.Root>}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />

@@ -3,7 +3,7 @@ import { expect, registration, test } from './iam'
 test.use({ locale: 'en-US' })
 
 for (const mode of ['login', 'setup', 'email', 'username'] as const) {
-  test(`${mode} uses the keyboard order for credentials, submit, help and settings`, async ({ page, iam }) => {
+  test(`${mode} skips field hints between submit and password visibility in both directions`, async ({ page, iam }) => {
     const login = mode === 'login'
     const invited = !login && mode !== 'setup'
     if (mode === 'setup') iam.state = 'setup_required'
@@ -15,12 +15,12 @@ for (const mode of ['login', 'setup', 'email', 'username'] as const) {
       : ['Full Name', ...(mode === 'email' ? [] : ['Email']), ...(mode === 'username' ? [] : ['Login']), 'Password']
     const remember = form.getByRole('checkbox', { name: 'Remember me' })
     await expect(remember).not.toBeChecked()
-    const hints = form.locator('button[data-field-help]')
+    const hints = form.locator('button[data-field-help=info]')
     await expect(hints).toHaveCount(login ? 1 : invited ? 2 : 3)
     const sequence = [
       ...names.map(name => form.getByLabel(name, { exact: true })), remember,
       form.getByRole('button', { name: login ? 'Sign in' : 'Register', exact: true }),
-      ...await hints.all(), form.getByRole('button', { name: 'Show password' }),
+      form.getByRole('button', { name: 'Show password' }),
       page.getByRole('radio', { name: 'System theme' }), page.getByRole('radio', { name: 'English' }),
     ]
     for (const item of sequence) {

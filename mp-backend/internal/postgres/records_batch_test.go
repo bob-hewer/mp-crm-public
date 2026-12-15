@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -73,6 +74,92 @@ func TestRecordBatchSelection(t *testing.T) {
 	}
 	if _, e = repo.ApplyBatch(ctx, p, "Note", cmd); !errors.Is(e, records.ErrNotFound) {
 		t.Fatal(e)
+	}
+}
+
+func TestDeferredUpdateRequiresIndependentJobGrant(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	q, err := repo.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q = q.WithCatalog(repo.snapshot)
+	human := discussionMember(t, repo, admin, "scheduler")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"key": "editor", "name": "Editor",
+		"users": []any{map[string]any{"id": human.SubjectID}}})
+	scheduler := fCreate(t, repo, admin, "Role", map[string]any{"key": "scheduler", "name": "Scheduler",
+		"users": []any{map[string]any{"id": human.SubjectID}}})
+	record := fCreate(t, repo, admin, "Note", map[string]any{"name": "before"})
+	policy := records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all"},
+	}}
+	if err := repo.publishACL(ctx, admin, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	cmd := records.BatchCommand{Mode: "chunked", Action: "update", Items: []records.VersionedID{{ID: record.ID, Version: record.Version}},
+		Values: map[string]any{"name": "after"}, RunAt: time.Now().UTC().Add(time.Hour)}
+	if _, err := repo.ApplyBatch(ctx, human, "Note", cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("record update granted scheduling", err)
+	}
+	ordinary := cmd
+	ordinary.RunAt = time.Time{}
+	queued, err := repo.ApplyBatch(ctx, human, "Note", ordinary)
+	if err != nil {
+		t.Fatal("ordinary queued batch requires scheduling", err)
+	}
+	if _, err := q.CancelOwnedJob(ctx, queued.JobID, human.SubjectID); err != nil {
+		t.Fatal(err)
+	}
+	repo.publishAdminPolicy(t, "jobs", `{"scheduler":{"create":{}}}`)
+	due := cmd
+	due.RunAt = time.Now().UTC().Add(-time.Minute)
+	result, err := repo.ApplyBatch(ctx, human, "Note", due)
+	if err != nil || !records.ValidID(result.JobID) {
+		t.Fatal("delegated deferred update", result, err)
+	}
+	for _, action := range []string{"read", "update", "create"} {
+		err := q.WithSettingsAccess(ctx, human, action, func(jobs.Administration) error {
+			t.Fatal("job creation gave access to queue settings", action)
+			return nil
+		})
+		if !errors.Is(err, access.ErrForbidden) {
+			t.Fatal(action, err)
+		}
+	}
+	other, err := repo.ApplyBatch(ctx, admin, "Note", cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.BatchStatus(ctx, human, "Note", other.JobID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("job creation exposed another user's job", err)
+	}
+	if _, err := q.CancelOwnedJob(ctx, other.JobID, human.SubjectID); !errors.Is(err, jobs.ErrNotFound) {
+		t.Fatal("job creation permitted cancelling another user's job", err)
+	}
+	// Revoke scheduling without changing the catalog or the record ACL.
+	member := records.Ref{Object: "User", ID: human.SubjectID}
+	removed, err := repo.ChangeLink(ctx, admin, "Role", scheduler.ID, "users", member, false, scheduler.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := q.Claim(ctx, []string{BatchJobKind}, time.Minute)
+	if err != nil || ticket.ID != result.JobID {
+		t.Fatal(ticket, err)
+	}
+	if _, err := repo.RunRecordBatch(ctx, ticket); !errors.Is(err, records.ErrForbidden) || !errors.Is(err, jobs.ErrPermanent) {
+		t.Fatal("worker ignored revoked scheduling permission", err)
+	}
+	if _, err := repo.ChangeLink(ctx, admin, "Role", scheduler.ID, "users", member, true, removed.Version); err != nil {
+		t.Fatal(err)
+	}
+	policy.Grants = policy.Grants[:1]
+	if err := repo.publishACL(ctx, admin, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ApplyBatch(ctx, human, "Note", cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("job creation bypassed the record ACL", err)
 	}
 }
 

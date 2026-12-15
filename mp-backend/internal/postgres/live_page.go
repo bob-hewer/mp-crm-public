@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/records"
 )
 
@@ -74,6 +75,12 @@ func (t *recordTx) livePage(s records.Subscription, state *records.LiveState) er
 	if s.ID != "" && len(page.Items) != 1 {
 		return records.ErrNotFound
 	}
+	if s.ID != "" && s.After != nil && *s.After < state.Cursor {
+		state.Relations, err = t.liveRelationChanges(s.Object, page.Items[0], *s.After)
+		if err != nil {
+			return err
+		}
+	}
 	if w := plan.liveWindow; w != nil {
 		if page.Total != nil {
 			w.Total = *page.Total
@@ -90,6 +97,37 @@ func (t *recordTx) livePage(s records.Subscription, state *records.LiveState) er
 	}
 	state.Sources, err = t.livePageSources(s)
 	return err
+}
+
+// A member edit can affect a table's cells, order or totals without changing
+// the card projection. Only join the journal to identities the current reader
+// can open. A label, or an ID without its permitted type, is insufficient.
+func (t *recordTx) liveRelationChanges(object string, card records.Row, after int64) ([]string, error) {
+	var ids, fields []string
+	for field, value := range card.Values {
+		if _, ok := t.defs.Objects[object].Relations[field]; !ok {
+			continue
+		}
+		items, _ := value.([]any)
+		for _, raw := range items {
+			link, _ := raw.(map[string]any)
+			if id, _ := link["id"].(string); id != "" && link["canOpen"] == true {
+				ids = append(ids, id)
+				fields = append(fields, field)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := t.Query(t.ctx, `SELECT DISTINCT m.field
+ FROM unnest($1::text[], $2::text[]) AS m(id, field)
+ JOIN `+recordChanges+` h ON h.record_id=m.id::uuid
+ WHERE h.event_id>$3 ORDER BY m.field`, ids, fields, after)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Only skip an event if the projection is independent of its object. A nil

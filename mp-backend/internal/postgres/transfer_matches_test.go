@@ -9,6 +9,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
 	"mpcrm/internal/iam"
 )
 
@@ -127,7 +128,8 @@ func TestImportRechecksBeforeAcceptingNewSchema(t *testing.T) {
 	if _, err := f.repo.Update(ctx, f.actor, "Invoice", existing.ID, records.Change{Version: existing.Version, Values: map[string]any{"qty": 2}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.catalog.SubmitImport(ctx, f.actor, f.base, changes, nil, check); !errors.Is(err, records.ErrConflict) {
+	definitions := transfer.ImportDefinitions{Objects: changes}
+	if _, err := f.catalog.SubmitImport(ctx, f.actor, f.base, definitions, nil, check); !errors.Is(err, records.ErrConflict) {
 		t.Fatal("stale preview accepted during schema publication", err)
 	}
 	f.verify(t, f.base, false)
@@ -135,7 +137,7 @@ func TestImportRechecksBeforeAcceptingNewSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.catalog.SubmitImport(ctx, f.actor, f.base, changes, [][]records.Node{rows[1:]}, check); err != nil {
+	if _, err := f.catalog.SubmitImport(ctx, f.actor, f.base, definitions, [][]records.Node{rows[1:]}, check); err != nil {
 		t.Fatal(err)
 	}
 	f.verify(t, candidate.Digest(), false)

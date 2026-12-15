@@ -125,6 +125,10 @@ func TestAdminMetadataRejectsMalformedBatches(t *testing.T) {
 		{"duplicate key", prefix + `{"Foo":{"key":1,"key":2}}}`, "application/json", 400},
 		{"duplicate object", prefix + `{"Foo":{},"Foo":{}}}`, "application/json", 400},
 		{"invalid key", prefix + `{"../Foo":{}}}`, "application/json", 400},
+		{"null options", prefix + `{"Foo":{}},"catalogOptions":null}`, "application/json", 400},
+		{"invalid option catalog", prefix + `{"Foo":{}},"catalogOptions":{"invalid":[]}}`, "application/json", 400},
+		{"option catalog with null list", prefix + `{"Foo":{}},"catalogOptions":{"11111111-1234-4123-a123-123456789012":null}}`, "application/json", 400},
+		{"background options", prefix + `{"Foo":{}},"catalogOptions":{"11111111-1234-4123-a123-123456789012":[]},"background":true}`, "application/json", 400},
 		{"empty batch", prefix + `{}}`, "application/json", 400},
 		{"null document", prefix + `{"Foo":null}}`, "application/json", 400},
 		{"bad revision", `{"revision":"bad","objects":{"Foo":{}}}`, "application/json", 400},
@@ -243,5 +247,50 @@ func TestAdminMetadataBackgroundPublication(t *testing.T) {
 	repo.run.SubjectID = "other"
 	if w := call(h, "GET", "/jobs/"+webJobID, "", "Cookie", cookie); w.Code != 404 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+type optionCatalogSpy struct {
+	metadataSpy
+	id   string
+	data json.RawMessage
+}
+
+func (s *optionCatalogSpy) SubmitCatalogAs(_ context.Context, actor iam.Principal, expected, id string, raw json.RawMessage) (string, error) {
+	s.id, s.data, s.expected = id, raw, expected
+	return savedRevision, s.err
+}
+
+func TestIndependentCatalogSave(t *testing.T) {
+	service := new(optionCatalogSpy)
+	allowed := true
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, p iam.Principal, namespace, resource, action string) (bool, error) {
+		return allowed && p.SubjectID == "account" && namespace == "admin" && resource == "metadata" && action == "update", nil
+	}})
+	const id = "0e12881a-f3c5-4982-9bbc-a3502c2ae46b"
+	save := func(token, body string) int {
+		return call(h, "PUT", adminPath+"/catalogs", body, "Origin", origin, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "X-CSRF-Token", token, "Content-Type", "application/json").Code
+	}
+	const token = "session-csrf"
+	input := fmt.Sprintf(`{"revision":%q,"id":%q,"key":"regions","name":"Region","options":[]}`, previousRevision, id)
+	if save("", input) != 403 || save(token, strings.Replace(input, id, metadata.TagCatalogID, 1)) != 400 || save(token, strings.Replace(input, `"id":`, `"owner":"Deal","id":`, 1)) != 400 {
+		t.Fatal("invalid catalog request accepted")
+	}
+	allowed = false
+	if save(token, input) != 403 || service.id != "" {
+		t.Fatal("missing metadata.update grant")
+	}
+	allowed = true
+	if save(token, input) != 200 || service.expected != previousRevision || service.id != id || string(service.data) != `{"key":"regions","name":"Region","options":[]}` || service.submits != 0 {
+		t.Fatal(service)
+	}
+	for _, invalid := range []string{`"key":"Region",`, `"key":false,`, `"multiUse":true,`} {
+		if save(token, strings.Replace(input, `"key":"regions",`, invalid, 1)) != 400 {
+			t.Fatal("invalid catalog key or read-only property accepted", invalid)
+		}
+	}
+	service.err = metadata.ErrRevisionConflict
+	if save(token, input) != 409 {
+		t.Fatal("missing edit conflict")
 	}
 }

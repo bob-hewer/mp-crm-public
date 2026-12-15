@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
 import { requestRaw, type RecordValues } from '../records'
+import { optionKey, type CatalogOption } from '../ui/catalog-model'
 import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
@@ -23,8 +24,16 @@ const managerObject = z.object({
   fields: managerField.array().optional(), properties: property.array().optional(),
 })
 const revision = z.string().regex(/^[0-9a-f]{64}$/)
+const optionCatalog = z.object({
+  name: z.string().min(1), key: z.string().optional(), options: z.json().array(),
+  names: z.object({ ru: z.string().optional(), en: z.string().optional() }).optional(),
+})
+const optionCatalogs = z.record(z.guid(), optionCatalog.extend({
+  multiUse: z.boolean().optional(), readOnly: z.boolean().optional(), pipelineBound: z.boolean().optional(),
+  factoryObject: z.string().optional(), factoryField: z.string().optional(),
+}))
 export const manager = z.object({
-  revision, objects: managerObject.array(), relationTargets: objectKey.array(),
+  revision, objects: managerObject.array(), relationTargets: objectKey.array(), optionCatalogs: optionCatalogs.default({}),
   fieldTypes: z.object({
     key: z.string(), instanceOpen: z.boolean(), properties: property.array().optional(),
     composition: z.object({
@@ -44,10 +53,13 @@ const definition = z.strictObject({
 })
 export const exported = z.strictObject({
   format: z.literal('mpcrm.configuration'), version: z.literal(1),
+  catalogs: z.record(z.guid(), optionCatalog).optional(),
   objects: z.record(objectKey, definition), records: z.array(z.never()).length(0),
 })
 export type Definition = z.infer<typeof definition>
-export type Manager = z.infer<typeof manager>
+export type Manager = z.infer<typeof manager> & {
+  optionCatalogs: Record<string, z.infer<typeof optionCatalogs>[string] & { displayName?: string }>
+}
 export type ObjectSummary = z.infer<typeof managerObject>
 export type FieldSummary = z.infer<typeof managerField>
 export type FieldDefinition = NonNullable<Definition['fields']>[string]
@@ -57,7 +69,8 @@ export const retype = z.object({
   params: z.object({ from: z.string().min(1), to: z.string().min(1), irreversible: z.literal(true) }),
 })
 type Retype = { object: string; field: string; from: string; to: string; irreversible: true }
-export type Publication = { revision: string; objects: Record<string, Definition>; retypes?: Retype[] }
+export type CatalogEdits = Record<string, Settings[string][]>
+export type Publication = { revision: string; objects: Record<string, Definition>; catalogOptions?: CatalogEdits; retypes?: Retype[] }
 
 export function objectValue(value: Settings[string] | undefined): Settings {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -107,10 +120,23 @@ export function setting(item: FieldSummary | undefined, key: string) {
   return item?.properties?.find(p => p.path === '/settings/' + key)
 }
 
+export function priorityCatalog(list?: Manager['optionCatalogs'][string]) {
+  return list?.factoryObject === 'Task' && list.factoryField === 'priority'
+}
+
 // These captions only decorate the visible manager summary. Never insert a
 // translated default into the authored definition sent for publication.
 export function managerCaptions(data: Manager, locale: string): Manager {
-  return { ...data, objects: data.objects.map(item => ({
+  const optionCatalogs = Object.fromEntries(Object.entries(data.optionCatalogs).map(([id, list]) => {
+    const { factoryObject: object, factoryField: key } = list
+    let displayName = list.names?.[locale === 'ru' ? 'ru' : 'en']
+    if (object && key) {
+      const field = factoryFieldCaption(object, key, locale) ?? key
+      displayName = priorityCatalog(list) ? field : [factoryCaptions(object, locale)?.label ?? object, field].join(' · ')
+    }
+    return [id, { ...list, displayName }]
+  }))
+  return { ...data, optionCatalogs, objects: data.objects.map(item => ({
     ...item, fallback: factoryCaptions(item.key, locale)?.label,
     fields: item.fields?.map(field => ({ ...field, fallback: factoryFieldCaption(item.key, field.key, locale) })),
   })) }
@@ -119,6 +145,14 @@ export function managerCaptions(data: Manager, locale: string): Manager {
 export function caption(item: FieldSummary & { fallback?: string }) {
   const label = setting(item, 'label')?.value
   return typeof label === 'string' && label ? label : item.fallback || item.key
+}
+
+// Two independently imported lists may have the same name. Only disambiguate their display labels.
+export function catalogLabels(catalogs: Manager['optionCatalogs']) {
+  const entries = Object.entries(catalogs).map(([id, list]) => [id, { ...list, name: list.displayName || list.name }] as const)
+  const counts = new Map<string, number>()
+  for (const [, { name }] of entries) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return new Map(entries.map(([id, { name }]) => [id, counts.get(name) === 1 ? name : name + ' · ' + id]))
 }
 
 export function typeOf(field: FieldSummary) {
@@ -176,10 +210,16 @@ export async function sourceFor(object: string, csrfToken: string, signal: Abort
   return source
 }
 
-export const fieldKinds = ['short_text', 'long_text', 'integer', 'decimal', 'currency', 'boolean',
-  'email', 'phone', 'url', 'date', 'datetime', 'duration', 'enum', 'multi_enum', 'relation', 'relation_many',
-  'rich_text', 'contact', 'multi_contact', 'string_array', 'multi_email', 'multi_phone', 'multi_url',
-  'image', 'attachments', 'parent', 'parent_many', 'uuid', 'auto_number', 'expression', 'lookup', 'rollup'] as const
+export const fieldKinds = ['short_text', 'string_array', 'long_text', 'rich_text', 'integer', 'decimal', 'currency', 'boolean',
+  'email', 'multi_email', 'phone', 'multi_phone', 'url', 'multi_url', 'date', 'datetime', 'duration', 'enum', 'multi_enum',
+  'image', 'attachments', 'uuid', 'auto_number', 'expression', 'lookup', 'rollup', 'contact', 'multi_contact',
+  'relation', 'relation_many', 'parent', 'parent_many'] as const
+
+// Compound contact channels remain readable while their place in the authoring UI is under review.
+export function creationTypes(types: Manager['fieldTypes'], relations: boolean) {
+  const allowed = new Set(types.filter(type => type.instanceOpen).map(type => type.key))
+  return fieldKinds.filter(key => allowed.has(key) && relationType(key) === relations && key !== 'contact' && key !== 'multi_contact')
+}
 
 export const computed = new Set(['expression', 'lookup', 'rollup'])
 export const generated = new Set([...computed, 'uuid', 'auto_number'])
@@ -194,21 +234,13 @@ export const relation = z.object({
 
 export function newField() {
   return {
-    key: '', label: '', type: 'short_text', required: false, when: '', options: '', catalog: '',
+    key: '', label: '', type: 'short_text', required: false, when: '', options: [] as CatalogOption[], catalog: '',
     pipeline: false, reopen: false, moves: new Map<string, string[]>(), target: '', targets: [] as string[],
     cascade: false, inverse: '', mode: 'none',
     settings: {} as Settings,
   }
 }
 export type DraftField = ReturnType<typeof newField>
-
-export function choices(text: string) {
-  return text.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
-    const delimiter = line.indexOf('=')
-    return delimiter < 0 ? { key: line, label: line } :
-      { key: line.slice(0, delimiter).trim(), label: line.slice(delimiter + 1).trim() }
-  })
-}
 
 export function conditionChoices(source: Definition, fields: DraftField[]) {
   const result = new Map<string, string>()
@@ -222,16 +254,33 @@ export function conditionChoices(source: Definition, fields: DraftField[]) {
   return result
 }
 
+export function formulaSource(settings: Settings) {
+  const expression = objectValue(settings.formula).expression
+  const source = typeof expression === 'string' ? expression : objectValue(expression).source
+  return typeof source === 'string' ? source : ''
+}
+
+export function missingFormula(settings: Settings) {
+  return objectValue(settings.formula).enabled === true && !formulaSource(settings).trim()
+}
+
+export function invalidFileLimits(type: string, { minItems, maxItems }: Settings) {
+  return type === 'attachments' && maxItems != null && maxItems !== '' && Number(minItems) > Number(maxItems)
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
-  if (field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
+  if (invalidFileLimits(field.type, field.settings)) return 'fileLimits'
+  if (missingFormula(field.settings) || field.type === 'expression' && !objectValue(field.settings.expressionTemplate).source) return 'missingExpression'
   if ((field.type === 'lookup' || field.type === 'rollup') && !objectValue(field.settings.calculation).path) return 'missingPath'
   if ((field.type === 'enum' || field.type === 'multi_enum') && !field.catalog) {
-    const options = choices(field.options)
-    if (!options.length || options.some(item => !item.key || !item.label) ||
-        new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
+    const options = field.options
+    if (options.length > 1000) return 'optionLimit'
+    if (!options.length || new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
+    if (options.some(item => !optionKey.test(item.key))) return 'optionKeyHint'
+    if (options.some(item => !item.label || [...item.label].length > 120)) return 'optionLabelHint'
     if (field.pipeline && options.length < 3) return 'shortPipeline'
     if (field.pipeline && field.moves.size) {
       const keys = options.map(option => option.key)
@@ -278,9 +327,12 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     else if (field.required) config.required = true
     if (field.catalog) config.optionSource = { kind: 'catalog', catalogId: field.catalog }
     else if (field.type === 'enum' || field.type === 'multi_enum') {
-      const options = choices(field.options)
+      const options = field.options
       config.options = options
-      if (field.pipeline) settings.pipeline = pipeline(field, options.map(option => option.key))
+      if (field.pipeline) {
+        delete config.allowCustomOptions
+        settings.pipeline = pipeline(field, options.map(option => option.key))
+      }
     }
     if (relationType(field.type)) relations[field.key] = {
       targets: field.type.startsWith('parent') ? field.targets : [field.target],
@@ -289,6 +341,63 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     fields[field.key] = { type: field.type, settings: config }
   }
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
+}
+
+export function scheduleFieldMatches(binding: string, type: string, start?: string) {
+  if (binding === 'scheduleEndField') return type === start && (type === 'date' || type === 'datetime')
+  if (binding === 'scheduleAllDayField') return start === 'datetime' && type === 'boolean'
+  if (binding === 'scheduleDurationField') return start === 'datetime' && (type === 'integer' || type === 'duration')
+  return type === 'date' || type === 'datetime'
+}
+
+function boardFieldAvailable({ settings }: FieldDefinition) {
+  return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
+    objectValue(settings?.presentation).list !== false
+}
+
+export function canGroupBoard(field: FieldDefinition) {
+  return boardFieldAvailable(field) && field.type === 'enum'
+}
+
+function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
+  const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
+  if (field?.type === 'currency' && !field.settings?.currency) return ['count']
+  if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {
+    return ['sum', 'avg', 'min', 'max', 'count']
+  }
+  if (type === 'date' || type === 'datetime') return ['min', 'max', 'count']
+  if (summary || type && ['text', 'short_text', 'long_text', 'email', 'phone', 'url', 'enum', 'boolean', 'uuid', 'auto_number'].includes(type)) return ['count']
+  return []
+}
+
+// Only the freshly compiled settings are changed. A disabled view keeps its
+// bindings unless a field edit would now prevent publishing the object.
+export function normalizeViewBindings({ settings, fields }: Definition) {
+  if (!settings || !fields) return
+  if (settings.calendarEnabled === false && !settings.tasksEnabled) {
+    let start: string | undefined
+    for (const binding of ['scheduleStartField', 'scheduleEndField', 'scheduleDurationField', 'scheduleAllDayField', 'taskDeadlineField']) {
+      const key = settings[binding]
+      if (typeof key !== 'string') continue
+      const field = fields[key]
+      if (!field || field.settings?.deleted || field.settings?.archived || !scheduleFieldMatches(binding, field.type, start)) {
+        delete settings[binding]
+      } else if (binding === 'scheduleStartField') start = field.type
+    }
+  }
+  // Existing object defaults are preserved independently of the pipeline.
+  // New boards store their grouping and creation choices on the tab.
+  const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined
+  if (group && !canGroupBoard(group)) delete settings.kanbanField
+  if (!settings.kanbanField) delete settings.kanbanCreateInOptions
+  // Generated fields may be absent from an authored definition. The server
+  // also owns the result kind of a computed field.
+  const total = typeof settings.kanbanTotalField === 'string' ? fields[settings.kanbanTotalField] : undefined
+  if (total && (!boardFieldAvailable(total) || fieldKinds.some(kind => kind === total.type) && !computed.has(total.type) &&
+      !boardTotalOperations(total).includes(String(settings.kanbanTotalOperation)))) {
+    delete settings.kanbanTotalField
+    delete settings.kanbanTotalOperation
+  }
 }
 
 const levels = z.record(z.string(), z.enum(['all', 'own', 'group', 'none']))

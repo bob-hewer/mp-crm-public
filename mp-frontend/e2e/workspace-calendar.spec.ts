@@ -6,6 +6,7 @@ const actions = ['read', 'update']
 const scope = { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }
 const schema = {
   revision: 'r', maxHops: 2, object: 'Task', titleField: 'name',
+  views: { calendarEnabled: true, scheduleStartField: 'start', scheduleEndField: 'end' },
   fields: Object.fromEntries(['name', 'start', 'end'].map(key => [key, {
     type: key === 'name' ? 'short_text' : 'datetime', multiple: false, create: true, update: true,
     attributes: [{ key, role: 'value', kind: key === 'name' ? 'text' : 'datetime', sortable: true,
@@ -160,7 +161,35 @@ test('a saved calendar keeps its filter, point mapping, period and option colors
   expect(calls.at(-1)).not.toHaveProperty('endField')
 })
 
-test('global source visibility and field choices survive a reload', async ({ page }) => {
+test('a calendar restored with a duration and an all-day flag shows the event in the all-day row', async ({ page }) => {
+  const mapping = { startField: 'start', durationField: 'duration', allDayField: 'allDay', titleField: 'name' }
+  const calendar = { objects: { Task: mapping }, display: { period: 'week', startHour: 8, endHour: 18 } }
+  const extra = Object.fromEntries(['duration', 'allDay'].map(key => {
+    const type = key === 'duration' ? 'integer' : 'boolean'
+    return [key, { ...schema.fields.start, type, attributes: [{ ...schema.fields.start.attributes[0], kind: type, key }] }]
+  }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: { ...schema.fields, ...extra } } }))
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 0, values: { calendar } }, personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { from, sources } = route.request().postDataJSON()
+    expect(sources[0]).toMatchObject(mapping)
+    const start = new Date(from + 'T00:00:00Z')
+    start.setUTCDate(start.getUTCDate() + 2)
+    return route.fulfill({ json: { scope, items: [{ source: 0, allDay: true,
+      row: { id, version: 3, values: { name: 'Conference', start: start.toISOString(), duration: 86400, allDay: true } },
+    }], sources: [{}] } })
+  })
+  await page.goto('/crm/calendar')
+  await expect(page.locator('.calendar-all-day-row').getByText('Conference', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Calendar settings' }).click()
+  const form = page.getByRole('dialog', { name: 'Calendar settings' })
+  await expect(form.getByRole('combobox', { name: 'Duration in seconds' })).toBeVisible()
+  await expect(form.getByRole('combobox', { name: 'All-day flag' })).toBeVisible()
+})
+
+test('global source visibility, field choices, layout and selected week survive a reload', async ({ page }) => {
   const calls: object[] = []
   await page.route('**/api/web/presentation/calendar', route => {
     calls.push(route.request().postDataJSON().sources[0])
@@ -179,7 +208,21 @@ test('global source visibility and field choices survive a reload', async ({ pag
   const hidden = page.waitForResponse('**/api/web/workspace/preferences')
   await toggle.click()
   await hidden
+  const calendar = page.getByRole('region', { name: 'Calendar', exact: true })
+  const week = calendar.getByRole('button', { name: 'Week', exact: true })
+  const schedule = calendar.getByRole('button', { name: 'Schedule', exact: true })
+  const heading = calendar.getByRole('heading', { level: 2 })
+  await week.click()
+  await schedule.click()
+  await expect(schedule).toHaveAttribute('aria-pressed', 'true')
+  const previous = await heading.innerText()
+  await calendar.getByRole('button', { name: 'Next week' }).click()
+  await expect(heading).not.toHaveText(previous)
+  const next = await heading.innerText()
   await page.reload()
+  await expect(week).toHaveAttribute('aria-pressed', 'true')
+  await expect(schedule).toHaveAttribute('aria-pressed', 'true')
+  await expect(heading).toHaveText(next)
   await expect(toggle).not.toBeChecked()
   const before = calls.length
   await toggle.click()
@@ -218,8 +261,8 @@ test('restores a reviewed selection of two resources using fresh resource rows',
   expect(queries.slice(queries.findIndex(selection => selection.length === 2)).every(selection => selection.length === 2)).toBe(true)
   queries.length = 0
   await page.reload()
-  await calendar.click()
-  await planning.click()
+  await expect(calendar).toHaveAttribute('aria-selected', 'true')
+  await expect(planning).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => queries[0]).toEqual(ids)
 })
 
@@ -282,4 +325,49 @@ test('moves a point in the global calendar by record ID and re-reads the accepte
   // The refreshed event is version 4, while the stale grant is for version 3.
   await event.dragTo(page.locator('.crm-calendar [data-date]').nth(15), { steps: 14 })
   expect(moves).toHaveLength(1)
+})
+
+test('applies the imported all-day height and keeps the requested size when the calendar is smaller', async ({ page }) => {
+  const display = { period: 'week', startHour: 8, endHour: 24, allDayHeight: 72 }
+  const settings = {
+    workspace: { formatVersion: 1, revision: 0, values: { calendar: { display } } },
+    personal: { revision: 0, values: {} }, canManage: false,
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: settings }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    settings.personal = { revision: settings.personal.revision + 1, values: route.request().postDataJSON().values }
+    return route.fulfill({ json: settings })
+  })
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+  await page.goto('/crm/calendar')
+  const row = page.locator('.calendar-all-day-row')
+  await expect(row).toHaveCSS('height', '72px')
+  const open = page.getByRole('button', { name: 'Calendar settings' })
+  const form = page.getByRole('dialog', { name: 'Calendar settings' })
+  const input = form.getByLabel('All-day row height (px)', { exact: true })
+  const save = async () => {
+    const saved = page.waitForResponse('**/api/web/workspace/preferences')
+    await form.getByRole('button', { name: 'Apply' }).click()
+    return (await saved).request().postDataJSON().values.calendar.display
+  }
+  await open.click()
+  await expect(input).toHaveValue('72')
+  await form.getByRole('combobox', { name: 'First hour' }).click()
+  await page.getByRole('option', { name: '09:00', exact: true }).click()
+  expect(await save()).toEqual({ ...display, startHour: 9 })
+  await open.click()
+  await input.fill('600')
+  expect(await save()).toEqual({ ...display, startHour: 9, allDayHeight: 600 })
+  await page.reload()
+  await expect(row).toBeVisible()
+  for (const height of [640, 920]) {
+    await page.setViewportSize({ width: 1200, height })
+    await expect.poll(() => row.evaluate(el =>
+      Math.round(el.getBoundingClientRect().height) - Math.floor(el.closest('.crm-calendar')!.clientHeight / 4))).toBe(0)
+  }
+  await open.click()
+  await expect(input).toHaveValue('600')
+  await input.clear()
+  expect(await save()).not.toHaveProperty('allDayHeight')
+  await expect(page.locator('.crm-calendar[data-manual-all-day]')).toHaveCount(0)
 })

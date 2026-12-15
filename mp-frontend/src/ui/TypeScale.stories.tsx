@@ -25,7 +25,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
       strong: <strong className={`${text('strong')} block`}>{t('important')}</strong>,
       em: <em className={`${text('em')} block`}>{t('note')}</em>,
       code: <code className={`${text('code')} block`}>CRM-2048 / order_id = 1024</code>,
-      link: <a href={'#' + side + '-h2'} className={`${text('link')} text-accent hover:text-accent/75`}>{t('action')}</a>,
+      link: <a href={'#' + side + '-h2'} className={text('link')}>{t('action')}</a>,
       small: <small className={`${text('small')} block text-muted`}>{t('time')}</small>,
       numbers: <p className={text('numbers')}>11 111,11 ₽<br />78 904,60 ₽</p>,
       del: <del className={`${text('del')} text-muted`}>{t('old')}</del>,

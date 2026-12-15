@@ -26,6 +26,71 @@ type oldTaskBoard struct {
 	}
 }
 
+// Presentation is converted before the task records. Both passes must
+// resolve an old stage UUID in the context of its own board.
+func readTaskBoard(row any) (oldTaskBoard, map[string]string, bool) {
+	var src oldTaskBoard
+	if json.Unmarshal(entityJSON(row), &src) != nil || !records.ValidID(src.ID) || src.Definition.ID != src.ID ||
+		src.List == "" || src.Definition.Name == "" {
+		return src, nil, false
+	}
+	roles := map[string]string{"start": "open", "normal": "in_progress", "success": "completed", "failure": "cancelled"}
+	stages := map[string]string{}
+	for _, stage := range src.Definition.Stages {
+		status := roles[stage.Role]
+		if !records.ValidID(stage.ID) || stages[stage.ID] != "" || status == "" {
+			return src, nil, false
+		}
+		stages[stage.ID] = status
+	}
+	return src, stages, true
+}
+
+// TaskOutcomeStatus maps the server-owned v1 enum. A failed CRM root
+// also had completed=true. Its outcome is more precise than that flag.
+func TaskOutcomeStatus(outcome string) string {
+	switch outcome {
+	case "open":
+		return "open"
+	case "success":
+		return "completed"
+	case "failure":
+		return "cancelled"
+	}
+	return ""
+}
+
+// On boards an unfinished task could be at the start or already in progress.
+// Expand that choice for saved filters and visible columns alike.
+func taskOutcomeOptions(values []any) ([]any, bool) {
+	options := make([]any, 0, len(values))
+	for _, value := range values {
+		outcome, _ := value.(string)
+		status := TaskOutcomeStatus(outcome)
+		if status == "" {
+			return nil, false
+		}
+		options = append(options, status)
+		if status == "open" {
+			options = append(options, "in_progress")
+		}
+	}
+	return options, true
+}
+
+func backlogStatus(values map[string]any) string {
+	if status := TaskOutcomeStatus(stringValue(values, "taskOutcome")); status != "" {
+		return status
+	}
+	if values["workflowStatus"] == "cancelled" {
+		return "cancelled"
+	}
+	if values["completed"] == true {
+		return "completed"
+	}
+	return "open"
+}
+
 func taskCatalogueRow(id, name string) map[string]any {
 	return map[string]any{
 		"identity":  map[string]any{"id": id, "version": 1},
@@ -74,6 +139,63 @@ func (p *RestorePlan) TaskHistoryTarget(field, value string) string {
 	return p.taskHistory[field][value]
 }
 
+// V1 wrote a board-list row even when every option was at its default.
+// The CRM switch is handled by bookingSources before metadata publication.
+// Report only options that still need attention after restoring the source.
+func (p *RestorePlan) prepareBoardList(raw any, lists map[string]any) {
+	row, _ := raw.(map[string]any)
+	object := stringValue(row, "crm_owner")
+	isList := object == ""
+	if isList {
+		object = "TaskList"
+	}
+	warn := func(setting string) {
+		p.WarnAt("legacy_task_settings", WarningLocation{Object: object, Section: "task", Setting: setting})
+	}
+	if !entityKeys(row, "list_id", "record_owner", "crm_owner", "revision", "allowed_type_ids", "resource_ids",
+		"default_child_type_id", "auto_schedule_parents", "crm_options") {
+		warn("mp_task_board_list")
+	}
+	resources, ok := row["resource_ids"].([]any)
+	if isList {
+		list := stringValue(row, "record_owner")
+		values := property(lists[list], "values")
+		if list == "" || list != stringValue(row, "list_id") || values == nil {
+			warn("list_id")
+		} else if len(resources) > 0 {
+			values["bookingEnabled"] = true
+		}
+	} else if p.Sections["entity:"+object] == nil {
+		warn("list_id")
+	}
+	// The selection made a list a booking source. It also constrained
+	// board configuration, but never required every resource at once.
+	if len(resources) > 0 || !ok && row["resource_ids"] != nil {
+		warn("resource_ids")
+	}
+	if row["allowed_type_ids"] != nil {
+		warn("allowed_type_ids")
+	}
+	if row["default_child_type_id"] != nil {
+		warn("default_child_type_id")
+	}
+	if value := row["auto_schedule_parents"]; value != nil && value != false {
+		warn("auto_schedule_parents")
+	}
+	if row["crm_options"] != nil {
+		options := property(row, "crm_options")
+		if isList || !entityKeys(options, "subtaskDepth", "manualBooking") {
+			warn("crm_options")
+		}
+		if depth := options["subtaskDepth"]; depth != nil && depth != json.Number("4") {
+			warn("crm_options.subtaskDepth")
+		}
+		if _, ok := options["manualBooking"].(bool); !ok && options["manualBooking"] != nil {
+			p.WarnAt("legacy_object_booking", WarningLocation{Object: object, Section: "task", Setting: "crm_options.manualBooking"})
+		}
+	}
+}
+
 // PrepareTaskSettings promotes the v1 catalogue into ordinary managed records.
 // The caller loads the generated rows with the same checks as the other records.
 func PrepareTaskSettings(plan *RestorePlan) error {
@@ -110,19 +232,23 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 					return bad
 				}
 				types[typ.ID] = typ
-				for _, mode := range typ.ResourceModes {
+				for kind, mode := range typ.ResourceModes {
+					if kind == "person" {
+						if mode != "none" && mode != "wip" && mode != "booking" {
+							return bad
+						}
+						continue
+					}
 					if mode != "none" {
 						plan.Warn("legacy_task_settings")
 					}
 				}
 			}
 		case "mp_task_board_list":
-			// The old owner could be a CRM object and carry automation, independent
-			// of a record list. The Go board is a record with its own WIP limit.
-			plan.Warn("legacy_task_settings")
+			plan.prepareBoardList(row, lists)
 		case "mp_task_board":
-			var src oldTaskBoard
-			if json.Unmarshal(entityJSON(row), &src) != nil || !records.ValidID(src.ID) || src.Definition.ID != src.ID || boards[src.ID] != nil || src.List == "" || src.Definition.Name == "" {
+			src, statuses, ok := readTaskBoard(row)
+			if !ok || boards[src.ID] != nil {
 				return bad
 			}
 			dst := taskCatalogueRow(src.ID, src.Definition.Name)
@@ -138,18 +264,13 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			for _, typ := range src.Definition.AllowedTypeIDs {
 				bindBoard(typeBoard, typ, src.ID)
 			}
-			roles := map[string]string{"start": "open", "normal": "in_progress", "success": "completed", "failure": "cancelled"}
-			stages[src.ID] = map[string]string{}
-			for _, stage := range src.Definition.Stages {
-				if !records.ValidID(stage.ID) || stages[src.ID][stage.ID] != "" || roles[stage.Role] == "" {
-					return bad
-				}
-				stages[src.ID][stage.ID] = roles[stage.Role]
-				bindBoard(plan.taskHistory["stageId"], stage.ID, roles[stage.Role])
+			stages[src.ID] = statuses
+			for stage, status := range statuses {
+				bindBoard(plan.taskHistory["stageId"], stage, status)
 			}
 			// Stage roles survive; arbitrary transitions and automatic allocation
 			// do not exist on the new TaskBoard contract.
-			plan.Warn("legacy_task_settings")
+			plan.WarnAt("legacy_task_settings", WarningLocation{Object: "Task", Section: "kanban", Setting: "stages"})
 		}
 	}
 	for _, row := range tasks {
@@ -203,7 +324,14 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			if defaults[key] == "" {
 				return bad
 			}
-			types[key] = oldTaskType{ID: key, Name: defaults[key]}
+			mode := "booking"
+			switch key {
+			case "task":
+				mode = "wip"
+			case "milestone":
+				mode = "none"
+			}
+			types[key] = oldTaskType{ID: key, Name: defaults[key], ResourceModes: map[string]string{"person": mode}}
 		}
 	}
 	for key := range typeBoard {
@@ -216,6 +344,11 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 		id := taskTypeID(key)
 		plan.taskHistory["typeId"][key] = id
 		row := taskCatalogueRow(id, typ.Name)
+		mode := typ.ResourceModes["person"]
+		if mode == "" {
+			mode = "none"
+		}
+		property(row, "values")["personMode"] = mode
 		if board := typeBoard[key]; board != "" {
 			if err := taskLink(row, "board", board); err != nil {
 				return err

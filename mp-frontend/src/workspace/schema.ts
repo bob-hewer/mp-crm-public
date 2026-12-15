@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { englishOptionName } from '../ui/catalog-model'
+import { catalogColors } from '../ui/catalog-colors'
 import enIdentity from '../../resources/i18n/en/identity.json'
 import ruIdentity from '../../resources/i18n/ru/identity.json'
 import enPlanning from '../../resources/i18n/en/planning.json'
@@ -6,14 +8,16 @@ import ruPlanning from '../../resources/i18n/ru/planning.json'
 import enTasks from '../../resources/i18n/en/tasks.json'
 import ruTasks from '../../resources/i18n/ru/tasks.json'
 import type { RecordValues } from '../records'
+import { cardAnalytics, totalOperation } from './dashboard-source'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
 export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
-    object: objectKey, label: z.string().optional(), navigation: z.boolean(), actions: z.string().array(),
+    object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
+    bookingEnabled: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
-    pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+    pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.union([z.enum(catalogColors), z.string().regex(/^#[0-9a-f]{6}$/i)]).optional(),
   })),
 })
 export type CatalogItem = z.infer<typeof catalog>['items'][number]
@@ -26,9 +30,24 @@ const field = z.object({
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
   })),
 })
-export type FieldInfo = z.infer<typeof field>
+export type FieldInfo = z.infer<typeof field> & { booleanLabels?: Record<'yes' | 'no' | 'unset', string> }
+
+export function collectionLimit({ settings }: FieldInfo) {
+  return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
+}
 export const recordSchema = z.object({
-  object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(),
+  object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
+  views: z.object({
+    priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),
+    historyEnabled: z.boolean().optional(), calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),
+    scheduleDurationField: z.string().optional(), scheduleAllDayField: z.string().optional(),
+    kanbanEnabled: z.boolean().optional(), kanbanField: z.string().optional(), kanbanColorColumns: z.boolean().optional(),
+    kanbanCreateInOptions: z.string().array().optional(), kanbanTotalField: z.string().optional(), kanbanTotalOperation: totalOperation.optional(),
+  }).optional(),
+  pipelines: z.object({
+    key: z.string(), field: z.string(), label: z.string(), selector: z.string().optional(),
+    stages: z.string().array(), start: z.string(),
+  }).array().optional(),
   fields: z.record(z.string(), field),
 })
 export type Schema = z.infer<typeof recordSchema>
@@ -37,15 +56,24 @@ export function label(name: string, field: FieldInfo) {
   return typeof field.settings?.label === 'string' && field.settings.label || name
 }
 
-export function options(field: FieldInfo): { key: string; label: string; active: boolean; color?: string }[] {
+export function options(field: FieldInfo): { key: string; label: string; active: boolean; color?: string; icon?: string }[] {
   const values = field.settings?.options
   if (!Array.isArray(values)) return []
   return values.flatMap<ReturnType<typeof options>[number]>(item => {
     if (typeof item === 'string') return [{ key: item, label: item, active: true }]
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.key !== 'string') return []
     return [{ key: item.key, label: typeof item.label === 'string' ? item.label : item.key, active: item.active !== false,
+      icon: typeof item.icon === 'string' ? item.icon : undefined,
       color: typeof item.color === 'string' ? item.color : undefined }]
   })
+}
+
+// A removed catalog choice stays in the record. Only a new selection replaces
+// the stored value. A later list revision can therefore reveal the same key.
+export function catalogOnly(field: FieldInfo) {
+  const source = field.settings?.optionSource
+  return !!source && typeof source === 'object' && !Array.isArray(source) && source.kind === 'catalog' &&
+    field.settings?.allowCustomOptions !== true
 }
 
 function text(value: RecordValues[string]): string {
@@ -59,10 +87,15 @@ function text(value: RecordValues[string]): string {
 }
 
 export function display(field: FieldInfo, values: RecordValues, name?: string): string {
+  if (field.booleanLabels && field.type === 'boolean') {
+    const raw = values[field.attributes[0]?.key]
+    return raw === undefined ? '' : field.booleanLabels[raw === null ? 'unset' : raw ? 'yes' : 'no']
+  }
   const names = options(field)
+  const strict = catalogOnly(field)
   const show = (value: RecordValues[string]): string => {
     if (Array.isArray(value)) return value.map(show).filter(Boolean).join(', ')
-    return names.find(option => option.key === value)?.label ?? text(value)
+    return names.find(option => option.key === value)?.label ?? (strict ? '' : text(value))
   }
   if (name && field.multiple && Array.isArray(values[name])) return show(values[name])
   const attrs = field.relation ? field.attributes.filter(a => a.role === 'name') : field.attributes
@@ -72,14 +105,82 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
 const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
+export { totalOperation }
+const tableColumns = z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length)
+const tableWidths = z.record(z.string(), z.int().min(40).max(4096))
+const personalTable = z.strictObject({
+  columns: tableColumns.optional(),
+  widths: tableWidths.optional(),
+})
+const relationMode = z.enum(['table', 'kanban', 'calendar'])
+export type RelationMode = z.infer<typeof relationMode>
+const relationTable = personalTable.extend({
+  preference: z.guid().optional(),
+  views: relationMode.array().max(3).refine(keys => new Set(keys).size === keys.length).optional(),
+  expandedColumns: tableColumns.optional(),
+  expandedWidths: tableWidths.optional(),
+  boardFields: tableColumns.optional(),
+  calendarFields: tableColumns.optional(),
+  filter: z.record(z.string(), z.json()).optional(),
+  sort: z.array(z.strictObject({ field: z.string(), desc: z.boolean().optional() })).max(5).optional(),
+  totals: z.record(z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/), totalOperation).optional(),
+})
+export type RelationTable = z.infer<typeof relationTable>
+
+export function relationModes(table?: RelationTable): RelationMode[] {
+  const views = table?.views?.filter(key => key === 'table' ||
+    (key === 'kanban' ? table.boardFields : table.calendarFields) !== undefined)
+  return views?.length ? views : ['table']
+}
+
+export function expandedTable(table: RelationTable, override: unknown): RelationTable {
+  const personal = personalTable.safeParse(override)
+  if (!personal.success) return table
+  const { columns, widths } = personal.data
+  return {
+    ...table,
+    expandedColumns: columns ?? table.expandedColumns,
+    expandedWidths: widths ? { ...(table.expandedWidths ?? table.widths), ...widths } : table.expandedWidths,
+  }
+}
+
+export function disabledPriorityKey(schema: Schema) {
+  if (schema.views?.priorityEnabled === false) return schema.object === 'Task' ? 'priority' : schema.views.priorityField
+}
+
+export function priorityKey(schema: Schema) {
+  if (schema.views?.priorityEnabled === false) return
+  const key = schema.object === 'Task' ? 'priority' : schema.views?.priorityEnabled && schema.views.priorityField
+  if (key && schema.fields[key]?.type === 'enum' && !schema.fields[key].multiple) return key
+}
+
+export function listFields(schema: Schema) {
+  const hidden = disabledPriorityKey(schema)
+  return Object.keys(schema.fields).filter(key => key !== hidden && fieldVisible(schema.fields[key], 'list'))
+    .sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+}
+
+export function relationColumns(schema: Schema, table?: RelationTable) {
+  const available = listFields(schema).filter(key => {
+    const field = schema.fields[key]
+    return (field.component ?? field.type) !== 'rich_text'
+  })
+  const allowed = new Set(available)
+  const columns = table?.columns?.filter(key => allowed.has(key)) ?? available.slice(0, 3)
+  const widths = Object.fromEntries(Object.entries(table?.widths ?? {}).filter(([key]) => allowed.has(key)))
+  return { available, columns, widths }
+}
+
 const placement = z.strictObject({
   title: z.string().optional(), style: fieldStyle.optional(), labelWidth: labelPixels.optional(),
-  units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows']).optional(),
+  units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows', 'table']).optional(),
+  tables: z.record(objectKey, relationTable).optional(), allowAdd: z.boolean().optional(),
 })
 export const group = z.strictObject({
   title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
   width: z.enum(['half', 'full', 'column']),
-  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'files', 'relations', 'recordActions']),
+  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'taskContexts', 'files', 'relations', 'recordActions', 'resources', 'analytics']),
+  analytics: cardAnalytics.safeExtend({ object: objectKey }).optional(),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
@@ -93,38 +194,87 @@ export type Layout = z.infer<typeof document>
 export type LayoutGroup = z.infer<typeof group>
 export type Placement = z.infer<typeof placement>
 export type LayoutSection = z.infer<typeof section>
-export function layoutFields(layout: Layout) {
-  return layout.flatMap(tab => tab.groups.flatMap(section => section.rows.flat()))
+export function isAuditField(key: string): key is 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' {
+  return key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy'
 }
-export function parseLayout(content: unknown, fields: string[], schema: Schema) {
+
+// Normalize only the style. Keep captions, row order and widths from the
+// original publication, including mixed groups in pre-existing imports.
+function tileRecordInfo(layout: Layout): Layout {
+  for (const tab of layout) for (const item of tab.groups) {
+    if (item.widget !== 'fields' && item.widget !== 'relations') continue
+    const info = tab.titleKey === 'taskRecordInfo' || item.titleKey === 'taskRecordInfo' ||
+      tab.sections?.[item.section ?? 0]?.titleKey === 'taskRecordInfo'
+    if (info) item.style = 'tile'
+    for (const row of item.rows) for (const name of row) {
+      if (!info && !isAuditField(name)) continue
+      const options = item.settings?.[name]
+      if ((options?.style ?? item.style) === 'tile') continue
+      item.settings ??= {}
+      item.settings[name] = { ...options, style: 'tile' }
+    }
+  }
+  return layout
+}
+
+export function layoutFields(layout: Layout) {
+  return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
+}
+export function parseLayout(content: unknown, fields: string[], schema: Schema, mode: 'read' | 'publish' = 'publish') {
   const { data } = document.safeParse(content)
   if (!data) return
   if (data.filter(tab => tab.start).length > 1) return
-  for (const tab of data) {
-    const count = tab.sections?.length ?? 1
-    if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
-    for (const item of tab.groups) {
-      if ((item.section ?? 0) >= count) return
-      if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
-      if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
-      const local = new Set(item.rows.flat())
-      for (const [name, settings] of Object.entries(item.settings ?? {})) {
-        if (!local.has(name) || settings.relationView && !['many', 'parents'].includes(schema.fields[name]?.relation ?? '')) return
-      }
-    }
-  }
   const actual = layoutFields(data)
   const declared = new Set(fields)
-  if (new Set(actual).size !== actual.length || declared.size !== actual.length || fields.length !== actual.length ||
+  if (declared.size !== actual.length || fields.length !== actual.length ||
     actual.some(key => !declared.has(key) || !Object.hasOwn(schema.fields, key))) return
-  return data
+  const title = schema.titleField
+  for (const tab of data) {
+    const count = tab.sections?.length ?? 1
+    const placed = Array.from({ length: count }, () => new Set<string>())
+    for (const item of tab.groups) {
+      const section = placed[item.section ?? 0]
+      if (!section || (item.widget === 'analytics') !== !!item.analytics) return
+      if ((item.widget === 'resources' || item.widget === 'taskContexts') && schema.object !== 'Task') return
+      if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
+      if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
+      // Older publications declared the heading as a body dependency. Validate the
+      // original projection first, then retire only its own placements on read.
+      if (title && item.rows.some(row => row.includes(title))) {
+        if (mode !== 'read' || item.widget !== 'fields') return
+        item.rows = item.rows.map(row => row.filter(name => name !== title)).filter(row => row.length)
+        if (item.settings) {
+          delete item.settings[title]
+          if (!Object.keys(item.settings).length) delete item.settings
+        }
+      }
+      const local = new Set<string>()
+      for (const row of item.rows) for (const name of row) {
+        if (section.has(name)) return
+        section.add(name)
+        local.add(name)
+      }
+      for (const [name, settings] of Object.entries(item.settings ?? {})) {
+        if (!local.has(name)) return
+        if ((settings.relationView || settings.tables || settings.allowAdd !== undefined) &&
+          !['many', 'parents'].includes(schema.fields[name]?.relation ?? '')) return
+      }
+    }
+    if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
+  }
+  return tileRecordInfo(data)
 }
-export function describeLayout(schema: Schema): Layout {
-  const fields = Object.keys(schema.fields).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
-  const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
-  return [{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
-    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
+export const taskRequests = ['requestedPerformers', 'requestedResources']
 
+export function describeLayout(schema: Schema): Layout {
+  const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
+  const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
+    !(resources && taskRequests.includes(name)))
+  const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
+  return tileRecordInfo([{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
+    ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
+    ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
+    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))])
 }
 
 export function stageWindow(stages: string[], current: string, width: number) {
@@ -139,8 +289,7 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
 }
 
 export function factoryCaptions(object: string, locale: string) {
-  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' ||
-    object === 'TaskTag' || object === 'TaskFolder') {
+  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
     const text = locale === 'ru' ? ruTasks : enTasks
     return {
       label: text[`tasks.${object}Label`], pluralLabel: text[`tasks.${object}`],
@@ -155,7 +304,11 @@ export function factoryCaptions(object: string, locale: string) {
       field(key: string) {
         if (key === 'booking') return text.Booking
         if (key === 'quantity') return text.units
-        if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'contact', 'section', 'resource', 'weekday',
+        if (object === 'ResourceSection' && key === 'wipLimit') return text.categoryWipLimit
+        if (object === 'ResourceSection' && (key === 'resources' || key === 'requiresPresence')) return text[key]
+        if (object === 'PlanningResource' && (key === 'allBookingUsers' || key === 'bookingUsers' ||
+          key === 'allManagers' || key === 'managers')) return text[key]
+        if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'taskWipLimit', 'showInCalendar', 'contact', 'section', 'resource', 'weekday',
           'startMinute', 'endMinute', 'start', 'end', 'performer', 'task'].includes(key)) return text[key as keyof typeof text]
       },
     }
@@ -173,7 +326,7 @@ export function factoryCaptions(object: string, locale: string) {
 }
 
 export function factoryFieldCaption(object: string, key: string, locale: string) {
-  if (key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy') {
+  if (isAuditField(key)) {
     return (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
   }
   return factoryCaptions(object, locale)?.field(key)
@@ -194,19 +347,36 @@ export function translateCatalog(data: z.infer<typeof catalog>, locale: string) 
 }
 
 export function translateSchema(data: Schema, locale: string): Schema {
-  const fields = { ...data.fields }
+  const fields: Record<string, FieldInfo> = { ...data.fields }
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
-    const label = typeof translated === 'string' ? translated : !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
+    const label = typeof translated === 'string' ? translated :
+      key === data.tagField ? (locale === 'ru' ? ruTasks : enTasks)['tasks.field.tags'] :
+        !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
-    const task = data.object === 'Task' && (key === 'status' || key === 'repeat' || key === 'repeatWeekdays')
-    if ((task || data.object === 'PlanningResource' && key === 'kind') && Array.isArray(field.settings?.options)) {
+    if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
+      const text = locale === 'ru' ? ruPlanning : enPlanning
+      fields[key] = { ...fields[key], booleanLabels: { yes: text.presenceRequired, no: text.durationOnly, unset: text.bothModes } }
+    }
+    const priority = data.object === 'Task' && key === 'priority'
+    const task = data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
+    const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
+    if (Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
+        if (option && typeof option === 'object' && !Array.isArray(option)) {
+          const labels = option.labels
+          const name = labels && typeof labels === 'object' && !Array.isArray(labels) && labels[locale]
+          if (typeof name === 'string' && name) return { ...option, label: name }
+          if (locale === 'en' && labels && typeof labels === 'object' && !Array.isArray(labels) &&
+            labels.ru && typeof option.key === 'string') return { ...option, label: englishOptionName(option.key) }
+        }
+        if (!task && !resourceKind) return option
         const key = typeof option === 'string' ? option :
-          option && typeof option === 'object' && !Array.isArray(option) && !option.label ? option.key : undefined
+          option && typeof option === 'object' && !Array.isArray(option) &&
+          (!option.label || priority && option.label === option.key) ? option.key : undefined
         if (typeof key !== 'string') return option
         const caption = task ? tasks[`tasks.${key}` as keyof typeof tasks]
           : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined

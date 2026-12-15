@@ -66,10 +66,10 @@ export type Resource = {
 
 const groupBy = (row: Resource) => row.category.id
 
-export function useResourceView() {
+export function useResourceView(filters?: { hidden: readonly string[]; setHidden: (ids: string[]) => void }) {
   const order = useTimelineOrder()
   const [hidden, setHidden] = useState<readonly string[]>([])
-  return { order, hidden, setHidden }
+  return { order, ...(filters ?? { hidden, setHidden }) }
 }
 
 type Props = Pick<CalendarPreviewProps, 'context' | 'today' | 'text'> & {

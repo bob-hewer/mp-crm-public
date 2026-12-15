@@ -4,25 +4,24 @@ import {
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
 
-export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType', 'TaskTag'] as const
+export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'digest']
 
-const schedule = ['start', 'end', 'deadline', 'duration', 'milestone', 'reminderMinutes', 'repeat',
+const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
 export const taskSections = {
   quick: ['name', 'list', 'board', 'taskType', 'assignee', 'deadline', 'tags', 'parentTask', 'description'],
   complete: ['outcome'],
   reopen: [],
-  organize: ['name', 'description', 'status', 'taskType', 'board', 'assignee', 'tags', 'position'],
+  organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'assignee', 'tags', 'position'],
   schedule,
   move: ['list', 'board', 'parentTask', 'position'],
   dependencies: ['predecessors'],
   TaskList: ['name', 'folder', 'position', 'board', 'private', 'members'],
   TaskFolder: ['name', 'position'],
   TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources'],
-  TaskType: ['name', 'board', 'requireOutcome'],
-  TaskTag: ['name'],
+  TaskType: ['name', 'board', 'personMode', 'requireOutcome'],
 }
 export type TaskMode = keyof typeof taskSections
 export const taskDraft = recordRow.pick({ id: true, values: true, ruleStates: true, relatedValues: true }).extend({
@@ -34,7 +33,7 @@ export type TaskEdit = {
   object: TaskObject; mode: TaskMode; initial?: RecordValues
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
 export type TaskChange = { id: string; version: number; values: RecordValues }
-type TaskGrant = { version: number; actions: readonly string[] }
+export type TaskGrant = { version: number; actions: readonly string[] }
 export type TaskRights = ReadonlyMap<string, TaskGrant>
 
 export function taskName(row: RecordRow) {
@@ -60,13 +59,13 @@ export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGran
   return true
 }
 
-// Only the list creator and explicitly visible members may be offered as
+// Only the list owner and explicitly visible members may be offered as
 // assignees on a private list. The server verifies eligibility on every write.
 export function privateAssignees(list?: RecordRow) {
   if (list?.values.private !== true) return
   const allowed = new Set<string>()
-  const creator = list.values.createdById
-  if (typeof creator === 'string') allowed.add(creator)
+  const owner = list.values.ownerId ?? list.values.createdById
+  if (typeof owner === 'string') allowed.add(owner)
   if (Array.isArray(list.values.members)) {
     for (const item of list.values.members) {
       if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string') allowed.add(item.id)

@@ -14,15 +14,47 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	Pipelines     []PipelineDescription       `json:"pipelines,omitempty"`
+	Views         *ViewDefaults               `json:"views,omitempty"`
 	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
 	Validation    *ValidationProfile          `json:"validation,omitempty"`
 	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
 	Object        string                      `json:"object"`
 	Revision      string                      `json:"revision"`
 	TitleField    string                      `json:"titleField,omitempty"`
+	TagField      string                      `json:"tagField,omitempty"`
 	Fields        map[string]FieldDescription `json:"fields"`
 	MaxHops       int                         `json:"maxHops"`
 }
+
+// ViewDefaults contains browser presentation settings for the readable fields
+// of this object. A missing switch keeps automatic view discovery.
+type ViewDefaults struct {
+	HistoryEnabled        *bool    `json:"historyEnabled,omitempty"`
+	PriorityEnabled       *bool    `json:"priorityEnabled,omitempty"`
+	PriorityField         string   `json:"priorityField,omitempty"`
+	CalendarEnabled       *bool    `json:"calendarEnabled,omitempty"`
+	ScheduleStartField    string   `json:"scheduleStartField,omitempty"`
+	ScheduleEndField      string   `json:"scheduleEndField,omitempty"`
+	ScheduleDurationField string   `json:"scheduleDurationField,omitempty"`
+	ScheduleAllDayField   string   `json:"scheduleAllDayField,omitempty"`
+	KanbanEnabled         *bool    `json:"kanbanEnabled,omitempty"`
+	KanbanField           string   `json:"kanbanField,omitempty"`
+	KanbanColorColumns    *bool    `json:"kanbanColorColumns,omitempty"`
+	KanbanCreateInOptions []string `json:"kanbanCreateInOptions,omitempty"`
+	KanbanTotalField      string   `json:"kanbanTotalField,omitempty"`
+	KanbanTotalOperation  string   `json:"kanbanTotalOperation,omitempty"`
+}
+
+type PipelineDescription struct {
+	Key      string   `json:"key"`
+	Label    string   `json:"label"`
+	Selector string   `json:"selector,omitempty"`
+	Field    string   `json:"field"`
+	Stages   []string `json:"stages"`
+	Start    string   `json:"start"`
+}
+
 type FieldDescription struct {
 	Document    *document.Schema             `json:"document,omitempty"`
 	Type        string                       `json:"type"`

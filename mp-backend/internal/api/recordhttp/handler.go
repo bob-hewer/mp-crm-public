@@ -51,7 +51,7 @@ func (r Route) IntegrationOnly() bool {
 
 // BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
-	if r.shareView || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
+	if r.shareView || r.operation == "trash_summary" || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
 		return true
 	}
 	if r.workflow {
@@ -113,6 +113,9 @@ func Match(path string) (Route, bool) {
 	}
 	if path == "/records" {
 		return Route{Methods: "GET", operation: "catalog"}, true
+	}
+	if path == "/trash" {
+		return Route{Methods: "GET", operation: "trash_summary"}, true
 	}
 	if path == "/expressions/functions" {
 		return Route{Methods: "GET", functions: true}, true

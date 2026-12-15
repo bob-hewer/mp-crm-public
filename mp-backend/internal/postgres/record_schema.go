@@ -81,6 +81,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 			field.Settings["translations"], _ = json.Marshal(captions)
 		}
+		if key == t.cat.TagField(object) {
+			view.TagField = key
+		}
 		view.Fields[key] = field
 		if partial {
 			if field.Program != nil {
@@ -99,17 +102,56 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 		}
 	}
+	t.describePipelines(&view)
+	if !partial && t.actor.KeyID == "" {
+		t.describeObjectViews(&view)
+	}
 	t.describeIndexes(&view)
 	if err := t.describeLocalRules(view); err != nil {
 		return records.RecordSchema{}, err
 	}
-	var title string
-	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
-		if _, visible := view.Fields[title]; visible {
-			view.TitleField = title
-		}
+	title := t.cat.TitleField(object)
+	if _, visible := view.Fields[title]; visible {
+		view.TitleField = title
 	}
 	return view, nil
+}
+
+// Expose the public stage choices, never private transition guards or effects.
+func (t *recordTx) describePipelines(view *records.RecordSchema) {
+	m := t.pipelines[view.Object]
+	if m == nil || !t.cat.ObjectSetting(view.Object, "/settings/pipeline").Visible {
+		return
+	}
+	labels := map[string]string{}
+	for _, key := range []string{m.Field, m.Selector} {
+		if key == "" {
+			continue
+		}
+		field, ok := view.Fields[key]
+		if !ok || !t.cat.FieldSetting(view.Object, key, "/settings/options").Visible {
+			return
+		}
+		if key == m.Selector {
+			var options []json.RawMessage
+			if json.Unmarshal(field.Settings["options"], &options) != nil {
+				return
+			}
+			for _, option := range options {
+				var item struct{ Key, Label string }
+				if json.Unmarshal(option, &item) == nil {
+					labels[item.Key] = item.Label
+				}
+			}
+		}
+	}
+	for _, graph := range m.Variants() {
+		label := labels[graph.Key]
+		if label == "" {
+			label = graph.Key
+		}
+		view.Pipelines = append(view.Pipelines, records.PipelineDescription{Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder, Start: graph.Start})
+	}
 }
 
 // A partial key would misrepresent a constraint and could reveal hidden
@@ -216,6 +258,8 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		settings = []string{"label", "description"}
 	} else if f.Type == "image" {
 		settings = append(settings, "mode")
+	} else if id := t.cat.OptionSource(object, key); id != "" && id != metadata.TagCatalogID && t.actor.KeyID == "" {
+		settings = append(settings, "optionSource")
 	}
 	for _, name := range settings {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {
@@ -227,6 +271,28 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			out.Settings[name] = raw
 		}
 	}
+	if t.actor.KeyID == "" && out.Settings["allowCustomOptions"] != nil && t.cat.CustomOptionCatalog(object, key) == "" {
+		delete(out.Settings, "allowCustomOptions")
+	}
+	// The factory Task definition stays closed. Its priority picker uses
+	// the same installation choices as an ordinary priority field.
+	if t.actor.KeyID == "" && object == "Task" && key == "priority" && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
+		out.Settings["options"] = f.Settings["options"]
+	}
+	if key == t.cat.TagField(object) {
+		catalog, err := t.tagCatalog()
+		if err != nil {
+			return out, err
+		}
+		out.Settings["options"], err = json.Marshal(catalog.Items)
+		if err != nil {
+			return out, err
+		}
+		out.Settings["presentation"] = f.Settings["presentation"]
+		// The key codec is extensible only inside the server. Submitted choices
+		// are always checked against the live catalog before a write.
+		delete(out.Settings, "allowCustomOptions")
+	}
 	can := func(action string) bool {
 		if object == "User" || !canWrite || !d.AllowsObject(object, action) || !records.WritableField(t.cat, t.actor, object, key, action == "create") {
 			return false
@@ -237,7 +303,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
-	if m := t.pipelines[object]; m != nil && key == m.Field {
+	if m := t.pipelines[object]; m != nil && (key == m.Field || key == m.Selector) {
 		out.Update = false
 	}
 	for _, a := range attrs {

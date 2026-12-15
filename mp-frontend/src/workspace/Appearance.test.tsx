@@ -21,6 +21,8 @@ it('resolves shell settings per token, including fallbacks and parent size limit
     'dark.colors.menuText': { palette: 'rose', shade: '900' }, 'light.colors.menuBg': { role: 'evil', shade: 'bad' },
   } }
   const shell = resolveShell({ ...initial, personal }, 'teal')
+  expect(shell.sizes.gutter).toBe(5)
+  expect(resolveShell({ ...initial, personal: { ...personal, values: { 'sizes.gutter': 0 } } }).sizes.gutter).toBe(0)
   expect(shell.sizes.menu).toBe(298)
   expect(shell.sizes.headerIcon).toBe(22)
   expect(shell.roles.dark.primary).toBe('pink')

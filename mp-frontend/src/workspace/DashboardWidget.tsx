@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Component, useContext, useState, type ReactNode } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -7,19 +7,19 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
-import { activity, dataset, dimensions, measuresFor, quantity, titleKey, type Criteria, type Group } from './board-model'
+import { activity, dataset, pipelineGroups, quantity, scopedGroups, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
-import { useDatasetPages, useDatasetUpdates } from './DashboardSubscriptions'
-import { isChart, type Widget } from './dashboard-model'
+import { SummaryTable, useMeasureFormat } from './DashboardSummary'
+import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
+import { isChart, metricPipeline, qualifyPipeline, summaryRequest, validSummary, type Summary } from './dashboard-model'
+import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 import { fieldVisible, label } from './schema'
 
-export { DashboardSubscriptions } from './DashboardSubscriptions'
-
-type Props = Screen & { widget: Widget; criteria: Criteria; open: (id: string) => void }
+type Props = Screen & { recordId?: string; widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
 
 class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -32,52 +32,120 @@ class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, {
 }
 
 export function DashboardWidget(props: Props) {
-  const { widget, criteria, schema, dark } = props
+  const { criteria, schema, dark } = props
+  const widget = props.widget.pipelineMetric
+    ? { ...props.widget, pipelineMetric: qualifyPipeline(schema, props.widget.pipelineMetric) } : props.widget
   const { b } = useBoardLabels(dark)
-  const { id, kind, object, group, op, field, fields } = widget
+  const { id, kind, object, group, op, field, fields, unit } = widget
   const rows = kind === 'table' || kind === 'list'
-  const aggregate = kind === 'metric' || isChart(kind)
+  const chart = isChart(kind)
+  const summary = kind === 'summary' ? widget.summary : op && (!chart || group) ? {
+    groupBy: chart && group ? [group] : [],
+    measures: [{ op, field: op === 'count' ? undefined : field, unit }],
+  } : undefined
   // A removed source must never silently become an unfiltered count.
-  if (object !== schema.object || isChart(kind) && !dimensions(schema).includes(group ?? '') ||
-    aggregate && op !== 'count' && !measuresFor(schema).some(item => item.key === field) ||
+  if (object !== schema.object || (!rows && kind !== 'activity' && (widget.pipelineMetric
+    ? !metricPipeline(schema, widget.pipelineMetric)
+    : !summary || !validSummary(schema, summary, chart))) ||
     rows && fields?.some(name => !Object.hasOwn(schema.fields, name) || !fieldVisible(schema.fields[name], 'list'))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
-  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, group, op, field, fields, criteria])}>
-    {rows ? <Rows {...props} /> : kind === 'activity' ? <Activity {...props} /> : <Aggregate {...props} />}
+  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria, widget.pipelineMetric, props.recordId])}>
+    {rows ? <Rows {...props} /> : kind === 'activity' ? <Activity {...props} /> :
+      widget.pipelineMetric || props.recordId ? <ScopedAggregate {...props} widget={widget} summary={summary} /> :
+      summary && <Aggregate {...props} summary={summary} />}
   </WidgetBoundary>
 }
 
-function Aggregate(props: Props) {
-  const { widget, criteria, dark, csrfToken } = props
+function MetricValue({ widget, value, caption, open }: {
+  widget: WidgetSource; value: ReactNode; caption: string; open?: () => void
+}) {
+  const align = widget.alignment === 'left' ? 'items-stretch text-left' :
+    widget.alignment === 'right' ? 'items-stretch text-right' : 'items-center text-center'
+  const frame = `flex h-full flex-col justify-center gap-1 p-2 wrap-anywhere ${align}`
+  const content = <>
+    <strong className="text-3xl tabular-nums" style={{ color: widget.textColor }}>{value}</strong>
+    <span className="text-sm text-muted">{caption}</span>
+  </>
+  return open ? <Button type="button" className={`${frame} w-full cursor-pointer rounded-md hover:bg-elevated focus-visible:outline-accent`}
+    onClick={open}>{content}</Button> : <div className={frame}>{content}</div>
+}
+
+// A chart of historic events has no equivalent current-state filter. The
+// record being inspected is already open for a single-record widget.
+function ScopedAggregate(props: Props & { summary?: Summary }) {
+  const { widget, criteria, dark, schema, csrfToken, recordId, summary } = props
+  const { i18n, t, b } = useBoardLabels(dark)
+  const { pipelineMetric: metric, kind, title } = widget
+  const format = useMeasureFormat(schema, dark)
+  const dimensions = summary?.groupBy ?? []
+  const by = metric ? isChart(kind) ? metric.field : undefined : dimensions[0]
+  const body = {
+    kind: by ? 'chart' : 'metric', query: criteria, recordId,
+    ...(metric ? { pipelineMetric: metric } : {
+      groupBy: dimensions.length ? dimensions : undefined, measures: summary && summaryRequest(summary),
+    }),
+  }
+  const result = useQuery({
+    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, body],
+    queryFn: ({ signal }) => metric ? dataset(props, pipelineGroups, body, signal) : dataset(props, scopedGroups, body, signal),
+  })
+  const reload = () => void result.refetch({ cancelRefetch: false })
+  useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
+  if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
+  if (!result.data) return <p role="status">{t('loading')}</p>
+  const data = result.data
+  const { groups } = data
+  if (groups.some(group => group.keys.length !== (metric ? Number(!!by) : dimensions.length) ||
+    group.values.length !== (summary?.measures.length ?? 1))) {
+    return <LoadError dark={dark} error={undefined} reload={reload} />
+  }
+  if ('historyAvailable' in data && !data.historyAvailable) return <p role="status">{i18n._('dashboard.noHistory')}</p>
+  const warning = 'historyComplete' in data && !data.historyComplete &&
+    <Alert dark={dark} tone="warning" title={i18n._('dashboard.partialHistory')} />
+  if (!groups.length) return <>{warning}<p role="status">{t('empty')}</p></>
+  const unit = metric && metric.operation !== 'transition_count' ? i18n._('dashboard.seconds') : undefined
+  const measure = summary && format(summary.measures[0])
+  const caption = metric ? i18n._('dashboard.' + metric.operation) : measure?.title ?? ''
+  const raw = groups[0].values[0]
+  return <>
+    {warning}
+    {kind === 'summary' && summary ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} /> :
+      by ? <DashboardChart widget={metric ? { ...widget, unit } : widget} field={schema.fields[by]}
+        groups={groups} dark={dark} measure={caption} /> :
+      <MetricValue widget={widget} value={measure ? measure.value(raw) : quantity(raw, unit, i18n.locale, b('emptyValue'))} caption={caption} />}
+  </>
+}
+
+function Aggregate(props: Props & { summary: Summary }) {
+  const { summary, criteria, dark, csrfToken } = props
   const { t } = useBoardLabels(dark)
-  const { op, field, kind } = widget
-  const by = kind === 'metric' ? undefined : widget.group
-  const result = useGroups(props, criteria, by, [op === 'count' ? { op } : { op, field }])
+  const result = useGroups(props, criteria, summary.groupBy, summaryRequest(summary))
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
   if (!result.data) return <p role="status">{t('loading')}</p>
   const { groups } = result.data
+  if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
+    return <LoadError dark={dark} error={undefined} reload={reload} />
+  }
   if (!groups.length) return <p role="status" className="text-muted">{t('empty')}</p>
-  return <AggregateView {...props} key={result.data.scope.acl} by={by} groups={groups} />
+  return <AggregateView {...props} key={result.data.scope.acl} groups={groups} />
 }
 
-function AggregateView(props: Props & { by?: string; groups: Group[] }) {
-  const { widget, dark, schema, by, groups } = props
-  const { b, i18n } = useBoardLabels(dark)
-  const { op, field, unit, title } = widget
+function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
+  const { widget, dark, schema, summary, groups } = props
+  const [by] = summary.groupBy
+  const { title } = widget
   const [detail, show] = useState<{ group: Group; title: string }>()
-  const measure = op === 'count' ? b(op) : [b(op), measuresFor(schema).find(item => item.key === field)?.label].join(' · ')
+  const format = useMeasureFormat(schema, dark)
+  const measure = format(summary.measures[0])
   const [metric] = groups
+  const select = (group: Group, title: string) => show({ group, title })
   return <>
-    {by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure}
-      select={(group, title) => show({ group, title })} /> :
-      <Button type="button" className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-md p-2 text-center wrap-anywhere hover:bg-elevated focus-visible:outline-accent"
-        onClick={() => show({ group: metric, title })}>
-        <strong className="text-3xl tabular-nums">{quantity(metric.values[0], unit, i18n.locale, b('emptyValue'))}</strong>
-        <span className="text-sm text-muted">{measure}</span>
-      </Button>}
+    {widget.kind === 'summary' ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} select={select} /> :
+      by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure.title} select={select} /> :
+      <MetricValue widget={widget} value={measure.value(metric.values[0])} caption={measure.title} open={() => show({ group: metric, title })} />}
     {detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />}
   </>
 }
@@ -88,7 +156,7 @@ function Rows(props: Props) {
   const display = useFieldDisplay()
   const fallback = titleKey(schema)
   const fields = widget.fields?.length ? Array.from(new Set(widget.fields)) : fallback ? [fallback] : []
-  const result = useDatasetRecords(props, criteria, fields)
+  const result = useDatasetRecords(props, criteria, fields, props.recordId)
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
@@ -121,8 +189,8 @@ function Activity(props: Props) {
   const { timeZone } = useContext(PreferencesContext)
   const query = { ...criteria, limit: 50 }
   const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, 'activity', query], initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => dataset(props, activity, { kind: 'activity', query, before: pageParam || undefined }, signal),
+    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, 'activity', query, props.recordId], initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => dataset(props, activity, { kind: 'activity', recordId: props.recordId, query, before: pageParam || undefined }, signal),
     getNextPageParam: page => page.activity.nextBefore,
   })
   const { reload, error } = useDatasetPages(result, csrfToken)

@@ -62,6 +62,9 @@ func planningSchemas() map[string]obj {
 	limit := obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize}
 	resources := list(id)
 	resources["uniqueItems"] = true
+	backlog := object(obj{"cursor": text, "limit": limit, "sourceObject": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"}, "listId": id})
+	backlog["not"] = obj{"required": []string{"sourceObject", "listId"}}
+	backlog["description"] = "Select one enabled CRM source or task list. Omit both selectors for the entire authorized backlog."
 	change := func(edit bool) obj {
 		props := obj{"name": text, "start": instant, "end": instant, "taskId": id, "taskVersion": version, "performerId": id, "taskStatus": obj{"enum": []string{"open", "in_progress"}}, "allocations": list(allocation)}
 		required := []string{"name", "start", "end", "allocations"}
@@ -78,7 +81,7 @@ func planningSchemas() map[string]obj {
 		"ResourceInterval":     interval,
 		"ResourceAvailability": object(obj{"start": instant, "end": instant, "durationSeconds": obj{"type": "integer", "minimum": 1, "maximum": int64(planning.MaxRange.Seconds())}, "requirements": list(requirement)}, "start", "end", "durationSeconds", "requirements"),
 		"ResourceCalendar":     object(obj{"resourceIds": resources, "start": instant, "end": instant, "cursor": text, "limit": limit}, "resourceIds", "start", "end"),
-		"ResourceBacklog":      object(obj{"cursor": text, "limit": limit}),
+		"ResourceBacklog":      backlog,
 		"ResourceAssignments":  object(obj{"taskId": id}, "taskId"),
 		"ReservationCreate":    change(false),
 		"ReservationChange":    change(true),

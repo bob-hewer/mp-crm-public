@@ -70,9 +70,24 @@ func optionalText(m map[string]any, name string, dst *string) bool {
 	}
 	return viewText(m, name, dst)
 }
-func viewSelection(m map[string]any, object *string, q *records.Query) bool {
+func viewSelection(m map[string]any, object *string, q *records.Query, membership **presentation.Membership) bool {
 	if !viewText(m, "object", object) || !metadata.ValidObjectKey(*object) {
 		return false
+	}
+	if raw, present := m["membersOf"]; present {
+		delete(m, "membersOf")
+		source, _ := raw.(map[string]any)
+		var members presentation.Membership
+		if !viewText(source, "object", &members.Object) || !metadata.ValidObjectKey(members.Object) ||
+			!viewText(source, "field", &members.Field) || !fieldKey.MatchString(members.Field) {
+			return false
+		}
+		row, ok := decodeVersionedID(source)
+		if !ok {
+			return false
+		}
+		members.ID, members.Version = row.ID, row.Version
+		*membership = &members
 	}
 	raw, present := m["query"]
 	if !present {
@@ -90,8 +105,16 @@ func viewSelection(m map[string]any, object *string, q *records.Query) bool {
 
 func decodeBoard(m map[string]any) (presentation.Board, error) {
 	var b presentation.Board
+	if raw, present := m["manual"]; present {
+		manual, ok := raw.(bool)
+		if !ok {
+			return b, records.ErrInvalid
+		}
+		b.Manual = manual
+		delete(m, "manual")
+	}
 	cols, _ := m["columns"].([]any)
-	if !viewSelection(m, &b.Object, &b.Query) || !viewText(m, "groupBy", &b.GroupBy) ||
+	if !viewSelection(m, &b.Object, &b.Query, &b.MembersOf) || !viewText(m, "groupBy", &b.GroupBy) ||
 		len(m) != 1 || len(cols) == 0 || len(cols) > presentation.MaxColumns {
 		return b, records.ErrInvalid
 	}
@@ -117,8 +140,9 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 	for _, raw := range list {
 		entry, _ := raw.(map[string]any)
 		var s presentation.Source
-		if !viewSelection(entry, &s.Object, &s.Query) || !viewText(entry, "startField", &s.StartField) ||
+		if !viewSelection(entry, &s.Object, &s.Query, &s.MembersOf) || !viewText(entry, "startField", &s.StartField) ||
 			!optionalText(entry, "endField", &s.EndField) || !optionalText(entry, "titleField", &s.TitleField) ||
+			!optionalText(entry, "allDayField", &s.AllDayField) || !optionalText(entry, "durationField", &s.DurationField) ||
 			!optionalText(entry, "colorField", &s.ColorField) || len(entry) != 0 {
 			return c, records.ErrInvalid
 		}
@@ -129,11 +153,20 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 
 func decodeDataset(m map[string]any) (presentation.Dataset, error) {
 	var d presentation.Dataset
-	if !viewSelection(m, &d.Object, &d.Query) || !viewText(m, "kind", &d.Kind) {
+	if !viewSelection(m, &d.Object, &d.Query, &d.MembersOf) || !viewText(m, "kind", &d.Kind) || !optionalText(m, "recordId", &d.RecordID) {
 		return d, records.ErrInvalid
 	}
 	for key, value := range m {
 		switch key {
+		case "pipelineMetric":
+			source, _ := value.(map[string]any)
+			var metric presentation.PipelineMetric
+			if !viewText(source, "operation", &metric.Operation) || !viewText(source, "field", &metric.Field) ||
+				!optionalText(source, "pipeline", &metric.Pipeline) || !optionalText(source, "stage", &metric.Stage) ||
+				!optionalText(source, "from", &metric.From) || !optionalText(source, "to", &metric.To) || len(source) != 0 {
+				return d, records.ErrInvalid
+			}
+			d.PipelineMetric = &metric
 		case "before":
 			n, ok := parseVersion(value)
 			if !ok {
@@ -189,12 +222,35 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 		return Result{}, records.ErrInvalid
 	}
 	var build func(*metadata.Catalog) (records.Change, error)
+	var manual *presentation.BoardMove
 	switch op {
 	case "kanban/move":
 		move := presentation.BoardMove{Target: target}
 		value, present := m["value"]
 		delete(m, "value")
 		move.Value = value
+		if raw, present := m["position"]; present {
+			pos, _ := raw.(map[string]any)
+			v, ok := parseVersion(pos["boardVersion"])
+			delete(pos, "boardVersion")
+			where := &presentation.BoardPosition{BoardVersion: v}
+			if !ok || !optionalText(pos, "before", &where.Before) || !optionalText(pos, "after", &where.After) {
+				return Result{}, records.ErrInvalid
+			}
+			if _, present := pos["modelRevision"]; present {
+				where.Values, _ = pos["values"].(map[string]any)
+				delete(pos, "values")
+				if where.Values == nil || !viewText(pos, "modelRevision", &where.ModelRevision) {
+					return Result{}, records.ErrInvalid
+				}
+			}
+			if len(pos) != 0 {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "position")
+			move.Position = where
+			manual = &move
+		}
 		if order, exists := m["order"]; exists {
 			if order == nil || !viewText(m, "orderField", &move.OrderField) {
 				return Result{}, records.ErrInvalid
@@ -209,6 +265,7 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 	case "calendar/move":
 		move := presentation.CalendarMove{Target: target}
 		if !viewText(m, "startField", &move.StartField) || !viewText(m, "start", &move.Start) ||
+			!optionalText(m, "durationField", &move.DurationField) || !optionalText(m, "dayZone", &move.DayZone) ||
 			!optionalText(m, "endField", &move.EndField) || !optionalText(m, "end", &move.End) || len(m) != 0 {
 			return Result{}, records.ErrInvalid
 		}
@@ -218,6 +275,14 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 	}
 	replay := records.ReplayCommand{Key: keys[0], Object: target.Object, Action: "update", ReadRequired: true, Fingerprint: sha256.Sum256(raw)}
 	return h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
+		if manual != nil {
+			writer, ok := pinned.Repository.(presentation.BoardWriter)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			row, err := writer.MoveBoard(r.Context(), p, *manual)
+			return Result{200, row}, err
+		}
 		cmd, err := build(pinned.Snapshot())
 		if err != nil {
 			return Result{}, err

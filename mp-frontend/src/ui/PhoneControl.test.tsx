@@ -28,7 +28,8 @@ it('formats a phone during input while sending only international digits to the 
   expect(country).not.toHaveAttribute('title')
   expect(country).toHaveAttribute('aria-description', 'France +33')
   await user.hover(country)
-  expect(await screen.findByRole('tooltip')).toHaveTextContent('France +33')
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  expect(await screen.findByRole('tooltip', {}, { timeout: 2200 })).toHaveTextContent('France +33')
   await user.unhover(country)
   await user.clear(input)
   expect(change).toHaveBeenLastCalledWith('')
@@ -57,7 +58,7 @@ it('blocks PATCH for an impossible number and submits the corrected digits even 
     await user.clear(input)
     await user.type(input, '+7999{Enter}')
     expect(screen.getByRole('alert')).toHaveTextContent('invalid')
-    expect(input).toHaveValue('999')
+    expect(input).toHaveValue('+7999')
     expect(encode).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
 
@@ -75,7 +76,7 @@ it('blocks PATCH for an impossible number and submits the corrected digits even 
   }
 })
 
-it('reads replacement phone values and locale even when the field is disabled', () => {
+it('shows only the full formatted value and no picker when a disabled field receives replacements', () => {
   const change = vi.fn()
   const field = (value: string, locale: 'ru' | 'en') => (
     <CrmField fieldType="phone" label="Mobile" dark={false} disabled>
@@ -84,14 +85,15 @@ it('reads replacement phone values and locale even when the field is disabled', 
   )
   const { rerender } = render(field('', 'en'))
   const phone = screen.getByRole('textbox')
-  const country = screen.getByRole('combobox')
   expect(phone).toBeDisabled()
-  expect(country).toBeDisabled()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(phone).toHaveValue('')
+  rerender(field('+7', 'ru'))
+  expect(phone).toHaveValue('')
   rerender(field('+12025550129', 'en'))
-  expect(phone).toHaveValue('202 555 0129')
-  expect(country).toHaveTextContent('+1')
+  expect(phone).toHaveValue('+1 202 555 0129')
   rerender(field('+79991234567', 'ru'))
-  expect(phone).toHaveValue('999 123 45 67')
-  expect(country).toHaveAttribute('aria-description', 'Россия +7')
+  expect(phone).toHaveValue('+7 999 123 45 67')
+  expect(screen.queryByRole('combobox')).toBeNull()
   expect(change).not.toHaveBeenCalled()
 })

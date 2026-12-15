@@ -76,7 +76,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
     }
     const viewCopy = editing || admin || disabled || !copyLabels ? undefined : copyLabels
     const mask = linear ? dateMaskWidth(fieldType) : undefined
-    const width = linear && !stretch ? mask?.width ?? (filled ? 'w-fit' : 'w-field-empty') : 'w-full'
+    const width = linear && !stretch ? mask?.width ?? (filled || fieldType === 'phone' ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
       <>
         {(!hideLabel || description || describe || problem || localWarning || warning) && <div className={caption(linear)}>
@@ -110,7 +110,9 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
 }
 
 export function CrmValue({ label, fieldType, value, disabled, widthUnits, description, issue, warning, copy,
-  framed = false, hideLabel, trailing }: Props & { value: string | ReactElement; framed?: boolean; hideLabel?: boolean; trailing?: ReactNode }) {
+  copyText = typeof value === 'string' ? value : undefined, framed = false, hideLabel, trailing }: Props & {
+    value: string | ReactElement; copyText?: string; framed?: boolean; hideLabel?: boolean; trailing?: ReactNode
+  }) {
   const { linear, stretch, admin, describe, copy: defaultCopy } = useFieldPresentation()
   const copyLabels = copy ?? defaultCopy
   const control = useRef<HTMLElement>(null)
@@ -128,7 +130,7 @@ export function CrmValue({ label, fieldType, value, disabled, widthUnits, descri
           ? <Hint onlyOverflow content={value} trigger={<span className={linear ? 'truncate' : 'wrap-anywhere'}>{value}</span>} />
           : value}
         {trailing}
-        {!admin && !disabled && typeof value === 'string' && value && copyLabels && <CopyFieldValue value={value} labels={copyLabels} />}
+        {!admin && !disabled && copyText && copyLabels && <CopyFieldValue value={copyText} labels={copyLabels} />}
       </dd>
     </dl>
   )

@@ -2,30 +2,36 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useLingui } from '@lingui/react'
 import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useContext, useMemo, useState } from 'react'
-import { PreferencesContext } from './preferences'
-import { localDateTime } from './field-display'
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { z } from 'zod'
 import { queryRecords, RecordRequestError, recordRow, request, taskPage, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { ViewTab, viewTabButton, ViewTabList } from '../ui/ViewTabs'
-import { calendarFormats } from '../ui/calendar-values'
 import { Alert } from '../ui/feedback/Feedback'
-import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
+import { useShellLabels } from '../ui/shell/shell-labels'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import type { CatalogItem } from './schema'
-import { boardFields } from './board-model'
+import { listFields, type CatalogItem } from './schema'
+import { boardFields, boardSort } from './board-model'
+import { useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields } from './calendar-model'
+import { ListLine } from './ListLine'
+import { ListSettings } from './ListSettings'
 import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
 import { useTaskEditor } from './TaskEditor'
+import { taskCompletion, taskLineCompletion } from './task-completion'
 import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
 import { useTaskPlan } from './task-plan'
+import { useWorkspaceState } from './workspace-state'
+
+const taskView = z.enum(['list', 'board', 'calendar', 'gantt', 'planning'])
 
 const Board = lazy(() => import('./Boards').then(module => ({ default: module.Board })))
+const SortDialog = lazy(() => import('./RecordListDialogs').then(module => ({ default: module.SortDialog })))
 const Calendar = lazy(() => import('./Calendar').then(module => ({ default: module.Calendar })))
 const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
 
@@ -61,14 +67,19 @@ async function taskLists(csrfToken: string, signal: AbortSignal, folders: boolea
     })
 }
 
-export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, folders = false) {
+export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, folders = false, catalog: CatalogItem[] = []) {
   const { i18n } = useLingui()
+  const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const subject = useSubject()
   const result = useQuery({
     ...quiet, enabled: enabled && listsVisible, queryKey: ['crm', 'task-lists', subject, folders],
     queryFn: ({ signal }) => taskLists(csrfToken, signal, folders),
   })
   const items: Entry[] = enabled ? scopes.map(id => ({ id, label: i18n._('tasks.' + id) })) : []
+  if (enabled) for (const item of catalog) {
+    if (item.tasksEnabled) items.push({ id: 'crm-' + item.object, label: item.pluralLabel || item.label || item.object,
+      folder: 'crm', folderName: labels('crm') })
+  }
   if (enabled && listsVisible && result.isSuccess) items.push(...result.data)
   const sections = new Map<string, Entry[]>([['', []]])
   for (const item of items) {
@@ -79,10 +90,13 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   return { items, sections, isLoading: result.isLoading, isError: result.isError, error: result.error, refetch: result.refetch }
 }
 
-type Props = { dark: boolean; csrfToken: string; scope: string; open: (id: string) => void; catalog?: CatalogItem[] }
+type Props = {
+  dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
+  catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
+}
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
+export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences, createAction }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
@@ -90,23 +104,29 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   const item = catalog.find(entry => entry.object === 'Task')
   const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
   const descriptor = schema.data
+  const source = catalog.find(entry => entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
   const setup = catalog.filter((entry): entry is Setup => taskObjects.some(key => key === entry.object) &&
     (entry.actions.includes('create') || entry.actions.includes('update')))
   const [manager, manage] = useState<Setup>()
   const [context, link] = useState<RecordRow>()
   const targets = contextTargets(catalog)
-  const [view, switchView] = useState('list')
+  const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
+  const [sortOpen, showSort] = useState(false)
+  const [listOpen, showListSettings] = useState(false)
+  const personal = useViewSettings('Task', preferences)
+  const listSettings = personal.tabs.list ?? {}
+  const layout = listSettings.layout ?? 'twoLines'
+  const nextLayout = layout === 'twoLines' ? 'singleLine' : 'twoLines'
   const editor = useTaskEditor({ dark, csrfToken })
-  const [hierarchical, setHierarchical] = useState(true)
+  const [hierarchical, setHierarchical] = useWorkspaceState('tasks.hierarchy.' + scope, z.boolean(), true)
   // Gantt and resource planning reuse these pages for their loading progress.
   const timelineScope = !!item && (scope === 'all' || byList)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope], initialPageParam: 0,
     queryFn: async ({ pageParam: offset, signal }) => {
-      const byList = !scopes.includes(scope)
-      if (byList && !recordRow.shape.id.safeParse(scope).success) throw new RecordRequestError(404)
-      const selection = byList ? { scope: 'list', id: scope } : { scope }
+      if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
+      const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
       const body = { ...selection, limit: 50, offset, includeTotal: timelineScope && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
@@ -148,7 +168,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     mutationFn: (row: RecordRow) => request('tasks/seen', { method: 'POST', csrfToken, body: { id: row.id, version: row.version } }),
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] }),
   })
-  const canCreate = item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
+  const canCreate = !source && item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
     (!byList || editableTaskField(descriptor, 'list', true))
   const quick = (parent?: RecordRow) => {
     const list = parent?.values.listId ?? (byList ? scope : undefined)
@@ -171,17 +191,17 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true)) add('subtask', () => quick(row))
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false)
-      if (writable('status')) edit(['completed', 'cancelled'].includes(String(row.values.status)) ? 'reopen' : 'complete')
-      if (writable('name') || writable('assignee')) edit('organize')
-      if (writable('start') || writable('deadline')) edit('schedule')
+      const completion = taskCompletion(descriptor, row)
+      if (completion?.available && writable('status') && row.ruleStates?.status?.editable !== false &&
+        typeof row.values.status === 'string') edit(completion.mode)
+      if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
+      if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
       if (relate && writable('list')) edit('move')
       if (relate && targets.length) add('context', () => link(row))
     }
     return items
   }
-  const { timeZone } = useContext(PreferencesContext)
-  const date = calendarFormats[i18n.locale === 'ru' ? 'ru' : 'en']
   const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
     loading: result.isFetching, reload: () => void result.refetch() })
   const reload = plan.refresh
@@ -193,6 +213,10 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     attr.key === 'listId' && attr.operators?.includes('eq'))
   const criteria = byList ? { filter: { field: 'listId', op: 'eq', value: scope } } : {}
   const board = descriptor && allowedView && boardFields(descriptor).length > 0
+  const settings = personal.tabs.board
+  const boardOrder = settings?.boardOrder ?? 'automatic'
+  const sort = board && boardSort(descriptor, settings?.sort ?? personal.tabs.table?.sort, undefined)
+  const boardMenu = t('viewOptions')
   const calendar = descriptor && allowedView && calendarFields(descriptor).length > 0
   const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
     descriptor.fields.end?.type === 'datetime'
@@ -219,30 +243,47 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
-  return <Tabs.Root value={selected} onValueChange={value => switchView(String(value))}
+  const tools = (canCreate || setup.length > 0) && <>
+    {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
+      disabled={editor.busy} onClick={() => quick()} />}
+    {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
+      trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
+      items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
+  </>
+  return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <div className="flex flex-wrap items-center justify-between gap-1">
-    <ViewTabList label={t('tasks')} reveal={selected}>
+    <ViewTabList data-shell="views" label={t('tasks')} reveal={selected} tools={tools} endActions={createAction}>
       <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
         actions={<ActionMenu label={options} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={options} />}
           items={[
             { id: 'hierarchy', label: text(hierarchical ? 'flat' : 'hierarchy'), icon: hierarchical ? <IconList /> : <IconListTree />,
               onClick: () => setHierarchical(value => !value) },
+            { id: 'layout', label: t(nextLayout), onClick: () => personal.update('list', { layout: nextLayout }) },
+            { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor, onClick: () => showListSettings(true) },
             { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
           ]} />} />
-      {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban} />}
+      {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban}
+        actions={<ActionMenu label={boardMenu} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={boardMenu} />}
+          items={[
+            ...(['automatic', 'manual'] as const).map(mode => ({
+              id: mode, label: i18n._('board.' + mode), disabled: boardOrder === mode,
+              onClick: () => personal.update('board', { boardOrder: mode }),
+            })),
+            { id: 'sort', label: t('sortOrder'), onClick: () => showSort(true) },
+          ]} />} />}
       {calendar && <ViewTab active={selected === 'calendar'} value="calendar" name={text('calendar')} icon={IconCalendar} />}
       {gantt && <ViewTab active={selected === 'gantt'} value="gantt" name={text('gantt')} icon={IconChartGantt} />}
       {gantt && <ViewTab active={selected === 'planning'} value="planning" name={text('planning')} icon={IconUsers} />}
     </ViewTabList>
-    <div className="flex items-center gap-1 pe-2">
-      {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
-        disabled={editor.busy} onClick={() => quick()} />}
-      {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
-        trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
-        items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
-    </div>
-    </div>
+    {!!personal.failure && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
+    </div>}
+    {listOpen && descriptor && <ListSettings dark={dark} schema={descriptor} settings={listSettings}
+      close={() => showListSettings(false)} apply={patch => {
+        personal.update('list', patch)
+        showListSettings(false)
+      }} />}
     {error && <div className="flex items-center gap-1">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('retry')} appearance={action} onClick={() => {
@@ -254,35 +295,45 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     {editor.content}
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
-    {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="flex min-h-0 flex-1 flex-col">
+    {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset flex min-h-0 flex-1 flex-col">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        {selected === 'board' ? <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
-          options={{ groupBy: 'status' }} criteria={criteria} /> :
-          selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} criteria={criteria} /> :
-          loadState ?? <TaskGantt key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
+        {selected === 'board' ? <>
+          {sortOpen && <SortDialog dark={dark} csrfToken={csrfToken} schema={descriptor} available={listFields(descriptor)} order={sort || undefined}
+            close={() => showSort(false)} apply={order => {
+              personal.update('board', { boardOrder: 'automatic', sort: [...order ?? []] })
+              showSort(false)
+            }} />}
+          <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
+            options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
+        </> :
+          selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+              calendarKey={'tasks.' + scope} criteria={criteria} options={personal.tabs.calendar} /> :
+          loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
             catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
             total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
       </Suspense>
     </Tabs.Panel>}
-    <Tabs.Panel value="list" className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+    <Tabs.Panel value="list" className="shell-inset flex min-h-0 flex-1 flex-col gap-2">
       {plan.feedback}
       {loadState ?? <>
         <RecordList {...listProps} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
           {(row, branch) => {
-            const { description, status, deadline } = row.values
-            const due = typeof deadline === 'string' && Date.parse(deadline)
-            const known = typeof status === 'string' && ['open', 'in_progress', 'completed', 'cancelled'].includes(status)
             const actions = commands(row)
+            const grant = grants.get(row.id)
+            const access = grant?.version === row.version && grant.actions.includes('update') ? 'granted'
+              : rights.some(page => page.isFetching) ? 'checking' : 'denied'
             const menu = text('actions') + ' · ' + title(row)
-            return <><RecordLine layout="twoLines" title={title(row)} branch={branch} onOpen={() => {
-              if (unseen.has(row.id) && item) seen.mutate(row)
-              open(row.id)
-            }}
-              status={known && text(status)} detail={typeof description === 'string' && description}
-              reference={typeof row.values.listName === 'string' && row.values.listName}
-              person={typeof row.values.assigneeName === 'string' && row.values.assigneeName} amount={unseen.has(row.id) && text('new')}
-              date={typeof deadline === 'string' && typeof due === 'number' && Number.isFinite(due) &&
-                <time dateTime={deadline}>{date.display(localDateTime(new Date(due).toISOString(), timeZone))}</time>} />
+            return <>
+              <ListLine row={row} schema={descriptor} dark={dark} layout={layout} fields={listSettings.listFields}
+                csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
+                title={title(row)} branch={branch} completion={taskLineCompletion(descriptor, row, grant, {
+                  dark, text, busy: plan.busy || editor.busy, show: editor.show,
+                })} onOpen={() => {
+                  if (unseen.has(row.id) && item) seen.mutate(row)
+                  open(row.id)
+                }} />
+              {unseen.has(row.id) && <span className="max-w-1/4 truncate text-xs font-semibold">{text('new')}</span>}
               {!!actions.length && <ActionMenu label={menu} items={actions} appearance={action}
                 trigger={<MoreButton aria-label={menu} disabled={editor.busy} />} />}
             </>

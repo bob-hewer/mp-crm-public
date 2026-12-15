@@ -1,7 +1,73 @@
 import { expect, it } from 'vitest'
-import { describeLayout, display, parseLayout, recordSchema, stageWindow, translateCatalog, translateSchema } from './schema'
+import {
+  catalog, describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes, stageWindow,
+  translateCatalog, translateSchema,
+} from './schema'
+
+it('keeps object palette colors and explicit RGB colors in the same readable catalog', () => {
+  const items = ['primary', 'rose', '#AbCdEf'].map((color, index) => ({
+    object: 'Order' + index, color, icon: '3d-cube-sphere', navigation: true, actions: ['read'],
+  }))
+  expect(catalog.parse({ revision: 'r', items }).items).toEqual(items)
+  expect(catalog.safeParse({ revision: 'r', items: [{ ...items[0], color: 'other' }] }).success).toBe(false)
+})
+
+it('keeps the configured order of available expanded views, even without a table', () => {
+  expect(relationModes({ views: ['calendar', 'kanban'], calendarFields: [], boardFields: [] })).toEqual(['calendar', 'kanban'])
+  expect(relationModes({ views: ['calendar'], calendarFields: [] })).toEqual(['calendar'])
+  expect(relationModes({ views: ['kanban'] })).toEqual(['table'])
+  expect(relationModes()).toEqual(['table'])
+})
+
+it('merges personal expanded columns and widths without altering shared criteria or inline settings', () => {
+  const shared = { columns: ['name'], expandedColumns: ['name', 'day'], expandedWidths: { day: 150 }, filter: { op: 'eq' } }
+  const resized = expandedTable(shared, { widths: { name: 368 } })
+  expect(resized).toEqual({ ...shared, expandedWidths: { day: 150, name: 368 } })
+  expect(expandedTable(shared, { columns: [] })).toEqual({ ...shared, expandedColumns: [] })
+  expect(expandedTable(shared, { columns: ['day'], filter: {} })).toBe(shared)
+  expect(expandedTable(shared, { widths: { day: 0 } })).toBe(shared)
+  expect(shared.expandedWidths).toEqual({ day: 150 })
+})
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
+it('derives missing English option names from the key and keeps explicit translations', () => {
+  const keys = ['inProgress', 'InProgress', 'IN_PROGRESS', 'in-progress', 'in_progress']
+  const options = [
+    ...keys.map(key => ({ key, label: 'В работе', labels: { ru: 'В работе' } })),
+    { key: 'httpAPIError', label: 'Ошибка', labels: { ru: 'Ошибка' } },
+    { key: 'sentOut', label: 'Отправлено', labels: { ru: 'Отправлено', en: 'Delivered' } },
+  ]
+  const data = { revision: 'r', maxHops: 2, object: 'Order', fields: {
+    stage: { ...field, type: 'enum', attributes: [{ key: 'stage', role: 'value', kind: 'text', sortable: true }], settings: { options } },
+  } }
+  const en = translateSchema(data, 'en').fields.stage
+  for (const key of keys) expect(display(en, { stage: key })).toBe('In progress')
+  expect(display(en, { stage: 'httpAPIError' })).toBe('Http api error')
+  expect(display(en, { stage: 'sentOut' })).toBe('Delivered')
+  expect(display(translateSchema(data, 'ru').fields.stage, { stage: 'inProgress' })).toBe('В работе')
+})
+
+it('localizes a resource category, its resources and work mode independently of user fields', () => {
+  const items = [{ object: 'ResourceSection', actions: ['read'], navigation: true }]
+  const catalog = translateCatalog({ revision: 'r', items }, 'ru')
+  expect(catalog.items.map(item => item.pluralLabel)).toEqual(['Категории ресурсов'])
+  const column = { ...field, attributes: [] }
+  const section = { revision: 'r', maxHops: 2, object: 'ResourceSection', fields: {
+    name: column, resources: column, wipLimit: { ...column, type: 'integer' }, kind: { ...column, type: 'enum', settings: { options: ['person', 'place', 'equipment'] },
+      attributes: [{ key: 'kind', role: 'value', kind: 'text', sortable: true }] },
+    requiresPresence: { ...column, type: 'boolean', settings: { displayMode: 'select', nullable: true },
+      attributes: [{ key: 'requiresPresence', role: 'value', kind: 'boolean', sortable: true }] },
+  } }
+  const ru = translateSchema(section, 'ru').fields
+  expect(ru.resources.settings?.label).toBe('Ресурсы')
+  expect(ru.wipLimit.settings?.label).toBe('Максимальный WIP категории')
+  expect(display(ru.kind, { kind: 'person' })).toBe('Человек')
+  expect(display(ru.requiresPresence, { requiresPresence: false })).toBe('Длительная работа без бронирования (WIP)')
+  expect(display(ru.requiresPresence, { requiresPresence: null })).toBe('Оба режима')
+  expect(display(ru.requiresPresence, {})).toBe('')
+  const other = translateSchema({ ...section, object: 'Other' }, 'ru').fields
+  expect(display(other.requiresPresence, { requiresPresence: false })).toBe('false')
+})
 const schema = {
   revision: 'r', object: 'Order', maxHops: 2, titleField: 'title',
   fields: {
@@ -22,13 +88,52 @@ it('decodes all returned roles and keeps the original decimal precision', () => 
 it('round trips a renderer document, rejecting missing, duplicate and undeclared fields', () => {
   const source = recordSchema.parse(schema)
   const layout = describeLayout(source)
-  expect(layout[0].groups[0].rows).toEqual([['title'], ['price']])
-  expect(parseLayout(layout, ['price', 'title'], source)).toEqual(layout)
+  expect(layout[0].groups[0].rows).toEqual([['price']])
+  expect(parseLayout(layout, ['price'], source)).toEqual(layout)
   expect(parseLayout(layout, ['title'], source)).toBeUndefined()
-  layout[0].groups[0].rows = [['title'], ['title']]
+  layout[0].groups[0].rows = [['price'], ['price']]
+  expect(parseLayout(layout, ['price'], source)).toBeUndefined()
+  layout[0].groups[0].rows = [['title']]
   expect(parseLayout(layout, ['title'], source)).toBeUndefined()
   layout[0].groups[0].rows = [['lost']]
   expect(parseLayout(layout, ['lost'], source)).toBeUndefined()
+})
+
+it('validates original layout dependencies before retiring old title placements', () => {
+  const source = recordSchema.parse(schema)
+  const layout = describeLayout(source)
+  layout[0].groups[0].rows = [['title'], ['price', 'title']]
+  expect(parseLayout(layout, ['price'], source, 'read')).toBeUndefined()
+  expect(parseLayout(layout, ['price', 'title'], source, 'read')).toEqual(describeLayout(source))
+  expect(parseLayout(layout, ['price', 'title'], source)).toBeUndefined()
+  layout[0].groups[0].rows.push(['price'])
+  expect(parseLayout(layout, ['price', 'title'], source, 'read')).toBeUndefined()
+})
+
+it('keeps audit placements tiled in generated and imported layouts without changing adjacent main fields', () => {
+  const audit = ['createdAt', 'createdBy', 'updatedAt', 'updatedBy']
+  const source = recordSchema.parse({ ...schema, fields: {
+    ...schema.fields, ...Object.fromEntries(audit.map(name => [name, schema.fields.title])),
+  } })
+  const generated = describeLayout(source)
+  const first = generated[0].groups[0]
+  expect(first.style).toBe('linear')
+  expect(first.settings).toEqual(Object.fromEntries(audit.map(name => [name, { style: 'tile' }])))
+  const original = [{ title: '', titleKey: 'main', sections: [
+    { title: '', columns: 1 }, { title: '', titleKey: 'taskRecordInfo', columns: 1 },
+  ], groups: [
+    { ...first, rows: [['price'], ['createdBy']], settings: { createdBy: { style: 'linear', title: 'Author', units: 2 } } },
+    { ...first, section: 1, rows: [['createdAt'], ['price']], settings: { price: { style: 'linear', labelWidth: 96 } } },
+  ] }]
+  const parsed = parseLayout(original, ['price', 'createdBy', 'createdAt'], source, 'read')
+  expect(parsed?.[0].groups[0]).toMatchObject({
+    style: 'linear', settings: { createdBy: { style: 'tile', title: 'Author', units: 2 } },
+  })
+  expect(parsed?.[0].groups[1]).toMatchObject({
+    style: 'tile', settings: { price: { style: 'tile', labelWidth: 96 } },
+  })
+  expect(original[0].groups[1].style).toBe('linear')
+  expect(parseLayout(parsed, ['price', 'createdBy', 'createdAt'], source)).toEqual(parsed)
 })
 
 it('centres active arrows without losing reachable stages at the edges', () => {
@@ -78,4 +183,76 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.createdAt.settings?.label).toBe('Дата создания')
   expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.deadline.settings).toBeUndefined()
   expect(translateSchema(source, 'en').fields.deadline.settings?.label).toBe('Deadline')
+  const tagged = { ...source, object: 'Order', fields: { tags: { ...field, type: 'multi_enum', multiple: true } } }
+  expect(translateSchema({ ...tagged, tagField: 'tags' }, 'ru').fields.tags.settings?.label).toBe('Теги')
+  expect(translateSchema({ ...tagged, tagField: 'tags' }, 'en').fields.tags.settings?.label).toBe('Tags')
+  expect(translateSchema(tagged, 'ru').fields.tags.settings).toBeUndefined()
+})
+
+it('localizes task priorities without replacing their calendar colors or custom labels', () => {
+  const field = schema.fields.title
+  const priorities = [
+    { key: 'low', label: 'low', color: '#64748b' },
+    { key: 'normal', label: 'normal', color: '#2563eb' },
+    { key: 'high', label: 'Important', color: '#c2410c' },
+    { key: 'urgent', label: 'urgent', color: '#dc2626' },
+  ]
+  const source = { ...schema, object: 'Task', fields: {
+    allDay: { ...field, type: 'boolean' },
+    priority: { ...field, type: 'enum', settings: { options: priorities } },
+  } }
+  const ru = translateSchema(source, 'ru').fields
+  expect(ru.allDay.settings?.label).toBe('Весь день')
+  expect(ru.priority.settings?.label).toBe('Приоритет')
+  expect(ru.priority.settings?.options).toEqual(priorities.map((item, index) =>
+    ({ ...item, label: ['Низкий', 'Обычный', 'Important', 'Срочный'][index] })))
+  expect(translateSchema(source, 'en').fields.priority.settings?.options).toContainEqual({ ...priorities[3], label: 'Urgent' })
+  expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.priority.settings?.options).toEqual(priorities)
+})
+
+it('labels resource booking and management limits only on the resource card', () => {
+  const field = schema.fields.title
+  const source = { ...schema, object: 'PlanningResource', fields: {
+    allBookingUsers: field, bookingUsers: field, allManagers: field, managers: field,
+  } }
+  const ru = translateSchema(source, 'ru').fields
+  expect(ru.allBookingUsers.settings?.label).toBe('Бронировать могут все')
+  expect(ru.bookingUsers.settings?.label).toBe('Кто может бронировать')
+  expect(ru.allManagers.settings?.label).toBe('Управлять бронированиями могут все')
+  expect(ru.managers.settings?.label).toBe('Кто может управлять бронированиями')
+  expect(translateSchema(source, 'en').fields.managers.settings?.label).toBe('Booking managers')
+  expect(translateSchema({ ...source, object: 'Booking' }, 'ru').fields.managers.settings).toBeUndefined()
+})
+
+it('keeps table settings on multiple relations and projects only readable list columns', () => {
+  const source = recordSchema.parse(schema)
+  source.fields.items = { ...source.fields.title }
+  const layout = describeLayout(source)
+  const table = { columns: ['price', 'secret'], widths: { price: 250, secret: 140 } }
+  layout[0].groups[0].settings = { items: { relationView: 'table', tables: { Order: table }, allowAdd: false } }
+  expect(parseLayout(layout, ['items', 'price'], source)).toBeUndefined()
+  source.fields.items = { ...source.fields.items, relation: 'many', multiple: true, targets: ['Order'] }
+  expect(parseLayout(layout, ['items', 'price'], source)).toEqual(layout)
+  expect(relationColumns(source, table)).toMatchObject({ columns: ['price'], widths: { price: 250 } })
+  expect(relationColumns(source).columns).toEqual(['title', 'price', 'items'])
+  table.columns = ['price', 'price']
+  expect(parseLayout(layout, ['items', 'price'], source)).toBeUndefined()
+})
+
+it('hides missing shared choices without changing stored keys and restores the current translation', () => {
+  const values = { stage: 'review', multiple: ['draft', 'review'] }
+  const snapshot = structuredClone(values)
+  const source = { kind: 'catalog', catalogId: '6cfddd1b-6406-44dc-bef9-8ee2a3ce06c8' }
+  const single = { ...field, type: 'enum', attributes: [{ key: 'stage', role: 'value', kind: 'text', sortable: true }],
+    settings: { optionSource: source, options: ['draft'] } }
+  const multi = { ...single, type: 'multi_enum', multiple: true }
+  expect(display(single, values)).toBe('')
+  expect(display(multi, values, 'multiple')).toBe('draft')
+  const options = ['draft', { key: 'review', label: 'Review', labels: { ru: 'Новая проверка' }, icon: 'eye', color: 'rose' }]
+  const restored = translateSchema({ revision: 'r', maxHops: 2, object: 'Order', fields: {
+    stage: { ...single, settings: { ...single.settings, options } },
+  } }, 'ru').fields.stage
+  expect(display(restored, values)).toBe('Новая проверка')
+  expect(display({ ...restored, multiple: true }, values, 'multiple')).toBe('draft, Новая проверка')
+  expect(values).toEqual(snapshot)
 })

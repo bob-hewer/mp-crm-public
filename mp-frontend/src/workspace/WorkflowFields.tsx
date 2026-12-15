@@ -91,10 +91,10 @@ export function OptionalChoice({ items, value, change, display, ...props }: Prop
     display={key => key === '$none' ? w('none') : display?.(key) || key} />
 }
 
-export function useWorkflowCatalog(enabled = true) {
+export function useWorkflowCatalog(enabled = true, fullGraph = true) {
   const subject = useSubject()
   return useInfiniteQuery({
-    ...quiet, enabled, queryKey: ['crm', 'workflows', subject], initialPageParam: '',
+    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, fullGraph], initialPageParam: '',
     queryFn: async ({ pageParam, signal }) =>
       catalog.parse(await request('admin/workflows' + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)),
     getNextPageParam: result => result.nextCursor,
@@ -116,7 +116,7 @@ export function ProcessChoice({ current, bindings, update, ...props }: Props & E
   const inspect = linked && list.isSuccess && (selected
     ? selected.revision === selected.published : list.hasNextPage)
   const draft = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, props.value], enabled: inspect,
+    ...quiet, queryKey: ['crm', 'workflow', subject, props.value, true], enabled: inspect,
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + props.value, { method: 'GET' }, signal)),
   })
   const version = selected?.published ?? (inspect ? draft.data?.published : undefined)
@@ -322,12 +322,13 @@ function ButtonSettings({ dark, fallback, value, change, expanded }: Editable<Wo
   </CardSection>
 }
 
-export function Settings({ dark, items, value: d, change, actionsOnly, source, selectSource }: Editable<Definition> & {
-  dark: boolean; items: CatalogItem[]; actionsOnly?: boolean; source: string; selectSource: (kind: string) => void
+export function Settings({ dark, items, value: d, change, actionsOnly, editAction = true, source, selectSource }: Editable<Definition> & {
+  dark: boolean; items: CatalogItem[]; actionsOnly?: boolean; editAction?: boolean; source: string; selectSource: (kind: string) => void
 }) {
   const { w, problem } = useWorkflowLabels(dark)
   const tr = d.trigger ?? {}
   const combined = source === 'combined'
+  const keepAction = !editAction && !!d.placements?.length
   const manual = actionsOnly || combined || source === 'action'
   const byDate = !actionsOnly && (combined && d.scope === 'record' || source === 'dateField')
   const schema = useObjectFields(byDate ? d.object : '')
@@ -353,24 +354,26 @@ export function Settings({ dark, items, value: d, change, actionsOnly, source, s
     <div className="col-span-full!">
       <Entry dark={dark} label={w('label')} required value={d.label} change={label => edit({ label })} />
     </div>
-    {!actionsOnly && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={w}
-      items={['action', 'subworkflow', ...recordEvents, 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
-    <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
-      if (!actionsOnly && taskEvents.includes(source) && object !== 'Task') selectSource('combined')
-      edit({ object, trigger: actionsOnly || !d.trigger ? d.trigger :
-        { ...tr, dateField: undefined, events: tr.events?.filter(key => events.includes(key)) } })
-    }} />
-    {(manual || source === 'webhook') &&
-      <Choice dark={dark} label={w('scope')} items={scopes} display={w} value={d.scope}
-        change={scope => edit({ scope: scopes.find(key => key === scope)!, trigger: actionsOnly ? d.trigger : { webhookKey: tr.webhookKey } })} />}
-    {manual && <>
+    {!actionsOnly && !keepAction && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={w}
+      items={[...editAction ? ['action'] : [], 'subworkflow', ...recordEvents, 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
+    <fieldset className="contents" disabled={keepAction}>
+      <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
+        if (!actionsOnly && taskEvents.includes(source) && object !== 'Task') selectSource('combined')
+        edit({ object, trigger: actionsOnly || !d.trigger ? d.trigger :
+          { ...tr, dateField: undefined, events: tr.events?.filter(key => events.includes(key)) } })
+      }} />
+      {(manual || source === 'webhook') &&
+        <Choice dark={dark} label={w('scope')} items={scopes} display={w} value={d.scope}
+          change={scope => edit({ scope: scopes.find(key => key === scope)!, trigger: actionsOnly ? d.trigger : { webhookKey: tr.webhookKey } })} />}
+    </fieldset>
+    {manual && (editAction || keepAction) && <fieldset className="contents" disabled={keepAction}>
       <Multiple dark={dark} label={w('placements')} items={['button', 'api']} value={d.placements ?? []}
         change={placements => edit({ placements })} display={w} />
       {d.placements?.includes('button') && <div className="col-span-full!">
         <ButtonSettings dark={dark} value={d.button ?? {}} expanded={!!actionsOnly}
           fallback={d.label || w('launch')} change={button => edit({ button })} />
       </div>}
-    </>}
+    </fieldset>}
     {!actionsOnly && <>
       {combined && d.scope === 'record' && <>
         <Multiple dark={dark} label={w('events')} items={recordEvents}
@@ -396,8 +399,8 @@ export function Settings({ dark, items, value: d, change, actionsOnly, source, s
         change={key => edit({ compensation: key || undefined })} />
     </>}
     <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
-    <div className="col-span-full!">
+    <fieldset className="col-span-full! min-w-0" disabled={keepAction}>
       <ParameterFields dark={dark} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
-    </div>
+    </fieldset>
   </div>
 }

@@ -1,6 +1,7 @@
 import { validatePhoneNumberLength } from 'libphonenumber-js'
 import { test as isLink } from 'linkifyjs'
 import { isPossiblePhoneNumber, isValidPhoneNumber } from 'react-phone-number-input'
+import { optionKey } from '../catalog-model'
 
 // A check consumes one logical editor input and the readable values of its dependencies.
 // "ok" covers only this local check. Graph and private rules still belong to the server.
@@ -71,11 +72,13 @@ export function requiredState(field: EditorField, values: Values): boolean | und
 const decimal = /^-?(0|[1-9]\d*)(\.\d+)?$/
 
 // Scale both coefficients by the same power of ten without a floating-point conversion.
-function lessThan(a: string, b: string) {
+export function compareDecimal(a: string, b: string) {
   const [wholeA, fractionA = ''] = a.split('.')
   const [wholeB, fractionB = ''] = b.split('.')
   const length = Math.max(fractionA.length, fractionB.length)
-  return BigInt(wholeA + fractionA.padEnd(length, '0')) < BigInt(wholeB + fractionB.padEnd(length, '0'))
+  const left = BigInt(wholeA + fractionA.padEnd(length, '0'))
+  const right = BigInt(wholeB + fractionB.padEnd(length, '0'))
+  return left < right ? -1 : left > right ? 1 : 0
 }
 
 // Without the dependency kind we cannot distinguish plain text equality from
@@ -84,7 +87,7 @@ const timestamp = /^\d{4}-\d{2}-\d{2}T/
 function needsKind(a: string, b: string) {
   if (timestamp.test(a) && timestamp.test(b)) return true
   return a.length <= 1000 && b.length <= 1000 && decimal.test(a) && decimal.test(b)
-    && !lessThan(a, b) && !lessThan(b, a)
+    && compareDecimal(a, b) === 0
 }
 
 function decimalInput(text: string, { precision, min, max }: Settings): InputCheck {
@@ -98,8 +101,8 @@ function decimalInput(text: string, { precision, min, max }: Settings): InputChe
   for (const bound of [min, max]) {
     if (bound !== undefined && (typeof bound !== 'string' || bound.length > 1000 || !decimal.test(bound))) return unresolved
   }
-  if (typeof min === 'string' && lessThan(text, min)) return invalid('min', { min })
-  if (typeof max === 'string' && lessThan(max, text)) return invalid('max', { max })
+  if (typeof min === 'string' && compareDecimal(text, min) < 0) return invalid('min', { min })
+  if (typeof max === 'string' && compareDecimal(max, text) < 0) return invalid('max', { max })
   return ok(text)
 }
 
@@ -176,7 +179,7 @@ function textInput(type: string, text: string, settings: Settings): InputCheck {
     if (!options) return unresolved
     const option = options.find(item => (typeof item === 'string' ? item : item.key) === text)
     if (typeof option === 'object' && option.active === false) return invalid('option_unavailable')
-    if (option === undefined && !(settings.allowCustomOptions && /^[a-z][a-z0-9_]{0,62}$/.test(text))) {
+    if (option === undefined && !(settings.allowCustomOptions && optionKey.test(text))) {
       return invalid('unknown_option')
     }
   } else if (type !== 'short_text' && type !== 'long_text') return unresolved

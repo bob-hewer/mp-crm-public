@@ -15,7 +15,7 @@ import (
 
 func valueCatalog(t *testing.T) *metadata.Catalog {
 	t.Helper()
-	c, e := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"amount":{"type":"currency","settings":{"min":"-1.10","max":"100.50","precision":2}},"count":{"type":"integer"},"quantity":{"type":"integer","settings":{"min":0,"max":99}},"title":{"type":"short_text","settings":{"minLength":2,"maxLength":4}},"choices":{"type":"multi_enum","settings":{"options":["new",{"key":"old","label":"Old","active":false}],"allowCustomOptions":true,"maxItems":3}},"state":{"type":"enum","settings":{"options":["yes","no"]}}}}`)}})
+	c, e := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"amount":{"type":"currency","settings":{"min":"-1.10","max":"100.50","precision":2}},"count":{"type":"integer"},"quantity":{"type":"integer","settings":{"min":0,"max":99}},"title":{"type":"short_text","settings":{"minLength":2,"maxLength":4}},"choices":{"type":"multi_enum","settings":{"options":["new",{"key":"old","label":"Old","active":false}],"allowCustomOptions":true,"maxItems":3}},"state":{"type":"enum","settings":{"options":["yes","no","inProgress","InProgress","IN_PROGRESS","in-progress","in_progress"]}}}}`)}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -28,6 +28,12 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 	in, err := DecodeValuesFor(c, p, r, map[string]any{"amountValue": "100.50", "amountCurrency": "EUR", "title": "ёж", "choices": []any{"custom"}}, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, key := range []string{"inProgress", "InProgress", "IN_PROGRESS", "in-progress", "in_progress"} {
+		values, err := DecodeValuesFor(c, p, r, map[string]any{"state": key, "choices": []any{key}}, false)
+		if err != nil || values.Columns["state"] != key {
+			t.Fatal("option key must round-trip exactly", key, err)
+		}
 	}
 	v := in.Values["amount"]
 	if v.Type() != "currency" || !reflect.DeepEqual(v.Items(), []Item{{"value": "100.50", "currency": "EUR"}}) {
@@ -54,7 +60,7 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 			t.Errorf("choice issue %#v", i)
 		}
 	}
-	for _, x := range []map[string]any{{"amountValue": "0.001", "amountCurrency": "EUR"}, {"choices": []any{"a", "b", "c", "d"}}, {"title": "12345"}} {
+	for _, x := range []map[string]any{{"amountValue": "0.001", "amountCurrency": "EUR"}, {"choices": []any{"a", "b", "c", "d"}}, {"title": "12345"}, {"choices": []any{"-invalid"}}, {"choices": []any{"1Invalid"}}} {
 		if _, err := DecodeValuesFor(c, p, r, x, false); !errors.Is(err, ErrInvalid) {
 			t.Error(x, err)
 		}
@@ -132,7 +138,7 @@ func TestReadValuePreservesHistoricalValuesAndOmission(t *testing.T) {
 }
 
 func TestValueFormatsAndEmptiness(t *testing.T) {
-	defs := `{"fields":{"bool":{"type":"boolean","settings":{"nullable":false,"required":true}},"days":{"type":"duration"},"letter":{"type":"email"},"phone":{"type":"phone"},"link":{"type":"url"},"stamp":{"type":"datetime"},"day":{"type":"date"},"doc":{"type":"rich_text","settings":{"required":true}},"tags":{"type":"attachments","settings":{"minItems":1}},"codes":{"type":"multi_enum","settings":{"options":["a","b"]}}}}`
+	defs := `{"fields":{"bool":{"type":"boolean","settings":{"nullable":false,"required":true}},"days":{"type":"duration"},"letter":{"type":"email"},"phone":{"type":"phone"},"link":{"type":"url"},"stamp":{"type":"datetime"},"day":{"type":"date"},"doc":{"type":"rich_text","settings":{"required":true}},"documents":{"type":"attachments","settings":{"minItems":1}},"codes":{"type":"multi_enum","settings":{"options":["a","b"]}}}}`
 	c, e := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Foo.json": {Data: []byte(defs)}})
 	if e != nil {
 		t.Fatal(e)
@@ -143,7 +149,7 @@ func TestValueFormatsAndEmptiness(t *testing.T) {
 	valid := []struct {
 		k               string
 		raw, normalized any
-	}{{"days", 0, int64(0)}, {"bool", false, false}, {"letter", " a@EXAMPLE.org ", "a@example.org"}, {"phone", " +79261234567 ", "+79261234567"}, {"link", " https://example.test/a ", "https://example.test/a"}, {"stamp", "2024-01-02T03:04:05.123456+03:00", "2024-01-02T00:04:05.123456Z"}, {"day", "2024-02-29", "2024-02-29"}, {"tags", []any{firstID}, []any{firstID}}, {"codes", []any{"a", "a", "b"}, []any{"a", "b"}}}
+	}{{"days", 0, int64(0)}, {"bool", false, false}, {"letter", " a@EXAMPLE.org ", "a@example.org"}, {"phone", " +79261234567 ", "+79261234567"}, {"link", " https://example.test/a ", "https://example.test/a"}, {"stamp", "2024-01-02T03:04:05.123456+03:00", "2024-01-02T00:04:05.123456Z"}, {"day", "2024-02-29", "2024-02-29"}, {"documents", []any{firstID}, []any{firstID}}, {"codes", []any{"a", "a", "b"}, []any{"a", "b"}}}
 	for _, tc := range valid {
 		v, e := decode(tc.k, tc.raw)
 		if e != nil || !reflect.DeepEqual(v.Columns[tc.k], tc.normalized) {
@@ -153,7 +159,7 @@ func TestValueFormatsAndEmptiness(t *testing.T) {
 	for _, tc := range []struct {
 		k   string
 		raw any
-	}{{"days", -1}, {"bool", nil}, {"day", "2025-02-29"}, {"day", "0000-01-01"}, {"stamp", "2024-01-02T03:04:05.1234567Z"}, {"stamp", "2024-01-02T03:04:05+24:00"}, {"phone", "(800) 1234567"}, {"letter", "Test <test@example.test>"}, {"link", "file:///tmp/1"}, {"tags", []any{firstID, firstID}}, {"doc", map[string]any{"a\x00b": "bad"}}, {"doc", map[string]any{"n": json.Number("9007199254740992")}}, {"doc", nil}} {
+	}{{"days", -1}, {"bool", nil}, {"day", "2025-02-29"}, {"day", "0000-01-01"}, {"stamp", "2024-01-02T03:04:05.1234567Z"}, {"stamp", "2024-01-02T03:04:05+24:00"}, {"phone", "(800) 1234567"}, {"letter", "Test <test@example.test>"}, {"link", "file:///tmp/1"}, {"documents", []any{firstID, firstID}}, {"doc", map[string]any{"a\x00b": "bad"}}, {"doc", map[string]any{"n": json.Number("9007199254740992")}}, {"doc", nil}} {
 		if _, e := decode(tc.k, tc.raw); !errors.Is(e, ErrInvalid) {
 			t.Errorf("accepted %s %v", tc.k, tc.raw)
 		}
@@ -209,8 +215,9 @@ func TestIntegerFormatAndRangeFailuresHaveDistinctCodes(t *testing.T) {
 func TestSharedOptionsAndContactItems(t *testing.T) {
 	const source = `{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}`
 	defs := fstest.MapFS{
-		"definition/objects/Lead.json": {Data: []byte(`{"settings":{"optionCatalogs":{"7fe7314b-e496-45d2-8b2f-b60e445db0d1":["direct",{"key":"old","label":"Legacy","active":false}]}},"fields":{"channel":{"type":"enum","settings":{"optionSource":` + source + `}}}}`)},
-		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"channels":{"type":"multi_enum","settings":{"optionSource":` + source + `}},"contacts":{"type":"multi_contact"},"office":{"type":"contact"}}}`)},
+		"definition/catalogs/7fe7314b-e496-45d2-8b2f-b60e445db0d1.json": {Data: []byte(`{"name":"Channels","options":["direct",{"key":"old","label":"Legacy","active":false}]}`)},
+		"definition/objects/Lead.json":                                  {Data: []byte(`{"fields":{"channel":{"type":"enum","settings":{"optionSource":` + source + `}}}}`)},
+		"definition/objects/Deal.json":                                  {Data: []byte(`{"fields":{"channels":{"type":"multi_enum","settings":{"optionSource":` + source + `}},"contacts":{"type":"multi_contact"},"office":{"type":"contact"}}}`)},
 	}
 	c, err := metadata.Load(resources.Factory(), defs)
 	if err != nil {
@@ -236,6 +243,10 @@ func TestSharedOptionsAndContactItems(t *testing.T) {
 		}
 	}
 	delete(defs, "definition/objects/Lead.json")
+	if _, err := metadata.Load(resources.Factory(), defs); err != nil {
+		t.Fatal("catalog depends on a consumer", err)
+	}
+	delete(defs, "definition/catalogs/7fe7314b-e496-45d2-8b2f-b60e445db0d1.json")
 	if _, err := metadata.Load(resources.Factory(), defs); err == nil {
 		t.Fatal("unresolved catalog")
 	}

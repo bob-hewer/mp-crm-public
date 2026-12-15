@@ -94,7 +94,68 @@ type roleChange struct {
 	pin       bool
 }
 
-func (src sources) roleDefinitions(ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
+// Previously both workspaces followed the record ACL alone and a key manager
+// could also list and issue keys. Keep an independent resource override in
+// that role's policy so it cannot become the default for future roles.
+func upgradeWorkspaceRole(old metadata.RoleTemplate, keyManager bool) (template, policy metadata.RoleTemplate) {
+	next := old
+	next.Admin = maps.Clone(old.Admin)
+	for _, module := range []string{"crm", "tasks"} {
+		if next.Admin[module] == nil {
+			next.Admin[module] = map[string]bool{"read": true}
+		}
+	}
+	if next.Admin["actions"] == nil {
+		next.Admin["actions"] = map[string]bool{"read": false, "create": false, "update": false}
+	}
+	withKeys := func(enabled bool) metadata.RoleTemplate {
+		result := next
+		result.Admin = maps.Clone(next.Admin)
+		keys := maps.Clone(old.Admin["apiKeys"])
+		for _, action := range []string{"read", "create"} {
+			if _, ok := keys[action]; !ok {
+				keys[action] = enabled
+			}
+		}
+		result.Admin["apiKeys"] = keys
+		return result
+	}
+	return withKeys(old.Admin["apiKeys"]["update"]), withKeys(keyManager)
+}
+
+// A new delegated operation starts disabled. The exception is scheduling
+// a record edit, which any record editor could do before jobs.create.
+func upgradeDelegatedRole(c *metadata.Catalog, old, role metadata.RoleTemplate) metadata.RoleTemplate {
+	role.Admin = maps.Clone(role.Admin)
+	for resource, actions := range map[string][]string{
+		"audit": {"read"}, "automations": {"read", "create", "update"},
+		"triggers": {"update"}, "webhooks": {"update"},
+		"users": {"read"}, "roles": {"read"}, "sharedFilters": {"update"},
+	} {
+		if old.Admin[resource] != nil || role.Admin[resource] != nil {
+			continue
+		}
+		defaults := map[string]bool{}
+		for _, action := range actions {
+			if c.ValidResourceAction("admin", resource, action) {
+				defaults[action] = false
+			}
+		}
+		if len(defaults) != 0 {
+			role.Admin[resource] = defaults
+		}
+	}
+	if _, hadCreate := old.Admin["jobs"]["create"]; !hadCreate && c.ValidResourceAction("admin", "jobs", "create") {
+		jobs := role.Admin["jobs"]
+		if _, decided := jobs["create"]; !decided && jobs != nil {
+			role.Admin["jobs"] = maps.Clone(jobs)
+			role.Admin["jobs"]["create"] = true
+		}
+	}
+	return role
+}
+
+func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
 	defs := map[string]metadata.RoleTemplate{}
 	if !src.instance.HasCustom() {
 		return defs, nil, nil
@@ -147,13 +208,27 @@ func (src sources) roleDefinitions(ch *Changes, pending metadata.RoleKeys, opera
 		if key != general && operator && prior == nil && raw == nil && pending[key] == "" {
 			edits = append(edits, roleChange{key, current, current, true})
 		}
-		if prior != nil && !bytes.Equal(raw, prior) {
+		if prior != nil && (operator || !bytes.Equal(raw, prior)) {
 			old, err := metadata.DecodeRoleDefinition(key, prior)
 			if err != nil {
 				return nil, nil, err
 			}
+			policy := current
+			if operator && old.Admin["crm"] == nil && old.Admin["tasks"] == nil && old.Admin["actions"] == nil &&
+				len(old.Admin["apiKeys"]) == 1 && current.Admin["apiKeys"] != nil && c.ValidResourceAction("admin", "crm", "read") {
+				member := access.Membership{Roles: map[string]bool{roles[key]: true}}
+				granted := c.AllowsResource("admin", "apiKeys", "update", member)
+				if granted == old.Admin["apiKeys"]["update"] {
+					granted = current.Admin["apiKeys"]["update"]
+				}
+				current, policy = upgradeWorkspaceRole(current, granted)
+			}
+			if operator {
+				current = upgradeDelegatedRole(c, old, current)
+				policy = upgradeDelegatedRole(c, old, policy)
+			}
 			if !reflect.DeepEqual(old, current) {
-				edits = append(edits, roleChange{key, old, current, false})
+				edits = append(edits, roleChange{key, old, policy, false})
 			}
 		}
 		if key == general {

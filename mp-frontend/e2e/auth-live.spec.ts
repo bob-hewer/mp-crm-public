@@ -31,7 +31,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 
   async function expectWorkspace(displayName: string) {
-    await expect(page).toHaveURL(url => url.origin === new URL(baseURL).origin && /^\/crm(?:\/[A-Z][A-Za-z0-9]*)?$/.test(url.pathname))
+    await expect(page).toHaveURL(url => url.origin === new URL(baseURL).origin && /^\/crm(?:\/(?:dashboard|[A-Z][A-Za-z0-9]*))?$/.test(url.pathname))
     await expect(page.getByTestId('work-area')).toBeVisible()
     const menu = await openUserMenu(page)
     await expect(menu.getByRole('button', { name: /^(Sign out|Выйти)$/ })).toBeVisible()

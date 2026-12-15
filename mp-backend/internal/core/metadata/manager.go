@@ -171,13 +171,26 @@ func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
 	}
 	p := c.definitions.Protection["objects/"+object]
 	local, ok := p.Fields[field]
-	if !ok && isAuditField(field) {
+	if !ok && (isAuditField(field) || c.TagField(object) == field) {
 		local.Visible = true
 	}
 	typ := c.definitions.Protection["field-types/"+f.Type]
 	visible := p.Visible && local.Visible && typ.Visible
 	return ManagerAccess{Visible: visible, Open: visible && p.Open && local.Open && typ.Open}
 }
+
+// Publishing a field name (including through a factory list or a selector)
+// requires the key itself to be visible, independently of setting access.
+func (c *Catalog) listedFieldAccess(object, field string) ManagerAccess {
+	access := c.FieldAccess(object, field)
+	local := c.definitions.Protection["objects/"+object].Fields[field]
+	typ := c.definitions.Objects[object].Fields[field].Type
+	if !access.Visible || !fieldKeyVisible(local, c.definitions.Protection["field-types/"+typ]) {
+		return ManagerAccess{}
+	}
+	return access
+}
+
 func nodeSetting(p ManagerProtection, path string) SettingAccess {
 	if !p.Open || !p.Visible {
 		return SettingAccess{}

@@ -48,8 +48,9 @@ var structuredSettings = func() map[string]SettingShape {
 		"invalidWhen": predicate, "message": {Kind: "text", MinLength: 1, MaxLength: 512},
 		"relatedObject": nonempty, "onEnter": predicate,
 	}, "invalidWhen", "message")
+	label := SettingShape{Kind: "text", MinLength: 1, MaxLength: fieldtypes.MaxOptionLabel}
 	options := objectShape(members{
-		"key": nonempty, "label": {Kind: "text", MinLength: 1, MaxLength: 120}, "id": text, "order": integer,
+		"key": nonempty, "label": label, "labels": objectShape(members{"ru": label, "en": label}), "id": text, "order": integer,
 		"color": text, "active": boolean, "icon": text, "description": {Kind: "text", MaxLength: 1000},
 	}, "key", "label")
 	list := keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key")
@@ -68,13 +69,13 @@ var structuredSettings = func() map[string]SettingShape {
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
 			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),
 		}),
-		"apiAccess":          flagShape("read", "write"),
-		"queryAccess":        flagShape("filter", "sort", "search"),
-		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
-		"workflowService":    flagShape("publishExternal"),
-		"fieldDefault":       {Kind: "value"},
-		"optionList":         list,
-		"optionCatalogs":     {Kind: "map", Values: &list},
+		"apiAccess":         flagShape("read", "write"),
+		"queryAccess":       flagShape("filter", "sort", "search"),
+		"fieldPresentation": flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
+		"workflowService":   flagShape("publishExternal"),
+		"fieldDefault":      {Kind: "value"},
+		"optionList":        list,
+
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
 		"relationFilters":    {Kind: "map", Values: &filters},
@@ -111,19 +112,23 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
 			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource))
 		}
-	case "optionCatalogs":
-		for id, list := range value.(map[string]any) {
-			if err := validateStructuredSetting(SettingDefinition{Kind: "optionList"}, list); err != nil {
-				return prefixSourcePath("/"+escapePointer(id), err)
-			}
-		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.
 		keys := map[string]bool{}
 		for i, raw := range value.([]any) {
 			key, ok := raw.(string)
 			if !ok {
-				key = raw.(map[string]any)["key"].(string)
+				item := raw.(map[string]any)
+				key = item["key"].(string)
+				if labels, ok := item["labels"].(map[string]any); ok {
+					names := map[string]string{}
+					for lang, label := range labels {
+						names[lang] = label.(string)
+					}
+					if !fieldtypes.ValidOptionLabels(names, fieldtypes.MaxOptionLabel) {
+						return AtSourcePath(fmt.Sprintf("/%d/labels", i), InvalidSetting("invalid_option_labels", nil, fmt.Errorf("invalid option labels")))
+					}
+				}
 			}
 			if !fieldtypes.ValidOption(key) {
 				err := InvalidSetting("invalid_option_key", nil, fmt.Errorf("invalid option key"))

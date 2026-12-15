@@ -44,6 +44,7 @@ func (g *recordGraph) writeRecords() error {
 		return nil
 	}
 	batch := new(pgx.Batch)
+	g.releaseBoardPositions(batch, existing)
 	// PostgreSQL checks uniqueness before the next row is written. When
 	// multiple existing rows submit the same unique field, release the
 	// explicitly addressed keys first so even cyclic exchanges are possible.
@@ -122,6 +123,18 @@ func (g *recordGraph) queueScalars(batch *pgx.Batch, node *plannedRecord) error 
 		values = append(values, "v."+col)
 		assign = append(assign, col+"=v."+col)
 		physical[schema.AttributeColumn(k)] = node.data.Columns[k]
+	}
+	if node.trackCompletion {
+		// Native writes share the transaction clock. Re-sending the status
+		// must not restamp the task. Restore supplies its own source instant.
+		status, completed := attr("status"), attr("completedAt")
+		expression := "CASE WHEN v." + status + "='completed' THEN transaction_timestamp() END"
+		if node.create {
+			cols = append(cols, completed)
+			values = append(values, expression)
+		} else {
+			assign = append(assign, completed+"=CASE WHEN o."+status+"=v."+status+" THEN o."+completed+" ELSE "+expression+" END")
+		}
 	}
 	raw, err := json.Marshal(physical)
 	if err != nil {

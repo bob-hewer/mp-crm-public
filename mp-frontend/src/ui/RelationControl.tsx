@@ -37,11 +37,35 @@ type Options = FieldControl & Selection & {
 
 type Single = Options & {
   presentation?: 'link' | 'tag'
+  replaceDraftValue?: boolean
   value: RelationValue | null
   onValueChange: (value: RelationRecord | null) => void
 }
 
+export type RelationTableSlot = (props: {
+  values: readonly RelationValue[]
+  pick?: () => void
+  remove?: (record: RelationRecord) => void
+}) => ReactNode
+
+export function RelationTableActions({ appearance, pick, create, addLabel, createLabel }: {
+  appearance: FieldControl['appearance']
+  pick: () => void
+  create?: { pending: boolean; open: () => void }
+  addLabel: string
+  createLabel: string
+}) {
+  return <>
+    <Hint content={addLabel} trigger={
+      <ButtonControl appearance={appearance} iconOnly leading={<IconPlus />} label={addLabel} onClick={pick} />
+    } />
+    {create && <ButtonControl appearance={appearance} label={createLabel} onClick={create.open}
+      disabled={create.pending} className="data-disabled:opacity-100!" />}
+  </>
+}
+
 type PickerCollection = Options & {
+  renderTable?: RelationTableSlot
   presentation: 'rows' | 'tags'
   placeholder?: string
   removeLabel: string
@@ -49,13 +73,18 @@ type PickerCollection = Options & {
 
 type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'palette'> & {
   presentation: 'pills'
+  compact?: boolean
   polymorphic?: never
   recordHref?: Options['recordHref']
+  memberIcon?: (key: string) => ReactNode
+  memberAccent?: (key: string) => string | undefined
   removeLabel: (name: string) => string
   renderAdd: (candidates: readonly RelationRecord[], add: (record: RelationRecord) => void) => ReactNode
 }
 
-type CollectionOptions = PickerCollection | PillCollection
+type CollectionOptions = (PickerCollection | PillCollection) & {
+  memberLabel?: (record: RelationRecord) => string
+}
 type Multiple = CollectionOptions & {
   values: readonly RelationValue[]
   onValuesChange: (values: RelationValue[]) => void
@@ -112,7 +141,10 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
   const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
   return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+    leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
+    accent={'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
+      size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
 }
 
@@ -162,7 +194,11 @@ export function EditableRelationCollection({
 }
 
 export function RelationCollection(props: Multiple) {
-  return <RelationEditor {...props} />
+  const { memberLabel, values } = props
+  // Additional display data must never supply an identity for a withheld link.
+  const shown = memberLabel ? values.map(member =>
+    member.canOpen ? { ...member, label: memberLabel(member) } : member) : values
+  return <RelationEditor {...props} values={shown} />
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.
@@ -222,7 +258,7 @@ function RelationEditor(props: Single | Multiple) {
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
   const missingIdentity = value && !hasTarget(value, polymorphic)
-  const staticValue = readOnly || missingIdentity
+  const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
   const input = useRef<HTMLInputElement>(null)
@@ -283,16 +319,17 @@ function RelationEditor(props: Single | Multiple) {
     // The host supplies only the inline entry. Selecting and removing still
     // reconcile the readable members against the entire saved collection.
     const writable = !disabled && !readOnly
+    const members = selected.map((member, index) => {
+      const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
+      return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
+        remove={canRemove ? {
+          label: props.removeLabel(member.label), icon: <IconX />,
+          onClick: () => accept(editable.filter(item => recordKey(item) !== recordKey(member))),
+        } : undefined} />
+    })
     return (
-      <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-1">
-        {selected.map((member, index) => {
-          const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
-          return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
-            remove={canRemove ? {
-              label: props.removeLabel(member.label), icon: <IconX />,
-              onClick: () => accept(editable.filter(item => recordKey(item) !== recordKey(member))),
-            } : undefined} />
-        })}
+      <div role="group" aria-label={label} className={`flex min-w-0 items-center gap-1 ${props.compact ? 'h-control-2xs' : 'flex-wrap'}`}>
+        {props.compact ? <div className={`flex min-w-0 items-center empty:hidden ${singleLineTags}`}>{members}</div> : members}
         {writable && props.renderAdd(candidates, add)}
       </div>
     )
@@ -330,6 +367,33 @@ function RelationEditor(props: Single | Multiple) {
         : <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />)}
     </div>
   )
+  const table = props.presentation === 'rows' && props.renderTable
+  const picker = (
+    <Modal open={dialog !== null && !disabled && !readOnly} onClose={dismiss} title={label} anchor={table ? undefined : search}>
+      <FieldSet usage="admin" layout="tile">
+      {dialog === 'picker'
+        ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
+            onSearch={searchRecords}
+            multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
+            renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
+        : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
+      </FieldSet>
+    </Modal>
+  )
+  if (table) {
+    const writable = !disabled && !readOnly
+    return <>
+      {table({
+        values: selected,
+        pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
+        remove: writable && (!required || selected.length > 1) ? record => {
+          field?.begin()
+          accept(editable.filter(item => recordKey(item) !== recordKey(record)))
+        } : undefined,
+      })}
+      {picker}
+    </>
+  }
   if (readOnly && props.presentation === 'rows') return <RelationRows options={props} />
   if (staticValue) return display
 
@@ -456,16 +520,7 @@ function RelationEditor(props: Single | Multiple) {
           {searchButton}
         </ControlGroup>
       )}
-      <Modal open={dialog !== null && !disabled} onClose={dismiss} title={label} anchor={search}>
-        <FieldSet usage="admin" layout="tile">
-        {dialog === 'picker'
-          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
-              onSearch={searchRecords}
-              multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
-              renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
-          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
-        </FieldSet>
-      </Modal>
+      {picker}
     </>
   )
 }

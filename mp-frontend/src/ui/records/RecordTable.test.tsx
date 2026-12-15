@@ -5,6 +5,34 @@ import { bufferedRange } from './table-window'
 
 afterEach(() => vi.restoreAllMocks())
 
+it('pages after sorting, showing the total and controls even for a single page or no matches', () => {
+  const data = Array.from({ length: 51 }, (_, n) => ({ id: n + 1 }))
+  const table = (rows: typeof data) => <RecordTable data={rows} rowId={row => String(row.id)} label="Orders"
+    emptyLabel="Empty" columns={[{ accessorKey: 'id', header: 'ID' }]} pagination={{ dark: false, locale: 'en' }} />
+  const { rerender } = render(table(data))
+  const pager = screen.getByRole('navigation', { name: 'Record pages' })
+  expect(pager.previousElementSibling).toBe(screen.getByRole('table'))
+  expect(pager).toHaveTextContent('Total records 51')
+  expect(pager).toHaveTextContent('1–50')
+  const previous = screen.getByRole('button', { name: 'Previous page' })
+  const next = screen.getByRole('button', { name: 'Next page' })
+  expect(previous).toBeDisabled()
+  fireEvent.click(next)
+  expect(pager).toHaveTextContent('51–51')
+  expect(screen.getByRole('cell')).toHaveTextContent('51')
+  expect(next).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'ID' }))
+  fireEvent.click(screen.getByRole('button', { name: 'ID' }))
+  expect(screen.getAllByRole('cell')[0]).toHaveTextContent('51')
+  expect(previous).toBeDisabled()
+  rerender(table(data.slice(0, 3)))
+  expect(pager).toHaveTextContent('Total records 3')
+  expect(next).toBeDisabled()
+  rerender(table([]))
+  expect(pager).toHaveTextContent('Total records 0')
+  expect(screen.getByRole('cell')).toHaveTextContent('Empty')
+})
+
 it('keeps row commands outside the data projection and independent from opening or checking the row', () => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480)
@@ -16,15 +44,103 @@ it('keeps row commands outside the data projection and independent from opening 
     label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 250,
       columnLayout: { title: { pinned: 'right', width: 140 } }, onWindowChange }}
     columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
-    onRowOpen={open} selectRow={() => <input type="checkbox" />}
+    onRowOpen={open} selectRow={() => <input type="checkbox" />} selectAll={() => <button>Select all</button>}
     rowActions={{ label: 'Actions', render: (row, page) => <button onClick={() => menu(row.id, page)}>More</button> }} />)
-  expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '3')
+  expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '4')
+  expect(screen.getByRole('button', { name: 'Select all' }).closest('th')).toHaveAttribute('aria-colindex', '1')
+  expect(screen.getByRole('checkbox').closest('td')).toHaveAttribute('aria-colindex', '1')
+  expect(screen.getByRole('button', { name: 'More' }).closest('td')).toHaveAttribute('aria-colindex', '2')
+  expect(screen.getByText('A').closest('td')).toHaveAttribute('aria-colindex', '3')
   expect(onWindowChange.mock.calls.at(-1)![0].columnIds).toEqual(['id', 'title'])
-  expect(screen.getByText('Order')).toHaveStyle({ right: '28px' })
+  expect(screen.getByText('Order')).toHaveStyle({ right: '0px' })
   fireEvent.click(screen.getByRole('button', { name: 'More' }))
   expect(menu).toHaveBeenCalledWith('A', data)
   expect(open).not.toHaveBeenCalled()
   expect(screen.getByRole('checkbox')).not.toBeChecked()
+})
+
+it('shares spare pixels among automatic columns and fills the last column when all widths are set', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1141)
+  const data = [{ first: 'A', second: 'B', third: 'C' }]
+  const columns = Object.keys(data[0]).map(id => ({ id, header: id, accessorFn: () => id }))
+  const table = (widths?: Record<string, number>) => (
+    <RecordTable data={data} rowId={row => row.first} label="Orders" emptyLabel="Empty" columns={columns}
+      virtual={{ height: 200, columnWidth: 320,
+        columnLayout: widths && Object.fromEntries(Object.entries(widths).map(([field, width]) => [field, { width }])) }} />
+  )
+  const sizes = () => screen.getAllByRole('columnheader').map(th => th.style.width)
+  const { rerender } = render(table())
+  expect(sizes()).toEqual(['381px', '380px', '380px'])
+  rerender(table({ first: 180 }))
+  expect(sizes()).toEqual(['180px', '481px', '480px'])
+  rerender(table({ first: 180, second: 220, third: 240 }))
+  expect(sizes()).toEqual(['180px', '220px', '741px'])
+  expect(screen.getByRole('table')).toHaveStyle({ width: '1141px' })
+  rerender(table({ first: 550 }))
+  expect(sizes()).toEqual(['550px', '320px', '320px'])
+  expect(screen.getByRole('table')).toHaveStyle({ width: '1190px' })
+})
+
+it('reserves the leading controls before sizing pinned fields, totals and the last divider', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  const table = (checked: boolean) => (
+    <RecordTable data={[{ id: 'A', title: 'Order' }]} rowId={row => row.id}
+      label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 320,
+        columnLayout: { id: { width: 140, pinned: 'left' }, title: { width: 180 } } }}
+      columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
+      selectRow={checked ? () => <input type="checkbox" /> : undefined}
+      rowActions={{ label: 'Actions', render: () => null }}
+      footer={{ label: 'Totals', cells: new Map([['id', 'Count'], ['title', 'Sum']]) }}
+      editColumns={{ move: vi.fn(), resize: vi.fn(), resizeLabel: key => 'Resize ' + key }} />
+  )
+  const { rerender } = render(table(true))
+  const check = (inset: number) => {
+    const width = 800 - inset - 140
+    expect(screen.getByRole('table')).toHaveStyle({ width: '800px' })
+    for (const text of ['ID', 'A', 'Count']) {
+      expect(screen.getByText(text).closest('th, td')).toHaveStyle({ position: 'sticky', left: inset + 'px', width: '140px' })
+    }
+    for (const text of ['Title', 'Order', 'Sum']) {
+      expect(screen.getByText(text).closest('th, td')).toHaveStyle({ width: width + 'px' })
+    }
+    expect(screen.getByRole('separator', { name: 'Resize title' })).toHaveAttribute('aria-valuemin', String(width))
+  }
+  check(60)
+  rerender(table(false))
+  check(28)
+})
+
+it('uses the rendered right edge as the lower limit and commits only a released resize', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(720)
+  const resize = vi.fn()
+  render(<RecordTable data={[{ id: 'A', title: 'Order' }]} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 320,
+      columnLayout: { id: { width: 200 }, title: { width: 170 } } }}
+    columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
+    editColumns={{ move: vi.fn(), resize, resizeLabel: key => 'Resize ' + key }} />)
+  const edge = screen.getByRole('separator', { name: 'Resize title' })
+  expect(edge).toHaveAttribute('aria-valuenow', '520')
+  expect(edge).toHaveAttribute('aria-valuemin', '520')
+  fireEvent.keyDown(edge, { key: 'ArrowLeft' })
+  expect(resize).not.toHaveBeenCalled()
+  fireEvent.keyDown(edge, { key: 'ArrowRight' })
+  expect(resize).toHaveBeenCalledWith('title', 530)
+  resize.mockClear()
+  const divider = screen.getByRole('separator', { name: 'Resize id' })
+  fireEvent.pointerDown(divider, { pointerId: 1, clientX: 200 })
+  fireEvent.pointerMove(divider, { pointerId: 1, clientX: 250 })
+  expect(edge).toHaveAttribute('aria-valuenow', '470')
+  fireEvent.pointerCancel(divider, { pointerId: 1 })
+  expect(edge).toHaveAttribute('aria-valuenow', '520')
+  fireEvent.pointerDown(divider, { pointerId: 2, clientX: 200 })
+  fireEvent.pointerMove(divider, { pointerId: 2, clientX: 270 })
+  fireEvent.pointerMove(divider, { pointerId: 2, clientX: 300 })
+  expect(resize).not.toHaveBeenCalled()
+  fireEvent.pointerUp(divider, { pointerId: 2, clientX: 300 })
+  expect(resize).toHaveBeenCalledExactlyOnceWith('id', 300)
 })
 
 it('keeps keyboard column moves and resize separate from sorting', () => {
@@ -72,8 +188,10 @@ it('projects both pinned edges and variable-width columns while moving the horiz
   const columnLayout = { c0: { width: 90, pinned: 'left' }, c1: { width: 80, pinned: 'left' },
     c2: { width: 430 }, c59: { width: 70, pinned: 'right' } } as const
   const footer = { label: 'Totals', cells: new Map([['c0', 'Count 123'], ['c2', 'Sum 931'], ['c59', 'Mean 4']]) }
-  render(<RecordTable data={[{ id: 'A' }]} columns={columns} rowId={row => row.id} footer={footer}
-    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 100, columnLayout, onWindowChange }} />)
+  const table = (checked: boolean) => <RecordTable data={[{ id: 'A' }]} columns={columns} rowId={row => row.id} footer={footer}
+    selectRow={checked ? () => <input type="checkbox" /> : undefined}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 100, columnLayout, onWindowChange }} />
+  const { rerender } = render(table(false))
   const grid = screen.getByRole('table')
   expect(grid).toHaveAttribute('aria-rowcount', '3')
   expect(screen.getByRole('rowgroup', { name: 'Totals' })).toContainElement(screen.getByText('Sum 931'))
@@ -89,6 +207,12 @@ it('projects both pinned edges and variable-width columns while moving the horiz
   expect(screen.getByText('Value 1')).toHaveStyle({ position: 'sticky', left: '90px' })
   expect(screen.getByText('Value 59')).toHaveStyle({ position: 'sticky', right: '0px' })
   expect(onWindowChange.mock.calls.at(-1)![0].columnIds).toEqual(expect.arrayContaining(['c0', 'c1', 'c29', 'c59']))
+  // Neither gap for unmounted fields may count the new leading inset twice.
+  rerender(table(true))
+  expect(grid).toHaveStyle({ width: '6302px' })
+  expect(screen.getByText('Value 1')).toHaveStyle({ left: '122px' })
+  const widths = Array.from(grid.querySelectorAll('th'), th => parseInt(th.style.width, 10))
+  expect(widths.reduce((sum, width) => sum + width, 0)).toBe(6302)
 })
 
 it('requests more rows in the scroll direction and clamps the range to the active selection', () => {

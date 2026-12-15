@@ -14,6 +14,7 @@ import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/
 import { ControlGroup } from '../src/ui/ControlGroup'
 import { CrmField, type FieldControl } from '../src/ui/CrmField'
 import { RecordFields, useFieldDraft } from '../src/ui/field-edit'
+import { FieldSet } from '../src/ui/field-presentation'
 import { FieldSample } from '../src/ui/field-samples'
 import { ControlPortalContext } from '../src/ui/control-portal'
 import { initialThemes, themeVariables } from '../src/ui/order-theme'
@@ -116,7 +117,7 @@ function LiveSamples({ table }: { table: boolean }) {
 
 function SchemaFields() {
   const [values, setValues] = useState<RecordRow['values']>({ ownerId: null, ownerName: null, tags: [], due: null,
-    emails: [], contacts: [], reviewerId: null, reviewerName: null })
+    emails: [], contacts: [], officeKind: null, officeValue: null, officeLabel: null, reviewerId: null, reviewerName: null })
   const attribute = (key: string, role = 'value') => ({ key, role, kind: 'text', sortable: false })
   const base = { create: true, update: true, multiple: false }
   const fields: Record<string, FieldInfo> = {
@@ -128,6 +129,8 @@ function SchemaFields() {
     emails: { ...base, type: 'multi_email', multiple: true, attributes: [attribute('emails')] },
     contacts: { ...base, type: 'multi_contact', multiple: true,
       attributes: [attribute('contactsKind', 'kind'), attribute('contactsValue'), attribute('contactsLabel', 'label')] },
+    office: { ...base, type: 'contact',
+      attributes: [attribute('officeKind', 'kind'), attribute('officeValue'), attribute('officeLabel', 'label')] },
     due: { ...base, type: 'date', attributes: [attribute('due')] },
     notes: { ...base, type: 'rich_text', attributes: [attribute('notes')] },
   }
@@ -140,6 +143,7 @@ function SchemaFields() {
 
 function Samples() {
   if (location.search === '?schema') return <SchemaFields />
+  if (location.search === '?schema&linear') return <div className="w-full"><FieldSet layout="linear"><SchemaFields /></FieldSet></div>
   if (location.search.startsWith('?live')) return <LiveSamples table={location.search === '?live-table'} />
   if (location.search === '?members') return <Members />
   if (location.search === '?thumbnails') return <Candidates />

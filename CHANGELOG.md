@@ -6,6 +6,26 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- [Workspace navigation](docs/architecture/NAVIGATION.md#returning-to-a-section) restores the last destination within each section, including record views, calendar sources and task timelines, across reloads in the same browser tab.
+- New objects start with a table. Scheduling and pipelines add [automatic tabs](docs/architecture/RECORD_VIEWS.md#connected-workspace). Use the plus button to add named views, including independent boards grouped by single-select fields.
+- [File fields](docs/architecture/CLIENT_RUNTIME.md) accept drops and keyboard selection. The object editor supports single and multiple attachments. Drop files directly into a comment or use its paperclip.
+- Administrators can delegate access to the user directory, roles and groups, and shared filters. ZIP v1 migration maps ordinary settings to read-only metadata access. Review imported [job permissions](docs/architecture/GO_LEGACY_IMPORT.md#administrative-permissions) because `jobs.update` now controls queues and schedules.
+- Administrators can delegate [audit, automation and scheduling permissions](docs/architecture/ACL.md#file-and-administration-permissions). Published record buttons without inputs run in one click. The [queue screen](docs/architecture/GO_JOBS_API.md#operating-the-queues) shows capacity changes before confirmation and supports record lookup by name for deferred edits.
+
+- The task menu supports [resource categories](docs/architecture/GO_RESOURCES.md#planning-views) with list, timeline and calendar views. Individual limits can be set within a category maximum. Scheduled attendance is checked across roles of the same user.
+- [CRM root tasks](docs/architecture/GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) synchronize dates and outcomes. ZIP v1 migration restores supported schedule bindings, task card fields, resource requests and list templates. The pipeline strip shows current entry time and elapsed duration.
+- [Role settings](docs/architecture/ACL.md) separate entry to CRM and Tasks and allow delegated access to manual actions and API keys.
+- [Calendars](docs/architecture/GO_PRESENTATION.md#object-and-global-calendars) can use a duration and an all-day flag and remember the all-day row height. Tasks keep priority colors and the all-day flag across repeats.
+- [Kanban](docs/architecture/RECORD_VIEWS.md) supports manual card positions, automatic ordering by saved sort rules, custom column order and per-column totals. A stage move can collect required fields on the board.
+- One object can have several [pipelines](docs/architecture/GO_PIPELINES.md). Widgets show transition counts and total or average time by stage. [Summary tables](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) group several measures together. Card widgets can use the open record or linked records.
+- The [v1 importer](docs/architecture/GO_LEGACY_IMPORT.md) restores compatible pipelines, board positions, task owners, resource booking restrictions, analytics and arithmetic filters including division. Filters support the current user, today's date, the current instant and current or previous calendar periods.
+
+- The [React workspace](docs/architecture/NAVIGATION.md) connects navigation, personal search, saved views, live tables and record cards to Go. Open a card beside the list or expand it. Available board, calendar, Gantt and summary views depend on the object schema.
+- Administrators can [edit compact, expanded and creation layouts](docs/architecture/LAYOUTS.md) on the card. A to-many field can show a table with separate columns, widths and totals per target. Expand the table, edit permitted cells, open a linked card, or link and unlink records. Create related records with files and links from a saved card or as part of a new card’s draft.
+- The analytics API accepts [versioned membership pages and totals](docs/architecture/GO_PRESENTATION.md#totals-for-a-relation-table). It supports filtering, ordering and searching linked rows. Metrics cover the complete matching selection and omit the drill-down filter for this scope.
+- Enabled [formulas on ordinary fields](docs/architecture/CALCULATIONS.md#computed-fields-in-go) now recalculate when inputs change. The original type and title placement are preserved. Use object settings to edit a formula. Clients must omit calculated fields from manual writes.
+- The [object editor](docs/architecture/GO_METADATA.md#browser-object-builder) supports creating objects and publishing field changes. The workflow editor shows settings for the selected trigger or step. The editors cover a subset of the administration API.
+- Administrators can preview a [whole-system migration from ZIP v1](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration), review warnings and apply it once to a new installation. The import summary remains visible while the browser checks the catalog revision. Retrying this check does not resubmit the ZIP.
 - The [dashboard](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) supports personal and shared tabs, movable and resizable metrics, charts, lists, tables and activity feeds. Select a metric or chart group to open the matching records.
 - [Task planning](docs/architecture/GO_TASKS.md) rejects circular schedules formed by combining task hierarchies with predecessor links, including tasks without dates.
 - [Live tables](docs/architecture/LIVE_UPDATES.md#switching-windows-and-applying-changes) reuse exact counts and seek positions across compatible windows. The server routes record signals by source and prepares automatic workflows before taking the journal lock.
@@ -14,7 +34,7 @@ Published sections describe their respective releases. For current installation 
 
 - Administrators can [export selected custom objects and records, preview conflicts and apply a JSON package](docs/architecture/RECORD_EXCHANGE.md#portable-configuration). Duplicate search covers both existing and incoming records. Reusing a match redirects imported links and preserves the existing field values.
 - The [Compose backup CLI](docs/OPERATIONS.md#backup-and-recovery) pauses Go services, snapshots PostgreSQL, Redis and installation settings, and automatically rehearses recovery in isolation. The copy preserves file references and excludes file storage.
-- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can edit shared views for everyone.
+- Browser users can [send a personal copy](docs/architecture/QUERY_API_GO.md#sending-a-personal-copy) of a saved view or smart filter to a colleague. Only administrators can change shared layouts and sort orders.
 - The [React client](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) signs users in automatically after first administrator setup or registration by invitation. Sign-in opens the requested CRM page or the workspace, with the account and sign-out action in the header menu. All three forms offer “Remember me” unchecked by default. Login shows remaining attempts and timed or manual blocks. Language and theme choices sync at sign-in.
 - [Storybook](mp-frontend/README.md#component-previews) includes a resizable workspace with contextual search, object actions, shared light and dark palettes, typography samples, controls, tags, dialogs and notifications.
 - [Workspace tabs](docs/architecture/RECORD_VIEWS.md#workspace-preview) preview table, list, kanban and FullCalendar Premium views. Each saves its own settings locally. Sample accounts demonstrate personal views, selected recipients and shared views.
@@ -54,6 +74,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.
+- The application image and development stack now run Go and React in place of Python and Vue. [Browser requests](docs/architecture/AUTHENTICATION.md) use sessions under `/api/web`. External clients need [integration credentials](docs/architecture/INTEGRATIONS.md) for `/api/v1`. Review the permitted API and update integrations before switching installations.
 - Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.
 - The [React field editor](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) queues changes per record. Multi-relation edits now send additions and removals together in one [atomic request](docs/architecture/RECORDS.md#atomic-membership-edits), preserving members outside the visible selection.
 - Go [record queries](docs/architecture/QUERY_API_GO.md#related-display-fields) reuse access checks and related values within a page and avoid redundant JSON encoding when the result is known to fit.
@@ -71,6 +93,21 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) preserves cancelled task outcomes and history, booking sources and resource sections on older task cards. A task with a reservation now offers management of that booking instead of creating a duplicate.
+- Expanded [related records](docs/architecture/LAYOUTS.md) restore personal table columns and the configured order of table, Kanban and calendar views. Switching views keeps the search and filters within the saved links.
+
+- [Trash](docs/architecture/RECORDS.md#trash-and-restoration) is accessible from every workspace page. Administrators can permanently delete a record or empty one object’s trash after confirmation. A full ZIP transfer blocked by deleted tasks links directly to the affected trash.
+
+- CRM opens Home when the menu has no visible objects, including on a new installation with Tasks enabled.
+- [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) restores supported administrative permissions, button definitions and the active board order. Obsolete positions in former columns are ignored during import. Moving a card through a normal record edit now clears its previous manual position.
+
+- ZIP v1 migration restores compatible earlier phone and email history, metric formatting and calendar mappings. Preview distinguishes generated pipeline fields from missing data.
+- [ZIP v1 import](docs/architecture/GO_LEGACY_IMPORT.md#reading-the-preview-and-receipt) preserves manual task positions across stage conversion and stops reporting skipped fields introduced by automatic column selection. Preview and receipt show how often each warning occurred and where to check the affected settings.
+- Packaged clients display processed row counts, validation parameters and tag names in translated messages. The import review and completion screens now have the same substitutions in development and release builds.
+- [Whole-system ZIP migration](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration) restores compatible v1 appearance, captions, board settings and dynamic filters. The preview distinguishes an omitted filter from a change to sorting or colors. The workspace refreshes its theme and language after a successful transfer.
+- [Related tables](docs/architecture/LAYOUTS.md#related-tables) refresh rows and totals on changes to linked records. Idle tables no longer reread loaded pages every 15 seconds. Only the first page requests a full count.
+- The record title stays in the heading, even when an older layout repeats it in a section. Other fields can appear in different card sections. Import, publishing, dragging and removing a placement preserve the other placements and their settings. The empty title control is 200 pixels wide where space allows. A filled title fits its text up to two lines. Linear card controls use the same sizing as the component gallery.
+- ZIP conversion preserves supported conditional assignments, null checks and separators in text formulas. It also retains supported filters, sorting, read-only fields one link away and separate column choices and widths for embedded and expanded to-many tables. Earlier imports are unaffected.
 - [Configuration imports](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) now include creation defaults when checking for duplicates in the database and within a package. An explicit null still suppresses the default.
 - In hierarchical lists and Gantt, holding a dragged row over an empty slot no longer nests it under the neighbour that just moved away.
 - In the [Gantt preview](docs/architecture/RECORD_VIEWS.md#gantt-planning), dragging a long task by one step no longer jumps to its deadline or fails when its start is offscreen. Timeline zoom now limits style updates to elements with time coordinates.
@@ -91,6 +128,12 @@ Published sections describe their respective releases. For current installation 
 - Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.
 - The Go metadata API identifies field type changes that require migration and points to invalid relation targets and inverse fields. Custom integer fields reject limits outside the supported integer range.
 - Google Drive folder checks follow the continuation token when an intermediate page omits the file list.
+
+### Moving from the previous stack
+
+1. Keep the old installation and a verified [backup](docs/OPERATIONS.md#backup-and-recovery). Export a configuration ZIP v1 on the source. There is no qualified in-place upgrade or cross-version rollback. Use a [fresh installation](README.md#development-setup) with separate data, configuration and volumes.
+2. Register the first administrator and open `/crm/backup` before adding users or custom objects. Preview the whole archive and review the [conversion limits](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration). Selective import has a narrower scope. The destination administrator keeps the local login, email and password.
+3. Apply once. If the response is lost, inspect the destination before retrying. A matching catalog revision only confirms publication. Check permissions, workflows, history, files, views and representative records before switching users. Full migration preserves the historical values of ordinary fields with formulas. Test recalculation by changing an input. An enabled formula requires a compatible optional field without a creation default. Some legacy settings require manual configuration.
 
 ## 0.1.0-alpha.2
 

@@ -153,8 +153,7 @@ func (t *recordTx) attachmentScope(ref records.Ref, from endpoint) (metadata.Row
 	plan.from += " AND o.id=" + addArg(&plan.args, ref.ID) + "::uuid"
 	if from.field != "" {
 		b, _ := t.cat.RelationBinding(from.anchor.Object, from.field)
-		table, anchor, member := relationStorage(b)
-		plan.from += " AND EXISTS (SELECT FROM " + table + " e WHERE e." + anchor + "=" + addArg(&plan.args, from.anchor.ID) + "::uuid AND e." + member + "=o.id)"
+		plan.restrictMembers(b, from.anchor.ID)
 	}
 	var mask metadata.RowScopes
 	err := t.QueryRow(t.ctx, "SELECT "+plan.mask+plan.tables+plan.from, plan.args...).Scan(&mask)

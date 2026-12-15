@@ -170,8 +170,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				if err := verifyArchiveViews(ctx, tx, old, c, operation.purge); err != nil {
 					return err
 				}
+				if err := upgradeTaskSnapshots(ctx, tx, old, defs.Objects["Task"]); err != nil {
+					return err
+				}
 			}
-			if err := rebuildComputations(ctx, tx, c, old); err != nil {
+			if err := rebuildComputations(ctx, tx, c, changedComputations(c, old)); err != nil {
 				return err
 			}
 		}
@@ -199,9 +202,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				}
 				roles := map[string]bool{}
 				for _, pipeline := range prior.pipelines {
-					for _, transition := range pipeline.Transitions {
-						for _, role := range transition.Roles {
-							roles[role] = true
+					for _, graph := range pipeline.Variants() {
+						for _, transition := range graph.Transitions {
+							for _, role := range transition.Roles {
+								roles[role] = true
+							}
 						}
 					}
 				}

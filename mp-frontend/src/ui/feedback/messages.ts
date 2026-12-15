@@ -1,13 +1,15 @@
 import { setupI18n } from '@lingui/core'
+import { compileCatalog } from '../../i18n-catalog'
 import en from '../../../resources/i18n/en/feedback.json'
 import ru from '../../../resources/i18n/ru/feedback.json'
 import type { RecordRequestError } from '../../records'
 
 export const messages = { en, ru: ru satisfies typeof en }
+const catalogs = { en: compileCatalog(en), ru: compileCatalog(ru) }
 export type FeedbackLabels = (key: keyof typeof en, params?: Record<string, string | number>) => string
 
 export function feedbackLabels(locale: keyof typeof messages): FeedbackLabels {
-  const i18n = setupI18n({ locale, messages })
+  const i18n = setupI18n({ locale, messages: catalogs })
   return (key, params) => i18n._(key, params)
 }
 
@@ -18,8 +20,9 @@ const limits = {
 const codes = [
   'required', 'not_nullable', 'invalid_value', 'invalid_integer', 'integer_range', 'invalid_decimal',
   'incomplete_value', 'invalid_currency', 'duration_range', 'invalid_email', 'invalid_phone', 'invalid_url',
-  'invalid_boolean', 'invalid_text', 'expected_array', 'missing_attribute', 'unknown_option', 'option_unavailable', 'duplicate_attachment',
-  'not_editable', 'relation_filtered',
+  'invalid_boolean', 'invalid_text', 'expected_array', 'missing_attribute', 'unknown_option', 'option_unavailable',
+  'duplicate_option', 'duplicate_attachment',
+  'not_editable', 'relation_filtered', 'resource_category_wip', 'resource_category_kind', 'task_performer_wip',
 ] as const
 
 // Display only the specific parameter authorized by the diagnostic code. Never

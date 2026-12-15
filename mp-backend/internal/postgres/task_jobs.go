@@ -358,7 +358,7 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	values := map[string]any{}
 	var empty []string
-	for _, field := range []string{"name", "description", "boardId", "listId", "taskTypeId", "parentTaskId", "assigneeId", "start", "deadline", "end", "duration", "milestone", "reminderMinutes", "repeat", "repeatEvery", "repeatWeekdays", "repeatZone", "repeatNth", "repeatUntil", "afterCompletion"} {
+	for _, field := range []string{"name", "description", "priority", "boardId", "listId", "taskTypeId", "parentTaskId", "assigneeId", "start", "deadline", "end", "duration", "allDay", "milestone", "reminderMinutes", "repeat", "repeatEvery", "repeatWeekdays", "repeatZone", "repeatNth", "repeatUntil", "afterCompletion"} {
 		if v, present := row.Values[field]; v != nil {
 			values[field] = v
 		} else if !present || strings.HasSuffix(field, "Id") {
@@ -368,6 +368,37 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	if values["repeat"] == nil || values["name"] == nil {
 		return nil, records.ErrForbidden
 	}
+	// A new occurrence uses the default if the old priority was retired.
+	if priority, ok := values["priority"].(string); ok {
+		if id := t.cat.OptionSource("Task", "priority"); id != "" && !t.defs.OptionCatalogs[id].HasActiveOption(priority) {
+			delete(values, "priority")
+		}
+	}
+	// Copy only the system multi_enum keys. A masked collection is safe
+	// to omit only when it was never assigned or was explicitly cleared.
+	if key := t.cat.TagField("Task"); key != "" {
+		if selected, visible := row.Values[key].([]any); !visible {
+			column := attr(key)
+			empty = append(empty, "("+column+" IS NULL OR "+column+"='[]'::jsonb)")
+		} else if len(selected) != 0 {
+			// A successor is a new record. Only active keys may be assigned,
+			// even when the previous task still retains a deleted tag.
+			list, err := t.tagCatalog()
+			if err != nil {
+				return nil, err
+			}
+			active := activeTags(list)
+			var carried []any
+			for _, value := range selected {
+				if tag, ok := value.(string); ok && active[tag] {
+					carried = append(carried, tag)
+				}
+			}
+			if len(carried) > 0 {
+				values[key] = carried
+			}
+		}
+	}
 	if len(empty) > 0 {
 		var complete bool
 		if err := t.QueryRow(t.ctx, "SELECT "+strings.Join(empty, " AND ")+" FROM "+objectTable("Task")+" WHERE id=$1", row.ID).Scan(&complete); err != nil {
@@ -376,25 +407,6 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 		if !complete {
 			return nil, records.ErrForbidden
 		}
-	}
-	tags, err := t.members(records.Ref{Object: "Task", ID: row.ID}, "tags")
-	if err != nil {
-		return nil, err
-	}
-	projected, _ := row.Values["tags"].([]any)
-	if len(tags) != len(projected) {
-		return nil, records.ErrForbidden
-	}
-	if len(tags) > 0 {
-		links := make([]any, 0, len(tags))
-		for _, raw := range projected {
-			item, _ := raw.(map[string]any)
-			if item["canOpen"] != true || item["id"] == nil {
-				return nil, records.ErrForbidden
-			}
-			links = append(links, map[string]any{"id": item["id"]})
-		}
-		values["tags"] = links
 	}
 	return values, nil
 }

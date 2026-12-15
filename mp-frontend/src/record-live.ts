@@ -33,10 +33,11 @@ export type LiveRecords = RecordPage & {
   cursor?: number
   selection?: number
   discussion?: LiveDiscussion
+  relationCursors?: ReadonlyMap<string, number>
 }
 
 type Selection = { key: string; query: LiveQuery }
-type Snapshot = Selection & RecordPage & { selection: number; cursor: number; discussion?: LiveDiscussion }
+type Snapshot = Selection & RecordPage & Pick<LiveRecords, 'discussion' | 'relationCursors'> & { selection: number; cursor: number }
 type Listener = (data: LiveRecords) => void
 
 const frame = z.union([
@@ -46,6 +47,7 @@ const frame = z.union([
     cursor: z.int().nonnegative(),
     selection: z.int().positive(),
     page: pageDelta.optional(),
+    relations: z.string().array().optional(),
     presence: peer.array().optional(), comments: z.boolean().optional(), personal: z.boolean().optional(),
   }),
 ])
@@ -186,6 +188,15 @@ class LiveStream {
     if (!data) throw new Error('Missing initial card page')
     this.server = { ...data, key, query, selection, cursor }
     if (this.identity.id) {
+      // React may batch several frames. Keep the latest journal position for
+      // each affected field even when a later frame contains only presence.
+      if (message.relations?.length) {
+        const cursors = new Map(previous?.relationCursors)
+        for (const field of message.relations) cursors.set(field, cursor)
+        this.server.relationCursors = cursors
+      } else {
+        this.server.relationCursors = previous?.relationCursors
+      }
       const last = previous?.discussion
       const socket = this.socket
       this.server.discussion = {

@@ -29,14 +29,14 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	}
 	for key := range current.RecordObjects() {
 		if current.InstanceObject(key) {
-			return "", records.ErrConflict
+			return "", transfer.ErrRestoreNotEmpty
 		}
 	}
 	var src sources
 	var changes Changes
 	var err error
-	if len(plan.Objects) > 0 {
-		src, changes, err = s.prepareObjects(ctx, base, plan.Objects)
+	if len(plan.Objects)+len(plan.Catalogs) > 0 {
+		src, changes, err = s.prepareDefinitions(ctx, base, plan.Objects, plan.Catalogs)
 	} else {
 		src, err = s.sources(ctx)
 	}
@@ -48,7 +48,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	}
 	for role := range plan.Roles {
 		if src.roles[role] != "" {
-			return "", records.ErrConflict
+			return "", transfer.ErrRestoreNotEmpty
 		}
 	}
 	maps.Copy(src.roles, plan.Roles)
@@ -69,6 +69,14 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 		}
 		next, _ := current.RoleDefinition(metadata.GeneralRoleKey)
 		if err := restoreAdminGrants(current, next, grants); err != nil {
+			return "", err
+		}
+		base, err := previousRecipe(src.prior[metadata.GeneralRoleTemplatePath])
+		if err != nil {
+			return "", err
+		}
+		changes.Roles[metadata.GeneralRoleKey], err = roleDocument(next, base)
+		if err != nil {
 			return "", err
 		}
 		admin, _, err := current.MigrateRoleResources(src.roles, metadata.GeneralRoleKey, prior, next, source, false)
@@ -140,14 +148,11 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	if err != nil {
 		return "", err
 	}
-	view, err := transfer.ConvertPresentation(next, plan.Sections)
+	view, err := plan.ConvertPresentation(next)
 	if err != nil {
 		return "", err
 	}
-	plan.Presentation = view
-	for _, warning := range view.Warnings {
-		plan.Warn(warning)
-	}
+	plan.SetPresentation(view)
 	if !apply {
 		return base, s.db.PublishRestore(ctx, next, base, p, plan, false)
 	}

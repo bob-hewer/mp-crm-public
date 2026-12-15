@@ -8,7 +8,7 @@ const sizes = {
   header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
   tabHeight: 40, tabGutter: 10, tabPadding: 10, tabGap: 0, tabIcon: 16, tabLine: 2,
   searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
-  gutter: 0, border: 1,
+  gutter: 5, border: 1,
 }
 
 type Sizes = typeof sizes
@@ -187,6 +187,9 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const { page, surface, text, muted, divider, ...bindings } = colors
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
+  for (const role of colorRoles) {
+    tokens['--color-role-' + role] = color({ palette: settings.roles[colorScheme][role], shade: '500' })
+  }
   for (const [key, tone] of Object.entries(bindings)) {
     const navigation = /^(rail|menu|search|header|tab|logo|crumb|avatar|updateDot)/.test(key)
     tokens[tokenName(key, navigation ? 'shell' : 'color')] = color(tone)
@@ -206,13 +209,13 @@ const groups = [
   },
   {
     label: 'sidebar',
-    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'searchHeight', 'logo'],
-    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo', 'search', 'searchText', 'searchHighlight', 'searchAll'],
+    sizes: ['menu', 'compact', 'menuButton', 'menuIcon', 'menuGap', 'logo'],
+    colors: ['menuBg', 'menuText', 'menuHover', 'menuActive', 'menuSelected', 'logo'],
   },
   {
     label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover', 'crumb'],
+    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'searchHeight', 'border'],
+    colors: ['headerBg', 'headerText', 'headerHover', 'crumb', 'search', 'searchText', 'searchHighlight', 'searchAll'],
   },
   {
     label: 'tabs',

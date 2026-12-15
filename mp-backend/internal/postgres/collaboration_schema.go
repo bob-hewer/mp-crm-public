@@ -27,6 +27,7 @@ CREATE TABLE ` + recordComments + ` (
  body text NOT NULL,
  mentions uuid[] NOT NULL,
  reply_to uuid,
+ body_format jsonb,
  UNIQUE(record_id,id),
  FOREIGN KEY(record_id,reply_to) REFERENCES ` + recordComments + `(record_id,id));
 CREATE INDEX ON ` + recordComments + `(record_id,created_at,id);
@@ -71,7 +72,7 @@ ALTER TABLE ` + accountRegistration + ` ADD COLUMN collaboration_store oid[];`
 
 // Catalog publication serializes installation. A partial restore must not
 // silently discard existing comments, attachment ownership or inbox state.
-func reconcileCollaboration(ctx context.Context, tx pgx.Tx) error {
+func reconcileCollaboration(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
  WHERE attrelid=$1::regclass AND attname='collaboration_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
@@ -80,6 +81,9 @@ func reconcileCollaboration(ctx context.Context, tx pgx.Tx) error {
 	stores := []string{recordComments, commentUploads, recordFavorites, recordInbox, commentChanges, personalChanges}
 	const physicalIDs = `ARRAY(SELECT pg_catalog.to_regclass(name)::oid FROM unnest($1::text[]) name)`
 	if !installed {
+		if !migrate {
+			return migrationNeeded("collaboration storage")
+		}
 		if _, err := tx.Exec(ctx, collaborationDDL); err != nil {
 			return err
 		}
@@ -96,6 +100,24 @@ func reconcileCollaboration(ctx context.Context, tx pgx.Tx) error {
 	}
 	if !valid {
 		return errors.New("collaboration storage was lost or replaced")
+	}
+	// Plain comments predate inline formatting. The nullable column leaves
+	// their bodies untouched and needs no backfill or default.
+	var compatible bool
+	err := tx.QueryRow(ctx, `SELECT atttypid='pg_catalog.jsonb'::regtype AND NOT attnotnull
+ FROM pg_catalog.pg_attribute WHERE attrelid=$1::regclass AND attname='body_format' AND NOT attisdropped`, recordComments).Scan(&compatible)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if !migrate {
+			return migrationNeeded("comment formatting")
+		}
+		_, err = tx.Exec(ctx, "ALTER TABLE "+recordComments+" ADD COLUMN body_format jsonb")
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if !compatible {
+		return errors.New("incompatible comment formatting storage")
 	}
 	return nil
 }

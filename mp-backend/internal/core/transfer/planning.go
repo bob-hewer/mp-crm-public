@@ -96,7 +96,7 @@ type archiveSchedule struct {
 	plan      *RestorePlan
 	rows      map[string]map[string]any
 	resources map[string]planning.Resource
-	people    map[string]string // source User to Performer
+	people    map[string]string // each active role to its source User
 	accounts  map[string]string // source Contact to human User
 }
 
@@ -146,7 +146,6 @@ func (s *archiveSchedule) configuration() error {
 			return bad
 		}
 		kinds[id] = kind
-		delete(values, "kind")
 	}
 	for _, object := range []string{"Performer", "PlanningResource"} {
 		for id, row := range s.rows[object] {
@@ -172,32 +171,15 @@ func (s *archiveSchedule) configuration() error {
 				delete(property(row, "relations"), "contact")
 				if user == "" {
 					s.plan.Warn("legacy_planning")
-				} else if property(row, "identity")["deleted_at"] == nil {
-					// v1 allowed several performer roles for one contact. There is only
-					// one active slot per account in Go. Never choose by map iteration.
-					if _, exists := s.people[user]; exists {
-						s.people[user] = ""
-						s.plan.Warn("legacy_planning")
-					} else {
-						s.people[user] = id
-					}
 				} else if err := taskLink(row, "contact", user); err != nil {
 					return err
+				} else if property(row, "identity")["deleted_at"] == nil {
+					s.people[id] = user
 				}
 			}
 			if err := s.calendar(id, row); err != nil {
 				return err
 			}
-		}
-	}
-	for _, user := range s.accounts {
-		id := s.people[user]
-		if id == "" {
-			s.plan.Warn("legacy_planning")
-			continue
-		}
-		if err := taskLink(s.rows["Performer"][id], "contact", user); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -243,7 +225,12 @@ func (s *archiveSchedule) calendar(id string, row any) error {
 	if legacy.Capacity != nil {
 		calendar.Capacity = *legacy.Capacity
 	}
-	if legacy.WipLimit != nil {
+	if legacy.WipLimit != nil && values["kind"] == "person" {
+		if *legacy.WipLimit < 0 || *legacy.WipLimit > planning.MaxQuantity || values["taskWipLimit"] != nil {
+			return bad
+		}
+		moveValue(values, "wipLimit", "taskWipLimit")
+	} else if legacy.WipLimit != nil {
 		calendar.WIPLimit = *legacy.WipLimit
 		// The source counted open tasks, not simultaneous reservations. Zero
 		// explicitly blocked assignment there and is not a valid new WIP limit.
@@ -252,30 +239,18 @@ func (s *archiveSchedule) calendar(id string, row any) error {
 			delete(values, "wipLimit")
 		}
 	}
-	if legacy.ShowInCalendar != nil && !*legacy.ShowInCalendar || legacy.ShowInCalendar == nil && values["kind"] == "equipment" {
-		s.plan.Warn("legacy_ui_preference")
+	if legacy.ShowInCalendar == nil {
+		values["showInCalendar"] = values["kind"] != "equipment"
 	}
-	delete(values, "showInCalendar")
 	delete(values, "workingHours")
-	// Per-resource allowlists have no counterpart in the record ACL. Do
-	// not convert a single resource grant to a global permission.
+	// v1 evaluated each flag as IS TRUE. Preserve that even when the source
+	// stored NULL, so an empty restricted list never becomes unrestricted.
+	// The ordinary relation importer validates and remaps both User lists.
 	for _, name := range []string{"allBookingUsers", "allManagers"} {
-		if values[name] != nil {
-			s.plan.Warn("legacy_permission")
-		}
-		delete(values, name)
-	}
-	for _, name := range []string{"bookingUsers", "managers"} {
-		links := property(row, "relations")
-		if raw, exists := links[name]; exists {
-			list, ok := raw.([]any)
-			if !ok {
-				return bad
-			}
-			if len(list) > 0 {
-				s.plan.Warn("legacy_permission")
-			}
-			delete(links, name)
+		if values[name] == nil {
+			values[name] = false
+		} else if _, ok := values[name].(bool); !ok {
+			return bad
 		}
 	}
 	seen := map[planning.WorkingHours]bool{}
@@ -411,9 +386,20 @@ func (s *archiveSchedule) reservations() error {
 		if user == "" {
 			continue
 		}
-		person := s.people[user]
+		// Multiple professions may belong to one user. Only a single matching
+		// full-session role identifies the responsible allocation unambiguously.
+		var person string
+		for resource := range full[id] {
+			if s.people[resource] == user {
+				if person != "" {
+					person = ""
+					break
+				}
+				person = resource
+			}
+		}
 		assignee, ok := singleResourceLink(s.rows["Task"][task], "assignee")
-		if !ok || assignee != user || person == "" || !full[id][person] {
+		if !ok || assignee != user || person == "" {
 			// A v1 booking could name a responsible user who did not occupy a
 			// full resource window. Preserve the booking, never invent a slot.
 			s.plan.Warn("legacy_planning")

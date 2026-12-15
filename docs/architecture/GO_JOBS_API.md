@@ -4,13 +4,17 @@ These routes live under `/api/web` on the Go daemon. The browser sends its CRM s
 
 For a batch update, archive, deletion, restoration or purge use the [record batch routes](RECORDS.md#selecting-and-changing-multiple-records) on either API. Keep the returned `jobId`. The owner list for imports and exports excludes these changes.
 
-The [jobs screen](../../mp-frontend/src/workspace/Jobs.tsx) at `/crm/jobs` separates global runs, personal imports and exports, queue diagnostics and recurring schedules. The [job editor](../../mp-frontend/src/workspace/JobEditor.tsx) loads the selected record and its schema before queuing a versioned update. The optional time uses the operator's display zone and is sent as an instant. File uploads stay in the record editor. Editing a schedule keeps its export settings. Choose replacement to supply a new selection.
+The [jobs screen](../../mp-frontend/src/workspace/Jobs.tsx) at `/crm/jobs` separates global runs, personal imports and exports, queues and recurring schedules. With `jobs.create`, choose **Update one record** and search for a record or enter its ID. The [editor](../../mp-frontend/src/workspace/JobEditor.tsx) loads the record and its schema before queuing a versioned update. The optional time uses the operator's display zone and is sent as an instant. File uploads stay in the record editor. Editing a schedule keeps its export settings. Choose replacement to supply a new selection.
 
 ## Operating the queues
 
-The published `admin/jobs` resource has `read` and `update` actions. GET requests require `read`. Creating, updating and deleting settings require `update`. The two grants are independent. The factory grants neither to the General role. A human with the administrative bypass or the corresponding delegated grant can use the settings endpoints. The server checks the current grant again inside the database transaction that performs the operation.
+The [`admin/jobs` policy](ACL.md#file-and-administration-permissions) defines three independent grants. Under `/admin/jobs`, GET requests require `read` and changes to queues, groups and schedules require `update`. The `create` grant applies to [record updates with `runAt`](RECORDS.md#selecting-and-changing-multiple-records). It gives no access to global runs or queue settings. The server checks the current permission in the transaction that performs each operation. Human administrators have all three permissions.
 
-The browser uses the [delegated workspace actions](PREFERENCES.md#delegated-workspace-actions) to show Background jobs in Settings. A delegated reader can review queues, runs and schedules. Changing queue settings or editing a listed schedule also requires `update`. A delegate with only `update` can schedule a new export without loading the protected lists. Personal imports, exports, cancellation of an owned run and record updates use their own permissions.
+The browser shows **Background jobs** in Settings for any of the three [delegated workspace actions](PREFERENCES.md#delegated-workspace-actions). Readers can review queues, runs and schedules. Changing queue settings or editing a listed schedule also requires `update`. A delegate with only `update` can schedule a new export without loading the protected lists. Personal imports, exports and cancellation of an owned run use their own permissions.
+
+In **Queues**, choose **Add queue**, select an existing group and confirm the increase in parallel jobs. Each additional queue can run one more job, subject to shared server capacity. The queue inherits the group's dispatch settings and cannot be removed through this API. If the response is lost, refresh the queue count before retrying. Each successful request adds another queue.
+
+Use **Edit group** to control when waiting jobs may start across all queues in that group. Use **Schedules** to [create recurring jobs](#scheduling-a-consumer).
 
 | Method and path relative to `/api/web` | Request | Success |
 | --- | --- | --- |

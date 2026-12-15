@@ -57,7 +57,7 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
         className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
       <section ref={panel} id={panelId} aria-label={label} data-record-panel=""
         style={{ width: expanded ? '100%' : width }}
-        className="relative ms-auto h-full max-w-full shrink-0 rounded-lg bg-page p-1.25 shadow-lg ring-1 ring-divider">
+        className="relative ms-auto h-full max-w-full shrink-0 bg-page p-1.25 shadow-lg ring-1 ring-divider">
         {children}
       </section>
     </Resizable>
@@ -111,7 +111,7 @@ export function CardTitleFrame({ layout, priority, children, heading }: {
         '--spacing-control-md': layout.titleHeight + 'px', '--text-lg': layout.titleSize + 'px',
         '--font-weight-bold': layout.titleWeight,
       } as CSSProperties}>
-        <FieldSet layout="linear" stretch>
+        <FieldSet layout="linear">
           {children}
         </FieldSet>
       </div>
@@ -129,6 +129,34 @@ export function CardMain({ layout, children }: { layout: Pick<CardLayout, 'gap' 
   </div>
 }
 
+// Two grid units include the outer field insets. Measure the allocated cell,
+// since a wide card can still contain two narrow columns. The input controls
+// also use the layout to choose their editing behavior, so CSS alone cannot
+// switch it. A resize changes context without remounting an active editor.
+const minLinearWidth = cardMetrics.width[1] - 2 * initialCardLayout.padding
+
+export function CardFieldSlot({ layout = 'linear', inert, children }: {
+  layout?: 'linear' | 'tile' | 'title'; inert?: boolean; children: ReactNode
+}) {
+  const slot = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    if (layout !== 'linear') return
+    const element = slot.current!
+    const measure = (width: number) => {
+      if (width > 0) setNarrow(width < minLinearWidth)
+    }
+    measure(element.getBoundingClientRect().width)
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [layout])
+  const tile = layout === 'tile' || layout === 'linear' && narrow
+  return <div ref={slot} inert={inert} className="flex min-w-0">
+    <FieldSet layout={tile ? 'tile' : 'linear'} usage="card">{children}</FieldSet>
+  </div>
+}
+
 export function CardTitleControl({ control, value, onChange }: {
   control: FieldControl; value: string; onChange: (value: string) => void
 }) {
@@ -136,20 +164,22 @@ export function CardTitleControl({ control, value, onChange }: {
     autoRows={2} placeholder={control.label} value={value} onValueChange={text => onChange(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardHeaderButton({ dark, label, icon, onClick }: {
-  dark: boolean; label: string; icon: ReactNode; onClick?: () => void
+export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
+  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
   return <Hint content={label} placement={{ side: 'bottom' }} trigger={
-    <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick} onClick={onClick} />
+    <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick || pending}
+      className={pending && onClick ? 'data-disabled:opacity-100!' : undefined} onClick={onClick} />
   } />
 }
 
-export function CardToolbar({ layout, t, dark, expanded, expand, previous, next, close, children, timing, zoomLabel, closeLabel }: {
+export function CardToolbar({ layout, t, dark, expanded, pending, expand, previous, next, close, children, timing, zoomLabel, closeLabel }: {
   layout: CardLayout
   t: FrameLabels
   dark: boolean
   expanded: boolean
+  pending?: boolean
   expand?: () => void
   previous?: () => void
   next?: () => void
@@ -168,12 +198,12 @@ export function CardToolbar({ layout, t, dark, expanded, expand, previous, next,
     return () => observer.disconnect()
   }, [!!timing])
   const extra = timing?.(compact)
-  const zoom = <CardHeaderButton dark={dark} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
+  const zoom = <CardHeaderButton dark={dark} pending={pending} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
     icon={expanded ? <IconArrowsMinimize /> : <IconArrowsMaximize />} onClick={expand} />
   const navigation = <>
-    <CardHeaderButton dark={dark} label={t('prevRecord')} onClick={previous}
+    <CardHeaderButton dark={dark} pending={pending} label={t('prevRecord')} onClick={previous}
       icon={layout.horizontal ? <IconChevronLeft /> : <IconChevronUp />} />
-    <CardHeaderButton dark={dark} label={t('nextRecord')} onClick={next}
+    <CardHeaderButton dark={dark} pending={pending} label={t('nextRecord')} onClick={next}
       icon={layout.horizontal ? <IconChevronRight /> : <IconChevronDown />} />
   </>
   return (
@@ -191,7 +221,7 @@ export function CardToolbar({ layout, t, dark, expanded, expand, previous, next,
             style={{ gap: layout.actionGap }}>
             {children}
           </div>
-          <CardHeaderButton dark={dark} label={closeLabel ?? t('closeCard')} icon={<IconX />} onClick={close} />
+          <CardHeaderButton dark={dark} pending={pending} label={closeLabel ?? t('closeCard')} icon={<IconX />} onClick={close} />
         </div>
       </div>
       {layout.scheduleBelow && extra}

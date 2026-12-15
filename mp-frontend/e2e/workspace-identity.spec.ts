@@ -92,3 +92,28 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await expect(dialog).toHaveCount(0)
   expect(published).toBe(true)
 })
+
+test('directory and settings grants open separate menu entries without administrator controls', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const revision = '4'.repeat(64)
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: ['Role', 'User', 'Group'].map(object => ({ object, navigation: false, actions: ['read'] })),
+  } }))
+  let grant = 'users'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { [grant]: ['read'] },
+  } }))
+  const menu = page.locator('[data-shell=menu]')
+  const entry = (name: string) => menu.getByRole('button', { name, exact: true })
+  for (const [resource, visible] of Object.entries({ users: ['Users'], roles: ['Roles', 'Groups'], metadata: ['Metadata', 'Catalogs'] })) {
+    grant = resource
+    await page.goto('/crm/general')
+    for (const name of visible) await expect(entry(name)).toBeVisible()
+    for (const name of ['Users', 'Groups', 'Roles', 'Catalogs', 'Metadata', 'Storage', 'Configuration transfer']) {
+      if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
+    }
+    await page.goto(resource === 'users' ? '/crm/Role' : '/crm/User')
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  }
+})

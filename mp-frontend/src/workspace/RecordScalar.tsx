@@ -1,13 +1,14 @@
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import { PreferencesContext } from './preferences'
-import { useFieldDisplay, localDateTime, usePhoneCountry } from './field-display'
+import { useFieldDisplay, localDateTime, usePhoneCountry, usePhoneFormat } from './field-display'
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
+import { displayUrl } from '../ui/contact-value'
 import { CardTitleControl } from '../ui/card/CardFrame'
 import { durationSeconds, temporalIssue } from '../ui/calendar-values'
-import { SelectControl } from '../ui/ChoiceControls'
+import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
 import type { FieldControl } from '../ui/CrmField'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { describeIssue } from '../ui/feedback/messages'
@@ -20,7 +21,8 @@ import { UrlControl } from '../ui/UrlControl'
 import { CheckboxControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
-import { options } from './schema'
+import { catalogOnly, options } from './schema'
+import { CatalogIcon } from '../ui/CatalogIcon'
 
 export const scalarTypes = new Set([
   'short_text', 'long_text', 'phone', 'url', 'email', 'boolean', 'integer', 'decimal',
@@ -37,7 +39,10 @@ function duration(seconds: number) {
     .map(value => String(value).padStart(2, '0')).join(':')
 }
 
-export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid, cardTitle }: RecordInputProps & { control: FieldControl }) {
+export function RecordScalar({ control, name, field, row, mode, onChange, onInvalid, cardTitle, onCreateOption }: RecordInputProps & {
+  control: FieldControl
+  onCreateOption?: (label: string, select: (key: string) => void) => void
+}) {
   const { t, locale, feedback } = useInputLabels()
   const kind = field.component ?? field.type
   const key = field.attributes.find(item => item.role === 'value')!.key
@@ -49,9 +54,11 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const itemLabels = Object.fromEntries(choices.map(item => [item.key, item.label]))
   const settings: NonNullable<EditorField['settings']> = { ...field.settings, options: choices,
     required: mode === 'saved' && control.required }
-  const editing = useFieldSession()?.editing
+  const session = useFieldSession()
+  const editing = session?.editing
   const { timeZone } = useContext(PreferencesContext)
   const country = usePhoneCountry(field)
+  const formatPhone = usePhoneFormat(field)
   const display = useFieldDisplay()
   function read(record: RecordProjection): Draft {
     const saved = record.values[key]
@@ -95,29 +102,68 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     onInvalid?.(name, result.issue)
     onChange?.(result.values)
   } } : undefined })
-  const { value, unit } = draft
+  const { unit } = draft
+  // Keep the unfiltered snapshot in useFieldDraft. Changing a neighbouring
+  // field must never submit a replacement for a currently hidden selection.
+  const visible = (key: string) => !catalogOnly(field) || Object.hasOwn(itemLabels, key)
+  const value = kind === 'multi_enum' && Array.isArray(draft.value) ? draft.value.filter(visible) :
+    kind === 'enum' && typeof draft.value === 'string' && !visible(draft.value) ? '' : draft.value
   const text = String(value ?? '')
   const update = (value: Value) => change({ value, unit })
   const clearLabel = editing ? t('clear') : undefined
   const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
   const input = { ...control, value: text, onValueChange: update }
+  const byKey = new Map(choices.map(item => [item.key, item]))
+  function leading(key: string) {
+    const name = byKey.get(key)?.icon
+    return name ? <CatalogIcon name={name} /> : undefined
+  }
+  const renderChoice = choices.some(item => item.icon) ? (key: string) => {
+    const icon = leading(key)
+    return <span className="flex min-w-0 items-center gap-1">
+      {icon && <span className="size-icon-sm shrink-0 [&_svg]:size-full">{icon}</span>}
+      <span className="truncate">{itemLabels[key] ?? key}</span>
+    </span>
+  } : undefined
   const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
-  const view = !editing && text && (kind === 'phone' ||
-    ((kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)))
+  const full = Array.isArray(value) && (value.length >= (settings.maxItems ?? 2048) ||
+    value.some(key => byKey.get(key)?.active === false))
+  const create = onCreateOption && !full && choices.length < 1000 ? {
+    label: t('createOption'), unavailable: choices.filter(item => !item.active).map(item => item.label),
+    onCreate(label: string) {
+      onCreateOption(label, key => {
+        change(previous => {
+          if (kind === 'enum') return { ...previous, value: key }
+          const values = Array.isArray(previous.value) ? previous.value : []
+          return { ...previous, value: values.includes(key) ? values : [...values, key] }
+        })
+        session?.finish(true)
+      })
+    },
+  } : undefined
+  const view = !editing && text && (kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)
     ? display(field, row.values, name) : undefined
-  useFieldContent({ filled: !!text, copyText: view || text })
+  const selected = value === null ? 'unset' : value ? 'yes' : 'no'
+  const shown = kind === 'phone' ? formatPhone(text) : kind === 'url' ? displayUrl(text) : view || text
+  useFieldContent({ filled: !!shown, copyText: field.booleanLabels?.[selected] ?? shown })
   const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
     appearance: control.appearance }
   if (cardTitle && kind === 'short_text') return <CardTitleControl control={control} value={text} onChange={update} />
   switch (kind) {
     case 'boolean':
+      if (field.booleanLabels) return <SelectControl {...control} items={field.settings?.nullable && !control.required ?
+        ['yes', 'no', 'unset'] : ['yes', 'no']} emptyLabel={t('empty')} itemLabels={field.booleanLabels} value={selected}
+        onValueChange={choice => update(choice === null || choice === 'unset' ? null : choice === 'yes')} />
       if (field.settings?.displayMode === 'select') return <SelectControl {...control} items={['yes', 'no']}
         emptyLabel={t('empty')} itemLabels={{ yes: t('yes'), no: t('no') }}
         value={value === null ? null : value ? 'yes' : 'no'}
         onValueChange={choice => update(choice === null ? null : choice === 'yes')} />
       return field.settings?.displayMode === 'checkbox' ? <CheckboxControl {...boolean} /> : <SwitchControl {...boolean} />
-    case 'enum': return <SelectControl {...select} value={text || null} onValueChange={update} />
-    case 'multi_enum': return <MultiChoiceControl {...select} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
+    case 'enum': return create ? <ComboboxControl {...control} items={items} emptyLabel={t('empty')} create={create}
+      itemToStringLabel={key => itemLabels[key] ?? key} renderItem={renderChoice} clearLabel={clearLabel}
+      value={text || null} onValueChange={update} />
+      : <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
+    case 'multi_enum': return <MultiChoiceControl {...select} create={create} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
     case 'currency': return <CurrencyControl {...control} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
       value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}
@@ -127,7 +173,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     case 'duration': return <CalendarControl {...input} displayText={view} kind={kind} locale={locale} t={t}
       clearLabel={clearLabel} durationPrecision="seconds" />
     case 'long_text': return <TextareaControl {...input} clear={clear} />
-    case 'phone': return <PhoneControl {...input} displayText={view} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
+    case 'phone': return <PhoneControl {...input} formatPhone={formatPhone} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
     case 'url': return <UrlControl {...input} clearLabel={clearLabel} />
     default: return <InputControl {...input} clear={clear}
       inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : kind === 'email' ? 'email' : 'text'} />

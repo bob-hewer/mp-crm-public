@@ -80,6 +80,7 @@ function EditorForm(props: Props & Screen) {
   const client = useQueryClient()
   const subject = useSubject()
   const [draft, updateDraft] = useState(edit.draft)
+  const [creatingTag, setCreatingTag] = useState(false)
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [edits, setEdits] = useState<RecordValues>(() => {
     if (edit.mode === 'complete') return { status: 'completed' }
@@ -185,8 +186,9 @@ function EditorForm(props: Props & Screen) {
       if (saved || operation === 'discard') close()
     },
   })
+  const busy = save.isPending || creatingTag
   const cancel = () => {
-    if (save.isPending) return
+    if (busy) return
     if (Object.keys(edits).length || draft && draft.revision > 1 || preview) ask(true)
     else save.mutate('discard')
   }
@@ -194,13 +196,14 @@ function EditorForm(props: Props & Screen) {
   const problems = error instanceof RecordRequestError ? error.issues : draft?.issues ?? []
   const issueText = taskIssueText(problems, i18n)
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = !authorized || invalidInput || list.isFetching || type.isFetching || inconsistent ||
+  const disabled = busy || !authorized || invalidInput || list.isFetching || type.isFetching || inconsistent ||
     (!draft && !Object.keys(commands).length) || (!!draft && !String(values.name ?? '').trim())
   function localize(name: string, field: FieldInfo): FieldInfo {
+    if (name === schema.tagField) return { ...field, update: draft ? field.create : field.update }
     const link = !field.relation || !!draft || !!grants?.includes('relate') || name === 'assignee' && !!grants?.includes('assign')
     return { ...taskField(name, field, text), update: link && !(name === 'board' && fixedBoard) }
   }
-  return <FieldSet usage="admin" layout="tile">
+  return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
     <Modal title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>
         <h2 className="font-semibold">{title}{edit.row && ' · ' + taskName(edit.row)}</h2>
@@ -208,8 +211,10 @@ function EditorForm(props: Props & Screen) {
           <Alert dark={dark} tone="warning" title={t('denied')} /> : preview ?
           <TaskPlanReview schema={schema} preview={preview} source={id => source.id === id ? source.values : undefined} /> :
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-            {inputs.map(name => <div key={name} className={['name', 'description', 'outcome', 'members', 'predecessors'].includes(name) ? 'sm:col-span-2' : undefined}>
+            {inputs.map(name => <div key={name} className={name === schema.tagField ||
+              ['name', 'description', 'outcome', 'members', 'predecessors'].includes(name) ? 'sm:col-span-2' : undefined}>
               <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
+                cardTags={name === schema.tagField} hideLabel={name === schema.tagField} publishing={setCreatingTag}
                 field={localize(name, schema.fields[name])} row={visible} revision={draft?.revision}
                 candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
                 onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))}
@@ -220,7 +225,7 @@ function EditorForm(props: Props & Screen) {
         {!!error && <Alert dark={dark} tone="error"
           title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={cancel} />
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={cancel} />
           {preview && <ButtonControl appearance={dialogSecondary(dark)} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}
           <ButtonControl appearance={{ ...primary, size: 'md' }} disabled={disabled}
             label={draft ? text('create') : edit.object !== 'Task' ? text('save') : preview ? text('confirm') : text('preview')}

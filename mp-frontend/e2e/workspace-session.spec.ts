@@ -218,7 +218,7 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await expect(title).toHaveCount(0)
 })
 
-test('the inbox is attached to the rail, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
+test('the inbox opens below the header bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }
   const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', category: 'mention',
@@ -237,7 +237,7 @@ test('the inbox is attached to the rail, follows the dark shell and closes witho
     return route.fulfill({ status: 204 })
   })
   await page.goto('/crm')
-  const bell = page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' })
+  const bell = page.locator('[data-shell=header]').getByRole('button', { name: 'Уведомления' })
   const popup = page.getByRole('dialog', { name: 'Уведомления', exact: true })
   await expect(bell).toHaveAttribute('aria-description', 'Непрочитанные 1')
   await expect(bell.getByText('1')).toBeVisible()
@@ -246,7 +246,13 @@ test('the inbox is attached to the rail, follows the dark shell and closes witho
   await expect(popup).toHaveCSS('color-scheme', 'dark')
   await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
   const button = (await bell.boundingBox())!
-  expect(Math.abs((await popup.boundingBox())!.x - button.x - button.width)).toBeLessThan(16)
+  const panel = (await popup.boundingBox())!
+  // The bell can sit on a half pixel inside the bordered header. Floating UI
+  // snaps the positioner's origin to device pixels after applying the offset.
+  const ratio = await page.evaluate(() => window.devicePixelRatio)
+  const snap = (value: number) => Math.round(value * ratio) / ratio
+  expect(panel.x).toBeCloseTo(snap(button.x + button.width - panel.width))
+  expect(panel.y).toBeCloseTo(snap(button.y + button.height + 8))
   await expect(popup.getByText('Не прочитано', { exact: true })).toBeVisible()
   await popup.getByRole('button', { name: 'Отметить прочитанным' }).click()
   await expect(popup.getByText('Прочитано', { exact: true })).toBeVisible()
@@ -257,7 +263,9 @@ test('the inbox is attached to the rail, follows the dark shell and closes witho
   await page.keyboard.press('Escape')
   await expect(popup).toBeHidden()
   await bell.click()
-  await page.getByTestId('work-area').click()
+  await expect(popup).toBeVisible()
+  // The right-aligned panel can overlap the centre of the work area.
+  await page.getByTestId('work-area').click({ position: { x: 32, y: 180 } })
   await expect(popup).toBeHidden()
 })
 
@@ -428,12 +436,16 @@ test('profile avatar uses the current account and binds only the returned image'
     return route.fulfill({ status: 201, json: { id, value } })
   })
   await page.goto('/crm/profile')
+  const avatar = page.locator('[data-shell=header]').getByRole('button', { name: 'Меню пользователя' })
+  await expect(avatar).toHaveText('AD')
   await page.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png })
   const remove = page.getByRole('button', { name: 'Удалить аватар' })
   await expect(remove).toBeVisible()
   expect(saved).toBeTruthy()
+  await expect(avatar.locator('img')).toBeVisible()
   await page.locator('[data-image-frame]').hover()
   await remove.click()
   await expect(remove).toHaveCount(0)
+  await expect(avatar).toHaveText('AD')
   expect(saved).toBeFalsy()
 })

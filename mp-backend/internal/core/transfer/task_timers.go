@@ -25,6 +25,7 @@ func (p *RestorePlan) prepareTaskCollaboration(rows map[string]any) error {
 	}
 	p.TaskTimers = map[string]TaskTimer{}
 	series := map[string]bool{}
+	crmLists := map[string]bool{}
 	for key, raw := range data {
 		table, _, _ := strings.Cut(key, "/")
 		row, _ := raw.(map[string]any)
@@ -55,12 +56,22 @@ func (p *RestorePlan) prepareTaskCollaboration(rows map[string]any) error {
 			switch kind {
 			case "list":
 				if !ok || list == "" {
-					p.Warn("legacy_task_location")
+					p.WarnAt("legacy_task_location", WarningLocation{Object: "Task", Section: "task", Setting: kind})
 				}
-			case "inbox", "crm":
-				// Current inbox is assignment-based and contexts are record links.
-				// Neither can pin a task to one workspace independently of its links.
-				p.Warn("legacy_task_location")
+			case "crm":
+				if _, checked := crmLists[crm]; !checked {
+					entity, err := sectionRows(p.Sections, "entity:"+crm)
+					if err != nil {
+						return SectionError("legacy_definition")
+					}
+					crmLists[crm] = !factoryObject(crm) && property(entity, "ui")["tasksEnabled"] == true
+				}
+				if !crmLists[crm] {
+					p.WarnAt("legacy_task_location", WarningLocation{Object: "Task", Section: "task", Setting: kind})
+				}
+			case "inbox":
+				// The current inbox follows the assignee and open status.
+				p.WarnAt("legacy_task_location", WarningLocation{Object: "Task", Section: "task", Setting: kind})
 			default:
 				return SectionError("legacy_collaboration")
 			}

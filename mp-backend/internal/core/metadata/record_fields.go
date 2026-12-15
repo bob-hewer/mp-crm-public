@@ -18,7 +18,7 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 	t := c.definitions.FieldTypes[f.Type]
 	f.Settings = cloneSettings(f.Settings)
 	if list, ok := c.sharedOptions[relationKey{object, key}]; ok {
-		f.Settings["options"] = slices.Clone(list)
+		f.Settings["options"] = slices.Clone(list.options)
 	}
 	t.Settings = nil // declaration shapes belong to metadata authoring
 	t.Attributes = append([]AttributeTemplate(nil), t.Attributes...)
@@ -26,6 +26,7 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 }
 
 type recordFieldIndex struct {
+	tagField              string
 	keys, required        []string
 	input                 map[string]string
 	protected             map[string]bool
@@ -57,6 +58,9 @@ func (c *Catalog) indexRecordFields() error {
 		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]
+			if tagSource(f) {
+				index.tagField = key
+			}
 			t := defs.FieldTypes[f.Type]
 			if string(f.Settings["protected"]) == "true" {
 				if index.protected == nil {

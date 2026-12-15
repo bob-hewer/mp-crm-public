@@ -233,6 +233,9 @@ func TestVerifyCatalogDetectsMissingAndDamagedStorage(t *testing.T) {
 	exec("ALTER TABLE mpcrm_records.record_changes RENAME TO lost_history")
 	damaged()
 	exec("ALTER TABLE mpcrm_records.lost_history RENAME TO record_changes")
+	exec("ALTER TABLE " + recordComments + " ALTER COLUMN body_format TYPE text USING body_format::text")
+	damaged()
+	exec("ALTER TABLE " + recordComments + " ALTER COLUMN body_format TYPE jsonb USING body_format::jsonb")
 	exec("DROP INDEX mpcrm_records.lifecycle_expired")
 	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
 		t.Fatal("missing supporting index", err)

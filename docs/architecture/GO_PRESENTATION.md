@@ -12,7 +12,7 @@ Every read here returns `scope` with catalog `revision`, `acl` revision, `object
 
 The scope includes readable sources of virtual calculations used by a projection, filter, sort, group or measure. For example, changing a company's limit can change a sum over purchases without advancing any purchase version. Subscribe to both objects and repeat the aggregate on a change to either. Follow virtual inputs transitively up to a stored value, whose own object reports changes. The server applies the [program visibility rules](CALCULATIONS.md#computed-fields-in-go) before exposing dependency names. A private calculation still returns its independently authorized result. Its undisclosed sources cannot be followed through this scope.
 
-The [React presentation hook](../../mp-frontend/src/workspace/presentation.ts) follows up to four object journals per mounted projection, leaving room for other views under the connection limit. The visible page also rereads its HTTP selection every 15 seconds to cover wider dependency sets, reconnects and time-dependent criteria. A revision mismatch invalidates the response. A journal reset reloads the account and CRM queries.
+The [React presentation hook](../../mp-frontend/src/workspace/presentation.ts) follows up to four object journals per subscription group, leaving room for other views under the connection limit. Boards, calendars, dashboards and workspace totals also reread their visible HTTP selections every 15 seconds to cover wider dependency sets and time-dependent criteria. [Tables on saved cards](#totals-for-a-relation-table) use change notifications. A revision mismatch invalidates the response. A journal reset reloads the account and CRM queries.
 
 An individual row can be reused across modes under that scope only for the same object, ID, version and field projection. Reusing an entire page also requires identical criteria, sort, position, page size and count request. Include the group predicate or calendar boundaries and mappings when comparing criteria. A column's page and a records widget have the ordinary query page shape. Separate endpoints let the client refresh one widget, source or column independently.
 
@@ -20,15 +20,31 @@ The [root limit](RECORDS.md#root-record-limit) applies across all streams in the
 
 ## Kanban
 
-Send `POST /kanban` with columns in display order. Each entry in `columns` in the response is a table page with its own `total` and optional `nextCursor`. To load more for one column send just that column with `cursor` and the unchanged base query. A null value selects readable empty values. Use the record schema for configured options or a grouped count on the analytics endpoint for observed groups.
+Both `POST /kanban` and `POST /kanban/move` require a filterable single-select `enum` as `groupBy`. Catalogs can be fixed or extensible. Column values are option keys or null. Boolean fields remain available for filtering and analytics. Send `POST /kanban` with columns in display order. Each entry in `columns` in the response is a table page with its own `total` and optional `nextCursor`. To load more for one column send just that column with `cursor` and the unchanged base query. A null value selects readable empty values. Use the record schema for configured options.
 
 ```json
 {"object":"Deal","groupBy":"phase","columns":[{"value":"new"},{"value":"done"},{"value":null}],"query":{"fields":["name","rank"],"sort":[{"field":"rank"}],"limit":10}}
 ```
 
-For an ordinary group use `POST /kanban/move`. A sortable field on the card can store manual order. Send the destination value and the new sorting value together, for example `{"object":"Deal","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"groupBy":"phase","value":"done","orderField":"rank","order":5}`. Omit both order properties to retain the rank. Equal ranks use the normal ID tie-breaker. For a pipeline stage use the card's `transition-preview` and `transition` operations instead. Include the order change in the transition inputs. The record writer rejects ordinary changes to a pipeline stage.
+Automatic order uses the ordinary query sort and ID tie-breaker. For an ordinary group use `POST /kanban/move` with the object, record ID, record version, grouping field and destination value. The optional pair `orderField` and `order` updates a business attribute with the move. For a pipeline stage use the card's [transition preview and transition](GO_PIPELINES.md#read-and-transition-a-card). The record writer rejects ordinary changes to a pipeline stage.
 
-The [React board](../../mp-frontend/src/workspace/Boards.tsx) groups the table's search and filter by a filterable checkbox or fixed single choice. It reserves one of the 32 columns for empty values. Each column displays its server total and loads more rows independently. Moving between columns keeps the original rank. A pipeline field has ordinary updates disabled. Before moving a card the client checks its current stage, allowed transitions and both revisions, then previews the proposed move. A rejected move leaves the original placement intact. The user can open the card to supply additional values.
+For manual order send `manual: true` to `POST /kanban` and omit `query.sort`. The response adds a positive `boardVersion`. The [board store](../../mp-backend/internal/postgres/board_order.go) shares a revision and record positions across views of one object grouped by the same field. A position applies only in its recorded column. Unpositioned records follow positioned records, with UUIDs breaking ties. The cursor includes the order mode and revision in its fingerprint and carries only the last readable card ID as its position. On continuation the server looks up that card's rank under the same query and current authorization. This extra lookup keeps private positions off the wire and prevents a skipped card if a preceding row leaves the selection. If the boundary card disappears, restart from the first page.
+
+The [view settings](../../mp-frontend/src/workspace/record-view-settings.ts) store the grouping field and order mode per tab. Automatic order uses the selected sort criteria on current values, so changes to a sort key take effect without rewriting other cards. Two tabs grouped by the same field can have different automatic sorts but share one manual order. Grouping by another field gives the board an independent set of positions. No per-board column is added to the record schema.
+
+Before a scalar update the [record writer](../../mp-backend/internal/postgres/records_rows.go) releases a manual position if its column differs from either the previous or the incoming field value. Checking both prevents a stale position from an earlier installation from taking effect when a card returns. A manual move places the card again in the same transaction. An ordinary edit leaves it unpositioned in its new column. Updating another field or writing the current value preserves a valid position.
+
+Send a manual drop to `POST /kanban/move` with `position` and without `orderField` or `order`.
+
+```json
+{"object":"Deal","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"groupBy":"phase","value":"done","position":{"boardVersion":7,"after":"8332c5bd-9ad5-4db4-b4b4-c34be2a21360"}}
+```
+
+Specify at most one readable neighbor in the destination using `before` or `after`. The absence of a neighbor appends at the end. A drop after the last loaded card uses `after` even if further pages exist. The server verifies the record and board versions and update access to the grouping field. It computes the order over the complete active destination column, retaining the relative order of hidden and unloaded cards. This costs a column scan and sort on a drop. Only changed position rows are written. A same-column move advances the board revision without editing any business fields or creating a new stage visit.
+
+A cross-column move and its positions share a serializable transaction and an idempotency receipt. For a stage change preview the ordinary transition first, then include its `modelRevision` and `values` together inside `position`. The destination stage comes from `value`. The same transition writer rechecks permissions, required fields and capacity. A stale board, failed record command or invalid neighbor rolls back both the move and its effects. The [React board](RECORD_VIEWS.md) refreshes after a successful move. An independent open board observes a pure reorder on its periodic refresh.
+
+A board can add one field reduction per column to the server's row counts. The client resolves the logical field against the reader's schema and requests one grouped analytics dataset for the same search and filter. This avoids separate requests per lane and keeps totals independent of pagination. The two requests share journal subscriptions but can observe different commits. A mismatched access revision or failed reduction suppresses the totals and offers a retry. An empty column has zero sum and count. A missing result for a populated column stays blank.
 
 ## Object and global calendars
 
@@ -38,9 +54,11 @@ Send `POST /calendar` with one to sixteen sources. Each source can have an indep
 {"from":"2026-03-08","to":"2026-03-09","timeZone":"America/New_York","sources":[{"object":"Visit","startField":"starts","endField":"ends","titleField":"name","colorField":"color","query":{"includeTotal":true}},{"object":"Holiday","startField":"day","titleField":"name"}]}
 ```
 
-The local dates define a half-open range. Both mapped endpoints must have the same kind. Calendar `date` values stay unchanged and imply all-day events. For `datetime` the server resolves each day boundary separately in the requested IANA zone. A repeated midnight uses its first occurrence and a skipped midnight starts at the transition. A spring weekend can therefore have a 23-hour Sunday. An interval overlaps if it has positive duration, starts before the upper bound and ends after the lower bound. A missing end represents a point selected by its start. Sort and filter permissions must cover the selected start field. End values used for overlap need filter access.
+The local dates define a half-open range. Both mapped endpoints must have the same kind. Calendar `date` values stay unchanged and imply all-day events. For `datetime` the server resolves each day boundary separately in the requested IANA zone. A repeated midnight uses its first occurrence and a skipped midnight starts at the transition. A spring weekend can therefore have a 23-hour Sunday. An interval overlaps if it has positive duration, starts before the upper bound and ends after the lower bound. With neither an end nor a duration, a point is selected by its start. Sort and filter permissions must cover the selected start field. End values used for overlap need filter access.
 
-Use `POST /calendar/move` to drag or resize. Send the complete target interval in the [field value format](FIELD_VALUES_GO.md), preserving dates or explicit offset timestamps. End is exclusive and must follow start. For a point omit both end properties.
+For a `datetime` start, `allDayField` may name a boolean and `durationField` an integer number of seconds. An explicit end takes precedence. With a missing end, a positive duration supplies the interval. A whole-day flag and a duration divisible by 86400 select civil days in the requested zone. Other durations use elapsed seconds. The [calendar selection](../../mp-backend/internal/postgres/presentation.go) resolves filter permissions for all fields used in the overlap test and applies the lower boundary before counts and pagination. Comparing the duration with the distance to the boundary avoids overflowing timestamp arithmetic on large integers. The browser receives the projected inputs and the event flag. Datetime values keep their offset-aware representation even for all-day events.
+
+Use `POST /calendar/move` to drag or resize. Send the complete target interval in the [field value format](FIELD_VALUES_GO.md), preserving dates or explicit offset timestamps. End is exclusive and must follow start. For a point omit the end and duration properties. Supply `end` when either `endField` or `durationField` is mapped. The server writes the selected fields together and derives duration in whole seconds. For whole-day duration moves, send `dayZone` as an IANA zone. Both instants must be local day boundaries, and a civil day contributes 86400 seconds even across a clock change.
 
 ```json
 {"object":"Visit","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"startField":"starts","start":"2026-03-08T09:00:00-04:00","endField":"ends","end":"2026-03-08T10:30:00-04:00"}
@@ -52,9 +70,17 @@ Both move requests require `Idempotency-Key`. The adapter maps the command insid
 
 The [dashboard](../../mp-frontend/src/workspace/Dashboard.tsx) opens from Home in the CRM menu. The active tab menu starts personal customization or, for administrators, editing of the shared default. The editor uses Shell tabs and React Grid Layout with twelve columns. Drag a widget by its title and resize it from its corner. Use the tab menu for new widgets and the widget menu to expand, edit or remove one. At widths up to 720 CSS pixels the page stacks widgets in reading order and preserves desktop coordinates. Saving writes one [workspace preference](PREFERENCES.md). Cancel returns to the saved document.
 
-Each widget selects an accessible object, optional search and filter, and either a measure, a grouped chart, record fields or an activity feed. Recharts renders line, vertical or horizontal bar and donut charts. Clicking a measure or legend item opens the exact server selection. The dashboard shares subscriptions across the active tab and periodically refreshes additional sources. Failure of an individual dataset leaves the other widgets available.
+Each widget selects an accessible object, optional search and filter, and a measure, grouped chart, summary table, record fields or activity feed. Recharts renders line, vertical or horizontal bar and donut charts. Clicking a measure or legend item with a drilldown opens the exact server selection. The dashboard shares subscriptions across the active tab and periodically refreshes additional sources. Failure of an individual dataset leaves the other widgets available.
+
+The [widget schema](../../mp-frontend/src/workspace/dashboard-source.ts) holds metric alignment and text color separately from the query. A native metric defaults to centered text. The dashboard can hide the title while retaining the accessible heading and menu. Card groups control their own titles. The editor retains these settings on compatible edits.
 
 Send `POST /analytics` per widget. Use `query.filter` or `query.filterText` and `query.search` to restrict the entire dataset. Counts and reductions operate in SQL over all active matches before pagination.
+
+For a [current-record widget](LAYOUTS.md#card-document) supply the saved card UUID in `recordId`. The [selection](../../mp-backend/internal/postgres/presentation.go) intersects this identity with the authorized query before grouping, aggregation or pagination. The restriction participates in the cursor fingerprint and is mutually exclusive with `membersOf`. Changing the identity restarts pagination. These aggregates omit the ordinary table drilldown because a standalone record query would lose the identity constraint.
+
+For a [stage history measure](GO_PIPELINES.md#measure-visits-across-records), choose the pipeline, operation, optional stage and visit entry period in the metric or chart editor. The dataset carries `pipelineMetric`. History charts group by visited stage. The editor keeps a previously unnamed single pipeline attached to the primary graph after adding another. Removing an explicitly selected graph or stage disables that widget. The client distinguishes missing history and incomplete coverage from a measured zero.
+
+The [summary table](../../mp-frontend/src/workspace/DashboardSummary.tsx) is available in widgets and in the Analytics tab settings. Its ordered grouping fields and measures use one dataset. The client renders each measure with its own unit or date format, so different scales can share a row. It validates the saved selection against the current schema before querying. A missing field or unexpected result width prevents display. Selecting a row opens the server's exact drilldown.
 
 The React analytics view shows a count for the selection or a bar for each group. A numeric measure adds its sum and average. Currency measures require a fixed currency in this view. Selecting a result requests a records page with the server's drilldown predicate. The client never reconstructs that predicate from the displayed label.
 
@@ -72,3 +98,35 @@ Up to sixteen measures can share a query. `count` counts matching rows, or prese
 The [analytics compiler](../../mp-backend/internal/postgres/presentation_analytics.go) projects each group or measure attribute once per query. A measure can reuse a group key because its read scope already restricts row membership. Other measures share the same masked input for that attribute. Each Rollup still reduces its own collection independently.
 
 PostgreSQL can inline a projected value at each use. When a virtual input feeds multiple reductions, serves as both key and measure, or supplies both the sum and count for [exact averaging](QUERY_FILTERS_GO.md#functions-and-aggregation), the compiler materializes the filtered projection in a common table expression. This trades temporary storage for a single evaluation per matching row. Queries over stored columns or single-use virtual inputs leave the projection available for inlining.
+
+### Totals for a relation table
+
+For a table inside a saved card, send `membersOf` with both the `records` page and its `metric`. Identify the source card by its object, ID and current version and supply its logical relation field. The dataset's `object` selects one declared target type. When a polymorphic table switches types, restart the selection with the new type's columns and measures.
+
+For an expanded [related-records widget](LAYOUTS.md), `POST /api/web/presentation/kanban` accepts this same `membersOf` on the board. `POST /api/web/presentation/calendar` accepts it on each source independently. The server verifies the source once per board or calendar source and restricts every lane or date range before counting and paging. The cursor includes the membership and, for manual boards, the shared order version. Reordering still affects the target’s shared board. A related board shows the matching counts returned with its lanes. It omits custom grouped totals because that dataset aggregates across the object.
+
+The related calendar uses the ordinary chronological cursor and orders loaded events for display. It cannot switch into the global planning view. Both modes listen for changes while expanded and avoid periodic background reads. A failing membership check never retries with a wider selection.
+
+Use the [ordinary table criteria](QUERY_API_GO.md) for the page. A client that already has the card's labels can request just the matching IDs and versions in server order.
+
+```json
+{"kind":"records","object":"Item","membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"field":"items"},"query":{"fields":[],"includeAvatar":false,"includeTotal":true,"filterText":"amount > 0","sort":[{"field":"amount","desc":true}],"limit":200}}
+```
+
+The response contains `scope` and a `records` page. Each entry in `records.items` has `id`, `version` and `values`, which is empty for the projection above. `records.total` counts all matches when requested. While `records.nextCursor` is present, pass it as `query.cursor` with the same `membersOf`, criteria, projection and sort. A cursor from another relation, card, version or unrestricted query is invalid. The server checks authorization on every page.
+
+Request `includeTotal` on the first page only. The count covers the entire selection before the cursor is applied. Sending `includeTotal: false` on continuations preserves cursor validity and avoids repeating the full count. The client keeps the first page's count, including zero, until it refreshes the selection. It discards pages with inconsistent access revisions.
+
+Send the same filter and search for the metric. Omit the projection, ordering and pagination.
+
+```json
+{"kind":"metric","object":"Item","membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"field":"items"},"query":{"filterText":"amount > 0"},"measures":[{"op":"count"},{"op":"sum","field":"amount"}]}
+```
+
+The server checks read access to the active card, the plural field and its identity attributes, including the target type for a polymorphic field. A changed card version returns 409. Reload the card and restart the selection. Only saved membership is available. Each request uses its own snapshot, so changes to a target can invalidate both rows and totals independently of the card version.
+
+PostgreSQL restricts the normal authorized target selection to stored members using the [relation binding](../../mp-backend/internal/postgres/records_read.go). This covers direct and inverse relations without loading a list of IDs into the browser or limiting the aggregate to the current page. Target search and filters further narrow that selection. Deleted and unreadable targets contribute nothing, even when the card shows their labels. The ordinary measure limits, field visibility and exact result types apply.
+
+The metric response contains one group, for example `{"keys":[],"values":[2,"12.34"]}`. It omits `drilldown` because the ordinary record query cannot replay the membership constraint. The `scope` includes both source and target objects so a change to either invalidates the selection.
+
+The [card socket](LIVE_UPDATES.md#linked-tables-on-a-saved-card) handles source and member changes. The [subscription group](../../mp-frontend/src/workspace/DatasetSubscriptions.tsx) shares journals for additional objects listed by the selection and metric, such as a rate used in a calculation. This avoids periodically fetching every loaded page of every open table. A change can still require rebuilding the cursor chain from the first page. For changes outside the four additional journals, private inputs or criteria that change with time alone, refocus or reopen the card to request a fresh snapshot.

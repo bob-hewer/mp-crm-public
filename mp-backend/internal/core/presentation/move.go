@@ -1,8 +1,12 @@
 package presentation
 
 import (
+	"context"
+	"encoding/json"
+	"strconv"
 	"time"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -17,16 +21,19 @@ type Target struct {
 
 type CalendarMove struct {
 	Target
-	StartField string `json:"startField"`
-	EndField   string `json:"endField,omitempty"`
-	Start      string `json:"start"`
-	End        string `json:"end,omitempty"`
+	StartField    string `json:"startField"`
+	EndField      string `json:"endField,omitempty"`
+	DurationField string `json:"durationField,omitempty"`
+	DayZone       string `json:"dayZone,omitempty"`
+	Start         string `json:"start"`
+	End           string `json:"end,omitempty"`
 }
 
 func (m CalendarMove) Change(cat *metadata.Catalog) (records.Change, error) {
-	s := Source{Object: m.Object, StartField: m.StartField, EndField: m.EndField}
+	s := Source{Object: m.Object, StartField: m.StartField, EndField: m.EndField, DurationField: m.DurationField}
 	kind, err := s.Kind(cat)
-	if err != nil || (m.End == "") != (m.EndField == "") {
+	interval := m.EndField != "" || m.DurationField != ""
+	if err != nil || (m.End != "") != interval || m.DayZone != "" && m.DurationField == "" {
 		return records.Change{}, records.ErrInvalid
 	}
 	start, ok := records.QueryScalar(kind, m.Start)
@@ -34,7 +41,7 @@ func (m CalendarMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		return records.Change{}, records.ErrInvalid
 	}
 	values := map[string]any{m.StartField: start}
-	if m.EndField != "" {
+	if m.End != "" {
 		end, ok := records.QueryScalar(kind, m.End)
 		if !ok {
 			return records.Change{}, records.ErrInvalid
@@ -48,20 +55,81 @@ func (m CalendarMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		if !a.Before(b) {
 			return records.Change{}, records.ErrInvalid
 		}
-		values[m.EndField] = end
+		if m.EndField != "" {
+			values[m.EndField] = end
+		}
+		if m.DurationField != "" {
+			seconds, ok := calendarSeconds(a, b, m.DayZone)
+			if !ok {
+				return records.Change{}, records.ErrInvalid
+			}
+			values[m.DurationField] = json.Number(strconv.FormatInt(seconds, 10))
+		}
 	}
 	return records.Change{Version: m.Version, Values: values}, nil
 }
 
+// Timed events use elapsed seconds. A whole local day always represents
+// 86400 nominal seconds, including days with a clock change.
+func calendarSeconds(start, end time.Time, zone string) (int64, bool) {
+	if zone == "" {
+		return end.Unix() - start.Unix(), start.Nanosecond() == end.Nanosecond()
+	}
+	if len(zone) > 96 || zone == "Local" {
+		return 0, false
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return 0, false
+	}
+	first, last := start.In(loc).Format(time.DateOnly), end.In(loc).Format(time.DateOnly)
+	if first >= last || !start.Equal(startOfDay(first, loc)) || !end.Equal(startOfDay(last, loc)) {
+		return 0, false
+	}
+	from, _ := time.Parse(time.DateOnly, first)
+	to, _ := time.Parse(time.DateOnly, last)
+	return to.Unix() - from.Unix(), true
+}
+
 type BoardMove struct {
 	Target
-	GroupBy    string `json:"groupBy"`
-	Value      any    `json:"value"`
-	OrderField string `json:"orderField,omitempty"`
-	Order      any    `json:"order,omitempty"`
+	Position   *BoardPosition `json:"position,omitempty"`
+	GroupBy    string         `json:"groupBy"`
+	Value      any            `json:"value"`
+	OrderField string         `json:"orderField,omitempty"`
+	Order      any            `json:"order,omitempty"`
+}
+
+// A manual move uses an authorized neighbor, never an offset into a page.
+// With no neighbor the card goes to the end of the destination column.
+type BoardPosition struct {
+	BoardVersion  int64          `json:"boardVersion"`
+	Before        string         `json:"before,omitempty"`
+	After         string         `json:"after,omitempty"`
+	ModelRevision string         `json:"modelRevision,omitempty"`
+	Values        map[string]any `json:"values,omitempty"`
+}
+
+type BoardWriter interface {
+	MoveBoard(context.Context, access.Principal, BoardMove) (records.Row, error)
+}
+
+func BoardField(cat *metadata.Catalog, object, group string) bool {
+	f, _, ok := cat.RecordField(object, group)
+	return ok && f.Type == "enum" && metadata.QueryEnabled(f, "filter")
 }
 
 func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
+	if !BoardField(cat, m.Object, m.GroupBy) {
+		return records.Change{}, records.ErrInvalid
+	}
+	if p := m.Position; p != nil {
+		if m.OrderField != "" || p.BoardVersion < 1 || p.BoardVersion >= records.MaxSafeInteger ||
+			p.Before != "" && p.After != "" || p.Before != "" && (!records.ValidID(p.Before) || p.Before == m.ID) ||
+			p.After != "" && (!records.ValidID(p.After) || p.After == m.ID) || (p.Values == nil) != (p.ModelRevision == "") {
+			return records.Change{}, records.ErrInvalid
+		}
+	}
 	if m.GroupBy == m.OrderField || (m.Order == nil) != (m.OrderField == "") {
 		return records.Change{}, records.ErrInvalid
 	}

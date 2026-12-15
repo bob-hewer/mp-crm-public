@@ -1,8 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { CardMain } from './CardFrame'
-import { CardSection } from './CardSection'
+import { CardSection, type SectionDisclosure } from './CardSection'
 import type { CardLayout } from './card-layout'
 
 export function Activity({ items, date }: {
@@ -20,6 +20,8 @@ export function Activity({ items, date }: {
   </ol>
 }
 
+export const activityTabs = ['tasks', 'files', 'history'] as const
+
 type Tab = {
   id: string
   name: string
@@ -29,7 +31,7 @@ type Tab = {
   surface?: boolean
 }
 type Props = {
-  layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagsFirst'>
+  layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagHeight' | 'rowHeight'>
   dark: boolean
   label: string
   stages?: ReactNode
@@ -41,25 +43,32 @@ type Props = {
   select: (id: string) => void
   commands?: ReactNode
   commentsLabel: string
+  commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
 export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands,
-  commentsLabel, comments }: Props) {
+  commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
+  // The card yields space to the dock as the draft grows. Long conversations
+  // scroll independently so the fields above them stay reachable.
+  const scroll = docked ? 'min-h-0 overflow-y-auto' : 'shrink-0'
+  const thread = docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
   return (
     <div className={`@container flex min-h-0 min-w-0 flex-1 flex-col ${docked ? '' : 'overflow-y-auto'}`}
       style={{ gap }} data-card-body="">
-      <div data-card-scroll="" className={`flex flex-col ${docked ? 'max-h-[calc(100%-8rem)] overflow-y-auto' : 'shrink-0'}`} style={{ gap }}>
+      <div data-card-scroll="" className={`flex flex-col ${scroll}`} style={{ gap }}>
         <CardMain layout={layout}>
-          {stages && <div style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
-          {layout.tagsFirst && tags}
           {children}
-          {!layout.tagsFirst && tags}
           {editor && <div style={{ paddingInline: padding }}>{editor}</div>}
+          {tags && <div data-card-tags="" className="grid min-w-0 items-center px-inset-md" style={{
+            '--spacing-control-md': layout.rowHeight + 'px', '--spacing-control-xs': layout.tagHeight + 'px',
+            minHeight: layout.rowHeight, marginInline: padding,
+          } as CSSProperties}>{tags}</div>}
+          {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
-        <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
+        {tabs.length ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
           <div className={commands ? 'relative pe-10' : 'contents'}>
             {commands}
@@ -74,10 +83,10 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
               (commands ? '' : ' *:overflow-clip')} style={{ gap }}>
             {content}
           </Tabs.Panel>)}
-        </Tabs.Root>
+        </Tabs.Root> : commands && <div className="relative min-h-control-md">{commands}</div>}
       </div>
-      {comments && <div data-card-block="comments" className={`relative overflow-clip rounded-lg bg-surface ${docked ? 'mt-auto min-h-0' : 'shrink-0'}`}>
-        <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} expanded thread>
+      {comments && <div data-card-block="comments" className={`relative overflow-clip rounded-lg bg-surface ${thread}`}>
+        <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} expanded thread disclosure={commentsDisclosure}>
           {comments}
         </CardSection>
       </div>}

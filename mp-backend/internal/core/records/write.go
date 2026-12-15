@@ -106,7 +106,7 @@ func (policy writePolicy) allows(p access.Principal, create bool) bool {
 }
 
 func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType) writePolicy {
-	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
+	if !hasValueCodec(t) || c.HasComputation(object, key) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
 		return writePolicy{}
 	}
 	switch f.Type {
@@ -240,6 +240,9 @@ func (d *CommandDecoder) decodeFields(p access.Principal, ref Ref, values map[st
 			// path still validates the published type and never admits credentials,
 			// derived attributes or audit columns through the value codec.
 			can = !f.IsCredential() && f.Type != "createdAt" && f.Type != "updatedAt" && f.Type != "createdBy" && f.Type != "updatedBy"
+			// A restored task can carry a retired priority. New writes still
+			// require active options and unknown historical keys stay invalid.
+			plan.constraints.restoreInactive = ref.Object == "Task" && key == "priority"
 		}
 		if options.matching {
 			if !readable(c, p, ref.Object, key, f, t) {

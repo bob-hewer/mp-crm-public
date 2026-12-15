@@ -38,6 +38,15 @@ func checkConditionalValidation(t *testing.T, web, public recordHTTPFixture) {
 	}
 	create(web, "queue", &queued)
 	create(public, "work", &working)
+	// The first publication moved the inline choices into a catalog. Reuse
+	// its binding when tightening the rules on the other fields.
+	var schema records.RecordSchema
+	web.call("GET", web.recordsPath(object)+"/schema?fields=stage", nil, 200, &schema)
+	source := schema.Fields["stage"].Settings["optionSource"]
+	if len(source) == 0 {
+		t.Fatal("missing published stage catalog")
+	}
+	fields["stage"] = body{"type": "enum", "settings": body{"optionSource": source}}
 	protected := body{"field": "stage", "op": "oneOf", "value": []string{"work", "review"}}
 	folder["settings"] = body{"rules": body{"required": []body{protected}}}
 	balance["settings"] = body{"rules": body{"validation": body{

@@ -1,35 +1,41 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconArrowLeft, IconCheck, IconPlus } from '@tabler/icons-react'
+import { IconArrowLeft, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { CrmField, CrmValue } from '../ui/CrmField'
+import { ButtonControl } from '../ui/ActionControls'
+import { CrmValue } from '../ui/CrmField'
+import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Permissions } from './BuilderAccess'
-import { BuilderCatalog } from './BuilderCatalog'
+import { BuilderCatalog, canArchive } from './BuilderCatalog'
 import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
 import { BuilderMetadata } from './BuilderMetadata'
+import { BuilderSettings, scheduleFields } from './BuilderSettings'
 import { BuilderOverview } from './BuilderOverview'
 import { BuilderIndexes } from './BuilderIndexes'
 import { BuilderPlan, preparationAvailable, useBuilderPlan } from './BuilderPlan'
-import { CatalogDirectory, SharedOptions, sharedCatalogs, type CatalogSelection } from './BuilderOptions'
+import { CatalogDirectory, SharedOptions, TagOptions, catalogOptions, serializeOptions } from './BuilderOptions'
 import { PublishedFields } from './BuilderPublished'
 import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
-import { Choice, FieldEditor, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
+import { FieldEditor, useBuilderLabels } from './BuilderFields'
 import {
-  caption, compileFields, conditionChoices, fieldKinds, fieldProblem, manager, managerCaptions, newField, policy, receipt, relationType, review, setting,
+  caption, compileFields, conditionChoices, creationTypes, fieldProblem, normalizeViewBindings, objectValue, withSetting,
+  manager, managerCaptions, newField, policy, receipt, relationType, review, setting,
   ImpreciseSource, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
-  type Publication,
+  type Publication, type CatalogEdits,
 } from './builder-model'
 import { quiet, useSubject } from './runtime'
-import { objectIcons } from './object-icons'
+import type { CatalogOption } from '../ui/catalog-model'
 import { objectKey } from './schema'
+import { useTagCatalog } from './tag-catalog'
 
 type Props = {
   dark: boolean
@@ -39,6 +45,7 @@ type Props = {
   canManage?: boolean
   onSelect?: (key?: string) => void
   onPublished: (object: string) => void
+  onRestored?: () => void
 }
 
 const path = 'admin/metadata'
@@ -62,9 +69,11 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   const { dark, object } = props
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [selected, setSelected] = useState(object)
+  const [archiving, archive] = useState<string>()
   const select = props.onSelect ?? setSelected
-  const [languageObject, translate] = useState<string>()
-  const [catalog, pick] = useState<CatalogSelection>()
+  const [translated, translate] = useWorkspaceState('settings.localization', z.string().optional(), undefined)
+  const [picked, pick] = useWorkspaceState('settings.catalog', z.union([z.literal('tags'), z.guid()]).optional(), undefined)
+  const [addingCatalog, setAddingCatalog] = useState(false)
   const [generation, reset] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [pending, prompt] = useState<() => void>()
@@ -80,33 +89,60 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
     select: (data: Manager) => managerCaptions(data, i18n.locale),
   })
   const data = result.data
-  const current = data?.objects.find(item => item.key === (catalog?.object ?? languageObject ?? selected))
+  const directory = selected === 'catalogs'
+  const languageObject = selected === 'localization' && data?.objects.some(item => item.key === translated) ? translated : undefined
+  const existing = picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
+  const catalog = addingCatalog && canManage ? 'new' : existing
+  const tagList = catalog === 'tags'
+  const tags = useTagCatalog(!!data && directory)
+  const current = data?.objects.find(item => item.key === (languageObject ?? selected))
+  const target = canTransfer && !selected && data?.objects.find(item => item.key === archiving && canArchive(item))
+  function closeCatalog() {
+    setDirty(false)
+    setAddingCatalog(false)
+    pick(undefined)
+  }
   const creating = canManage && (selected === 'new' || !selected && !data?.objects.length)
   const denied = selected === 'new' && !canManage || selected === 'transfer' && !canTransfer
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
-      <div className="mx-auto grid max-w-5xl gap-4">
+      <div className="mx-auto grid max-w-[960px] gap-4">
         <header className="flex flex-wrap items-center gap-3">
-          {selected && <ButtonControl label={b(catalog ? 'optionCatalogs' : languageObject ? 'translations' : 'catalog')} appearance={action} leading={<IconArrowLeft />}
-            onClick={() => leave(() => catalog ? pick(undefined) : languageObject ? translate(undefined) : select(undefined))} />}
-          <h1 className="text-xl font-semibold">{current ? caption(current) : selected === 'catalogs' ? b('optionCatalogs') :
+          {selected && !directory && <ButtonControl label={b(languageObject ? 'translations' : 'catalog')} appearance={action} leading={<IconArrowLeft />}
+            onClick={() => leave(() => languageObject ? translate(undefined) : select(undefined))} />}
+          <h1 className="text-xl font-semibold">{selected === 'catalogs' ? b('optionCatalogs') : current ? caption(current) :
             selected === 'metadata' ? b('metadata') : selected === 'localization' ? b('translations') :
             selected === 'transfer' ? b('transfer') : data && creating ? b('newObject') : t('builder')}</h1>
           {data && !selected && canTransfer && <div className="ms-auto">
-            <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished} />
+            <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished}
+              onRestored={props.onRestored} />
           </div>}
         </header>
         {result.isError ? <Failure error={result.error} dark={dark} reload={reload} /> :
           !data ? <p role="status">{t('loading')}</p> :
           denied ? <Alert dark={dark} tone="error" title={t('denied')} /> :
           creating ? <Editor {...props} key={generation} data={data} source={{}} reload={reload} onDirty={setDirty} /> :
-          !selected ? <BuilderCatalog canManage={canManage} dark={dark} objects={data.objects} select={select} /> :
+          !selected ? <BuilderCatalog canManage={canManage} dark={dark} objects={data.objects} select={select}
+            archive={canTransfer ? archive : undefined} /> :
           selected === 'metadata' ? <BuilderMetadata dark={dark} data={data} open={select} reload={reload} /> :
           selected === 'localization' && !languageObject ? <TranslationDirectory readOnly={!canTransfer} dark={dark} objects={data.objects} open={translate} /> :
           selected === 'transfer' ? <TransferDialog {...props} data={data} standalone close={() => select(undefined)} /> :
-          selected === 'catalogs' && !catalog ? <CatalogDirectory dark={dark} objects={data.objects} open={pick} create={canTransfer ? () => select('new') : undefined} /> :
+          directory ? <>
+            <CatalogDirectory dark={dark} data={data} tags={tags.data}
+              open={id => id === 'new' ? setAddingCatalog(true) : pick(id)} canManage={canManage} />
+            {tags.isError && <Failure error={tags.error} dark={dark} reload={() => void tags.refetch()} />}
+            {tags.isPending && <p role="status">{t('loading')}</p>}
+            {tagList && tags.data && <TagOptions dark={dark} csrfToken={props.csrfToken} data={tags.data} editable={canTransfer}
+              onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
+              reload={() => leave(() => { closeCatalog(); void tags.refetch() })} />}
+            {catalog && !tagList && <SharedOptions key={catalog} dark={dark} csrfToken={props.csrfToken} data={data} editable={canManage}
+              selected={catalog} onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
+              reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
+          </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
-            <Existing {...props} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} catalogId={catalog?.id} reload={reload} />}
+            <Existing {...props} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} reload={reload} />}
+        {target && data && <ArchiveDialog key={data.revision} {...props} item={target} revision={data.revision}
+          close={() => archive(undefined)} reload={reload} />}
         {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
           cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
           confirm={{ label: b('discard'), onClick: () => {
@@ -119,98 +155,19 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   </FieldSet>
 }
 
-type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; catalogId?: string; localization?: boolean; onDirty: (dirty: boolean) => void }
+type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
 
-function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {
-  const { dark, item, data, csrfToken, reload, admin, canManage } = props
-  const { b, t } = useBuilderLabels(dark)
-  const [selectedTab, select] = useState(props.localization ? 'translations' : props.catalogId === undefined ? 'fields' : 'optionCatalogs')
-  const access = admin && selectedTab === 'permissions'
+// The manager projection can omit authored properties. Even changing a single
+// flag requires the complete definition and the separate export grant.
+function useObjectSource(key: string, revision: string, csrfToken: string, enabled: boolean) {
   const subject = useSubject()
-  // An authorized manager projection is never a full replacement document.
-  // Existing objects require the separate, administrator-only export grant.
-  const authored = admin && canManage && item.open && item.instance !== false
-  const source = useQuery({
-    ...editing, enabled: authored, queryKey: ['crm', 'builder', 'source', subject, item.key, data.revision],
-    queryFn: ({ signal }) => sourceFor(item.key, csrfToken, signal),
+  return useQuery({
+    ...editing, enabled, queryKey: ['crm', 'builder', 'source', subject, key, revision],
+    queryFn: ({ signal }) => sourceFor(key, csrfToken, signal),
   })
-  const acl = useQuery({
-    ...editing, enabled: access, queryKey: ['crm', 'builder', 'acl', subject, item.key, data.revision],
-    queryFn: async ({ signal }) => policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal)),
-  })
-  const unavailable = !authored || source.error instanceof RecordRequestError && source.error.status === 403
-  const sections = ['fields', 'relations']
-  for (const name of ['optionCatalogs', 'indexes', 'pipeline', 'translations']) {
-    const property = setting(item, name)
-    if (unavailable ? property?.value != null : property?.editable) sections.push(name === 'pipeline' ? 'pipelineTab' : name)
-  }
-  if (admin) sections.push('permissions')
-  const tab = sections.includes(selectedTab) ? selectedTab : 'fields'
-  return <Tabs.Root value={tab} onValueChange={next => {
-    // Permissions publish independently. Switching between object tabs
-    // keeps the shared draft alive, crossing the boundary needs consent.
-    if (access !== (next === 'permissions')) props.leave(() => select(next))
-    else select(next)
-  }} className="@container grid min-w-0 gap-4">
-    <ViewTabList label={t('builder')} dark={dark}>
-      {sections.map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
-    </ViewTabList>
-    <Tabs.Panel value={access ? 'fields' : tab}>
-      {unavailable ? <div className="grid gap-3">
-        <Alert dark={dark} tone="info" title={b(!canManage ? 'readOnly' : admin ? 'unavailable' : 'delegate')} />
-        <BuilderOverview dark={dark} item={item} tab={tab} catalogId={props.catalogId} objects={data.objects} />
-        {(tab === 'fields' || tab === 'relations') && <PublishedFields fieldTypes={data.fieldTypes}
-          dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} relations={tab === 'relations'} />}
-      </div> : source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
-        !source.data ? <p role="status">{t('loading')}</p> :
-          <Editor {...props} source={source.data} tab={tab} />}
-    </Tabs.Panel>
-    {admin && <Tabs.Panel value="permissions">
-      {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :
-        acl.data ? <Permissions {...props} base={acl.data} /> :
-          access && <p role="status">{t('loading')}</p>}
-    </Tabs.Panel>}
-  </Tabs.Root>
 }
 
-function Editor({ data, source, item, dark, csrfToken, onPublished, reload, catalogId, onDirty, tab = 'fields' }: EditorProps & {
-  source: Definition; item?: ObjectSummary; tab?: string
-}) {
-  const { t, b, action, primary } = useBuilderLabels(dark)
-  const [key, setKey] = useState(item?.key ?? '')
-  const [draft, setDraft] = useState(source)
-  const [name, setName] = useState(item ? caption(item) : '')
-  const archived = draft.settings?.archived === true
-  const settings = draft.settings ?? {}
-  function configure(key: string, value?: string | boolean) {
-    const next = { ...settings }
-    if (value === undefined || value === '') delete next[key]
-    else next[key] = value
-    setDraft({ ...draft, settings: next })
-  }
-  const canEdit = (key: string) => !item || setting(item, key)?.editable
-  const icon = typeof settings.icon === 'string' ? settings.icon : '$auto'
-  const Icon = objectIcons.get(icon)
-  const color = typeof settings.color === 'string' ? settings.color : undefined
-  const title = setting(item, 'titleField')
-  const candidates = title?.declaration?.choices ?? []
-  const titleValue = settings.titleField ?? title?.value
-  const canRename = !item || setting(item, 'label')?.editable
-  const [fields, setFields] = useState<DraftField[]>([])
-  const [checked, check] = useState(false)
-  const dirty = fields.length > 0 || (item ? name !== caption(item) || draft !== source :
-    Boolean(name || key || Object.keys(draft).length))
-  const plan = useBuilderPlan(item?.key, csrfToken)
-  useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
-  const existing = new Set([...reserved, ...Object.keys(draft.fields ?? {}), ...item?.fields?.map(f => f.key) ?? []])
-  const allowed = new Set(data.fieldTypes.filter(type => type.instanceOpen).map(type => type.key))
-  const types = fieldKinds.filter(type => allowed.has(type) && (!relationType(type) || !item || item.addRelations))
-  const targets = !item && objectKey.safeParse(key).success ? [...data.relationTargets, key] : data.relationTargets
-  const conditions = conditionChoices(draft, fields)
-  const catalogs = sharedCatalogs(data.objects, key, draft)
-  const keyIssue = !objectKey.safeParse(key).success ? 'invalidObject' :
-    !item && data.objects.some(obj => obj.key === key) ? 'duplicate' : undefined
-  const problems = fields.map(field => fieldProblem(field, fields, existing, conditions))
+function usePublication(key: string, csrfToken: string, onPublished: Props['onPublished']) {
   const preview = useMutation({
     ...quiet,
     mutationFn: async (body: Publication) => {
@@ -225,6 +182,128 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     mutationFn: async (body: Publication) => receipt.parse(await request(path, { method: 'POST', csrfToken, body })),
     onSuccess: (_, body) => onPublished(body.objects[key].settings?.archived === true ? '' : key),
   })
+  return { preview, publish }
+}
+
+function ArchiveDialog({ item, revision, dark, csrfToken, close, reload, onPublished }: Props & {
+  item: ObjectSummary; revision: string; close: () => void; reload: () => void
+}) {
+  const { action, primary, t, b } = useBuilderLabels(dark)
+  const source = useObjectSource(item.key, revision, csrfToken, true)
+  const { preview, publish } = usePublication(item.key, csrfToken, key => { close(); return onPublished(key) })
+  const restore = setting(item, 'archived')?.value === true
+  const title = b(restore ? 'restoreObject' : 'archiveObject') + ' · ' + caption(item)
+  const mismatch = source.data && (source.data.settings?.archived === true) !== restore
+  const error = source.error ?? preview.error ?? publish.error ?? (mismatch && new RecordRequestError(409))
+  const busy = preview.isPending || publish.isPending
+  function submit() {
+    if (busy || !source.data || error) return
+    if (preview.data) return publish.mutate(preview.data.body)
+    const document = { ...source.data, settings: { ...source.data.settings, archived: !restore } }
+    preview.mutate({ revision, objects: { [item.key]: document } })
+  }
+  return <Modal open title={title} onClose={() => { if (!busy) close() }}>
+    <section className="grid w-96 max-w-full gap-3 p-3">
+      <h2 className="font-semibold">{title}</h2>
+      <CrmValue fieldType="text" label={b('key')} value={item.key} />
+      {!restore && <Alert dark={dark} tone="warning" title={b('archiveHint')} />}
+      {preview.data && <p>{b('review')}</p>}
+      {error && <Failure dark={dark} error={error} reload={() => { close(); reload() }} />}
+      <div className="flex justify-end gap-2">
+        <ButtonControl label={t('cancel')} appearance={action} disabled={busy} onClick={close} />
+        {!error && <ButtonControl key={preview.data ? 'publish' : 'preview'} label={b(preview.data ? 'publish' : 'preview')} appearance={primary}
+          disabled={busy || !source.data} onClick={submit} />}
+      </div>
+    </section>
+  </Modal>
+}
+
+function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {
+  const { dark, item, data, csrfToken, reload, admin, canManage } = props
+  const { b, t } = useBuilderLabels(dark)
+  const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
+  const access = admin && !props.localization && selectedTab === 'permissions'
+  const subject = useSubject()
+  const authored = admin && canManage && item.open && item.instance !== false
+  const source = useObjectSource(item.key, data.revision, csrfToken, authored)
+  const acl = useQuery({
+    ...editing, enabled: access, queryKey: ['crm', 'builder', 'acl', subject, item.key, data.revision],
+    queryFn: async ({ signal }) => policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal)),
+  })
+  const unavailable = !authored || source.error instanceof RecordRequestError && source.error.status === 403
+  const sections = ['settings', 'fields', 'relations']
+  for (const name of ['indexes', 'pipeline']) {
+    const property = setting(item, name)
+    if (unavailable ? property?.value != null : property?.editable) sections.push(name === 'pipeline' ? 'pipelineTab' : name)
+  }
+  if (admin) sections.push('permissions')
+  const tab = props.localization ? 'translations' : sections.includes(selectedTab) ? selectedTab : 'settings'
+  return <Tabs.Root value={tab} onValueChange={next => {
+    // Permissions publish independently. Switching between object tabs
+    // keeps the shared draft alive, crossing the boundary needs consent.
+    if (access !== (next === 'permissions')) props.leave(() => select(next))
+    else select(next)
+  }} className="@container grid min-w-0 gap-4">
+    {!props.localization && <ViewTabList label={t('builder')} dark={dark}>
+      {sections.map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
+    </ViewTabList>}
+    <Tabs.Panel value={access ? 'settings' : tab}>
+      {unavailable ? <div className="grid gap-3">
+        <Alert dark={dark} tone="info" title={b(!canManage ? 'readOnly' : admin ? 'unavailable' : 'delegate')} />
+        <BuilderOverview dark={dark} item={item} tab={tab} catalogs={data.optionCatalogs} />
+        {(tab === 'fields' || tab === 'relations') && <PublishedFields fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
+          dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} relations={tab === 'relations'} />}
+      </div> : source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
+        !source.data ? <p role="status">{t('loading')}</p> :
+          <Editor {...props} source={source.data} tab={tab} />}
+    </Tabs.Panel>
+    {admin && <Tabs.Panel value="permissions">
+      {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :
+        acl.data ? <Permissions {...props} base={acl.data} /> :
+          access && <p role="status">{t('loading')}</p>}
+    </Tabs.Panel>}
+  </Tabs.Root>
+}
+
+function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDirty, tab: existingTab }: EditorProps & {
+  source: Definition; item?: ObjectSummary; tab?: string
+}) {
+  const { t, b, action, primary } = useBuilderLabels(dark)
+  const [key, setKey] = useState(item?.key ?? '')
+  const [draft, setDraft] = useState(source)
+  const [name, setName] = useState(item ? caption(item) : '')
+  const settings = draft.settings ?? {}
+  const [newTab, setNewTab] = useState('settings')
+  const tab = existingTab ?? newTab
+  const [changes, setChanges] = useState<CatalogEdits>({})
+  const catalogs = { ...data.optionCatalogs }
+  for (const [id, options] of Object.entries(changes)) catalogs[id] = { ...catalogs[id], options }
+  function editCatalog(id: string, options: CatalogOption[]) {
+    setChanges({ ...changes, [id]: serializeOptions(catalogs[id].options, options) })
+  }
+  const [editingField, edit] = useState<{ index: number; initial: DraftField }>()
+  const [fields, setFields] = useState<DraftField[]>([])
+  const pipeline = objectValue(settings.pipeline)
+  const stageFields = new Set([pipeline.field, pipeline.selector])
+  for (const bound of stageFields) {
+    if (typeof bound !== 'string') continue
+    const id = fields.find(f => f.key === bound)?.catalog ?? objectValue(draft.fields?.[bound]?.settings?.optionSource).catalogId
+    if (typeof id === 'string' && catalogs[id]) catalogs[id] = { ...catalogs[id], pipelineBound: true }
+  }
+  const [checked, check] = useState(false)
+  const dirty = !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
+    Boolean(name || key || Object.keys(draft).length))
+  const plan = useBuilderPlan(item?.key, csrfToken)
+  useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
+  const existing = new Set([...reserved, ...Object.keys(draft.fields ?? {}), ...item?.fields?.map(f => f.key) ?? []])
+  const allowed = new Set(data.fieldTypes.filter(type => type.instanceOpen).map(type => type.key))
+  const fieldTypes = creationTypes(data.fieldTypes, tab === 'relations')
+  const targets = !item && objectKey.safeParse(key).success ? [...data.relationTargets, key] : data.relationTargets
+  const conditions = conditionChoices(draft, fields)
+  const keyIssue = !objectKey.safeParse(key).success ? 'invalidObject' :
+    !item && data.objects.some(obj => obj.key === key) ? 'duplicate' : undefined
+  const problems = fields.map(field => fieldProblem(field, fields, existing, conditions))
+  const { preview, publish } = usePublication(key, csrfToken, onPublished)
   const candidate = preview.data
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
@@ -241,19 +320,22 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     published={() => { plan.forget(); onPublished(key) }} />
   const planError = plan.start.error
   const code = planError instanceof RecordRequestError && planError.issues[0]?.code
-  const background = candidate && item && !migration && preparationAvailable(source, candidate.body.objects[key])
+  const background = candidate && item && !candidate.body.catalogOptions && !migration && preparationAvailable(source, candidate.body.objects[key])
   if (candidate) return <div className="grid min-w-0 gap-4">
     <h2 className="font-semibold">{b('review')}</h2>
     <div className="grid gap-2 sm:grid-cols-2">
       <CrmValue fieldType="text" widthUnits="full" label={b('name')} value={name.trim()} />
       <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={key} />
     </div>
-    {archived && <Alert dark={dark} tone="info" title={b('archiveHint')} />}
-    {source.settings?.archived === true && !archived && <p>{b('restoreObject')}</p>}
-    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'titleField', 'translations', 'optionCatalogs', 'indexes', 'pipeline'].map(name =>
+    {['description', 'pluralLabel', 'icon', 'color', 'showNavigation', 'tasksEnabled', 'calendarEnabled', 'historyEnabled', 'priorityEnabled', 'priorityField', 'bookingEnabled', ...scheduleFields,
+      'titleField', 'translations', 'indexes', 'pipeline'].map(name =>
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
       </div>)}
+    {candidate.body.catalogOptions && <section>
+      <h3 className="font-semibold">{b('catalogChanges')}</h3>
+      {Object.keys(candidate.body.catalogOptions).map(id => <p key={id}>{catalogs[id].displayName || catalogs[id].name} · {catalogs[id].options.length}</p>)}
+    </section>}
     {!!candidate.proposed.fields?.length && <RecordList readOnly label={b('fields')} emptyLabel={t('empty')}
       data={candidate.proposed.fields} rowId={field => field.key}>
       {field => {
@@ -262,7 +344,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
           draft.relations?.[field.key] !== source.relations?.[field.key]
         return <div className="flex min-w-0 flex-1 flex-wrap justify-between gap-2 whitespace-normal">
           <span className="wrap-anywhere">{added ? added.label.trim() + ' · ' + field.key : caption(field) === field.key ? field.key : caption(field) + ' · ' + field.key}</span>
-          {changed && <span>{setting(field, 'archived')?.value ? b('archived') : b('modified')}</span>}
+          {changed && <span>{setting(field, 'deleted')?.value ? b('deleteField') : setting(field, 'archived')?.value ? b('archived') : b('modified')}</span>}
           {field.program && <span>{b('resultType')} · {field.program.result}</span>}
           {added && <span className="text-muted">{b(added.type)}</span>}
         </div>
@@ -286,97 +368,128 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, cata
     </div>
   </div>
 
-  const fieldTypes = tab === 'relations' ? types.filter(relationType) : types
-  const pendingFields = fields.map((field, index) => ({ field, index }))
-    .filter(({ field }) => tab === 'fields' || relationType(field.type))
+  const relations = tab === 'relations'
+  const pendingFields = fields.map((field, index) => ({ field, index })).filter(({ field }) => relationType(field.type) === relations)
+  function changePipeline(next: Definition) {
+    // The graph works on a compiled projection. Return pending fields to
+    // their editor so a later compile cannot overwrite stage or default edits.
+    const pending = new Map(fields.map(field => [field.key, field]))
+    const existing = { ...draft.fields }
+    for (const [key, definition] of Object.entries(next.fields ?? {})) {
+      if (Object.hasOwn(existing, key)) {
+        existing[key] = definition
+        continue
+      }
+      if (definition.type !== 'enum') continue
+      const values = definition.settings ?? {}
+      const field = pending.get(key) ?? { ...newField(), key, type: 'enum', label: String(values.label ?? key) }
+      const settings = withSetting(field.settings, 'defaultValue', values.defaultValue)
+      if (field.catalog && Array.isArray(values.options)) settings.options = values.options
+      pending.set(key, { ...field, settings, pipeline: false,
+        options: !field.catalog && Array.isArray(values.options) ? catalogOptions(values.options) : field.options })
+    }
+    setFields([...pending.values()])
+    const settings = withSetting(draft.settings ?? {}, 'pipeline', next.settings?.pipeline)
+    setDraft({ ...draft, fields: existing, settings })
+  }
+  function replacePending(index: number, field?: DraftField) {
+    const prior = fields[index]
+    const next = fields.slice()
+    if (field) next[index] = field
+    else next.splice(index, 1)
+    setFields(next)
+    if (!prior || prior.key === field?.key) return
+    const bindings = { ...settings }
+    for (const binding of [...scheduleFields, 'priorityField', 'kanbanField', 'kanbanTotalField', 'titleField']) {
+      if (bindings[binding] !== prior.key) continue
+      if (field) bindings[binding] = field.key
+      else {
+        delete bindings[binding]
+        if (binding === 'priorityField') bindings.priorityEnabled = false
+        if (binding === 'kanbanField') delete bindings.kanbanCreateInOptions
+        if (binding === 'kanbanTotalField') delete bindings.kanbanTotalOperation
+        if (binding === 'scheduleStartField') {
+          delete bindings.scheduleEndField
+          delete bindings.scheduleAllDayField
+          delete bindings.scheduleDurationField
+        }
+      }
+    }
+    setDraft({ ...draft, settings: bindings })
+  }
   function submit() {
     check(true)
     if (preview.isPending || keyIssue || !name.trim() || problems.some(Boolean)) return
     const doc: Definition = compileFields(draft, name, fields)
+    if (!item && doc.settings) doc.settings.calendarEnabled ??= false
+    normalizeViewBindings(doc)
     if (item && name === caption(item)) {
       if (settings.label === undefined) delete doc.settings?.label
       else if (doc.settings) doc.settings.label = settings.label
     }
-    preview.mutate({ revision: data.revision, objects: { [key]: doc } })
+    if (doc.settings?.tasksEnabled === false && doc.settings.bookingEnabled === true) doc.settings.bookingEnabled = false
+    const used = new Set(Object.values(doc.fields ?? {}).map(field => objectValue(field.settings?.optionSource).catalogId))
+    const catalogOptions = Object.fromEntries(Object.entries(changes).filter(([id]) => used.has(id)))
+    preview.mutate({ revision: data.revision, objects: { [key]: doc },
+      ...(Object.keys(catalogOptions).length > 0 && { catalogOptions }) })
   }
-  return <fieldset disabled={preview.isPending} className="grid min-w-0 gap-4">
+  const content = <fieldset disabled={preview.isPending} className="@container grid min-w-0 gap-4">
     {item && tab === 'translations' && <BuilderLocalization dark={dark} item={item} draft={draft} update={setDraft} />}
     {item && tab === 'indexes' && <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />}
-    {item && tab === 'optionCatalogs' && <SharedOptions dark={dark} catalogId={catalogId} source={source} draft={draft} update={setDraft} />}
-    {item && tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
-      allowNewField={item.addFields && allowed.has('enum')} catalogs={catalogs.values} definition={draft} onChange={setDraft} />}
-    {tab === 'fields' && <>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextEntry dark={dark} label={b('name')} value={name} change={setName} disabled={!canRename}
-          issue={checked && !name.trim() ? b('missingName') : undefined} />
-        {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={key} framed /> :
-          <TextEntry dark={dark} label={b('key')} value={key} change={setKey} description={b('invalidObject')}
-            issue={checked && keyIssue ? b(keyIssue) : undefined} />}
-        {canEdit('pluralLabel') && <TextEntry dark={dark} label={b('pluralLabel')}
-          value={typeof settings.pluralLabel === 'string' ? settings.pluralLabel : ''} required={false}
-          change={value => configure('pluralLabel', value)} />}
-        {canEdit('description') && <TextEntry dark={dark} label={b('description')}
-          value={typeof settings.description === 'string' ? settings.description : ''} required={false}
-          change={value => configure('description', value)} />}
-        {title?.editable && candidates.length > 0 && <Choice dark={dark} label={b('titleField')}
-          value={typeof titleValue === 'string' ? titleValue : ''} items={candidates}
-          display={name => {
-            const field = item?.fields?.find(f => f.key === name)
-            return field && caption(field) !== name ? caption(field) + ' · ' + name : name
-          }} change={value => configure('titleField', value)} />}
-        {!item && <TextEntry dark={dark} label={b('titleLabel')} required={false}
-          value={String(draft.fields?.name?.settings?.label ?? '')} change={value => {
-            const next = { ...draft.fields }
-            if (value) next.name = { type: 'short_text', settings: { label: value } }
-            else delete next.name
-            setDraft({ ...draft, fields: next })
-          }} />}
-        {canEdit('icon') && <div className="flex items-center gap-2">
-          {Icon && <Icon aria-hidden className="size-icon-lg shrink-0" style={{ color }} />}
-          <div className="min-w-0 flex-1"><Choice dark={dark} label={b('icon')} value={icon}
-            items={[...new Set(['$auto', ...objectIcons.keys(), icon])]}
-            display={key => key === '$auto' ? b('automatic') : objectIcons.has(key) ? b('icon.' + key) : key}
-            change={next => configure('icon', next === '$auto' ? undefined : next)} /></div>
-        </div>}
-        {canEdit('color') && <div className="flex items-end gap-2">
-          <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('color')}>
-            {control => <InputControl {...control} type="color" value={color ?? '#64748b'} onValueChange={v => configure('color', v)} />}
-          </CrmField>
-          <ButtonControl label={b('clearColor')} appearance={action} disabled={!color} onClick={() => configure('color')} />
-        </div>}
-        {canEdit('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
-          change={value => configure('showNavigation', value)} />}
-      </div>
-      {!item && <p className="text-sm text-muted">{b('defaultFields')}</p>}
-      {item && setting(item, 'archived')?.editable && <div>
-        <ButtonControl label={b(archived ? 'restoreObject' : 'archiveObject')} appearance={action}
-          onClick={() => configure('archived', !archived)} />
-        {archived && <Alert dark={dark} tone="info" title={b('archiveHint')} />}
+    {tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
+      allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
+      definition={compileFields(draft, name, fields)} onChange={changePipeline} />}
+    {tab === 'settings' && <BuilderSettings dark={dark} item={item} draft={draft} fields={fields} catalogs={catalogs}
+      allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}
+      setKey={setKey} setName={setName} update={setDraft} addFields={setFields} />}
+    {(tab === 'fields' || relations) && <>
+      {(!item || (relations ? item.addRelations : item.addFields)) && fieldTypes.length > 0 && <div className="flex justify-end">
+        <ButtonControl appearance={primary} leading={<IconPlus />} label={b(relations ? 'addRelation' : 'add')}
+          onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
-    </>}
-    {(tab === 'fields' || tab === 'relations') && <>
-      {item && <PublishedFields fieldTypes={data.fieldTypes} dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={tab === 'relations'} />}
+      {item && <PublishedFields fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+        objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={relations} editCatalog={editCatalog} />}
+      {!item && !relations && <p className="text-sm text-muted">{b('defaultFields')}</p>}
       {!!pendingFields.length && <RecordList readOnly label={b(tab)} emptyLabel={t('empty')} data={pendingFields}
         rowId={row => String(row.index)}>
-        {({ field, index }) => <FieldEditor dark={dark} csrfToken={csrfToken} field={field} types={fieldTypes} object={key} objects={data.objects}
-          catalogValues={catalogs.values}
-          fieldTypes={data.fieldTypes} drafts={fields} local={['name', ...Object.keys(draft.fields ?? {}), ...fields.map(f => f.key)]}
-          catalogs={catalogs.labels} targets={targets} problem={checked ? problems[index] : undefined}
-          conditions={new Map([...conditions].filter(([key]) => key !== field.key))}
-          allowPipeline={!item && !fields.some(f => f !== field && f.pipeline)}
-          update={patch => setFields(fields.map(f => f === field ? { ...f, ...patch } : f))}
-          remove={() => setFields(fields.filter(f => f !== field))} />}
+        {({ field, index }) => <div className="flex min-w-0 flex-1 items-center gap-2">
+          {stageFields.has(field.key) ? <span>{field.label} · {field.key}</span> :
+            <ButtonControl label={field.label + ' · ' + field.key} appearance={{ ...action, variant: 'ghost' }}
+              onClick={() => edit({ index, initial: field })} />}
+          <span className="text-muted">{b(field.type)}</span>
+          {checked && problems[index] && <span className="text-danger">{b(problems[index])}</span>}
+          {stageFields.has(field.key) ? <span className="ms-auto text-muted">{b('pipelineTab')}</span> :
+            <ButtonControl label={b('remove') + ' · ' + field.label} leading={<IconTrash />} iconOnly className="ms-auto"
+              appearance={{ ...action, variant: 'ghost' }} onClick={() => replacePending(index)} />}
+        </div>}
       </RecordList>}
-      {(!item || item.addFields) && fieldTypes.length > 0 && <div>
-        <ButtonControl appearance={action} leading={<IconPlus />} label={b(tab === 'relations' ? 'addRelation' : 'add')}
-          onClick={() => setFields([...fields, { ...newField(), type: fieldTypes[0] }])} />
-      </div>}
+      {editingField && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
+        title={b(editingField.index < fields.length ? 'editField' : relations ? 'addRelation' : 'add')}
+        object={key} objects={data.objects} fieldTypes={data.fieldTypes} drafts={fields}
+        local={['name', ...Object.keys(draft.fields ?? {}), ...fields.map(f => f.key)]}
+        catalogs={catalogs} targets={targets} problem={field => fieldProblem(field,
+          fields.filter((_, index) => index !== editingField.index), existing, conditions)}
+        conditions={new Map([...conditions].filter(([key]) => key !== editingField.initial.key))}
+        allowPipeline={!item && !draft.settings?.pipeline && !fields.some(f => f !== editingField.initial && f.pipeline)}
+        close={() => edit(undefined)} apply={(field, options) => {
+          replacePending(editingField.index, field)
+          if (field.catalog && options) editCatalog(field.catalog, options)
+          edit(undefined)
+        }} />}
     </>}
-    {checked && tab !== 'fields' && (!name.trim() || problems.some(Boolean)) &&
+    {checked && (tab !== 'settings' && (!!keyIssue || !name.trim()) || problems.some(Boolean)) &&
       <Alert dark={dark} tone="error" title={b('checkFields')} />}
     {preview.isError && <Failure error={preview.error} dark={dark} reload={reload} />}
     <div className="flex justify-end">
       <ButtonControl appearance={primary} label={b('preview')} onClick={submit} disabled={preview.isPending} />
     </div>
   </fieldset>
+  if (item) return content
+  return <Tabs.Root value={newTab} onValueChange={setNewTab} className="@container grid min-w-0 gap-4">
+    <ViewTabList label={t('builder')} dark={dark}>
+      {['settings', 'fields', 'relations', ...(allowed.has('enum') ? ['pipelineTab'] : [])].map(id =>
+        <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
+    </ViewTabList>
+    <Tabs.Panel value={tab}>{content}</Tabs.Panel>
+  </Tabs.Root>
 }

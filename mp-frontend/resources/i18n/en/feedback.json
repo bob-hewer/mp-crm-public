@@ -1,4 +1,15 @@
 {
+  "fileChooseOne": "Choose a file",
+  "fileChooseMany": "Choose files",
+  "fileDragOne": "or drag it here",
+  "fileDragMany": "or drag them here",
+  "fileDropOne": "Drop the file here",
+  "fileDropMany": "Drop files here",
+  "fileOneOnly": "Choose only one file.",
+  "fileLimit": "Maximum files allowed is {maxItems}.",
+  "fileFolder": "Drop individual files instead of a folder.",
+  "fileReplace": "Replace file",
+  "fileAdd": "Add files",
   "title": "Messages and validation",
   "alerts": "Alerts",
   "notifications": "Toasts",
@@ -106,7 +117,11 @@
   "missing_attribute": "Provide the missing value.",
   "unknown_option": "Choose an option from the list.",
   "option_unavailable": "This option is unavailable. Choose another.",
+  "duplicate_option": "This option is already selected. Remove the duplicate.",
   "duplicate_attachment": "File already attached. Remove the duplicate.",
   "not_editable": "You cannot edit this field.",
+  "resource_category_wip": "The individual limit cannot exceed the category limit. Check both limits.",
+  "resource_category_kind": "Choose a category of the same type as this resource.",
+  "task_performer_wip": "The selected person has reached their limit of tasks in progress.",
   "relation_filtered": "Choose an eligible record from the list."
 }

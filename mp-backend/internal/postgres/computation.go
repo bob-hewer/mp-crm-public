@@ -45,6 +45,7 @@ type calculationStep struct {
 	mode, kind string
 	stored     bool
 	validate   bool
+	columns    []string // Populated only for formulas on declared attributes.
 	inputs     []calculationInput
 	staging    map[calculationKey]bool
 }
@@ -66,6 +67,12 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 		}
 		step := calculationStep{calculationKey: key, mode: calc.Mode, kind: calc.Program.Result, stored: calc.Stored}
 		step.validate = needsValidation(calc)
+		if calc.SettingKind == metadata.FieldFormula {
+			_, ft, _ := c.RecordField(key.object, key.field)
+			for _, a := range ft.Attributes {
+				step.columns = append(step.columns, key.field+a.Suffix)
+			}
+		}
 		for _, dep := range calc.Program.Dependencies {
 			path, err := c.CalculationPath(key.object, dep)
 			if err != nil {
@@ -87,7 +94,7 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 					continue
 				}
 				source := calculationKey{part.Object, a.Field}
-				if a.Storage == "derived" {
+				if c.HasComputation(source.object, source.field) {
 					visit(source)
 				}
 				// Captures observe link identities, never a later change to the value.
@@ -106,11 +113,7 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 			if !ok || (!calc.Stored && !needsValidation(calc)) {
 				continue
 			}
-			// A formula setting on an ordinary input is not a computed column.
-			_, ft, _ := c.RecordField(object, field)
-			if len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result" {
-				visit(calculationKey{object, field})
-			}
+			visit(calculationKey{object, field})
 		}
 	}
 	return steps
@@ -118,8 +121,8 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 
 // Publication compares executable programs and bound paths under the lock.
 // Labels, ACLs and unrelated settings do not affect stored results.
-func rebuildComputations(ctx context.Context, tx pgx.Tx, c, prior *metadata.Catalog) error {
-	for _, s := range changedComputations(c, prior) {
+func rebuildComputations(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, steps []calculationStep) error {
+	for _, s := range steps {
 		if _, err := s.apply(ctx, tx, c, nil, nil); err != nil {
 			if code := calculationIssueCode(err); code != "" {
 				return c.CalculationIssue(s.object, s.field, code, metadata.ErrInvalidChange)
@@ -167,6 +170,8 @@ func changedComputations(c, prior *metadata.Catalog) []calculationStep {
 
 func calculationIssueCode(err error) string {
 	switch {
+	case errors.Is(err, errFormulaResult):
+		return "calculation_failed"
 	case isCalculationOverflow(err):
 		return "calculation_overflow"
 	case isDivisionByZero(err):
@@ -282,12 +287,12 @@ func (t *recordTx) refreshDirty(changed map[records.Ref]bool, dirty dirtyInputs,
 		}
 		ids := sortedKeys(candidates)
 		if step.stored || step.validate {
-			next, err := step.apply(t.ctx, t.Tx, t.cat, ids, func(id string, old json.RawMessage) {
+			next, err := step.apply(t.ctx, t.Tx, t.cat, ids, func(id, key string, old json.RawMessage) {
 				change := t.trackChange(records.Ref{Object: step.object, ID: id})
-				if _, known := change.Before.Columns[step.field]; !known && change.Action != "create" {
-					change.Before.Columns[step.field] = old
+				if _, known := change.Before.Columns[key]; !known && change.Action != "create" {
+					change.Before.Columns[key] = old
 				}
-				change.After.Columns[step.field] = nil
+				change.After.Columns[key] = nil
 			})
 			if err != nil {
 				if calculationIssueCode(err) != "" {
@@ -301,7 +306,12 @@ func (t *recordTx) refreshDirty(changed map[records.Ref]bool, dirty dirtyInputs,
 		}
 		for _, id := range ids {
 			r := records.Ref{Object: step.object, ID: id}
-			dirty.add(r, step.field)
+			if len(step.columns) == 0 {
+				dirty.add(r, step.field)
+			}
+			for _, key := range step.columns {
+				dirty.add(r, key)
+			}
 			if step.stored && !changed[r] {
 				derived[id] = true
 			}
@@ -377,7 +387,7 @@ func (t *recordTx) calculationCauses(ref records.Ref, field string, mask metadat
 			if len(path.Steps) > 0 {
 				a = path.Steps[0].Link
 			}
-			if a.Storage == "derived" {
+			if t.cat.HasComputation(ref.Object, a.Field) {
 				walk(a.Field)
 				continue
 			}
@@ -400,10 +410,13 @@ func (t *recordTx) calculationCauses(ref records.Ref, field string, mask metadat
 }
 
 // A nil selection means all active rows during metadata publication.
-func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, ids []string, capture func(string, json.RawMessage)) ([]string, error) {
+func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, ids []string, capture func(string, string, json.RawMessage)) ([]string, error) {
 	value, state, err := stagedComputationSQL(c, s.object, s.field, "o", s.staging)
 	if err != nil {
 		return nil, err
+	}
+	if len(s.columns) != 0 {
+		return s.applyFormula(ctx, tx, c, ids, value, capture)
 	}
 	table, column := objectTable(s.object), attr(s.field)
 	if s.staging != nil {
@@ -492,7 +505,7 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 			return nil, resultOverflow{id}
 		}
 		if s.stored && capture != nil {
-			capture(id, old)
+			capture(id, s.field, old)
 		}
 		changed = append(changed, id)
 	}

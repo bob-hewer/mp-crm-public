@@ -23,7 +23,7 @@ func readPolicy(file string, factory, doc document) (ManagerProtection, error) {
 	}
 	original, _ := factory["fields"].(document)
 	for name := range p.Fields {
-		if _, ok := original[name]; !ok && !isAuditField(name) {
+		if _, ok := original[name]; !ok && !isAuditField(name) && name != "tags" {
 			return p, fmt.Errorf("unknown factory field %q", name)
 		}
 	}
@@ -31,7 +31,7 @@ func readPolicy(file string, factory, doc document) (ManagerProtection, error) {
 }
 
 // Validate persisted policy as well as policy read from factory documents.
-// Type declarations, generated audit fields and relation roles are the sources
+// Type declarations, generated fields and relation roles are the sources
 // of truth for which metadata settings can exist.
 func prepareProtection(d *Definitions) error {
 	if len(d.Protection) == 0 {
@@ -54,14 +54,22 @@ func prepareProtection(d *Definitions) error {
 				}
 				field, ok := o.Fields[k]
 				if !ok {
-					if !isAuditField(k) {
+					// The loader checks policies before installing generated fields.
+					switch {
+					case isAuditField(k):
+						field = Field{Type: k}
+					case k == "tags" && d.FieldTypes["multi_enum"].Collection:
+						field = Field{Type: "multi_enum"}
+					default:
 						return fmt.Errorf("unknown protected field %s/%s", key, k)
 					}
-					field = Field{Type: k}
 				}
 				child := p.Fields[k]
 				if isAuditField(k) && child.Open {
 					return fmt.Errorf("audit field %s/%s cannot be opened", key, k)
+				}
+				if k == "tags" && d.FieldTypes["multi_enum"].Collection && child.Open {
+					return fmt.Errorf("tag field %s/%s cannot be opened", key, k)
 				}
 				if err = validateNode(child, "field", d.FieldTypes[field.Type]); err != nil {
 					return fmt.Errorf("%s/fields/%s: %w", key, k, err)

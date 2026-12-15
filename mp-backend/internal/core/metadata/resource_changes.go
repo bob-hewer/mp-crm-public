@@ -8,8 +8,8 @@ import (
 
 // LoadPublication compiles all proposed document changes together, including
 // resource policies whose files will first exist after SQL acceptance.
-func LoadPublication(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys) (*Catalog, error) {
-	d, err := readChanges(factory, custom, objects, policies)
+func LoadPublication(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
+	d, err := readChanges(factory, custom, objects, policies, catalogChanges...)
 	if err != nil {
 		return nil, err
 	}

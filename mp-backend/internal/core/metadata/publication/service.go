@@ -89,12 +89,22 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 			return errMissingInstallation
 		}
 	}
+	upgrades, err := src.sourceUpgrades()
+	if err != nil {
+		return err
+	}
+	if upgrades.count() != 0 {
+		return fmt.Errorf("%w: metadata source upgrade", ErrMigrationRequired)
+	}
 	c, err := src.candidate(Changes{})
 	if err != nil {
 		return fmt.Errorf("load CRM definitions: %w", err)
 	}
 	if src.accepted == "" {
 		return fmt.Errorf("%w: first installation", ErrMigrationRequired)
+	}
+	if len(c.InlineChoiceObjects()) != 0 || len(c.UnnamedFieldCatalogs()) != 0 {
+		return fmt.Errorf("%w: choice catalog upgrade", ErrMigrationRequired)
 	}
 	c = c.WithSourceFiles(src.prior)
 	// Verify the exact candidate, including the semantic transition if a
@@ -115,7 +125,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	// A changed factory recipe can require migration even if the effective
 	// grants and the SQL model still have the same digest.
 	changes := Changes{}
-	if _, _, err := src.roleDefinitions(&changes, roles, true); err != nil {
+	if _, _, err := src.roleDefinitions(c, &changes, roles, true); err != nil {
 		return err
 	}
 	if len(roles) != 0 || changes.count() != 0 {
@@ -155,20 +165,13 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 	if !firstAllowed && s.db.SourceFiles != nil && src.accepted == "" {
 		return nil, errMissingInstallation
 	}
-	if err := src.repair(); err != nil {
-		return nil, fmt.Errorf("read metadata for publication: %w", err)
-	}
-	c, err := src.candidate(Changes{})
+	c, changes, err := src.publicationInputs()
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
 	}
 	var expected string
 	if active := s.active.Load(); active != nil {
 		expected = active.Digest()
-	}
-	changes, err := src.normalizeSource()
-	if err != nil {
-		return nil, err
 	}
 	legacy, legacyBase, err := s.importLegacyACL(ctx, c)
 	if err != nil {

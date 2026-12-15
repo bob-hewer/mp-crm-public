@@ -84,6 +84,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileLayouts(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileTagCatalog(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileViews(ctx, tx); err != nil {
 		return err
 	}
@@ -93,13 +96,13 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := checkWorkflows(ctx, tx, migrate); err != nil {
 		return err
 	}
-	if err := reconcilePipelineStore(ctx, tx); err != nil {
+	if err := reconcilePipelineStore(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcileHistory(ctx, tx); err != nil {
 		return err
 	}
-	if err := reconcileCollaboration(ctx, tx); err != nil {
+	if err := reconcileCollaboration(ctx, tx, migrate); err != nil {
 		return err
 	}
 	if err := reconcileTasks(ctx, tx); err != nil {
@@ -262,6 +265,8 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	tags                 *records.TagCatalog
+	mirroringTask        bool
 	reservationWrites    map[string]bool
 	viewCalculations     map[calculationKey]bool
 	workflowDepth        int

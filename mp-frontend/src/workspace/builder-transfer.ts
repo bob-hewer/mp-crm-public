@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { recordRow } from '../records'
-import { exported } from './builder-model'
+import { catalogLabels, exported } from './builder-model'
 import { objectKey } from './schema'
 
 export const selectionLimit = 200
@@ -33,7 +33,8 @@ export function parsePackage(source: string) {
     return [id, [object, typeof title === 'string' && title.slice(0, 100), id].filter(Boolean).join(' · ')]
   }))
   const owners = Object.fromEntries(data.records.map(row => [row.id, row.object]))
-  return { source: source.trim(), objects, records, labels, owners }
+  const catalogs = Object.fromEntries(catalogLabels(data.catalogs ?? {}))
+  return { source: source.trim(), objects, records, labels, owners, catalogs }
 }
 
 export type Package = ReturnType<typeof parsePackage>
@@ -42,7 +43,7 @@ const match = z.object({
 })
 export const review = z.object({
   revision: z.string().regex(/^[0-9a-f]{64}$/), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  objects: objectKey.array(), records: z.int().nonnegative().max(selectionLimit),
+  objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative().max(selectionLimit),
   dependencies: z.record(objectKey, objectKey.array()), external: z.record(id, objectKey),
   matches: z.record(id, match.array()),
   conflicts: z.array(z.object({ object: z.string(), path: z.string().optional(), code: z.string() })),

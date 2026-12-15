@@ -82,19 +82,21 @@ function choiceSize({ size }: ControlAppearance) {
 }
 
 const mark = `grid place-items-center bg-surface inset-ring inset-ring-control-border
-  group-data-checked/choice:bg-accent group-data-checked/choice:inset-ring-accent ${colorTransition}`
+  group-data-checked/choice:bg-accent group-data-checked/choice:inset-ring-accent
+  group-data-indeterminate/choice:bg-accent group-data-indeterminate/choice:inset-ring-accent ${colorTransition}`
 
-type Checkable = Control & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type Checkable = Control & { children?: ReactNode } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'indeterminate' | 'onCheckedChange'>
 
 export function CheckboxControl({ appearance, label, children, ...props }: Checkable) {
   const frame = choiceFrame(appearance)
+  const Icon = props.indeterminate ? IconMinus : IconCheck
   const disabled = useControlDisabled(props.disabled)
   return (
     <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
       className={`${frame.className} group/choice cursor-pointer`}>
       <span className={`${choiceSize(appearance)} ${mark} rounded-sm`}>
         <Checkbox.Indicator className="grid size-full place-items-center text-surface">
-          <IconCheck aria-hidden stroke={2.5} className="size-full" />
+          <Icon aria-hidden stroke={2.5} className="size-full" />
         </Checkbox.Indicator>
       </span>
       {children ?? label}

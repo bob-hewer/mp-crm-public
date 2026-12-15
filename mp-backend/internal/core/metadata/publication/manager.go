@@ -53,7 +53,7 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 
 func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
 	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
-		return metadata.LoadPublication(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles)
+		return metadata.LoadPublication(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Catalogs)
 	})
 }
 
@@ -147,19 +147,44 @@ func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected str
 		return s.db.PublishObjectDefinitions(ctx, next, expected, p, retypes...)
 	})
 }
+
+// SubmitCatalogAs uses the same live metadata.update check as object
+// authoring. A shared catalog has its own source even before its first use.
+func (s *Service) SubmitCatalogAs(ctx context.Context, p access.Principal, expected, id string, raw json.RawMessage) (string, error) {
+	if s.db.PublishObjectDefinitions == nil {
+		return "", records.ErrUnavailable
+	}
+	return s.submitDefinitions(ctx, expected, nil, map[string]json.RawMessage{id: raw}, func(next *metadata.Catalog, expected string) error {
+		return s.db.PublishObjectDefinitions(ctx, next, expected, p)
+	})
+}
+
 func (s *Service) submitObjects(ctx context.Context, expected string, objects map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {
+	return s.submitDefinitions(ctx, expected, objects, nil, publish)
+}
+
+func (s *Service) submitDefinitions(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {
 	s.publishLock.Lock()
 	defer s.publishLock.Unlock()
-	src, changes, err := s.prepareObjects(ctx, expected, objects)
+	src, changes, err := s.prepareDefinitions(ctx, expected, objects, catalogs)
 	if err != nil {
 		return "", err
+	}
+	for id, raw := range catalogs {
+		if err := s.Snapshot().ValidateCatalogEdit(id, raw); err != nil {
+			return "", err
+		}
 	}
 	return s.save(ctx, src, expected, changes, publish)
 }
 
-// The caller holds publishLock. Both immediate and queued saves compile the
-// same complete definitions and apply the same factory and role policies.
 func (s *Service) prepareObjects(ctx context.Context, expected string, objects map[string]json.RawMessage) (sources, Changes, error) {
+	return s.prepareDefinitions(ctx, expected, objects, nil)
+}
+
+// The caller holds publishLock. Resolve object references against the full
+// proposed catalog set, including files that are not on disk yet.
+func (s *Service) prepareDefinitions(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage) (sources, Changes, error) {
 	if err := s.recoverPending(ctx); err != nil {
 		return sources{}, Changes{}, err
 	}
@@ -168,14 +193,29 @@ func (s *Service) prepareObjects(ctx context.Context, expected string, objects m
 	} else if expected == "" || active.Digest() != expected {
 		return sources{}, Changes{}, metadata.ErrRevisionConflict
 	}
-	if len(objects) == 0 {
+	if len(objects)+len(catalogs) == 0 {
 		return sources{}, Changes{}, metadata.ErrInvalidChange
+	}
+	for id, raw := range catalogs {
+		if !metadata.ValidCatalogID(id) || len(raw) == 0 {
+			return sources{}, Changes{}, metadata.ErrInvalidChange
+		}
 	}
 	if !s.instance.HasCustom() {
 		return sources{}, Changes{}, errors.New("instance metadata directory is not configured")
 	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return sources{}, Changes{}, err
+	}
+	changes := Changes{Catalogs: maps.Clone(catalogs)}
+	if len(objects) == 0 {
+		// No object overrides or initial grants to derive. The caller still
+		// compiles and validates these documents via changedCatalog.
+		return src, changes, nil
+	}
 	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
-		minimal, err := s.Snapshot().ManagerOverrides(s.factory, custom, objects)
+		minimal, err := s.Snapshot().ManagerOverrides(s.factory, src.view(custom), objects)
 		if err != nil {
 			return nil, invalidChange(err)
 		}
@@ -184,11 +224,13 @@ func (s *Service) prepareObjects(ctx context.Context, expected string, objects m
 	if err != nil {
 		return sources{}, Changes{}, err
 	}
-	src, err := s.sources(ctx)
-	if err != nil {
-		return sources{}, Changes{}, err
+	changes.Objects = minimal
+	if changes.Catalogs == nil {
+		changes.Catalogs = map[string]json.RawMessage{}
 	}
-	changes := Changes{Objects: minimal}
+	if err := s.Snapshot().SplitInlineCatalogs(minimal, changes.Catalogs); err != nil {
+		return sources{}, Changes{}, invalidChange(err)
+	}
 	candidate, err := src.candidate(changes)
 	if err != nil {
 		return sources{}, Changes{}, invalidChange(err)

@@ -31,7 +31,7 @@ The [schema projection](../../mp-backend/internal/api/v1/openapi_fields.go) prov
 | `x-mpcrm-unique-keys` | Complete visible sets of logical fields for upsert matching |
 | `x-mpcrm-action` | Published API action, scope, version and declared parameters |
 
-Action preview and run paths carry a typed request body for the published action. Incoming webhook paths appear only for active processes bound to this credential. Their input follows the platform workflow envelope. Keep the required `Idempotency-Key` stable when retrying the same request. [Outgoing webhooks](GO_WEBHOOKS.md) are configured separately by a human administrator.
+Action preview and run paths carry a typed request body for the published action. Incoming webhook paths appear only for active processes bound to this credential. Their input follows the platform workflow envelope. Keep the required `Idempotency-Key` stable when retrying the same request. [Outgoing webhooks](GO_WEBHOOKS.md) have a separate administration grant.
 
 Discovery describes candidate operations across accessible records. Ownership, group membership, record state, target visibility, field rules, workflow permissions and current versions can narrow a particular operation. Use the record schema and row capabilities endpoints for more detail. Each request still performs its own authorization and validation.
 

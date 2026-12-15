@@ -58,8 +58,7 @@ func (t *recordTx) canShareProgram(object, key string, liveSources map[string]bo
 		if !t.decisions[v.object].PermitsValue("read", metadata.ScopeAll, v.field, v.attribute) {
 			return records.ErrForbidden
 		}
-		_, ft, _ := t.cat.RecordField(v.object, v.field)
-		if len(ft.Attributes) != 1 || ft.Attributes[0].Kind != "result" {
+		if !t.cat.HasComputation(v.object, v.field) {
 			return nil
 		}
 		calc, ok := t.cat.Computation(v.object, v.field)

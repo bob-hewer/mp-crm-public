@@ -345,7 +345,7 @@ for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/d
     as_crm sh -ec 'test -r "$1" && test -x "$1" && test ! -w "$1"' sh "$directory" ||
         fail "unexpected daemon access to $directory"
 done
-for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/acl" "$config_root/metadata/acl/objects" "$config_root/metadata/acl/admin" "$config_root/metadata/acl/files"; do
+for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/definition/catalogs" "$config_root/metadata/acl" "$config_root/metadata/acl/objects" "$config_root/metadata/acl/admin" "$config_root/metadata/acl/files"; do
     [[ $(server stat -c '%a:%u:%g' "$directory") == "2770:$(as_crm id -u):$container_group" ]] ||
         fail "$directory must be writable by crm and the host group"
 done

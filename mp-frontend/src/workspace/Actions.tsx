@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { IconChecklist, IconRoute } from '@tabler/icons-react'
+import { IconChecklist, IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
@@ -27,6 +27,7 @@ export const runSchema = z.object({
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   form: parameters.optional(), task: taskSchema.optional(), approval: z.boolean().optional(), parent: z.guid().optional(),
 })
+type Action = z.infer<typeof actionSchema>
 type Task = z.infer<typeof runSchema>
 export type WorkflowSelection = { title: string } & ({ task: Task } | { action: z.infer<typeof actionSchema> })
 type Props = Screen & { id: string }
@@ -48,15 +49,71 @@ export function usePublishedActions(enabled: boolean) {
   })
 }
 
-export function useListActions({ dark, csrfToken, schema, checked, ready }: Screen & {
-  checked?: ReadonlyMap<string, number>; ready: boolean
+async function previewAction(action: Action, csrfToken: string, body: object) {
+  const result = await request('actions/' + action.key + '/preview', { method: 'POST', csrfToken, body })
+  const { version } = receipt.parse(result)
+  if (version !== action.version) throw new RecordRequestError(409)
+  return version
+}
+
+async function startAction(action: Action, csrfToken: string, body: object, idempotencyKey: string) {
+  const result = await request('actions/' + action.key + '/run', { method: 'POST', csrfToken, body, idempotencyKey })
+  return receipt.extend({ id: z.guid() }).parse(result).id
+}
+
+// A click already identifies the complete request for a parameterless record
+// action. Keep the two server checks and replay a lost response with its
+// original key. Never launch from an effect or on opening a card.
+export function useRecordAction(dark: boolean, csrfToken: string) {
+  const { t, i18n, problem } = useLabels(dark)
+  const pending = useRef(false)
+  const retries = useRef(new Map<string, string>())
+  const run = useMutation({
+    ...quiet,
+    mutationFn: async ({ action, id }: { action: Action; id: string }) => {
+      const body = { id }
+      const command = JSON.stringify([action.key, action.version, id])
+      let key = retries.current.get(command)
+      if (!key) {
+        await previewAction(action, csrfToken, body)
+        key = crypto.randomUUID()
+        retries.current.set(command, key)
+      }
+      await startAction(action, csrfToken, body, key)
+      retries.current.delete(command)
+    },
+    onSettled: () => { pending.current = false },
+  })
+  function launch(action: Action, id: string | undefined, edit: () => void) {
+    if (pending.current) return
+    if (!id || action.scope !== 'record' || Object.keys(action.parameters ?? {}).length) return edit()
+    pending.current = true
+    run.mutate({ action, id })
+  }
+  const message = run.error ? run.error instanceof RecordRequestError && run.error.status === 409
+    ? i18n._('flow.changed') : problem(run.error) : i18n._(run.isSuccess ? 'flow.started' : 'flow.pending')
+  return {
+    launch, busy: run.isPending,
+    feedback: !run.isIdle && <div className="flex items-center gap-1 text-sm">
+      <span role={run.isError ? 'alert' : 'status'}>{message}</span>
+      {!run.isPending && <ButtonControl label={t('close')} iconOnly leading={<IconX />}
+        appearance={dialogSecondary(dark, 'sm')} onClick={() => run.reset()} />}
+    </div>,
+  }
+}
+
+export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Screen & {
+  checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
 }) {
   const { i18n, input } = useLabels(dark)
+  const direct = useRecordAction(dark, csrfToken)
   const actions = usePublishedActions(true)
   const [picked, pick] = useState<{ action: z.infer<typeof actionSchema>; title: string; ids?: string[] }>()
   const available = actions.isError ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
+    // Workflow launches require explicit IDs, never a filter or a selection token.
+    if (matching) return false
     if (!checked) return item.scope === 'object'
     return item.scope === 'selection' || (item.scope === 'record' && checked.size === 1)
   })
@@ -66,23 +123,27 @@ export function useListActions({ dark, csrfToken, schema, checked, ready }: Scre
     canSelect: available.some(item => item.scope !== 'object'),
     rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item => {
       const title = item.button?.label || item.label || item.key
-      return { id: 'action-' + item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: !ready,
-        onClick: () => pick({ title, action: item, ids: [id] }) }
+      return { id: 'action-' + item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: !ready || direct.busy,
+        onClick: () => direct.launch(item, id, () => pick({ title, action: item, ids: [id] })) }
     }) : undefined,
+    buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
+      className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
+      {visible.map(item => {
+        const title = item.button?.label || item.label || item.key
+        return <LaunchButton key={item.key} dark={dark} label={title} button={item.button} disabled={disabled || direct.busy}
+          onClick={() => {
+            const ids = checked && Array.from(checked.keys())
+            direct.launch(item, ids?.[0], () => pick({ title, action: item, ids }))
+          }} />
+      })}
+    </div>,
     controls: <>
+      {direct.feedback}
       {actions.isError && <div className="px-3 py-1">
         <ButtonControl label={i18n._('workflows.retryActions')} leading={<IconRoute />} appearance={input}
           disabled={actions.isFetching} onClick={() => void actions.refetch()} />
       </div>}
-      {!!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
-        className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 py-1">
-        {visible.map(item => {
-          const title = item.button?.label || item.label || item.key
-          return <LaunchButton key={item.key} dark={dark} label={title} button={item.button} disabled={disabled}
-            onClick={() => pick({ title, action: item, ids: checked && Array.from(checked.keys()) })} />
-        })}
-        {excessive && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
-      </div>}
+      {excessive && !!visible.length && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
       {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
         paused={!!picked.ids && !ready} close={() => pick(undefined)} />}
     </>,
@@ -100,6 +161,7 @@ export function useWorkflowInbox(enabled: boolean) {
 
 export function Actions(props: Props) {
   const { dark, schema, id } = props
+  const direct = useRecordAction(dark, props.csrfToken)
   const { t, action, i18n } = useLabels(dark)
   const [picked, pick] = useState<WorkflowSelection>()
   const title = i18n._('flow.title')
@@ -121,7 +183,8 @@ export function Actions(props: Props) {
     for (const item of actions.data ?? []) {
       if (item.object !== schema.object || item.scope !== 'record') continue
       const title = item.button?.label || item.label || item.key
-      commands.push({ id: item.key, label: title, icon: <ActionIcon button={item.button} />, onClick: () => pick({ title, action: item }) })
+      commands.push({ id: item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: direct.busy,
+        onClick: () => direct.launch(item, id, () => pick({ title, action: item })) })
     }
   }
   if (actions.error || inbox.error)
@@ -130,6 +193,7 @@ export function Actions(props: Props) {
     commands.push({ id: 'empty-menu', label: actions.isFetching || inbox.isFetching ? t('loading') : i18n._('flow.none'),
       disabled: true, onClick: () => {} })
   return <>
+    {direct.feedback}
     <ActionMenu label={title} items={commands} appearance={action}
       trigger={<ButtonControl iconOnly label={title} leading={<IconRoute />} appearance={action} onClick={refresh}
         onKeyDown={event => { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) refresh() }} />} />
@@ -170,10 +234,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
     mutationFn: async (decision: boolean | undefined) => {
       if (validated && action) {
         key.current ??= crypto.randomUUID()
-        const result = await request('actions/' + action.key + '/run', {
-          method: 'POST', csrfToken, body: validated.body, idempotencyKey: key.current,
-        })
-        setStarted(receipt.extend({ id: z.guid() }).parse(result).id)
+        setStarted(await startAction(action, csrfToken, validated.body, key.current))
         return
       }
       const issues: Record<string, string> = {}
@@ -206,9 +267,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           ...(action.scope === 'record' ? { id: targets[0] } : action.scope === 'selection' ? { ids: targets } : {}),
           ...(Object.keys(values).length ? { values } : {}),
         }
-        const result = await request('actions/' + action.key + '/preview', { method: 'POST', csrfToken, body })
-        const { version } = receipt.parse(result)
-        if (version !== action.version) throw new RecordRequestError(409)
+        const version = await previewAction(action, csrfToken, body)
         setValidated({ body, version })
       }
     },

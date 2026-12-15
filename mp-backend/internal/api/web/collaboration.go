@@ -105,6 +105,36 @@ func collaborationQuery(r *http.Request, action string) (string, int, records.No
 
 type commentRequest records.CommentInput
 
+// Check exact keys and presence before decoding into Go values. A missing
+// start offset and an explicit zero would otherwise be indistinguishable.
+func validCommentFormatJSON(raw any) bool {
+	spans, ok := raw.([]any)
+	if !ok || len(spans) > records.MaxCommentSpans {
+		return false
+	}
+	for _, entry := range spans {
+		span, ok := entry.(map[string]any)
+		if !ok || span["from"] == nil || span["to"] == nil {
+			return false
+		}
+		for key, value := range span {
+			if value == nil {
+				return false
+			}
+			switch key {
+			case "from", "to", "bold", "italic", "strike", "code":
+			case "href":
+				if value == "" {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (c *commentRequest) UnmarshalJSON(raw []byte) error {
 	fields, err := jsonutil.ParseObject(raw)
 	if err != nil {
@@ -112,6 +142,10 @@ func (c *commentRequest) UnmarshalJSON(raw []byte) error {
 	}
 	for key, value := range fields {
 		switch key {
+		case "format":
+			if !validCommentFormatJSON(value) {
+				return records.ErrInvalid
+			}
 		case "id", "text", "replyTo", "mentions", "attachments":
 			if value == nil {
 				return records.ErrInvalid

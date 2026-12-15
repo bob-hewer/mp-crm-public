@@ -5,9 +5,12 @@ import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordValues } from '../records'
+import type { RecordRow, RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
+import { TaskGantt } from './TaskGantt'
+import { taskLineCompletion } from './task-completion'
 import { useTaskPlan } from './task-plan'
+import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const first = '00000000-0000-4000-8000-000000000001'
 const second = '00000000-0000-4000-8000-000000000002'
@@ -31,7 +34,10 @@ function setup(language = 'en') {
   return { wrapper, fetch, calls }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
 
 it('only loads lists with task access, follows every cursor and orders by position then ID', async () => {
   const { wrapper, fetch, calls } = setup()
@@ -122,9 +128,13 @@ it('nests visible tasks across pages and changes hierarchy through the list tab 
   expect(item()).toHaveAttribute('data-parent', second)
   expect(item()).not.toHaveAttribute('tabindex')
   expect(screen.queryByRole('checkbox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Single line' }))
+  expect(item()).toHaveAttribute('data-parent', second)
   fireEvent.click(screen.getByRole('button', { name: /Collapse subtasks Conference/ }))
   expect(screen.queryByText('Prepare notes')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  expect(await screen.findByRole('menuitem', { name: 'Two lines' })).toBeVisible()
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
   expect(item()).not.toHaveAttribute('data-parent')
   expect(screen.queryByRole('button', { name: /Expand subtasks/ })).toBeNull()
@@ -163,20 +173,78 @@ const relation = (name: string, target: string) => ({
 const descriptor = { object: 'Task', revision: 'r', maxHops: 1, titleField: 'name', fields: {
   name: field('name'), outcome: field('outcome', 'long_text'),
   status: { ...field('status', 'enum'), settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] } },
+  priority: { ...field('priority', 'enum'), settings: { options: [{ key: 'urgent', label: 'urgent', color: '#dc2626' }] } },
+  allDay: { ...field('allDay', 'boolean'), settings: { displayMode: 'checkbox' } },
   assignee: relation('assignee', 'User'), list: relation('list', 'TaskList'), board: relation('board', 'TaskBoard'),
   predecessors: { ...relation('predecessors', 'Task'), relation: 'many', multiple: true },
 } }
 const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
   object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
 }))
-function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response, scope = 'all') {
+
+it('remembers the Gantt scale and center date independently for each task scope', async () => {
+  const rows = [{ ...task, values: { ...task.values, start: '2026-03-08T11:00:00Z', end: '2026-03-08T12:00:00Z', predecessors: [] } }]
+  function show(scope: string) {
+    const { wrapper } = setup()
+    return render(<WorkspaceStorageContext value={workspaceStorage(first)}>
+      <TaskGantt {...props} scope={scope} rows={rows} grants={new Map()} catalog={[]} combined={false}
+        schema={descriptor} open={vi.fn()} reload={vi.fn()} loading={false} />
+    </WorkspaceStorageContext>, { wrapper })
+  }
+  const title = () => screen.getByRole('heading', { level: 2 }).textContent
+  const all = show('all')
+  fireEvent.click(await screen.findByRole('button', { name: 'Week' }))
+  const previous = title()
+  fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
+  await waitFor(() => expect(title()).not.toBe(previous))
+  const next = title()
+  all.unmount()
+  const separate = show(list)
+  expect(screen.getByRole('button', { name: 'Next hour' })).toBeVisible()
+  separate.unmount()
+  show('all')
+  expect(screen.getByRole('button', { name: 'Next day' })).toBeVisible()
+  expect(title()).toBe(next)
+})
+
+it('restores a task tab only after its schema is available and keeps the inbox on its own list', async () => {
+  function show(scope: string, schedule = true) {
+    const { wrapper, fetch } = setup()
+    fetch.mockImplementation(async url => {
+      if (url.endsWith('schema')) return Response.json({ ...descriptor, fields: {
+        ...descriptor.fields, ...schedule && { start: field('start', 'datetime'), end: field('end', 'datetime') },
+      } })
+      if (url.endsWith('tasks/query')) return Response.json({ items: [] })
+      throw new Error(url)
+    })
+    return render(<WorkspaceStorageContext value={workspaceStorage(first)}>
+      <Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />
+    </WorkspaceStorageContext>, { wrapper })
+  }
+  const all = show('all')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Gantt' }))
+  expect(screen.getByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
+  all.unmount()
+  const inbox = show('inbox')
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
+  inbox.unmount()
+  const denied = show('all', false)
+  await screen.findByRole('button', { name: 'Quick task' })
+  expect(screen.queryByRole('tab', { name: 'Gantt' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
+  denied.unmount()
+  show('all')
+  expect(await screen.findByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
+})
+function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
+  scope = 'all', schema = descriptor, record: RecordRow = task) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
-    if (path === 'GET records/Task/schema') return Response.json(descriptor)
-    if (path === 'POST tasks/query') return Response.json({ items: [task], unseen: [first] })
+    if (path === 'GET records/Task/schema') return Response.json(schema)
+    if (path === 'POST tasks/query') return Response.json({ items: [record], unseen: [first] })
     if (path === 'POST records/Task/capabilities') return Response.json({
       revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
     })
@@ -215,7 +283,65 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
 })
 
-it('creates a quick task in its list and board, filtering private assignees and keeping draft save revision based', async () => {
+it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task', async mode => {
+  const schema = { ...descriptor, tagField: 'tags', fields: { ...descriptor.fields,
+    tags: { ...field('tags', 'multi_enum'), multiple: true },
+  } }
+  const draft = mode === 'draft'
+  const option = { key: 'pechat', label: 'Печать', active: true, color: '#64748b' }
+  const items: typeof option[] = []
+  let accept!: (response: Response) => void
+  const creating = new Promise<Response>(resolve => { accept = resolve })
+  const requests: object[] = []
+  const writes: string[] = []
+  loadTasks((path, body) => {
+    if (path === 'GET tags') return Response.json({ version: items.length, items })
+    if (path === 'POST tags') {
+      requests.push(body)
+      return creating
+    }
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 3, values: {} })
+    writes.push(path)
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      expect(body).toEqual({ revision: 3, values: { name: 'Print', tags: ['pechat'] } })
+      return Response.json({ id: second, revision: 4, values: body.values })
+    }
+    if (path === 'POST records/Task/drafts/' + second + '/save') {
+      expect(body).toEqual({ revision: 4 })
+      return Response.json({ ...task, id: second })
+    }
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values: { tags: ['pechat'] } }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, tags: ['pechat'] } }] })
+  }, 'all', schema)
+  if (draft) {
+    await click('Quick task')
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Print' } })
+  } else {
+    await click('Task actions · Prepare notes')
+    await click('Edit and assign', 'menuitem')
+  }
+  await click('Add tag')
+  await userEvent.keyboard('Печать{Enter}')
+  const submit = draft ? 'Create' : 'Preview changes'
+  await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
+    ...(draft && { draftRevision: 3 }), label: 'Печать', locale: 'en' }]))
+  expect(screen.getByRole('button', { name: submit })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  items.push(option)
+  accept(Response.json({ key: option.key, version: 1, items }))
+  await screen.findByRole('button', { name: 'Remove tag Печать' })
+  await click(submit)
+  if (!draft) {
+    await screen.findByText('Proposed changes')
+    expect(await screen.findByText('Печать')).toBeVisible()
+    await click('Apply changes')
+  }
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(writes).toEqual(draft ? ['PATCH records/Task/drafts/' + second, 'POST records/Task/drafts/' + second + '/save'] :
+    ['POST tasks/preview', 'POST tasks/apply'])
+})
+
+it.each(['member', 'owner'])('creates a private task for the list %s with a versioned draft', async mode => {
   const paths: string[] = []
   loadTasks((path, body, init) => {
     paths.push(path)
@@ -224,7 +350,8 @@ it('creates a quick task in its list and board, filtering private assignees and 
       return Response.json({ id: second, revision: 1, values: {} })
     }
     if (path === 'GET records/TaskList/' + list) return Response.json({ id: list, version: 2, values: {
-      name: 'Team', private: true, boardId: first, boardName: 'Production', members: [{ id: member }],
+      name: 'Team', private: true, boardId: first, boardName: 'Production',
+      ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
     } })
     if (path === 'POST records/User/query') {
       expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })
@@ -248,6 +375,89 @@ it('creates a quick task in its list and board, filtering private assignees and 
   await click('Create')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
+})
+
+it.each([
+  { section: 'Edit and assign', label: 'Priority', values: { priority: 'urgent' } },
+  { section: 'Schedule and repeat', label: 'All day', values: { allDay: true } },
+])('reviews and applies only the changed task field $label', async ({ section, label, values }) => {
+  const commands: string[] = []
+  loadTasks((path, body) => {
+    commands.push(path)
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
+  })
+  await click('Task actions · Prepare notes')
+  await click(section, 'menuitem')
+  if (label === 'Priority') {
+    await click(label, 'combobox')
+    await click('Urgent', 'option')
+  } else await click(label, 'checkbox')
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
+})
+
+it('shows task summary fields without explicit list presentation flags', async () => {
+  const projection = { ...descriptor, fields: { ...descriptor.fields, deadline: field('deadline', 'datetime') } }
+  const record = { ...task, values: { ...task.values, assigneeId: member, assigneeName: 'Alex Reid',
+    listId: list, listName: 'Production', priority: 'urgent' } }
+  loadTasks(() => failures(), 'all', projection, record)
+  const checkbox = await screen.findByRole('checkbox', { name: 'Complete task · Prepare notes' })
+  await waitFor(() => expect(checkbox).toBeEnabled())
+  for (const name of ['In progress', 'Urgent', 'Alex Reid', 'Production']) expect(screen.getByText(name)).toBeVisible()
+  expect(document.querySelector('time')).toHaveAttribute('datetime', task.values.deadline)
+})
+
+it('only enables task row completion for readable, writable targets and matching row grants', () => {
+  const show = vi.fn()
+  const controls = { dark: false, text: (action: string) => action, show, busy: false }
+  const grant = { version: task.version, actions: ['update'] }
+  expect(taskLineCompletion({ ...descriptor, object: 'Order' }, task, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, values: { name: 'Hidden' } }, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, values: { status: 'unrecognized' } }, grant, controls)).toBeUndefined()
+  expect(taskLineCompletion(descriptor, { ...task, ruleStates: { status: { visible: false } } }, grant, controls)).toBeUndefined()
+  const closed = { ...descriptor.fields.status, settings: { options: ['open', { key: 'completed', active: false }] } }
+  for (const control of [
+    taskLineCompletion({ ...descriptor, fields: { status: closed } }, task, grant, controls),
+    taskLineCompletion(descriptor, task, { ...grant, version: 2 }, controls),
+    taskLineCompletion(descriptor, task, { ...grant, actions: ['read'] }, controls),
+    taskLineCompletion(descriptor, task, grant, { ...controls, busy: true }),
+    taskLineCompletion(descriptor, { ...task, ruleStates: { status: { editable: false } } }, grant, controls),
+    taskLineCompletion(descriptor, { ...task, ruleStates: { status: { optionKeys: ['open'] } } }, grant, controls),
+  ]) {
+    expect(control?.disabled).toBe(true)
+    control?.onChange(true)
+  }
+  expect(show).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['in_progress', 'Complete task', 'completed'],
+  ['completed', 'Reopen task', 'open'],
+  ['cancelled', 'Reopen task', 'open'],
+])('uses the task row checkbox to review and confirm a change from %s', async (status, action, next) => {
+  const commands: string[] = []
+  const current = { ...task, values: { ...task.values, status } }
+  const values = next === 'completed' ? { status: next, outcome: 'Submitted' } : { status: next }
+  loadTasks((path, body) => {
+    commands.push(path)
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
+  }, 'all', descriptor, current)
+  const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
+  await waitFor(() => expect(checkbox).toBeEnabled())
+  if (next === 'open') expect(checkbox).toBeChecked()
+  else expect(checkbox).not.toBeChecked()
+  await userEvent.click(checkbox)
+  if (next === 'completed') fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Submitted' } })
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
 })
 
 it('previews completion with the outcome and retries only the approved versions with a stable key', async () => {

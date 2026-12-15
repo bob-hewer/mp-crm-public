@@ -34,13 +34,26 @@ type Preview = z.infer<typeof preview>
 type Column = { column: number; field: string; target?: string; newField?: { type: string; label: string } }
 const newTypes = ['short_text', 'long_text', 'integer', 'duration', 'decimal', 'boolean', 'date', 'datetime', 'url', 'phone', 'email', 'string_array']
 type Criteria = { filter?: object; search?: string }
-type Props = Screen & { criteria?: Criteria; fields?: string[]; canImport: boolean; admin?: boolean; selected?: Map<string, number> }
+type Props = Screen & {
+  criteria?: Criteria; fields?: string[]; canImport: boolean; admin?: boolean; selected?: Map<string, number>; hasExclusions?: boolean
+}
 
 function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected }: Props) {
+function useExchangeJob() {
+  const [job, setJob] = useState<Job>()
+  const key = useRef<string | undefined>(undefined)
+  const status = useQuery({
+    ...quiet, queryKey: ['crm', 'jobs', job?.id], enabled: running(job),
+    queryFn: async ({ signal }) => run.parse(await request('jobs/' + job!.id, { method: 'GET' }, signal)),
+    refetchInterval: query => running(query.state.data) ? 1500 : false,
+  })
+  return { job, setJob, key, status, current: status.data ?? job }
+}
+
+export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected, hasExclusions }: Props) {
   const { i18n, action, primary, t, problem } = useLabels(dark)
   const text = (name: string, values?: Record<string, number>) => i18n._('exchange.' + name, values)
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -60,12 +73,14 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [report, setReport] = useState<Preview>()
   const [mapping, setMapping] = useState<Column[]>([])
-  const [job, setJob] = useState<Job>()
-  const key = useRef<string | undefined>(undefined)
+  // Both jobs keep polling when the dialog is closed or showing the other mode.
+  const importJob = useExchangeJob()
+  const exportJob = useExchangeJob()
   const available = Object.keys(schema.fields)
   const writable = available.filter(name => schema.fields[name].create)
   const allowImport = canImport && (writable.length > 0 || !!admin)
-  const importing = importSelected && (allowImport || !!job)
+  const importing = importSelected && (allowImport || !!importJob.job)
+  const { current, job, setJob, key, status } = importing ? importJob : exportJob
   const labels = Object.fromEntries(available.map(name => [name, label(name, schema.fields[name])]))
   const headers: Record<string, string> = { ...labels, id: 'ID' }
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
@@ -73,22 +88,17 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const extension = file?.name.split('.').pop()?.toLowerCase()
   const legacyCSV = extension === 'csv' && legacy
   const invalidFile = files.length > 1 || (file && (file.size > 100 * 1024 * 1024 || !['xlsx', 'csv'].includes(extension!)))
-  const status = useQuery({
-    ...quiet, queryKey: ['crm', 'jobs', job?.id], enabled: running(job),
-    queryFn: async ({ signal }) => run.parse(await request('jobs/' + job!.id, { method: 'GET' }, signal)),
-    refetchInterval: query => running(query.state.data) ? 1500 : false,
-  })
-  const current = status.data ?? job
+  const imported = importJob.current
   useEffect(() => {
-    if (importing && current && !running(current)) void client.invalidateQueries({ queryKey: ['crm', 'records', schema.object] })
-  }, [current, importing, client, schema.object])
+    if (imported && !running(imported)) void client.invalidateQueries({ queryKey: ['crm', 'records', schema.object] })
+  }, [imported, client, schema.object])
 
   function submit(path: string, body: object, write: boolean) {
     // Retries of unchanged input must resume the original job after a lost response.
     if (write) key.current ??= crypto.randomUUID()
     return request('jobs/' + path, { method: 'POST', csrfToken, body, idempotencyKey: write ? key.current : undefined })
   }
-  const operation = useMutation({
+  const actions = {
     ...quiet,
     mutationFn: async (step: 'export' | 'read' | 'validate' | 'apply' | 'cancel' | 'download') => {
       if (step === 'download') {
@@ -141,31 +151,46 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
         }))
       }
     },
-    onError: reason => {
+    onError: (reason: Error) => {
       if (reason instanceof RecordRequestError && reason.status === 409) {
         if (job) void status.refetch()
         else invalidate()
       }
     },
-  })
+  }
+  const importOperation = useMutation(actions)
+  const exportOperation = useMutation(actions)
+  const operation = importing ? importOperation : exportOperation
 
   function invalidate(clear = false) {
     key.current = undefined
-    setReport(previous => clear || !previous ? undefined : { ...previous, invalidRows: 0, errors: [], digest: undefined })
+    if (importing) setReport(previous => clear || !previous ? undefined : { ...previous, invalidRows: 0, errors: [], digest: undefined })
   }
   function change(clear = false) {
     operation.reset()
     invalidate(clear)
   }
-  function reset() {
-    change(true)
-    setFiles([])
-    setJob(undefined)
-    setScope(selected?.size ? 'selected' : 'currentSelection')
+  function prepareExport() {
+    setScope(selected?.size || hasExclusions ? 'selected' : 'currentSelection')
     setOrdering(false)
     setAliases({})
-    setSkip(false)
     setColumns((fields ?? available).filter(field => Object.hasOwn(headers, field)))
+  }
+  function launch(asImport: boolean) {
+    if (busy) return
+    if (!asImport && !exportJob.job && !exportOperation.isError) prepareExport()
+    setImporting(asImport)
+    show(true)
+  }
+  function reset() {
+    change(true)
+    setJob(undefined)
+    if (importing) {
+      setFiles([])
+      setSkip(false)
+      setMapping([])
+      if (!allowImport) launch(false)
+    } else prepareExport()
   }
   function describe(error: unknown) {
     if (error instanceof RecordRequestError) {
@@ -197,7 +222,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   }
   const command = {
     id: 'exchange', label: text(allowImport ? 'title' : 'export'), icon: <IconArrowsExchange />,
-    onClick: () => { if (!job && !report && !operation.isError) reset(); show(true) },
+    onClick: () => launch(importing),
   }
   const dialog = <Modal open={open} title={command.label} onClose={() => { if (!busy) show(false) }}>
       <FieldSet usage="admin">
@@ -219,12 +244,12 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             {allowImport && <div className="flex gap-2">
               {[false, true].map(mode => <ButtonControl key={String(mode)} label={text(mode ? 'import' : 'export')}
                 disabled={busy} appearance={mode === importing ? main : controls}
-                onClick={() => { if (mode !== importing) { reset(); setImporting(mode) } }} />)}
+                onClick={() => { if (mode !== importing) launch(mode) }} />)}
             </div>}
             {importing ? <>
               <p className="text-sm text-muted">{text('hint')}</p>
               <CrmField {...field} fieldType="files" label={text('file')} issue={invalidFile ? text('wrongFile') : undefined}>
-                {control => <AttachmentControl {...control} value={files} removeLabel={text('remove')}
+                {control => <AttachmentControl {...control} multiple={false} value={files} removeLabel={text('remove')}
                   onValueChange={files => { change(true); setFiles(files) }} />}
               </CrmField>
               {file && !invalidFile && <>
@@ -304,10 +329,10 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   onClick={() => operation.mutate(!report ? 'read' : report.digest ? 'apply' : 'validate')} />
               </>}
             </> : <>
-              <Choice dark={dark} label={t('exportArea')} items={['all', 'currentSelection', ...selected?.size ? ['selected'] : []]}
-                value={scope} display={key => key === 'selected' ? t(key) + ' · ' + selected?.size : t(key)} disabled={busy}
+              <Choice dark={dark} label={t('exportArea')} items={['all', 'currentSelection', ...selected?.size || hasExclusions ? ['selected'] : []]}
+                value={scope} display={key => key === 'selected' && selected ? t(key) + ' · ' + selected.size : t(key)} disabled={busy}
                 change={value => { change(); setScope(value) }} />
-              {invalidScope && <Alert tone="warning" dark={dark} title={t('selectionLimit')} />}
+              {invalidScope && <Alert tone="warning" dark={dark} title={t(hasExclusions ? 'exportExclusions' : 'selectionLimit')} />}
               <CrmField {...field} fieldType="enum" label={text('format')}>
                 {control => <SelectControl {...control} items={['xlsx', 'csv']} value={format} emptyLabel={t('empty')}
                   itemLabels={{ xlsx: 'XLSX', csv: 'CSV' }} onValueChange={value => { change(); setFormat(value ?? 'xlsx') }} />}
@@ -345,5 +370,5 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
         </div>
       </FieldSet>
     </Modal>
-  return { command, dialog }
+  return { command, dialog, onImport: allowImport ? () => launch(true) : undefined, onExport: () => launch(false) }
 }

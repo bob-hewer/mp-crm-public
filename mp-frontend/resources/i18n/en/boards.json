@@ -1,4 +1,10 @@
 {
+  "board.order": "Card order",
+  "board.automatic": "Automatic (sort rules)",
+  "board.manual": "Manual (shared board)",
+  "board.pipeline": "Pipeline",
+  "board.allPipelines": "All pipelines",
+  "board.pipelineMissing": "This pipeline is unavailable. Select another pipeline in the board settings.",
   "board.min": "Minimum",
   "board.max": "Maximum",
   "board.legend": "Chart legend",

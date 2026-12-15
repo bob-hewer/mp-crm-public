@@ -148,6 +148,14 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
+/* The view starts directly under the tabs. Only the working pane owns
+   these insets, so a docked card keeps its full height and width. */
+@utility shell-inset {
+  padding-inline: var(--shell-gutter);
+  padding-bottom: var(--shell-gutter);
+  background-color: var(--shell-header-bg);
+}
+
 /* The next segment owns each join. Paint outside the leaf's content box
    into the reserved divider pixel, keeping both group layouts identical. */
 @utility segment-borders {
@@ -181,6 +189,9 @@
   /* dnd-kit injects a document-wide grabbing cursor during a drag. */
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
+  }
+  :root[data-record-grabbing], :root[data-record-grabbing] * {
+    cursor: grabbing !important;
   }
   :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
   [contenteditable]:read-write { @apply cursor-text; }

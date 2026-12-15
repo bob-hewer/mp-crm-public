@@ -96,7 +96,21 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		{"unknown translated field", `{"translations":{"ru":{"fields":{"absent":"Описание"}}}}`, `{"type":"short_text"}`, false},
 		{"non-text translation", `{"translations":{"en":{"label":123}}}`, `{"type":"short_text"}`, false},
 		{"menu appearance", `{"pluralLabel":"Orders","icon":"shopping-cart","color":"#12Ab4C"}`, `{"type":"short_text"}`, true},
-		{"invalid menu color", `{"color":"blue"}`, `{"type":"short_text"}`, false},
+		{"palette and icon", `{"color":"blue","icon":"3d-cube-sphere"}`, `{"type":"short_text"}`, true},
+		{"theme role", `{"color":"secondary","icon":"clock-filled"}`, `{"type":"short_text"}`, true},
+		{"invalid menu color", `{"color":"blue-500"}`, `{"type":"short_text"}`, false},
+		{"board", `{"kanbanEnabled":true,"kanbanField":"caption","kanbanColorColumns":false,"kanbanCreateInOptions":["a"],"kanbanTotalField":"caption","kanbanTotalOperation":"count"}`, `{"type":"enum","settings":{"options":["a","b"]}}`, true},
+		{"invalid board grouping", `{"kanbanField":"caption"}`, `{"type":"short_text"}`, false},
+		{"invalid creation key", `{"kanbanField":"caption","kanbanCreateInOptions":["not a key"]}`, `{"type":"enum","settings":{"options":["a","b"]}}`, false},
+		{"incomplete total", `{"kanbanTotalField":"caption"}`, `{"type":"integer"}`, false},
+		{"unsupported total", `{"kanbanTotalField":"caption","kanbanTotalOperation":"sum"}`, `{"type":"date"}`, false},
+		{"history tab", `{"historyEnabled":false}`, `{"type":"date"}`, true},
+		{"invalid history flag", `{"historyEnabled":"false"}`, `{"type":"date"}`, false},
+		{"priority without field", `{"priorityEnabled":true}`, `{"type":"enum"}`, false},
+		{"invalid priority flag", `{"priorityEnabled":"true"}`, `{"type":"enum"}`, false},
+		{"priority without shared list", `{"priorityEnabled":true,"priorityField":"caption"}`, `{"type":"enum","settings":{"options":["normal","high"]}}`, false},
+		{"disabled stale priority", `{"priorityEnabled":false,"priorityField":"gone"}`, `{"type":"enum"}`, true},
+		{"invalid calendar flag", `{"calendarEnabled":"true"}`, `{"type":"date"}`, false},
 		{"invalid icon", `{"icon":"IconUser"}`, `{"type":"short_text"}`, false},
 		{"icon path", `{"icon":"folder/document"}`, `{"type":"short_text"}`, false},
 		{"non-text plural", `{"pluralLabel":123}`, `{"type":"short_text"}`, false},
@@ -127,6 +141,42 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPriorityBinding(t *testing.T) {
+	id := FieldCatalogID("Task", "priority")
+	field := `{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"},"defaultValue":"normal"}}`
+	raw := `{"settings":{"priorityEnabled":true,"priorityField":"rank","pipeline":{
+		"field":"stage","selector":"flow","stages":[{"key":"normal","kind":"start"},{"key":"high","kind":"success"},{"key":"medium","kind":"failure"}],
+		"transitions":[{"from":"normal","to":"high"},{"from":"normal","to":"medium"}]}},
+		"fields":{"rank":` + field + `,"flow":` + field + `,"stage":` + field + `,"other":{"type":"enum"}}}`
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Deal.json": raw}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := c.AvailableObjectSettings("Deal")
+	if c.PriorityField("Deal") != "rank" || !slices.Equal(settings["priorityField"].Choices, []string{"rank"}) {
+		t.Fatal("bad priority field choices", settings["priorityField"])
+	}
+	for _, key := range []string{"flow", "stage", "other", "name", "missing"} {
+		d := c.Definitions()
+		d.Objects["Deal"].Settings["priorityField"], _ = json.Marshal(key)
+		if _, err := Compile(d); err == nil {
+			t.Errorf("priority accepted %q", key)
+		}
+	}
+	for _, flag := range []string{"hidden", "archived", "deleted", "systemManaged"} {
+		d := c.Definitions()
+		d.Objects["Deal"].Fields["rank"].Settings[flag] = json.RawMessage("true")
+		if _, err := Compile(d); err == nil {
+			t.Errorf("active priority accepted %s field", flag)
+		}
+	}
+	d := c.Definitions()
+	d.Objects["Deal"].Settings["pipeline"] = json.RawMessage(strings.Replace(string(d.Objects["Deal"].Settings["pipeline"]), `"stage"`, `"rank"`, 1))
+	if _, err := Compile(d); err == nil {
+		t.Fatal("active priority became a pipeline field")
 	}
 }
 
@@ -208,6 +258,29 @@ func TestObjectCaptionsHonorFieldVisibility(t *testing.T) {
 			if property.Path == "/settings/translations" && len(property.Value) > 0 {
 				t.Fatal("manager disclosed a hidden field caption")
 			}
+		}
+	}
+}
+
+func TestRecordScheduleBindings(t *testing.T) {
+	const prefix = `{"fields":{"from":{"type":"date"},"until":{"type":"date"},"due":{"type":"datetime"},"seconds":{"type":"duration"},"day":{"type":"boolean"}},"settings":{`
+	load := func(settings string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Deal.json": prefix + settings + "}}"}))
+	}
+	c, err := load(`"tasksEnabled":true,"bookingEnabled":true,"scheduleStartField":"from","scheduleEndField":"until","taskDeadlineField":"due"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.TaskSchedule("Deal")
+	if !c.TasksEnabled("Deal") || !c.BookingEnabled("Deal") || !s.DateOnly || s.Start != "from" || s.End != "until" || s.Deadline != "due" || c.TasksEnabled("Task") {
+		t.Fatal(s)
+	}
+	for _, invalid := range []string{
+		`"scheduleStartField":"name"`, `"scheduleStartField":"from","scheduleEndField":"due"`, `"taskDeadlineField":"noSuchField"`,
+		`"scheduleStartField":"from","taskDeadlineField":"from"`, `"scheduleEndField":"until"`, `"scheduleStartField":"due","scheduleDurationField":"day"`,
+	} {
+		if _, err := load(invalid); err == nil {
+			t.Errorf("accepted %s", invalid)
 		}
 	}
 }

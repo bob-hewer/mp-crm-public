@@ -202,6 +202,9 @@ func TestRecordHistoryRechecksCurrentPermissions(t *testing.T) {
 		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"amount":{"type":"currency"},"memo":{"type":"short_text"},"peer":{"type":"relation"}},"relations":{"owner":{"targets":["User"]},"peer":{"targets":["Deal"]}}}`)},
 	})
 	reader, role := costActor(t, r, admin)
+	auditor := discussionMember(t, r, admin, "audit.reader")
+	auditRole := fCreate(t, r, admin, "Role", map[string]any{"key": "inspect", "name": "Inspect",
+		"users": []any{map[string]any{"id": auditor.SubjectID}}})
 	hidden := fCreate(t, r, admin, "Deal", map[string]any{"name": "private target"})
 	card := fCreate(t, r, admin, "Deal", map[string]any{"name": "allowed", "amountValue": "100.01", "amountCurrency": "RUB", "memo": "secret", "ownerId": reader.SubjectID, "peerId": hidden.ID})
 	ref := records.Ref{Object: "Deal", ID: card.ID}
@@ -227,6 +230,9 @@ func TestRecordHistoryRechecksCurrentPermissions(t *testing.T) {
 	if _, err := r.Audit(ctx, reader, ref, records.HistoryQuery{}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("a card feed grant does not grant administrative audit access", err)
 	}
+	if _, err := r.Audit(ctx, auditor, ref, records.HistoryQuery{}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing audit permission", err)
+	}
 	audit, err := r.Audit(ctx, admin, records.Ref{}, records.HistoryQuery{Limit: 1})
 	if err != nil || len(audit.Items) != 1 || audit.Items[0].ID != card.ID || audit.Items[0].Object != "Deal" ||
 		audit.Items[0].After["memo"] != "new secret" || audit.NextBefore != audit.Items[0].EventID {
@@ -248,6 +254,31 @@ func TestRecordHistoryRechecksCurrentPermissions(t *testing.T) {
 	}
 	if other, err := r.Audit(ctx, admin, records.Ref{Object: "Role", ID: card.ID}, records.HistoryQuery{}); err != nil || len(other.Items) != 0 {
 		t.Fatal(other, err)
+	}
+	// Grant the same permission to a human and an API user. Only a human
+	// session can open the browser audit, and the feed ACL still applies.
+	r.publishAdminPolicy(t, "audit", `{"inspect":{"read":{}},"writer":{"read":{}}}`)
+	readerGrant, readerFeed := grant, feed
+	readerGrant.RoleID, readerFeed.RoleID = auditRole.ID, auditRole.ID
+	readerGrant.Scope = "all"
+	readerFeed.Scope = "all"
+	publish(grant, feed, readerGrant, readerFeed)
+	if _, err := r.Audit(ctx, reader, ref, records.HistoryQuery{}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("API user opened the browser audit", err)
+	}
+	delegated, err := r.Audit(ctx, auditor, records.Ref{Object: "Deal"}, records.HistoryQuery{Limit: 1})
+	if err != nil || len(delegated.Items) != 1 || delegated.NextBefore == 0 || delegated.Items[0].ID != card.ID ||
+		delegated.Items[0].After["name"] != "revised" || len(delegated.Items[0].After) != 1 || len(delegated.Items[0].Before) != 1 {
+		t.Fatal("delegated audit did not apply the feed field mask", delegated, err)
+	}
+	readerFeed.Scope = "own"
+	publish(grant, feed, readerGrant, readerFeed)
+	if denied, err := r.Audit(ctx, auditor, ref, records.HistoryQuery{}); err != nil || len(denied.Items) != 0 {
+		t.Fatal("audit permission bypassed row ownership", denied, err)
+	}
+	publish(grant, feed, readerGrant)
+	if denied, err := r.Audit(ctx, auditor, records.Ref{}, records.HistoryQuery{}); err != nil || len(denied.Items) != 0 || denied.NextBefore != 0 {
+		t.Fatal("audit permission bypassed feed revocation", denied, err)
 	}
 	h, err := r.History(ctx, reader, ref, records.HistoryQuery{Limit: 1})
 	if err != nil || len(h.Items) != 1 || h.Items[0].After["name"] != "revised" || h.Items[0].Before["name"] != "allowed" || len(h.Items[0].Before) != 1 || len(h.Items[0].After) != 1 || h.NextBefore == 0 {

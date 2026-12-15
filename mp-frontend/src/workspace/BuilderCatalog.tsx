@@ -1,7 +1,10 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconPlus } from '@tabler/icons-react'
+import { IconArchive, IconArchiveRestore, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import { ButtonControl } from '../ui/ActionControls'
+import { Hint } from '../ui/Hint'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { RecordTable } from '../ui/records/RecordTable'
 import { TextEntry, useBuilderLabels } from './BuilderFields'
@@ -14,13 +17,19 @@ export function filterCatalog<T extends FieldSummary>(items: T[], query: string,
     .sort((a, b) => caption(a).localeCompare(caption(b), locale, { numeric: true }))
 }
 
-export function BuilderCatalog({ dark, objects, select, canManage }: {
+export function canArchive(item: ObjectSummary) {
+  return item.open && item.instance !== false && setting(item, 'archived')?.editable === true
+}
+
+export function BuilderCatalog({ dark, objects, select, canManage, archive }: {
   canManage: boolean; dark: boolean; objects: ObjectSummary[]; select: (key: string) => void
+  archive?: (key: string) => void
 }) {
-  const { b, t, i18n, primary } = useBuilderLabels(dark)
+  const { b, t, i18n, primary, action } = useBuilderLabels(dark)
   const [query, search] = useState('')
-  const [tab, selectTab] = useState('active')
+  const [tab, selectTab] = useWorkspaceState('settings.objects', z.enum(['active', 'archived']), 'active')
   const rows = filterCatalog(objects, query, tab === 'archived', i18n.locale)
+  const command = b(tab === 'archived' ? 'restoreObject' : 'archiveObject')
   return <Tabs.Root value={tab} onValueChange={selectTab} className="grid min-w-0 gap-3">
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-48 flex-1">
@@ -33,12 +42,16 @@ export function BuilderCatalog({ dark, objects, select, canManage }: {
     </ViewTabList>
     <Tabs.Panel value={tab}>
       <RecordTable label={b('catalog')} emptyLabel={t('empty')} data={rows} rowId={row => row.key}
+        rowActions={archive && rows.some(canArchive) ? { label: command, render: row => canArchive(row) &&
+          <Hint content={command} trigger={<ButtonControl label={command + ' · ' + caption(row)} iconOnly
+            leading={tab === 'archived' ? <IconArchiveRestore /> : <IconArchive />}
+            appearance={{ ...action, variant: 'ghost', size: 'sm' }} onClick={() => archive(row.key)} />} /> } : undefined}
         onRowOpen={row => select(row.key)} columns={[
           { id: 'name', header: b('name'), accessorFn: row => caption(row) },
           { id: 'key', header: b('key'), accessorFn: row => row.key },
           { id: 'title', header: b('titleField'), accessorFn: row => setting(row, 'titleField')?.value ?? '—' },
           { id: 'count', header: b('count'), accessorFn: row =>
-            row.fields?.filter(f => !setting(f, 'archived')?.value).length ?? 0 },
+            row.fields?.filter(f => !setting(f, 'archived')?.value && !setting(f, 'deleted')?.value).length ?? 0 },
           { id: 'origin', header: b('origin'), accessorFn: row => b(row.instance === false ? 'factory' : 'instance') },
         ]} />
     </Tabs.Panel>

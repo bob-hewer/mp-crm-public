@@ -96,7 +96,30 @@ func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 		return
 	}
 	result, err := archive.Process(ctx, p, choice, digest, publisher, repo)
+	if choice.Restore {
+		if code := restoreConflictCode(err); code != "" {
+			reject(w, http.StatusConflict, code)
+			return
+		}
+	}
 	transferReply(w, result, err)
+}
+
+func restoreConflictCode(err error) string {
+	switch {
+	case errors.Is(err, transfer.ErrRestoreTaskTrash):
+		return "restore_task_trash"
+	case errors.Is(err, transfer.ErrRestoreAlreadyApplied):
+		return "restore_already_applied"
+	case errors.Is(err, transfer.ErrRestoreNotEmpty):
+		return "restore_not_empty"
+	case errors.Is(err, transfer.ErrRestorePreviewStale), errors.Is(err, metadata.ErrRevisionConflict):
+		return "restore_preview_stale"
+	case errors.Is(err, records.ErrConflict):
+		return "restore_conflict"
+	default:
+		return ""
+	}
 }
 
 func transferReply(w http.ResponseWriter, result any, err error) {

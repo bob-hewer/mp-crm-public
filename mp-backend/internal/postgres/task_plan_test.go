@@ -2,11 +2,13 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
@@ -24,6 +26,10 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || len(page.Unseen) != 1 || page.Items[0].ID != first.ID || page.Total != nil {
 		t.Fatal(page, err)
 	}
+	if page.Items[0].Version <= first.Version {
+		t.Fatal("adding a subtask must update the inverse collection")
+	}
+	first = page.Items[0]
 	if err := f.TaskSeen(ctx, f.admin, first.ID, first.Version); err != nil {
 		t.Fatal(err)
 	}
@@ -62,10 +68,47 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 	}
 }
 
+func TestTaskCompletionTime(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Closed", "status": "completed"})
+	when := row.Values["completedAt"]
+	if when == nil {
+		t.Fatal("missing initial completion time")
+	}
+	for _, field := range []string{"completedAt", "isCrmRoot"} {
+		value := when
+		if field == "isCrmRoot" {
+			value = true
+		}
+		if _, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{field: value}}); err == nil {
+			t.Fatal("unexpected user write", field)
+		}
+	}
+	var err error
+	row, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"status": "completed", "name": "Still closed"}})
+	if err != nil || row.Values["completedAt"] != when {
+		t.Fatal("repeated status changed completion time", err, row.Values)
+	}
+	edits := []tasks.Edit{{ID: row.ID, Version: row.Version, Values: map[string]any{"status": "open"}}}
+	page, err := f.TaskPlan(ctx, f.admin, edits, false)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Values["completedAt"] != nil {
+		t.Fatal("reopened task", err, page)
+	}
+	row, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: page.Items[0].Version, Values: map[string]any{"status": "completed"}})
+	if err != nil || row.Values["completedAt"] == nil || row.Values["completedAt"] == when {
+		t.Fatal("new completion", err, row.Values)
+	}
+	history, err := f.History(ctx, f.admin, records.Ref{Object: "Task", ID: row.ID}, records.HistoryQuery{Field: "completedAt", Action: "update"})
+	if err != nil || len(history.Items) != 2 {
+		t.Fatal("expected only the two actual transitions", err, history)
+	}
+}
+
 func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
-		"definition/objects/Note.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"}}}`)},
+		"definition/objects/Note.json": {Data: []byte(`{"settings":{"titleField":"name"},"fields":{"name":{"type":"short_text"}}}`)},
 	})
 	if _, err := (&Service{sessionPool: pool}).OpenJobs(ctx); err != nil {
 		t.Fatal(err)
@@ -84,6 +127,10 @@ func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 	first := fCreate(t, repo, admin, "Task", map[string]any{"name": "First", "position": 1})
 	second := fCreate(t, repo, admin, "Task", map[string]any{"name": "Second", "position": 2})
 	child := fCreate(t, repo, admin, "Task", map[string]any{"name": "Child", "parentTaskId": first.ID})
+	first, err := repo.Get(ctx, admin, "Task", first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []records.Row{hidden, first, second} {
 		if err := repo.TaskContext(ctx, admin, row.ID, row.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
 			t.Fatal(err)
@@ -113,6 +160,82 @@ func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 			t.Fatal("children", parent, page, err)
 		}
 	}
+	schema, err := repo.RecordSchema(ctx, admin, "Task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := tasks.LayoutKey("compact", "list:"+list.ID)
+	for _, key := range []string{template, "detailInbox", tasks.LayoutKey("compact", "crm:Note")} {
+		_, err := repo.PutLayout(ctx, admin, "Task", key, records.Layout{Revision: schema.Revision, Fields: []string{"name"}, Content: []byte(`[]`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.EditorPage(ctx, reader, "Task", template, nil, ""); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("private list layout", err)
+	}
+	if _, err := repo.TaskContexts(ctx, reader, hidden.ID, 0); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("private task exposed", err)
+	}
+	links, err := repo.TaskContexts(ctx, admin, hidden.ID, 0)
+	if err != nil || len(links.Items) != 1 || links.Items[0].ID != note.ID || !links.Items[0].Removable || !links.CanAttach || links.Templates["compact"] != template {
+		t.Fatal("private list owner", links, err)
+	}
+	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
+	if err != nil || len(links.Items) != 1 || links.Items[0].Title != "Context" || links.Items[0].Removable || links.CanAttach || links.Templates["compact"] != tasks.LayoutKey("compact", "crm:Note") {
+		t.Fatal("context read", links, err)
+	}
+	if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"name": metadata.AccessNone}}}}); err != nil {
+		t.Fatal(err)
+	}
+	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
+	if err != nil || len(links.Items) != 1 || links.Items[0].Title != "" || links.Items[0].ID != note.ID {
+		t.Fatal("hidden title", links, err)
+	}
+	if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
+	if err != nil || len(links.Items) != 0 || links.Templates["detail"] != "detailInbox" || len(links.Templates) != 1 {
+		t.Fatal("hidden context", links, err)
+	}
+}
+
+func TestTaskRootContextProtected(t *testing.T) {
+	r, pool, admin := recordFixture(t, pipelineFiles(scheduledDeal))
+	ctx := t.Context()
+	deal := fCreate(t, r, admin, "Deal", map[string]any{"name": "Appointment"})
+	task, err := r.TaskWorkspace(ctx, admin, tasks.Query{Scope: "context", Object: "Deal", ID: deal.ID})
+	if err != nil || len(task.Items) != 1 {
+		t.Fatal(task, err)
+	}
+	row := task.Items[0]
+	links, err := r.TaskContexts(ctx, admin, row.ID, 0)
+	if err != nil || len(links.Items) != 1 || links.Items[0].Removable {
+		t.Fatal(links, err)
+	}
+	if err := r.TaskContext(ctx, admin, row.ID, row.Version, records.Ref{Object: "Deal", ID: deal.ID}, true); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("protected link detached", err)
+	}
+	// A transferred task can belong to a CRM workspace without a link to
+	// any particular record. Its template remains the CRM template.
+	other := fCreate(t, r, admin, "Task", map[string]any{"name": "Prepare"})
+	_, err = pool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("importedLocation")+"='crm',"+attr("importedLocationObject")+"='Deal' WHERE id=$1", other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := r.RecordSchema(ctx, admin, "Task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := tasks.LayoutKey("compact", "crm:Deal")
+	if _, err := r.PutLayout(ctx, admin, "Task", key, records.Layout{Revision: schema.Revision, Fields: []string{"name"}, Content: []byte(`[]`)}); err != nil {
+		t.Fatal(err)
+	}
+	links, err = r.TaskContexts(ctx, admin, other.ID, 0)
+	if err != nil || len(links.Items) != 0 || links.Templates["compact"] != key {
+		t.Fatal("missing explicit placement", links, err)
+	}
 }
 
 func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
@@ -120,10 +243,36 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	due := now.Add(-25 * time.Hour)
-	tag := fCreate(t, f.RecordRepository, f.admin, "TaskTag", map[string]any{"name": "Sales"})
+	catalog, err := f.SaveTagCatalog(ctx, f.admin, records.TagCatalog{Items: []records.TagOption{
+		{Label: "Sales", Active: true}, {Label: "Urgent", Active: true}, {Label: "Temporary", Active: true},
+	}})
+	if err != nil || len(catalog.Items) != 3 {
+		t.Fatal("expected three system tags", err)
+	}
+	tagField := f.snapshot().TagField("Task")
+	selected := []any{catalog.Items[1].Key, catalog.Items[0].Key, catalog.Items[2].Key}
 	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
-	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", "tags": []any{map[string]any{"id": tag.ID}}, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+		"priority": "high", "allDay": true,
 		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
+	catalog.Items = catalog.Items[:2]
+	if _, err := f.SaveTagCatalog(ctx, f.admin, catalog); err != nil {
+		t.Fatal(err)
+	}
+	err = f.RecordRepository.run(ctx, f.admin, func(tx *recordTx) error {
+		projection, err := tx.read(records.Ref{Object: "Task", ID: base.ID})
+		if err != nil {
+			return err
+		}
+		delete(projection.Values, tagField)
+		if _, err = tx.repeatTemplate(projection); !errors.Is(err, records.ErrForbidden) {
+			t.Errorf("a masked, nonempty system tag field must block recurrence, got %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -149,6 +298,9 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	for _, row := range rows {
+		if row.Values["priority"] != "high" || row.Values["allDay"] != true {
+			t.Fatal("missing task attributes", row)
+		}
 		if row.ID != base.ID && row.Values["deadline"] != due.Add(24*time.Hour).Format(time.RFC3339) {
 			t.Fatal(row)
 		}
@@ -158,9 +310,13 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		t.Fatal("missing repeated context", err)
 	}
 	for _, item := range page.Items {
-		tags, _ := item.Values["tags"].([]any)
-		if len(tags) != 1 || tags[0].(map[string]any)["id"] != tag.ID {
-			t.Fatal("missing repeated tag", item.ID)
+		tags, _ := item.Values[tagField].([]any)
+		expected := selected
+		if item.ID != base.ID {
+			expected = selected[:2]
+		}
+		if !slices.Equal(tags, expected) {
+			t.Fatal("did not preserve the selected tag keys in order", item.ID)
 		}
 	}
 	var reminders int
@@ -264,7 +420,7 @@ func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 				if len(bookings.Items) != 0 || next.Values["start"] != nil || next.Values["end"] != nil || next.Values["duration"] != nil {
 					t.Fatal(next, bookings)
 				}
-				backlog, err := f.ResourceBacklog(ctx, f.admin, planning.Page{})
+				backlog, err := f.ResourceBacklog(ctx, f.admin, planning.Backlog{})
 				if err != nil || len(backlog.Items) != 1 || backlog.Items[0].ID != next.ID {
 					t.Fatal(backlog, err)
 				}

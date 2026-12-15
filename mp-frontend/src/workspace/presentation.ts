@@ -3,6 +3,8 @@ import { useEffect, useEffectEvent } from 'react'
 import { z } from 'zod'
 import { objectKey } from './schema'
 
+export type Membership = { object: string; field: string; id: string; version: number }
+
 export const scope = z.object({
   revision: z.string(), acl: z.int().nonnegative(), cursor: z.int().nonnegative(), objects: objectKey.array(),
 })
@@ -13,7 +15,8 @@ const frame = z.object({
 
 // HTTP projections cover more than one live table window. Follow the journal
 // for the published dependencies, including rows outside the visible groups.
-export function usePresentationUpdates(current: z.infer<typeof scope> | undefined, csrfToken: string, refresh: (object?: string) => void) {
+export function usePresentationUpdates(current: z.infer<typeof scope> | undefined, csrfToken: string,
+  refresh: (object?: string) => void, mode: 'periodic' | 'changes' = 'periodic') {
   const client = useQueryClient()
   const reload = useEffectEvent(refresh)
   const last = useEffectEvent(() => current?.cursor ?? 0)
@@ -66,11 +69,11 @@ export function usePresentationUpdates(current: z.infer<typeof scope> | undefine
       connect()
       return () => { clearTimeout(timer); socket?.close() }
     })
-    const timer = setInterval(() => { if (!disposed && !document.hidden) reload() }, 15000)
+    const timer = mode === 'periodic' ? setInterval(() => { if (!disposed && !document.hidden) reload() }, 15000) : undefined
     return () => {
       disposed = true
       clearInterval(timer)
       sockets.forEach(close => close())
     }
-  }, [client, csrfToken, objects, current?.revision, current?.acl])
+  }, [client, csrfToken, objects, current?.revision, current?.acl, mode])
 }

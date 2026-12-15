@@ -202,8 +202,8 @@ func checkBrowserSheetJobs(t *testing.T, admin, member recordHTTPFixture, wait f
 	const manager = "/api/web/admin/metadata"
 	var published struct{ Revision string }
 	admin.call("GET", manager, nil, 200, &published)
-	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"SheetOrder": json.RawMessage(`{"fields":{"buyer":{"type":"relation"},"salesperson":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"buyer":{"targets":["JobSample"]},"salesperson":{"targets":["User"]},"tags":{"targets":["JobSample"]}}}`)}}, 200, nil)
-	opts = object{"object": "SheetOrder", "legacy": true, "format": "xlsx", "mapping": []object{{"field": "name", "column": 0}, {"field": "buyer", "column": 1}, {"field": "salesperson", "column": 2}, {"field": "tags", "column": 3}}}
+	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"SheetOrder": json.RawMessage(`{"fields":{"buyer":{"type":"relation"},"salesperson":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"buyer":{"targets":["JobSample"]},"salesperson":{"targets":["User"]},"markers":{"targets":["JobSample"]}}}`)}}, 200, nil)
+	opts = object{"object": "SheetOrder", "legacy": true, "format": "xlsx", "mapping": []object{{"field": "name", "column": 0}, {"field": "buyer", "column": 1}, {"field": "salesperson", "column": 2}, {"field": "markers", "column": 3}}}
 	legacy := excelize.NewFile()
 	defer legacy.Close()
 	for i, cells := range [][]any{{"Дата", "Клиент", "Ответственный", "Метки"}, {"Заказ", "Книга", "jobs-reader@example.com", `["Книга","Папка"]`}} {
@@ -226,7 +226,7 @@ func checkBrowserSheetJobs(t *testing.T, admin, member recordHTTPFixture, wait f
 	admin.call("POST", jobsPath+"exports", object{"object": "SheetOrder"}, 202, &run)
 	wait(admin, run.ID, 1)
 	admin.call("GET", jobsPath+run.ID+"/result", nil, 200, &linked)
-	if len(linked.Rows) != 1 || linked.Rows[0].Values["buyerName"] != "Книга" || linked.Rows[0].Values["salespersonId"] == nil || len(linked.Rows[0].Values["tags"].([]any)) != 2 {
+	if len(linked.Rows) != 1 || linked.Rows[0].Values["buyerName"] != "Книга" || linked.Rows[0].Values["salespersonId"] == nil || len(linked.Rows[0].Values["markers"].([]any)) != 2 {
 		t.Fatal(linked)
 	}
 	admin.call("POST", admin.recordsPath("JobSample"), object{"values": object{"name": "Книга"}}, 201, nil)

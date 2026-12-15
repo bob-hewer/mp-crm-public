@@ -11,6 +11,16 @@ import (
 
 func taskPrivateObject(object string) bool { return object == "Task" || object == "TaskList" }
 
+// Imported lists may have an explicit, immutable owner. Existing and new
+// native lists use the author. Visibility and assignment use the same rule.
+func (t *recordTx) taskListOwner(alias string) string {
+	author := alias + "." + attr("createdById")
+	if _, ok := t.cat.RelationBinding("TaskList", "owner"); !ok {
+		return author // A pinned catalog can predate the ownership migration.
+	}
+	return "COALESCE(" + alias + "." + attr("ownerId") + "," + author + ")"
+}
+
 // A list can narrow the ordinary row mask but never expand it. Apply this
 // before pagination, aggregates and link hydration, including API users.
 func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *[]any) string {
@@ -19,7 +29,7 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 	}
 	subject := addArg(args, t.actor.SubjectID) + "::uuid"
 	allowed := func(list string) string {
-		return "(" + list + "." + attr("private") + " IS NOT TRUE OR " + list + "." + attr("createdById") + "=" + subject + " OR EXISTS(SELECT FROM " + edgeTable("TaskList", "members") + " tm WHERE tm.source_id=" + list + ".id AND tm.target_id=" + subject + "))"
+		return "(" + list + "." + attr("private") + " IS NOT TRUE OR " + t.taskListOwner(list) + "=" + subject + " OR EXISTS(SELECT FROM " + edgeTable("TaskList", "members") + " tm WHERE tm.source_id=" + list + ".id AND tm.target_id=" + subject + "))"
 	}
 	if object == "TaskList" {
 		return allowed("o")
@@ -83,7 +93,7 @@ func (t *recordTx) validateTaskChanges() error {
 			include(&wipTasks, "board", "status")
 		case "TaskList":
 			include(&destination.lists, "board")
-			include(&assignment.lists, "private", "members", "createdBy")
+			include(&assignment.lists, "private", "members", "createdBy", "owner")
 		case "TaskBoard":
 			include(&destination.boards)
 			include(&outcome.boards, "requireOutcome")
@@ -173,7 +183,7 @@ func (t *recordTx) validateTaskChanges() error {
  OR (x.board IS NOT NULL AND b.id IS NULL) OR (l.`+attr("boardId")+` IS NOT NULL AND x.board IS DISTINCT FROM l.`+attr("boardId")+`)
  OR (y.`+attr("boardId")+` IS NOT NULL AND x.board IS DISTINCT FROM y.`+attr("boardId")+`))`)
 	check(assignment, "task_assignment", `SELECT EXISTS(SELECT FROM affected x JOIN `+objectTable("TaskList")+` l ON l.id=x.list
- WHERE l.`+attr("private")+` AND x.assignee IS NOT NULL AND x.assignee<>l.`+attr("createdById")+`
+ WHERE l.`+attr("private")+` AND x.assignee IS NOT NULL AND x.assignee IS DISTINCT FROM `+t.taskListOwner("l")+`
  AND NOT EXISTS(SELECT FROM `+edgeTable("TaskList", "members")+` m WHERE m.source_id=x.list AND m.target_id=x.assignee))`)
 	check(outcome, "task_outcome", `SELECT EXISTS(SELECT FROM affected x
  LEFT JOIN `+objectTable("TaskBoard")+` b ON b.id=x.board

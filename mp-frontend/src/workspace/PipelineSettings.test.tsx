@@ -58,6 +58,32 @@ it('edits the shared object draft without publishing, and discards cancelled sta
   expect(screen.getByRole('button', { name: 'Queue' })).toBeVisible()
 })
 
+it('creates an independent pipeline on the same status field and preserves the primary graph when editing limits', async () => {
+  const current = start()
+  const original = readGraph(current())!
+  fireEvent.click(screen.getByRole('button', { name: 'Add pipeline' }))
+  const editor = within(screen.getByRole('dialog'))
+  fireEvent.change(editor.getByRole('textbox', { name: 'New pipeline name' }), { target: { value: 'Support' } })
+  fireEvent.change(editor.getByRole('textbox', { name: 'Pipeline key' }), { target: { value: 'main' } })
+  expect(editor.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fireEvent.change(editor.getByRole('textbox', { name: 'Pipeline key' }), { target: { value: 'support' } })
+  fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
+  expect(current().fields?.pipeline.settings).toMatchObject({
+    defaultValue: 'main', options: [{ key: 'main', label: 'Main' }, { key: 'support', label: 'Support' }],
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '3' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(readGraph(current(), 'support')).toMatchObject({ wip: 3, field: 'stage', selector: 'pipeline' })
+  expect(readGraph(current(), 'main')).toMatchObject(original)
+  expect(readGraph(current(), 'main')?.wip).toBeUndefined()
+  expect(screen.getByRole('button', { name: 'Disable all pipelines' })).toBeVisible()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Pipeline' }))
+  await userEvent.click(screen.getByRole('option', { name: 'Main' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  expect(screen.getByRole('button', { name: 'In progress' })).toBeVisible()
+})
+
 it('validates limits and binds only the published processes enabled for this object and transition', async () => {
   const current = start()
   fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
@@ -154,7 +180,7 @@ it('requires confirmation to disable a pipeline and keeps the original stage fie
   expect(screen.getByRole('button', { name: 'Enable pipeline' })).toBeVisible()
 })
 
-it('allows activating stages from a shared list defined on another object without copying it locally', async () => {
+it('allows activating stages from a shared list without copying it locally', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })))
   const change = vi.fn<(next: Definition) => void>()
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
@@ -162,7 +188,7 @@ it('allows activating stages from a shared list defined on another object withou
   function Editor() {
     const [definition, set] = useState<Definition>(source)
     return <PipelineSettings dark={false} object="Order" definition={definition} csrfToken="session" allowNewField={false}
-      catalogs={{ [id]: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] }}
+      catalogs={{ [id]: { name: 'Stages', multiUse: true, options: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] } }}
       onChange={next => { set(next); change(next) }} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -173,6 +199,7 @@ it('allows activating stages from a shared list defined on another object withou
   expect(next.fields).toEqual(source.fields)
   expect(next.settings).not.toHaveProperty('optionCatalogs')
   expect(readGraph(next)?.field).toBe('phase')
+  expect(screen.getByRole('button', { name: 'Add stage' })).toBeDisabled()
   fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
   fireEvent.click(screen.getByRole('button', { name: 'Received' }))
   expect(screen.getByRole('textbox', { name: 'Stage name' })).toBeDisabled()

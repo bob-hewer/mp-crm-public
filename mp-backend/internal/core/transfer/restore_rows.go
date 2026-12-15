@@ -159,20 +159,18 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 	case "TaskList":
 		moveValue(v, "isPrivate", "private")
 	case "Task":
-		// These four values describe source state. The destination scheduler
-		// has different rules and must never interpret them as commands.
-		moveValue(v, "completedAt", "importedCompletedAt")
-		moveValue(v, "isCrmRoot", "importedCrmRoot")
+		// The native completion time and root flag retain their v1 keys.
+		// The two remaining workflow flags are historical values only.
+		if v["taskOutcome"] != nil && TaskOutcomeStatus(stringValue(v, "taskOutcome")) == "" {
+			return SectionError("legacy_record")
+		}
+		if v["status"] == nil {
+			v["status"] = backlogStatus(v)
+		}
 		moveValue(v, "workflowStatus", "importedWorkflowStatus")
 		moveValue(v, "rollUpDueDate", "importedRollUpDueDate")
 		moveValue(v, "dueAt", "deadline")
-		moveValue(v, "taskOutcome", "outcome")
-		if v["status"] == nil {
-			v["status"] = "open"
-			if v["completed"] == true {
-				v["status"] = "completed"
-			}
-		}
+		delete(v, "taskOutcome")
 		delete(v, "completed")
 		if v["descriptionMarkdown"] != nil {
 			v["description"] = v["descriptionMarkdown"]
@@ -200,6 +198,10 @@ func (p *RestorePlan) restoreValues(c *metadata.Catalog, ref records.Ref, values
 	attachments := map[string]any{}
 	bad := SectionError("legacy_record")
 	for key, v := range values {
+		if key == "tags" {
+			delete(values, key)
+			continue
+		}
 		f, t, ok := c.RecordField(ref.Object, key)
 		if !ok {
 			if !factoryObject(ref.Object) {
@@ -328,18 +330,16 @@ func (p *RestorePlan) accessRows() error {
 // a history entry or a record link against the destination catalog.
 func DestinationField(source, field string) string {
 	switch source + "." + field {
+	case "Performer.wipLimit":
+		return "taskWipLimit"
 	case "User.displayName":
 		return "name"
 	case "User.username":
 		return "login"
 	case "User.accountType":
 		return "userType"
-	case "Task.completed":
+	case "Task.completed", "Task.taskOutcome", "Task.stageId":
 		return "status"
-	case "Task.completedAt":
-		return "importedCompletedAt"
-	case "Task.isCrmRoot":
-		return "importedCrmRoot"
 	case "Task.workflowStatus":
 		return "importedWorkflowStatus"
 	case "Task.rollUpDueDate":
@@ -352,16 +352,10 @@ func DestinationField(source, field string) string {
 		return "list"
 	case "Task.dueAt":
 		return "deadline"
-	case "Task.taskOutcome":
-		return "outcome"
 	case "Task.typeId":
 		return "taskType"
 	case "Task.boardId":
 		return "board"
-	case "Task.stageId":
-		return "status"
-	case "TaskList.owner":
-		return "members"
 	case "TaskList.isPrivate":
 		return "private"
 	case "Booking.responsible":

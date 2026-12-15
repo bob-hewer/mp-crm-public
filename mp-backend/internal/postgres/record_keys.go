@@ -86,11 +86,11 @@ func (r *AccountRepository) WithCatalog(snapshot catalogSnapshot) *AccountReposi
 	return &configured
 }
 
-func (r *AccountRepository) requireKeyManager(ctx context.Context, tx pgx.Tx, p iam.Principal) error {
+func (r *AccountRepository) requireKeyManager(ctx context.Context, tx pgx.Tx, p iam.Principal, action string) error {
 	if r.catalog == nil {
 		return lockAdministrator(ctx, tx, p, iam.ErrKeyForbidden)
 	}
-	return requireSettings(ctx, tx, r.catalog, p, "apiKeys", "update", iam.ErrKeyForbidden)
+	return requireSettings(ctx, tx, r.catalog, p, "apiKeys", action, iam.ErrKeyForbidden)
 }
 
 func (r *AccountRepository) ListRecordKeys(ctx context.Context, actor iam.Principal, search string, limit, offset int) (iam.RecordKeyPage, error) {
@@ -99,7 +99,7 @@ func (r *AccountRepository) ListRecordKeys(ctx context.Context, actor iam.Princi
 	}
 	page := iam.RecordKeyPage{Items: []iam.RecordKeyInfo{}}
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := r.requireKeyManager(ctx, tx, actor); err != nil {
+		if err := r.requireKeyManager(ctx, tx, actor, "read"); err != nil {
 			return err
 		}
 		// One API user is created with each key. Rotation keeps both identities
@@ -140,7 +140,7 @@ func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Princ
 	token, digest := newKeySecret()
 	grant := iam.RecordKeyGrant{Token: token, Scopes: scopes}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
+		if err := r.requireKeyManager(ctx, tx, issuer, "create"); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id,object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&grant.UserID); err != nil {
@@ -176,7 +176,7 @@ func (r *AccountRepository) RotateRecordKey(ctx context.Context, issuer iam.Prin
 	token, digest := newKeySecret()
 	grant := iam.RecordKeyGrant{Token: token}
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
+		if err := r.requireKeyManager(ctx, tx, issuer, "update"); err != nil {
 			return err
 		}
 		err := tx.QueryRow(ctx, `UPDATE `+recordKeys+` k SET digest=$2,generation=generation+1
@@ -200,7 +200,7 @@ func (r *AccountRepository) RevokeRecordKey(ctx context.Context, issuer iam.Prin
 		return iam.ErrInvalidKeyRequest
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
+		if err := r.requireKeyManager(ctx, tx, issuer, "update"); err != nil {
 			return err
 		}
 		// Keep the API User and its UUID for audit references after revocation.

@@ -14,6 +14,7 @@ type RecordEditor = {
   save: ReturnType<typeof createRecordPatcher>
   snapshot?: RecordRow & { object: string }
   paused?: boolean
+  checkingAccess?: boolean
   preview: (change: RelationPreview) => () => void
   error: string
   conflict: string
@@ -34,7 +35,9 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   object: string
   csrfToken: string
   paused?: boolean
+  access?: 'checking' | 'granted' | 'denied'
   onPendingChange?: (pending: boolean) => void
+  onSaved?: () => void
   onFailure?: (reason: unknown) => void
 } & ({ snapshot: RecordRow; id?: never; version?: never; children: ReactNode | ((row: RecordRow) => ReactNode) }
   | { snapshot?: never; id: string; version: number; children: ReactNode })
@@ -42,14 +45,15 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
 // A session owns one queue. A new row revision must not remount editors or
 // turn a second edit into a concurrent write against the old version.
 export function RecordFields(props: FieldProps) {
-  const { object, csrfToken, error, conflict, children } = props
+  const { object, csrfToken, error, conflict, children, onSaved } = props
   const { id, version } = props.snapshot ?? props
   const snapshot = useMemo(() => props.snapshot && { ...props.snapshot, object }, [props.snapshot, object])
   const [previews, setPreviews] = useState<RelationPreview[]>([])
   const [detail, setDetail] = useState<Pick<RecordRow, 'id' | 'version' | 'warnings'>>()
   const diagnostics = useCallback(({ id, version, warnings }: RecordRow) => {
     setDetail({ id, version, warnings })
-  }, [])
+    onSaved?.()
+  }, [onSaved])
   const preview = useCallback((change: RelationPreview) => {
     setPreviews(previous => [...previous, change])
     return () => setPreviews(previous => previous.filter(item => item !== change))
@@ -85,8 +89,8 @@ export function RecordFields(props: FieldProps) {
   useLayoutEffect(() => {
     if (snapshot) session.save.observe(snapshot)
     else session.save.observeVersion(version)
-    session.save.setPaused(!!props.paused)
-  }, [session, snapshot, version, props.paused])
+    session.save.setPaused(!!props.paused || props.access === 'checking', props.access !== 'denied')
+  }, [session, snapshot, version, props.paused, props.access])
   let display = props.snapshot
   if (display && detail?.id === display.id && detail.version === display.version && !display.warnings) {
     display = { ...display, warnings: detail.warnings }
@@ -97,7 +101,8 @@ export function RecordFields(props: FieldProps) {
   return (
     <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
       address: { object, id, fieldLabel: props.fieldLabel },
-      diagnostics, track, failure, paused: props.paused }}>
+      diagnostics, track, failure, paused: props.paused || props.access === 'checking',
+      checkingAccess: !props.paused && props.access === 'checking' }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
   )
@@ -250,7 +255,9 @@ export function useFieldDraft<T>(
           accepted.current = baseline.current = draft
           return
         }
-        if (record.paused) throw new RecordRequestError(503)
+        // A second blur may arrive while the first write's live version is
+        // being authorized. Queue it behind that check, not a disconnection.
+        if (record.paused && !record.checkingAccess) throw new RecordRequestError(503)
         if (!writer) throw new Error('A record field needs a writable attribute mapping')
         let operation
         if (typeof writer === 'function') {
@@ -465,6 +472,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         if (event.key !== 'Escape' && event.key !== 'Enter') return
         const target = event.target as HTMLElement
         const field = event.currentTarget
+        // An embedded form (for example a related table cell) owns its keyboard.
+        if (target.closest('[data-field-usage="admin"]')) return
         const enter = event.key === 'Enter'
         if (!field.contains(target) && target.closest('[role="dialog"]')) return
         // Some option lists continue the same edit by focusing another segment.

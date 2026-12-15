@@ -1,14 +1,17 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
 import { BookingDialog } from './BookingDialog'
-import { Calendar } from './Calendar'
+import { Calendar, WorkspaceCalendar } from './Calendar'
 import { Planning } from './Planning'
+import { useWorkspacePreferences } from './preferences'
+import { useCalendarFilters } from './useCalendarFilters'
+import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const taskId = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -16,12 +19,67 @@ const props = { dark: false, csrfToken: 'csrf' }
 const booking = { ...props, day: new Date(2026, 5, 1),
   resources: [{ id, version: 3, values: { name: 'Room' } }], close: vi.fn() }
 
-function mount(child: ReactNode) {
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <FieldSet locale="en" usage="admin">{child}</FieldSet>
+function mount(child: ReactNode, locale: 'ru' | 'en' = 'en') {
+  return render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale={locale} usage="admin">{child}</FieldSet>
   </QueryClientProvider></I18nProvider>)
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
+
+it('restores the global calendar week, layout and date without carrying it to another user', async () => {
+  const show = (subject: string) => mount(<WorkspaceStorageContext value={workspaceStorage(subject)}>
+    <WorkspaceCalendar {...props} settings={{}} available={[]} open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />
+  </WorkspaceStorageContext>)
+  const first = show(id)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Week' }))
+  await user.click(screen.getByRole('button', { name: 'Schedule' }))
+  const title = () => screen.getByRole('heading', { level: 2 }).textContent
+  const previous = title()
+  await user.click(screen.getByRole('button', { name: 'Next week' }))
+  await waitFor(() => expect(title()).not.toBe(previous))
+  const next = title()
+  first.unmount()
+  const restored = show(id)
+  expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(title()).toBe(next))
+  restored.unmount()
+  show(taskId)
+  expect(screen.getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('restores queued calendar filters over a partial save but leaves a different server selection intact', async () => {
+  function show(hidden: string[]) {
+    const client = new QueryClient()
+    client.setQueryData(['web', 'workspace', id], { canManage: false,
+      workspace: { revision: 1, formatVersion: 1, values: {} },
+      personal: { revision: 1, values: { calendar: { hidden, colorByObject: false } } },
+    })
+    const storage = workspaceStorage(id)
+    return renderHook(() => useCalendarFilters(useWorkspacePreferences(id, 'csrf')), {
+      wrapper: ({ children }) => <WorkspaceStorageContext value={storage}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </WorkspaceStorageContext>,
+    })
+  }
+  const send = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', send)
+  const selected = show([])
+  act(() => selected.result.current.setDraft({ hidden: ['Task'] }))
+  act(() => selected.result.current.setDraft({ hidden: ['Task', 'Order'] }))
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  selected.unmount()
+  const partial = show(['Task'])
+  expect(partial.result.current.current).toEqual({ hidden: ['Task', 'Order'], colorByObject: false })
+  partial.unmount()
+  const changed = show(['Contact'])
+  expect(changed.result.current.current?.hidden).toEqual(['Contact'])
+  expect(send).toHaveBeenCalledTimes(1)
+})
 
 it('keeps early hours available when opening the day view for a timed field', async () => {
   const start = { type: 'datetime', multiple: false, create: true, update: false,
@@ -34,6 +92,31 @@ it('keeps early hours available when opening the day view for a timed field', as
   await userEvent.click(await screen.findByRole('button', { name: 'Day' }))
   await waitFor(() => expect(document.querySelector('.calendar-hour-label')).toBeTruthy())
   expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
+})
+
+it('projects only readable sort fields and shows related calendar events in the selected order', async () => {
+  const field = (key: string, type: string, kind = type) => ({
+    type, multiple: false, create: true, update: false,
+    attributes: [{ key, kind, role: 'value', sortable: true, operators: ['lt', 'gte'] }],
+  })
+  const fields = { start: field('start', 'date'), name: field('name', 'text'), fee: field('feeValue', 'currency', 'decimal'),
+    hidden: { ...field('hidden', 'text'), settings: { presentation: { list: false } } } }
+  const schema = { object: 'Order', revision: 'v1', fields, maxHops: 2 }
+  const membersOf = { object: 'Account', id, version: 1, field: 'orders' }
+  const order = [{ field: 'removed' }, { field: 'hidden' }, { field: 'feeValue', desc: true }]
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { from: start } = JSON.parse(String(init.body))
+    const items = [{ id, name: 'Lower', feeValue: '5.1' }, { id: taskId, name: 'Higher', feeValue: '10' }]
+      .map(({ id, ...values }) => ({ source: 0, allDay: true, row: { id, version: 1, values: { ...values, start } } }))
+    return Response.json({ scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items, sources: [{}] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} open={vi.fn()} membersOf={membersOf} order={order} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent(/Higher.*Lower/))
+  const [request] = JSON.parse(String(fetcher.mock.calls[0][1].body)).sources
+  expect(request).toMatchObject({ membersOf, query: { fields: ['fee'] } })
+  expect(request.query).not.toHaveProperty('sort')
+  expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('5.1')
 })
 
 it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {
@@ -56,6 +139,7 @@ it('keeps an unavailable saved resource out of the calendar and requires an expl
 
 it('requires a new availability check after changing units and reports invalid quantities', async () => {
   const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/records')) return Response.json({ revision: 'r', items: [] })
     if (url.endsWith('backlog')) return Response.json({ items: [] })
     const body = JSON.parse(String(init.body))
     return Response.json([{ start: body.start, end: body.end }])
@@ -80,6 +164,26 @@ it('requires a new availability check after changing units and reports invalid q
   expect(units).toHaveAttribute('aria-invalid', 'true')
 })
 
+it('draws a category timeline from its visible resources without loading the general catalog or another category', async () => {
+  const category = { id: taskId, version: 1, values: { name: 'Studio', kind: 'person', requiresPresence: true } }
+  const role = (sectionId: string, label: string) => ({
+    id: sectionId === taskId ? id : taskId, version: 3, values: { kind: 'person', name: label, sectionId },
+    relationAccess: { section: { canOpen: true } },
+  })
+  const fetcher = vi.fn(async () => Response.json({ items: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Planning {...props} timeline scope={{ category, resources: [role(taskId, 'Alex'), role(id, 'Other')] }}
+    schema={{ object: 'PlanningResource', revision: 'v1', fields: {}, maxHops: 2 }} />, 'ru')
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent('Studio · Alex'))
+  expect(document.querySelector('.crm-calendar')).toHaveTextContent('Ресурсы')
+  expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('Other')
+  expect(fetcher.mock.calls.length).toBeGreaterThan(0)
+  for (const [url, init] of vi.mocked(fetch).mock.calls) {
+    expect(url).toBe('/api/web/planning/calendar')
+    expect(JSON.parse(String(init?.body)).resourceIds).toEqual([id])
+  }
+})
+
 it('releases a booking against both current versions and safely repeats a lost reply', async () => {
   const done = vi.fn()
   const keys: (string | null)[] = []
@@ -102,4 +206,23 @@ it('releases a booking against both current versions and safely repeats a lost r
   await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
   expect(keys[0]).toBeTruthy()
   expect(keys[1]).toBe(keys[0])
+})
+
+it('keeps the dates when releasing a closed task and does not offer a conflicting schedule change', async () => {
+  const done = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, values: {
+      name: 'Studio', taskId, performerId: null, start: '2026-03-01T10:00:00Z', end: '2026-03-01T11:00:00Z',
+    }, relationAccess: { task: { canOpen: true } } })
+    if (url.endsWith('Task/' + taskId)) return Response.json({ id: taskId, version: 12, values: { status: 'completed' } })
+    expect(url).toBe('/api/web/planning/reservations/release')
+    expect(JSON.parse(String(init.body))).toEqual({ id, version: 7, taskVersion: 12 })
+    return new Response(null, { status: 204 })
+  }))
+  mount(<BookingDialog {...booking} bookingId={id} done={done} />)
+  await screen.findByText('Studio')
+  expect(screen.queryByRole('button', { name: 'Edit booking' })).toBeNull()
+  expect(screen.getByText('The closed task keeps its schedule.')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Release booking' }))
+  await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
 })

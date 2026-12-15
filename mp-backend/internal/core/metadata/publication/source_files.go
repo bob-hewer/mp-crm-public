@@ -24,13 +24,24 @@ type sourceImages struct {
 	accepted                 string
 }
 
-var directories = [...]string{ObjectDefinitions: "definition/objects", ObjectPolicies: "acl/objects", FieldTypes: "definition/field-types", AdminPolicies: "acl/admin", FilePolicies: "acl/files", RoleDefinitions: "acl/roles"}
+var directories = [...]string{
+	ObjectDefinitions: "definition/objects", ObjectPolicies: metadata.ObjectACLDirectory,
+	FieldTypes: "definition/field-types", AdminPolicies: "acl/admin", FilePolicies: "acl/files",
+	RoleDefinitions: metadata.RoleDefinitionDirectory, CatalogDefinitions: metadata.CatalogDirectory,
+}
 
 func (c Changes) entries() []map[string]json.RawMessage {
-	return []map[string]json.RawMessage{c.Objects, c.ACL, c.FieldTypes, c.Admin, c.Files, c.Roles}
+	return []map[string]json.RawMessage{
+		ObjectDefinitions: c.Objects, ObjectPolicies: c.ACL, FieldTypes: c.FieldTypes,
+		AdminPolicies: c.Admin, FilePolicies: c.Files, RoleDefinitions: c.Roles, CatalogDefinitions: c.Catalogs,
+	}
 }
 func (c Changes) count() int {
-	return len(c.Objects) + len(c.ACL) + len(c.FieldTypes) + len(c.Admin) + len(c.Files) + len(c.Roles)
+	total := 0
+	for _, entries := range c.entries() {
+		total += len(entries)
+	}
+	return total
 }
 
 type fileOverlay struct {
@@ -134,7 +145,11 @@ func (s sources) versionChanges(ch *Changes) (map[string][]byte, error) {
 			}
 		}
 	}
-	out := Changes{Objects: map[string]json.RawMessage{}, ACL: map[string]json.RawMessage{}, FieldTypes: map[string]json.RawMessage{}, Admin: map[string]json.RawMessage{}, Files: map[string]json.RawMessage{}, Roles: map[string]json.RawMessage{}}
+	out := Changes{
+		Objects: map[string]json.RawMessage{}, ACL: map[string]json.RawMessage{}, FieldTypes: map[string]json.RawMessage{},
+		Admin: map[string]json.RawMessage{}, Files: map[string]json.RawMessage{}, Roles: map[string]json.RawMessage{},
+		Catalogs: map[string]json.RawMessage{},
+	}
 	sets = out.entries()
 	for f := range s.observed {
 		if _, ok := result[f]; !ok {

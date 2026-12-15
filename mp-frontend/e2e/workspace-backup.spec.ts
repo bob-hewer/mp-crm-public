@@ -32,9 +32,13 @@ test('an administrator previews a compatible subset and verifies the committed c
       revision: step === 'apply' ? 'accepted' : 'fixture',
     } })
   })
-  await page.route('**/api/web/admin/metadata', route => {
+  let releaseCheck!: () => void
+  const check = new Promise<void>(resolve => { releaseCheck = resolve })
+  await page.route('**/api/web/admin/metadata', async route => {
     expect(route.request().method()).toBe('GET')
     requests.push('verify')
+    await check
+    if (requests.length === 4) return route.fulfill({ json: { revision: 'newer' } })
     return route.fulfill({ json: { revision: 'accepted' } })
   })
   await page.goto('/crm/backup')
@@ -49,8 +53,111 @@ test('an administrator previews a compatible subset and verifies the committed c
   expect(requests).toEqual(['sections', 'preview'])
   const apply = page.getByRole('button', { name: 'Import selection' })
   await apply.click()
-  await expect(page.getByText('Import verified')).toBeVisible()
+  await expect(page.getByText('Checking the catalog revision…')).toBeVisible()
+  await expect(page.getByText('Import completed')).toBeInViewport()
+  await expect(page.getByText('Records imported · 0')).toBeVisible()
   await expect(apply).toHaveCount(0)
   await expect(page.getByText(/Catalog revision.*accepted/)).toBeVisible()
-  expect(requests).toEqual(['sections', 'preview', 'apply', 'verify'])
+  const retry = page.getByRole('button', { name: 'Check catalog revision again' })
+  await expect(retry).toBeDisabled()
+  releaseCheck()
+  await expect(page.getByRole('alert')).toContainText('differs from')
+  await retry.click()
+  await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
+  await expect(page.getByText('Import completed')).toBeVisible()
+  await page.getByRole('button', { name: 'Choose another archive' }).click()
+  await expect(page.getByLabel('Configuration ZIP')).toBeEnabled()
+  await expect(page.getByText('Import completed')).toHaveCount(0)
+  expect(requests).toEqual(['sections', 'preview', 'apply', 'verify', 'verify'])
+})
+
+test('a full transfer shows affected roles and fields before confirmation and keeps the warning counts on the receipt', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const selected = ['entity:Invoice']
+  const unsupported = ['access', 'records:User']
+  const digest = '2'.repeat(64)
+  const requests: string[] = []
+  const rights = ['settings.read', 'settings.update', 'users.read', 'users.create', 'users.update', 'roles.read',
+    'roles.create', 'roles.update', 'sharedFilters.update', 'jobs.update', 'jobs.*']
+  const positions = [
+    ['v:new', 'v:review'], ['v:review', 'v:won'], ['u', 'v:closed'], ['v:sent', 'u'],
+  ].map(([savedColumn, currentColumn], index) => ({
+    section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch',
+    recordId: '61157829-f542-4621-b0b6-6b7cd8b715a' + index, savedColumn, currentColumn,
+  }))
+  const warningDetails = [
+    { code: 'legacy_board_inactive', count: positions.length, examples: positions },
+    { code: 'legacy_permission_admin', count: rights.length,
+      examples: rights.map(setting => ({ section: 'permissions', role: 'sales_lead', setting })) },
+    { code: 'legacy_view_color', count: 2, examples: [
+      { section: 'list', object: 'Invoice', field: 'assignee.name', setting: 'tableColoring' },
+    ] },
+    { code: 'legacy_permission_module', count: 13, examples: [
+      { section: 'permissions', role: 'sales_lead', setting: 'tasks.read' },
+    ] },
+  ]
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    const step = pathname.split('/').at(-1)!
+    requests.push(step)
+    if (step === 'sections') return route.fulfill({ json: { selected, unsupported, restoreAvailable: true } })
+    expect(searchParams.get('restore')).toBe('true')
+    expect(searchParams.get('digest')).toBe(step === 'apply' ? digest : null)
+    return route.fulfill({ json: {
+      selected: [...selected, ...unsupported], unsupported: [], digest, objects: ['Invoice'], records: 3,
+      revision: step === 'apply' ? 'accepted' : 'fixture',
+      warnings: warningDetails.map(item => item.code), warningDetails,
+    } })
+  })
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision: 'accepted' } }))
+  await page.goto('/crm/backup')
+  await page.getByLabel('Configuration ZIP').setInputFiles({
+    name: 'v1.zip', mimeType: 'application/octet-stream', buffer: Buffer.from('archive fixture'),
+  })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await page.getByRole('button', { name: 'Preview import' }).click()
+  await expect(page.getByText('Import preview with warnings')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apply transfer' })).toHaveCount(0)
+  const previous = page.getByRole('region', { name: 'Positions in previous columns' })
+  await previous.getByRole('button', { name: /Occurrences · 4/ }).click()
+  const column = (key: string) => key === 'u' ? 'unassigned' : key.slice(2)
+  for (const { recordId, savedColumn, currentColumn } of positions) {
+    const row = previous.getByText(new RegExp('Order.*status.*Record ' + recordId))
+    await expect(row).toContainText('Manual position from column ' + column(savedColumn))
+    await expect(row).toContainText('Column from the record ' + column(currentColumn))
+  }
+  await previous.getByRole('button', { name: /Occurrences · 4/ }).click()
+  const access = page.getByRole('region', { name: 'Access and data' })
+  const admin = access.getByRole('button', { name: /Occurrences · 11/ })
+  const permissions = access.getByRole('list', { name: 'Archive details' })
+  await admin.click()
+  await expect(permissions.getByRole('listitem')).toHaveCount(11)
+  for (const right of rights) await expect(permissions).toContainText('Setting ' + right + ' (')
+  await expect(permissions).toContainText('jobs.update (cancel and retry background jobs)')
+  await admin.click()
+  const toggle = access.getByRole('button', { name: /Occurrences · 13/ })
+  const role = access.getByText(/Permissions.*Role sales_lead.*Setting tasks.read/)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.press('Enter')
+  await expect(role).toBeVisible()
+  await toggle.press('Space')
+  await expect(role).toBeHidden()
+  const appearance = page.getByRole('region', { name: 'Appearance' })
+  await appearance.getByRole('button', { name: /Occurrences · 2/ }).click()
+  await expect(appearance.getByText(/List.*Object Invoice.*Field assignee.name.*Setting tableColoring/)).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview'])
+  await page.getByRole('button', { name: 'Transfer with omissions' }).click()
+  await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
+  await expect(page.getByText('Import completed with warnings')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose another archive' })).toHaveCount(0)
+  await expect(page.getByText('Warnings · 3')).toBeVisible()
+  await admin.click()
+  await expect(permissions.getByRole('listitem')).toHaveCount(11)
+  await admin.click()
+  await toggle.click()
+  await expect(role).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview', 'apply'])
 })

@@ -13,6 +13,7 @@ import (
 type queryOrder struct {
 	fingerprint [32]byte
 	terms       []queryTerm
+	privateRank bool
 }
 
 type queryTerm struct {
@@ -41,6 +42,9 @@ func (o queryOrder) checksum(p queryPosition) string {
 }
 
 func (o queryOrder) encode(p queryPosition) (string, error) {
+	if o.privateRank {
+		p.Values = nil
+	}
 	b, err := json.Marshal(queryCursor{o.checksum(p), p})
 	if err != nil {
 		return "", err
@@ -60,7 +64,11 @@ func (o queryOrder) decode(token string) (queryPosition, error) {
 	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(token)
 	var c queryCursor
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Checksum != o.checksum(c.queryPosition) || !records.ValidID(c.ID) || len(c.Values) != len(o.terms) {
+	values := len(o.terms)
+	if o.privateRank {
+		values = 0
+	}
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Checksum != o.checksum(c.queryPosition) || !records.ValidID(c.ID) || len(c.Values) != values {
 		return queryPosition{}, records.ErrInvalid
 	}
 	return c.queryPosition, nil
@@ -84,7 +92,18 @@ func (t *recordTx) queryOrder(object string, q records.Query, plan *selection) (
 	if err != nil {
 		return queryOrder{}, err
 	}
+	// A relation table adds the source object, ID, field and version outside
+	// records.Query. Preserve existing cursors for ordinary table reads.
+	if len(plan.cursorScope) > 0 {
+		fingerprint = sha256.Sum256(append(fingerprint[:], plan.cursorScope...))
+	}
 	order := queryOrder{fingerprint: fingerprint}
+	if plan.manualBoard {
+		order.privateRank = true
+		order.terms = []queryTerm{{expression: "bp.rank_value", cast: "bigint"}}
+		plan.sortKeys = []string{"bp.rank_value::text"}
+		return order, nil
+	}
 	seen := map[string]bool{}
 	for _, sort := range q.Sort {
 		if seen[sort.Field] {

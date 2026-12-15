@@ -41,6 +41,7 @@ type objectSaveJournal struct {
 	Admin      map[string]objectSaveFile `json:"admin,omitempty"`
 	Files      map[string]objectSaveFile `json:"files,omitempty"`
 	Roles      map[string]objectSaveFile `json:"roles,omitempty"`
+	Catalogs   map[string]objectSaveFile `json:"catalogs,omitempty"`
 }
 
 type objectSaveFile struct {
@@ -62,6 +63,7 @@ func (j *objectSaveJournal) collections() []map[string]objectSaveFile {
 	return []map[string]objectSaveFile{
 		publication.ObjectDefinitions: j.Objects, publication.ObjectPolicies: j.ACL,
 		publication.FieldTypes: j.FieldTypes, publication.AdminPolicies: j.Admin, publication.FilePolicies: j.Files, publication.RoleDefinitions: j.Roles,
+		publication.CatalogDefinitions: j.Catalogs,
 	}
 }
 
@@ -71,6 +73,8 @@ func validSourceKey(collection publication.Collection, name string) bool {
 		return metadata.ValidObjectKey(name)
 	case publication.RoleDefinitions:
 		return metadata.ValidRoleKey(name)
+	case publication.CatalogDefinitions:
+		return metadata.ValidCatalogID(name)
 	case publication.FieldTypes:
 		return metadata.ValidFieldTypeKey(name)
 	case publication.AdminPolicies, publication.FilePolicies:
@@ -83,8 +87,10 @@ func validSourceKey(collection publication.Collection, name string) bool {
 func (j *objectSaveJournal) validate() error {
 	suffix, prefixed := strings.CutPrefix(j.Temporary, ".mpcrm-save-")
 	additional := len(j.FieldTypes) + len(j.Admin) + len(j.Files)
-	if j.Version < 1 || j.Version > 5 || j.Version < 5 && len(j.Roles) != 0 || j.Version < 4 && additional != 0 || j.Version == 1 && len(j.ACL) != 0 || !filepath.IsAbs(j.Directory) || !(validSaveHash(j.Base) || j.Version >= 2 && j.Base == "") || !validSaveHash(j.Next) ||
-		!prefixed || !validSaveHash(suffix) || len(j.Objects)+len(j.ACL)+len(j.Roles)+additional == 0 {
+	if j.Version < 1 || j.Version > 6 || j.Version < 6 && len(j.Catalogs) != 0 || j.Version < 5 && len(j.Roles) != 0 ||
+		j.Version < 4 && additional != 0 || j.Version == 1 && len(j.ACL) != 0 || !filepath.IsAbs(j.Directory) ||
+		!(validSaveHash(j.Base) || j.Version >= 2 && j.Base == "") || !validSaveHash(j.Next) ||
+		!prefixed || !validSaveHash(suffix) || len(j.Objects)+len(j.ACL)+len(j.Roles)+len(j.Catalogs)+additional == 0 {
 		return errors.New("invalid object save journal header")
 	}
 	for collection, set := range j.collections() {
@@ -215,6 +221,8 @@ func openSourceDir(path string, collection publication.Collection, create bool) 
 		parent, child = "acl", "files"
 	case publication.RoleDefinitions:
 		parent, child = "acl", "roles"
+	case publication.CatalogDefinitions:
+		parent, child, _ = strings.Cut(metadata.CatalogDirectory, "/")
 	default:
 		return nil, errors.New("unknown metadata source collection")
 	}
@@ -344,10 +352,11 @@ func stageChecked(directory, stateDir, baseRevision, newRevision string, changes
 		return files
 	}
 	j := objectSaveJournal{
-		Version: 5, Directory: abs, Base: baseRevision, Next: newRevision,
+		Version: 6, Directory: abs, Base: baseRevision, Next: newRevision,
 		Temporary: ".mpcrm-save-" + saveHash([]byte(rand.Text())),
 		Objects:   entries(changes.Objects), ACL: entries(changes.ACL),
 		FieldTypes: entries(changes.FieldTypes), Admin: entries(changes.Admin), Files: entries(changes.Files), Roles: entries(changes.Roles),
+		Catalogs: entries(changes.Catalogs),
 	}
 	if err := j.validate(); err != nil {
 		return err

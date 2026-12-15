@@ -2,6 +2,8 @@ import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { z } from 'zod'
+import { useWorkspaceState } from './workspace-state'
 import en from '../../resources/i18n/en/shell-settings.json'
 import ru from '../../resources/i18n/ru/shell-settings.json'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -23,8 +25,9 @@ const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMes
 const sections = ['sizes', 'colors'] as const
 type Props = { general: boolean; appearance: ReturnType<typeof useEntryPreferences>; accent?: Tone['palette'] }
 
-function Sections({ dark, label, items }: { dark: boolean; label: string; items: { key: string; name: string; content: ReactNode }[] }) {
-  const [selected, select] = useState(items[0].key)
+function Sections({ scope, dark, label, items }: { scope: string; dark: boolean; label: string; items: { key: string; name: string; content: ReactNode }[] }) {
+  const [saved, select] = useWorkspaceState('settings.appearance.' + scope, z.string(), items[0].key)
+  const selected = items.some(item => item.key === saved) ? saved : items[0].key
   return <Tabs.Root value={selected} onValueChange={select} className="grid min-w-0 gap-2">
     <ViewTabList dark={dark} label={label} variant="pill" tone="neutral">
       {items.map(({ key, name }) => <ViewTab key={key} value={key} name={name} active={selected === key} />)}
@@ -124,7 +127,7 @@ export function Appearance({ general, appearance, accent }: Props) {
         {schemes.map(id => <ButtonControl key={id} appearance={mode === id ? primary : action}
           label={label(id + 'Preview')} onClick={() => changeMode(id)} />)}
       </div>
-      <Sections dark={dark} label={text('settingsTitle')} items={sections.map(tab => ({
+      <Sections scope={layer} dark={dark} label={text('settingsTitle')} items={sections.map(tab => ({
         key: tab, name: text(tab), content: <>
           {tab === 'colors' && <>
             <ShellPalettes t={text} value={shell.roles[mode]} onChange={next => {
@@ -138,7 +141,7 @@ export function Appearance({ general, appearance, accent }: Props) {
               </div>)}
             </div>
           </>}
-          <Sections dark={dark} label={text(tab)} items={groupsByTab[tab].map(group => ({
+          <Sections scope={layer + '.' + tab} dark={dark} label={text(tab)} items={groupsByTab[tab].map(group => ({
             key: group.label, name: text(`group.${group.label}`),
             content: tab === 'sizes' ? group.sizes.map(key => {
               const label = text(`size.${key}`)

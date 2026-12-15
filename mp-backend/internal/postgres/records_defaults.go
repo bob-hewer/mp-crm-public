@@ -55,7 +55,16 @@ func (t *recordTx) applyDefaults(g *records.Graph) (map[records.Ref][]string, er
 					continue entries
 				}
 			}
-			if err := rec.Assign(entry.Columns); err != nil {
+			columns := entry.Columns
+			// A secondary graph can start at a different stage. Resolve the
+			// explicit create-only selection without relying on default order.
+			if m := t.pipelines[ref.Object]; m != nil && m.Selector != "" && key == m.Field && rec.IsAssigned(m.Selector) {
+				selected, _ := rec.Assignments()[m.Selector].(string)
+				if graph := m.Select(selected); graph != nil {
+					columns = map[string]any{key: graph.Start}
+				}
+			}
+			if err := rec.Assign(columns); err != nil {
 				return nil, err
 			}
 			for attr := range entry.Columns {

@@ -138,15 +138,19 @@ func (t *recordTx) restoreTaskContext(data []byte) error {
 	if !t.cat.ObjectUse(root.Object).ManualRelationTarget || root.Object == "User" || root.Object == "Role" || root.Object == "Group" {
 		return transfer.SectionError("legacy_collaboration")
 	}
-	tag, err := t.Exec(t.ctx, `INSERT INTO `+taskContexts+`(task_id,context_id)
- SELECT t.id, c.id FROM `+accountIdentities+` t, `+accountIdentities+` c
+	tag, err := t.Exec(t.ctx, `INSERT INTO `+taskContexts+`(task_id,context_id,crm_root)
+ SELECT t.id, c.id, true FROM `+accountIdentities+` t, `+accountIdentities+` c
  WHERE t.id=$1 AND t.object_key='Task' AND c.id=$2 AND c.object_key=$3
- ON CONFLICT (task_id,context_id) DO UPDATE SET context_id=excluded.context_id`, root.Task, root.Record, root.Object)
+ ON CONFLICT (task_id,context_id) DO UPDATE SET crm_root=true`, root.Task, root.Record, root.Object)
 	if err != nil {
 		return recordError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return transfer.SectionError("legacy_collaboration")
+	}
+	if _, _, ok := t.cat.RecordField("Task", "isCrmRoot"); ok {
+		_, err = t.Exec(t.ctx, "UPDATE "+objectTable("Task")+" SET "+attr("isCrmRoot")+"=true WHERE id=$1", root.Task)
+		return err
 	}
 	return nil
 }
@@ -318,17 +322,20 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 	}
 	event := archivedEvent{Sequence: raw.Sequence, Created: raw.Created, Author: cmp.Or(raw.Author, access.SystemUserID)}
 	event.Object, event.ID = transfer.DestinationObject(raw.Object), raw.Record
+	loc := transfer.WarningLocation{Object: raw.Object, Section: "history"}
 	switch raw.Type {
 	case "record.create", "record.update", "record.restore", "record.delete":
 		event.Action = strings.TrimPrefix(raw.Type, "record.")
 	case "record.calculate":
 		event.Action = "update"
 	default:
-		plan.Warn("legacy_history")
+		plan.WarnAt("legacy_history", loc)
 		return archivedEvent{}, nil
 	}
 	seen := map[string]bool{}
+	var taskStatus map[string]map[string]any
 	for source, value := range changes {
+		loc.Field = source
 		change, ok := value.(map[string]any)
 		identity, _ := change["fieldId"].(string)
 		if !ok || identity == "" {
@@ -342,34 +349,29 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 			// Earlier writers could leave a physical UUID. Only the original
 			// field registry could prove its generation, and v1 omits it.
 			if records.ValidID(identity) {
-				plan.Warn("legacy_history_identity")
+				plan.WarnAt("legacy_history_identity", loc)
 			} else if strings.HasPrefix(identity, "retired:") {
-				plan.Warn("legacy_history_retired")
+				plan.WarnAt("legacy_history_retired", loc)
 			} else {
-				plan.Warn("legacy_history")
+				plan.WarnAt("legacy_history", loc)
 			}
 			continue
 		}
 		change = maps.Clone(change)
 		if !adaptArchivedField(plan, raw.Object, source, field.Type, change) || field.IsCredential() || field.Inactive() {
-			plan.Warn("legacy_history")
+			plan.WarnAt("legacy_history", loc)
 			continue
 		}
-		if raw.Object == "Task" && source == "stageId" {
-			if flag, ok := changes["completed"].(map[string]any); ok && flag["fieldId"] == "Task.completed" && flag["fieldType"] == "boolean" {
-				// One v1 transition can emit both changes. A resolved stage
-				// carries the precise status, including cancelled/in_progress.
-				continue
+		// Before taskOutcome existed, a workflow cancellation could be
+		// the only change. Keep its private snapshot alongside the status.
+		cancelled := source == "workflowStatus" && (change["before"] == "cancelled" || change["after"] == "cancelled")
+		if raw.Object == "Task" && (key == "status" && source != key || cancelled) {
+			if taskStatus == nil {
+				taskStatus = map[string]map[string]any{}
 			}
-		}
-		if raw.Object == "Task" && source == "completed" {
-			if stage, ok := changes["stageId"].(map[string]any); ok && stage["fieldId"] == "Task.stageId" && stage["fieldType"] == "short_text" {
-				for _, side := range []string{"before", "after"} {
-					id, _ := stage[side].(string)
-					if status := plan.TaskHistoryTarget("stageId", id); status != "" {
-						change[side] = status
-					}
-				}
+			taskStatus[source] = change
+			if key == "status" {
+				continue
 			}
 		}
 		if seen[key] {
@@ -384,16 +386,54 @@ func (t *recordTx) parseArchivedEvent(data []byte, plan *transfer.RestorePlan) (
 			return t.archivedHistoryValue(plan, event.Object, key, change[side], dest)
 		}
 		if !convert("after", &after) || !convert("before", &before) {
-			plan.Warn("legacy_history")
+			plan.WarnAt("legacy_history", loc)
 			continue
 		}
 		mergeHistoryValue(&event.Before, before)
 		mergeHistoryValue(&event.After, after)
 	}
+	if len(taskStatus) > 0 {
+		if seen["status"] {
+			return archivedEvent{}, transfer.SectionError("legacy_collaboration")
+		}
+		// A move to or from the backlog can supply a stage on only one
+		// side. Resolve each side independently, after identity checks.
+		for side, target := range map[string]*historyValues{"before": &event.Before, "after": &event.After} {
+			value, present := archivedTaskStatus(taskStatus, side)
+			if !present {
+				continue
+			}
+			var status historyValues
+			if !t.archivedHistoryValue(plan, "Task", "status", value, &status) {
+				loc.Field = "status"
+				plan.WarnAt("legacy_history", loc)
+				continue
+			}
+			mergeHistoryValue(target, status)
+		}
+	}
 	if event.Action == "update" && len(event.After.Columns)+len(event.After.Links) == 0 {
 		return archivedEvent{}, nil
 	}
 	return event, nil
+}
+
+func archivedTaskStatus(changes map[string]map[string]any, side string) (any, bool) {
+	present := false
+	for _, field := range []string{"stageId", "taskOutcome", "workflowStatus", "completed"} {
+		change := changes[field]
+		if change == nil || side == "before" && change["beforePresent"] == false {
+			continue
+		}
+		if field == "workflowStatus" && change[side] != "cancelled" {
+			continue
+		}
+		present = true
+		if value := change[side]; value != nil {
+			return value, true
+		}
+	}
+	return nil, present
 }
 
 // Only known physical migrations can bridge different source and
@@ -402,6 +442,22 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 	typeName, _ := change["fieldType"].(string)
 	if destination == "" || typeName == "" {
 		return false
+	}
+	if object == "Task" && source == "taskOutcome" {
+		if typeName != "enum" || destination != "enum" {
+			return false
+		}
+		for _, side := range []string{"before", "after"} {
+			if change[side] != nil {
+				value, _ := change[side].(string)
+				status := transfer.TaskOutcomeStatus(value)
+				if status == "" {
+					return false
+				}
+				change[side] = status
+			}
+		}
+		return true
 	}
 	if destination == source {
 		switch source {
@@ -413,6 +469,10 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 	}
 	if destination == typeName {
 		return true
+	}
+	switch destination {
+	case "email", "phone", "multi_email", "multi_phone":
+		return archivedContactField(object, source, typeName, destination, change)
 	}
 	switch object + "." + source {
 	case "User.accountType":
@@ -471,8 +531,6 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 			}
 		}
 		return true
-	case "Task.taskOutcome":
-		return typeName == "enum" && destination == "long_text"
 	case "Task.descriptionMarkdown":
 		return typeName == "short_text" && destination == "long_text"
 	case "Task.duration":
@@ -483,6 +541,52 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 		return typeName == "relation" && destination == "relation_many"
 	}
 	return false
+}
+
+// V1 upgraded these exact text fields in place, keeping their identities
+// and the old types in earlier feed entries. Preserve the historical text
+// without applying today's address validation or default phone country.
+func archivedContactField(object, source, previous, destination string, change map[string]any) bool {
+	if previous != "short_text" && previous != "long_text" && previous != "string_array" {
+		return false
+	}
+	switch source {
+	case "email":
+		return object != "User" && destination == "email" && previous != "string_array"
+	case "phone", "phoneNumber":
+		return destination == "phone" && previous != "string_array"
+	case "emails":
+		if destination != "multi_email" {
+			return false
+		}
+	case "phones", "phoneNumbers":
+		if destination != "multi_phone" {
+			return false
+		}
+	default:
+		return false
+	}
+	if previous == "string_array" {
+		return true // archivedHistoryValue checks the individual items.
+	}
+	for _, side := range []string{"before", "after"} {
+		if change[side] == nil {
+			continue
+		}
+		text, ok := change[side].(string)
+		if !ok {
+			return false
+		}
+		// The v1 upgrade split explicit separators, never spaces in a phone.
+		items := []any{}
+		for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(",;\r\n", r) }) {
+			if part = strings.TrimSpace(part); part != "" {
+				items = append(items, part)
+			}
+		}
+		change[side] = items
+	}
+	return true
 }
 
 func mergeHistoryValue(target *historyValues, field historyValues) {

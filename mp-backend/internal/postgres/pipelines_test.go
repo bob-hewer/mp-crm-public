@@ -12,7 +12,9 @@ import (
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/v1"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/pipelines"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -311,6 +313,9 @@ func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 	if err != nil || len(view.History) != 0 || len(view.Transitions) != 0 {
 		t.Fatal(view, err)
 	}
+	if _, err := r.Analytics(ctx, p, presentation.Dataset{Object: "Deal", Kind: "metric", PipelineMetric: &presentation.PipelineMetric{Field: "stage", Operation: "transition_count"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("a current-stage grant must not expose visits", err)
+	}
 	cmd := pipelines.Command{Version: 1, ModelRevision: view.ModelRevision, To: "lost"}
 	if _, err := r.Transition(ctx, p, ref, cmd, false); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal(err)
@@ -425,4 +430,139 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	check(1)
+}
+
+func TestPipelineSelectionAndHistoryMetrics(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(pipelineDeal, `"fields":{`, `"fields":{"flow":{"type":"enum","settings":{"defaultValue":"sale","options":[{"key":"sale","label":"Sales"},{"key":"support","label":"Support"}]}},`, 1)
+	spec = strings.Replace(spec, `"pipeline":{"field":"stage",`, `"pipeline":{"field":"stage","selector":"flow","key":"sale",
+ "alternatives":[{"key":"support","wip":1,"stages":[{"key":"work","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+ "transitions":[{"from":"work","to":"won"},{"from":"work","to":"lost"},{"from":"lost","to":"work"}]}],`, 1)
+	r, pool, p := recordFixture(t, pipelineFiles(spec))
+	schema, err := r.RecordSchema(ctx, p, "Deal")
+	if err != nil || len(schema.Pipelines) != 2 || schema.Pipelines[1].Start != "work" || schema.Pipelines[1].Label != "Support" || schema.Fields["flow"].Update || !schema.Fields["flow"].Create {
+		t.Fatal(schema.Pipelines, schema.Fields["flow"], err)
+	}
+	owner := fCreate(t, r, p, "Deal", map[string]any{"name": "Sale"})
+	support := fCreate(t, r, p, "Deal", map[string]any{"name": "Help", "flow": "support"})
+	ref := records.Ref{Object: "Deal", ID: support.ID}
+	current, err := r.Pipeline(ctx, p, ref, 0)
+	if err != nil || current.Pipeline != "support" || current.Stage != "work" || len(current.History) != 1 || len(current.Transitions) != 2 {
+		t.Fatal(current, err)
+	}
+	if _, err := r.Create(ctx, p, "Deal", records.Change{Values: map[string]any{"name": "Queue", "flow": "support"}}); !errors.Is(err, pipelines.ErrWIP) {
+		t.Fatal("secondary WIP", err)
+	}
+	if _, err := r.Update(ctx, p, "Deal", support.ID, records.Change{Version: 1, Values: map[string]any{"flow": "sale"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("selector changed", err)
+	}
+	if _, err := r.Transition(ctx, p, records.Ref{Object: "Deal", ID: owner.ID}, pipelines.Command{Version: 1, ModelRevision: schema.Revision, To: "work", Values: map[string]any{"amount": 3}}, false); err != nil {
+		t.Fatal("other graph shared WIP", err)
+	}
+	for index, to := range []string{"lost", "work", "lost"} {
+		if _, err := r.Transition(ctx, p, ref, pipelines.Command{Version: int64(index + 1), ModelRevision: schema.Revision, To: to}, false); err != nil {
+			t.Fatal(to, err)
+		}
+	}
+	metric := &presentation.PipelineMetric{Operation: "transition_count", Field: "stage", Pipeline: "support"}
+	d := presentation.Dataset{Object: "Deal", Kind: "metric", PipelineMetric: metric}
+	query := func() presentation.DatasetPage {
+		t.Helper()
+		page, err := r.Analytics(ctx, p, d)
+		if err != nil || page.HistoryAvailable == nil || page.HistoryComplete == nil {
+			t.Fatal(page, err)
+		}
+		return page
+	}
+	page := query()
+	if !*page.HistoryAvailable || !*page.HistoryComplete || len(page.Groups) != 1 || page.Groups[0].Values[0] != int64(2) || page.Groups[0].Drilldown != nil {
+		t.Fatal(page)
+	}
+	d.Kind = "chart"
+	page = query()
+	if len(page.Groups) != 2 || page.Groups[0].Keys[0] != "work" || page.Groups[0].Values[0] != int64(0) || page.Groups[1].Keys[0] != "lost" || page.Groups[1].Values[0] != int64(2) {
+		t.Fatal(page)
+	}
+	d.Kind = "metric"
+	d.Query.Filter = json.RawMessage(`{"field":"name","op":"eq","value":"Sale"}`)
+	page = query()
+	if *page.HistoryAvailable || len(page.Groups) != 1 || page.Groups[0].Values[0] != nil {
+		t.Fatal(page)
+	}
+	d.Query.Filter = nil
+	d.RecordID = owner.ID
+	if *query().HistoryAvailable {
+		t.Fatal("unrelated card leaked into metric")
+	}
+	d.RecordID = support.ID
+	// Two visits to work, separated by a visit to a terminal stage. The
+	// second work interval crosses the exclusive end of the cohort.
+	_, err = pool.Exec(ctx, `WITH periods AS (SELECT visit_id, (row_number() OVER (ORDER BY visit_id)-1)::integer AS n FROM `+pipelineVisits+` WHERE record_id=$1)
+ UPDATE `+pipelineVisits+` v SET entered_at='2024-01-01 00:00:00Z'::timestamptz+interval '1 second'*(ARRAY[0,10,20,40])[n+1],
+ exited_at='2024-01-01 00:00:00Z'::timestamptz+interval '1 second'*(ARRAY[10,20,40,NULL])[n+1] FROM periods p WHERE p.visit_id=v.visit_id`, support.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metric.Stage = "work"
+	metric.From = "2024-01-01T03:00:00+03:00"
+	metric.To = "2024-01-01T00:00:21Z"
+	for op, want := range map[string]string{"stage_duration_total": "30", "stage_duration_avg": "15"} {
+		metric.Operation = op
+		page = query()
+		if got, ok := page.Groups[0].Values[0].(string); !ok || !strings.HasPrefix(got, want+".") {
+			t.Fatal(op, page)
+		}
+	}
+	metric.To = "2024-01-01T00:00:20Z"
+	if got := query().Groups[0].Values[0]; !strings.HasPrefix(got.(string), "10.") {
+		t.Fatal(got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE `+pipelineVisits+` SET origin='activation' WHERE record_id=$1 AND origin='create'`, support.ID); err != nil {
+		t.Fatal(err)
+	}
+	metric.From = ""
+	page = query()
+	if *page.HistoryComplete || page.Groups[0].Values[0] != nil {
+		t.Fatal("baseline counted as duration", page)
+	}
+	metric.Operation = "transition_count"
+	if query().Groups[0].Values[0] != nil {
+		t.Fatal("baseline counted as known zero")
+	}
+	metric.Pipeline = ""
+	if _, err := r.Analytics(ctx, p, d); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("missing pipeline", err)
+	}
+}
+
+func TestPipelineVisitUpgradePreservesExistingHistory(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, pipelineFiles(pipelineDeal))
+	row := fCreate(t, r, p, "Deal", map[string]any{"name": "Earlier installation"})
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	before, err := r.Pipeline(ctx, p, ref, 0)
+	if err != nil || len(before.History) != 1 {
+		t.Fatal(before, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+pipelineVisits+" DROP COLUMN origin, DROP COLUMN pipeline_key"); err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	if err := db.VerifyCatalog(ctx, r.snapshot()); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("old visit store accepted without migration", err)
+	}
+	if err := db.PublishCatalog(ctx, r.snapshot(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyCatalog(ctx, r.snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.Pipeline(ctx, p, ref, 0)
+	if err != nil || len(after.History) != 1 || after.History[0].Stage != "new" || !after.History[0].EnteredAt.Equal(before.History[0].EnteredAt) {
+		t.Fatal(after, err)
+	}
+	page, err := r.Analytics(ctx, p, presentation.Dataset{Object: "Deal", Kind: "metric", PipelineMetric: &presentation.PipelineMetric{Field: "stage", Operation: "transition_count"}})
+	if err != nil || page.HistoryComplete == nil || *page.HistoryComplete || len(page.Groups) != 1 || page.Groups[0].Values[0] != nil {
+		t.Fatal(page, err)
+	}
 }

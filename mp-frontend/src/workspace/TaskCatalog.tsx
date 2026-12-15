@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { getRecord, queryRecords, RecordRequestError, request, type RecordRow } from '../records'
+import { getRecord, queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -12,6 +12,7 @@ import { Choice, TextEntry } from './BuilderFields'
 import { quiet, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import { taskObjects, type TaskObject } from './task-model'
+import { updateTaskContext } from './task-context-model'
 import { useTaskEditor } from './TaskEditor'
 
 type Props = { dark: boolean; csrfToken: string; close: () => void }
@@ -91,7 +92,9 @@ export function TaskCatalog({ dark, csrfToken, close, item }: Props & { item: Ca
   </FieldSet>
 }
 
-export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { row: RecordRow; targets: CatalogItem[] }) {
+export function TaskContext({ dark, csrfToken, close, row, targets, attachOnly }: Props & {
+  row: RecordRow; targets: CatalogItem[]; attachOnly?: boolean
+}) {
   const { t, i18n, primary, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
   const [object, choose] = useState(targets[0].object)
@@ -101,15 +104,9 @@ export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { 
     ...quiet,
     mutationFn: async (remove: boolean) => {
       if (!target) throw new RecordRequestError(404)
-      await request('tasks/context', { method: 'POST', csrfToken, body: {
-        id: row.id, version: row.version, object, recordId: target.id, remove,
-      } })
+      await updateTaskContext(client, csrfToken, row, object, target.id, remove)
     },
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['crm', 'tasks', object] })
-      void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
-      close()
-    },
+    onSuccess: close,
   })
   return <FieldSet usage="admin" layout="tile">
     <Modal title={text('context')} open onClose={() => { if (!save.isPending) close() }}>
@@ -121,7 +118,7 @@ export function TaskContext({ dark, csrfToken, close, row, targets }: Props & { 
           <RecordLabel dark={dark} size="xs" record={{ object, id: target.id, label: recordName(target), canOpen: false }} />
           <div className="flex flex-wrap gap-2">
             <ButtonControl label={text('revise')} appearance={dialogSecondary(dark)} onClick={() => select(undefined)} />
-            <ButtonControl label={text('unlink')} appearance={dialogSecondary(dark)} onClick={() => save.mutate(true)} />
+            {!attachOnly && <ButtonControl label={text('unlink')} appearance={dialogSecondary(dark)} onClick={() => save.mutate(true)} />}
             <ButtonControl label={text('link')} appearance={{ ...primary, size: 'md' }} onClick={() => save.mutate(false)} />
           </div>
         </> : <Picker key={object} object={object} dark={dark} csrfToken={csrfToken} disabled={false} select={select} />}

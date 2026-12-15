@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { Backup, selectedPackage } from './Backup'
+import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
 import { RecordPicker } from './RecordPicker'
@@ -20,6 +20,7 @@ import {
 import { quiet } from './runtime'
 
 type Props = {
+  onRestored?: () => void
   dark: boolean; data: Manager; csrfToken: string; onPublished: (key: string) => void
 }
 
@@ -77,16 +78,18 @@ function Selection({ dark, disabled, label, items, labels, value, change }: {
   </CrmField>
 }
 
-function Summary({ dark, result }: { dark: boolean; result: Review }) {
+function Summary({ dark, result, catalogs }: { dark: boolean; result: Review; catalogs: Package['catalogs'] }) {
   const { b } = useBuilderLabels(dark)
   return <>
     {!!result.objects.length && <p className="wrap-anywhere">{b('modified')} · {result.objects.join(', ')}</p>}
+    {!!result.catalogs?.length && <p className="wrap-anywhere">{b('optionCatalogs')} · {result.catalogs.map(id => catalogs[id] ?? id).join(', ')}</p>}
     {Object.entries(result.dependencies).map(([key, dependencies]) =>
       <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
     {result.records > 0 && <p>{b('importCount')} · {result.records}</p>}
     {result.conflicts.map(({ object, code, path }, index) =>
       <Alert key={index} dark={dark} tone="error" title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}
-    {!result.conflicts.length && !result.objects.length && !result.records && <Alert dark={dark} tone="info" title={b('unchanged')} />}
+    {!result.conflicts.length && !result.objects.length && !result.catalogs?.length && !result.records &&
+      <Alert dark={dark} tone="info" title={b('unchanged')} />}
   </>
 }
 
@@ -99,7 +102,7 @@ export function BuilderTransfer(props: Props) {
   </>
 }
 
-export function TransferDialog({ dark, data, csrfToken, onPublished, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
+export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
   const { action, primary, b, t } = useBuilderLabels(dark)
   const client = useQueryClient()
   const [importing, mode] = useState(false)
@@ -161,7 +164,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   })
   const preview = check.data
   const result = preview?.result.revision === data.revision ? preview.result : undefined
-  const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records > 0
+  const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records + (result.catalogs?.length ?? 0) > 0
   const apply = useMutation({
     ...quiet,
     mutationFn: async () => {
@@ -184,14 +187,13 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
   }
   function changeFiles(next: File[]) {
     invalidate()
-    const added = selectedPackage(files, next)
-    choose(previous => ({ files: added, generation: previous.generation + 1 }))
+    choose(previous => ({ files: next, generation: previous.generation + 1 }))
     select([])
     preserve([])
     chooseRecords([])
     chooseSources({})
     load.reset()
-    if (added.length) load.mutate(added)
+    if (next.length) load.mutate(next)
   }
   const field = { dark, disabled: busy }
   const blocked = busy || overLimit || !objects.length && !count
@@ -204,10 +206,10 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
         onClick={() => { if (value !== importing) { changeFiles([]); mode(value) } }} />)}
     </div>
     {importing && <CrmField {...field} standalone widthUnits="full" fieldType="files" label={b('packageFile')}>
-      {control => <AttachmentControl {...control} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
+      {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
     </CrmField>}
     {load.isPending && <p role="status">{t('loading')}</p>}
-    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken}
+    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
       embedded={{ file: archive, dialog: !standalone, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
     {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
       labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
@@ -230,7 +232,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, close, stan
     </>}
     {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
     {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
-    {result && <Summary dark={dark} result={result} />}
+    {pack && result && <Summary dark={dark} result={result} catalogs={pack.catalogs} />}
     {pack && report && <>
       {!result && !busy && !error && <Alert dark={dark} tone="info" title={b('reviewAgain')} />}
       <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />

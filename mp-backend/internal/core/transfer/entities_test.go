@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/resources"
@@ -24,23 +25,34 @@ func entityCatalog(t *testing.T, files fstest.MapFS) *metadata.Catalog {
 
 func publishEntities(t *testing.T, current *metadata.Catalog, files fstest.MapFS, sections map[string][]byte) *metadata.Catalog {
 	t.Helper()
-	objects, err := ConvertEntities(current, sections)
-	if err != nil || len(objects) == 0 {
+	changes, err := ConvertEntities(current, sections)
+	if err != nil || len(changes.Objects) == 0 {
 		t.Fatal("missing entity changes", err)
 	}
-	accepted, err := current.ManagerOverrides(resources.Factory(), files, objects)
+	next := publishDefinitions(t, current, files, changes)
+	repeated, err := ConvertEntities(next, sections)
+	if err != nil || !repeated.empty() {
+		t.Fatal("non-idempotent conversion", repeated, err)
+	}
+	return next
+}
+
+func publishDefinitions(t *testing.T, current *metadata.Catalog, files fstest.MapFS, changes ImportDefinitions) *metadata.Catalog {
+	t.Helper()
+	if err := changes.splitCatalogs(current); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := current.ManagerOverrides(resources.Factory(), files, changes.Objects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, doc := range accepted {
 		files["definition/objects/"+name+".json"] = &fstest.MapFile{Data: doc}
 	}
-	next := entityCatalog(t, files)
-	repeated, err := ConvertEntities(next, sections)
-	if err != nil || len(repeated) != 0 {
-		t.Fatal("non-idempotent conversion", repeated, err)
+	for id, doc := range changes.Catalogs {
+		files[metadata.CatalogDirectory+"/"+id+".json"] = &fstest.MapFile{Data: doc}
 	}
-	return next
+	return entityCatalog(t, files)
 }
 
 func TestConvertEntitiesPhysicalExamplesAndAdditiveImport(t *testing.T) {
@@ -104,7 +116,7 @@ func TestConvertEntitiesDirectInverseAndPolymorphic(t *testing.T) {
 		{"RelationTask", "project", "RelationTask", "project"},
 		{"RelationTask", "items", "RelationItem", "task"},
 		{"RelationProject", "tasks", "RelationTask", "project"},
-		{"RelationTag", "tasks", "RelationTask", "tags"},
+		{"RelationTag", "tasks", "RelationTask", "labels"},
 	} {
 		b, ok := c.RelationBinding(want.object, want.key)
 		if !ok || b.OwnerObject != want.owner || b.OwnerField != want.field {
@@ -117,7 +129,7 @@ func TestConvertEntitiesDirectInverseAndPolymorphic(t *testing.T) {
 	// Retrying either side against an already installed pair must leave
 	// both endpoints untouched without selecting unrelated sections again.
 	for name, payload := range sections {
-		if diff, err := ConvertEntities(c, map[string][]byte{name: payload}); err != nil || len(diff) > 0 {
+		if diff, err := ConvertEntities(c, map[string][]byte{name: payload}); err != nil || !diff.empty() {
 			t.Fatal("partial relation retry", name, err)
 		}
 	}
@@ -125,11 +137,29 @@ func TestConvertEntitiesDirectInverseAndPolymorphic(t *testing.T) {
 
 func TestConvertEntitiesNormalizesCatalogAndLocalOptions(t *testing.T) {
 	files := fstest.MapFS{}
+	const statusID = "11111111-1234-4123-a123-123456789012"
+	const unusedID = "11111111-1234-4123-a123-123456789015"
 	sections := map[string][]byte{
 		"entity:Ticket": []byte(`{"formatVersion":2,"key":"Ticket","titleField":"name","fields":{"name":{"type":"short_text","required":true},"stage":{"type":"enum","config":{"optionSource":{"kind":"catalog","catalogId":"11111111-1234-4123-a123-123456789012"}}},"severity":{"type":"enum","config":{"options":["medium",{"key":"high","label":"High","active":false}]}}}}`),
-		"catalogs":      []byte(`[{"id":"11111111-1234-4123-a123-123456789012","key":"status","label":"Status","active":true,"items":[{"id":"11111111-1234-4123-a123-123456789013","key":"ok","label":"Accepted","order":5,"active":true,"color":"#000000"}]}]`),
+		"catalogs": []byte(`[{"id":"11111111-1234-4123-a123-123456789012","key":"status","label":"Status","active":true,"items":[{"id":"11111111-1234-4123-a123-123456789013","key":"ok","label":"Accepted","order":5,"active":true,"color":"#000000"}]},
+			{"id":"` + unusedID + `","key":"unused","label":"Unused","items":[]}]`),
 	}
 	c := publishEntities(t, entityCatalog(t, files), files, sections)
+	if c.OptionSource("Ticket", "severity") != metadata.FieldCatalogID("Ticket", "severity") {
+		t.Fatal("inline choices did not acquire a stable catalog")
+	}
+	if catalogs := c.Definitions().OptionCatalogs; catalogs[statusID].Name != "Status" || catalogs[unusedID].Name != "" {
+		t.Fatal("only referenced catalogs belong to the selected definitions", catalogs)
+	}
+	full, err := convertEntities(c, sections, true)
+	if err != nil || len(full.Objects) != 0 || len(full.Catalogs) != 1 || full.Catalogs[unusedID] == nil {
+		t.Fatal("a full restore must retain independent lists without adding an object", full, err)
+	}
+	installed := publishDefinitions(t, c, files, full)
+	if installed.Definitions().OptionCatalogs[unusedID].Name != "Unused" {
+		t.Fatal("missing standalone catalog")
+	}
+	c = installed
 	f, _, _ := c.RecordField("Ticket", "stage")
 	if !strings.Contains(string(f.Settings["options"]), "Accepted") {
 		t.Fatal("unresolved catalog")
@@ -147,6 +177,84 @@ func TestConvertEntitiesNormalizesCatalogAndLocalOptions(t *testing.T) {
 		if !strings.Contains(string(f.Settings["options"]), value) {
 			t.Fatal("missing merged catalog", field)
 		}
+	}
+	sections["catalogs"] = []byte(strings.Replace(string(sections["catalogs"]), "Accepted", "Changed", 1))
+	if changes, err := ConvertEntities(next, sections); !errors.Is(err, metadata.ErrInvalidChange) || !changes.empty() {
+		t.Fatal("conflicting shared options accepted", err, changes)
+	}
+}
+
+func TestImportedFieldCatalogNames(t *testing.T) {
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	sections := map[string][]byte{
+		"entity:Order": []byte(`{"formatVersion":2,"key":"Order","titleField":"name","fields":{"name":{"type":"short_text"},"status":{"type":"enum","config":{"options":["open","done"]}}}}`),
+		"translations": []byte(`{"ru":{"entities":{"Order":{"singular":"Заказ","plural":"Заказы","fields":{"status":"Статус"}}}}}`),
+	}
+	changes, err := ConvertEntities(current, sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = translateObjects(current, changes.Objects, sections, true); err != nil {
+		t.Fatal(err)
+	}
+	inline := map[string]json.RawMessage{"Order": changes.Objects["Order"]}
+	next := publishDefinitions(t, current, files, changes)
+	list := next.Definitions().OptionCatalogs[metadata.FieldCatalogID("Order", "status")]
+	if list.Key != "orderStatus" || list.Names["ru"] != "Заказ · Статус" {
+		t.Fatal("field catalog needs singular translated captions", list)
+	}
+	const path = "definition/objects/Order.json"
+	next = next.WithSourceFiles(map[string][]byte{path: files[path].Data})
+	review := NativeReview{Dependencies: map[string][]string{}}
+	repeated, err := review.mergeObjects(next, inline, nil, nil)
+	if err != nil || len(review.Conflicts) != 0 || !repeated.empty() {
+		t.Fatal("same inline options in older native packages must be idempotent", review, err)
+	}
+}
+
+func TestNativeCatalogSelection(t *testing.T) {
+	const existing = "11111111-1234-4123-a123-123456789012"
+	const incoming = "11111111-1234-4123-a123-123456789014"
+	const unused = "11111111-1234-4123-a123-123456789015"
+	field := func(id string) json.RawMessage {
+		return json.RawMessage(`{"fields":{"code":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`)
+	}
+	files := fstest.MapFS{
+		metadata.CatalogDirectory + "/" + existing + ".json": {Data: []byte(`{"name":"Local","options":["a","b"]}`)},
+		"definition/objects/Local.json":                      {Data: field(existing)},
+	}
+	current := entityCatalog(t, files).WithSourceFiles(map[string][]byte{"definition/objects/Local.json": field(existing)})
+	selected := map[string]json.RawMessage{"Local": field(unused), "Reused": field(existing), "Added": field(incoming)}
+	catalogs := map[string]json.RawMessage{
+		existing: json.RawMessage(`{"options": ["a","b"], "name":"Local"}`),
+		incoming: json.RawMessage(`{"name":"Incoming","options":["a"]}`),
+		unused:   json.RawMessage(`{"name":"Unused","options":[]}`),
+	}
+	review := NativeReview{Dependencies: map[string][]string{}}
+	changes, err := review.mergeObjects(current, selected, []string{"Local"}, catalogs)
+	if err != nil || len(review.Conflicts) != 0 || len(review.Dependencies) != 0 || len(changes.Catalogs) != 1 || changes.Catalogs[incoming] == nil || len(changes.Objects) != 2 || changes.Objects["Local"] != nil {
+		t.Fatal("only selected fields should bring in new lists", changes, review, err)
+	}
+	next := publishDefinitions(t, current, files, changes)
+	if next.Definitions().OptionCatalogs[unused].Name != "" {
+		t.Fatal("the catalog of a skipped field was published")
+	}
+	for object, want := range map[string]string{"Local": `["a","b"]`, "Reused": `["a","b"]`, "Added": `["a"]`} {
+		f, _, ok := next.RecordField(object, "code")
+		if !ok || string(f.Settings["options"]) != want {
+			t.Fatal(object, f.Settings["options"])
+		}
+	}
+	row := records.Row{ID: records.NewID(), Values: map[string]any{"code": "a", "tags": []any{"source-only"}}}
+	exported, err := portableRow(next, access.Principal{}, "Local", row)
+	if err != nil || len(exported.Values) != 1 || exported.Values["code"] != "a" {
+		t.Fatal("native export should exclude system tags", err, exported)
+	}
+	exported.Values["tags"] = row.Values["tags"]
+	resolved, _, err := (NativeImport{}).resolve(next, []records.Node{exported}, &review)
+	if err != nil || len(resolved[row.ID].node.Values) != 1 || resolved[row.ID].node.Values["code"] != "a" || exported.Values["tags"] == nil {
+		t.Fatal("native import should ignore tags without changing the source", err, resolved)
 	}
 }
 
@@ -167,7 +275,7 @@ func TestConvertEntitiesRejectsProtectedLossyAndConflictingInput(t *testing.T) {
 			key = "Task"
 		}
 		docs, err := ConvertEntities(c, map[string][]byte{"entity:" + key: []byte(raw)})
-		if len(docs) != 0 || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
+		if !docs.empty() || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
 			t.Fatal(docs, err)
 		}
 	}
@@ -192,7 +300,7 @@ func TestConvertEntitiesReportsIncompatibleSettingsAcrossSelection(t *testing.T)
 		"entity:Valid":   []byte(`{"formatVersion":2,"key":"Valid","titleField":"name","fields":{"name":{"type":"short_text"}}}`),
 	}
 	docs, err := ConvertEntities(c, sections)
-	if docs != nil || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
+	if !docs.empty() || !errors.Is(err, metadata.ErrInvalidChange) || strings.Contains(err.Error(), "sensitive") {
 		t.Fatal("unsafe or partial definition result")
 	}
 	got := records.ValidationIssues(err)
@@ -227,7 +335,7 @@ func TestConvertEntityRejectsUnmappedNavigationAndOwnedCatalog(t *testing.T) {
 			"catalogs":      []byte(`[{"id":"11111111-1234-4123-a123-123456789014","owner":{"kind":"pipeline"},"items":[]}]`),
 		})
 		issues := records.ValidationIssues(err)
-		if docs != nil || !errors.Is(err, metadata.ErrInvalidChange) || len(issues) != 1 || issues[0].Code != tc.code || issues[0].Object != "Sample" {
+		if !docs.empty() || !errors.Is(err, metadata.ErrInvalidChange) || len(issues) != 1 || issues[0].Code != tc.code || issues[0].Object != "Sample" {
 			t.Fatalf("expected %s, got %v", tc.code, issues)
 		}
 	}

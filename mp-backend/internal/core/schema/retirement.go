@@ -80,12 +80,7 @@ func (m *Model) PreparePurge(prior, candidate []byte, p metadata.PurgeTarget) ([
 		delete(before.Protection, policy)
 		// An installation object's own policy disappears with its definition.
 		before.ACLDigest = next.ACLDigest
-		delete(m.Tables, table)
-		delete(m.References, table)
-		delete(m.Required, table)
-		delete(m.Unique, table)
-		delete(m.Indexes, table)
-		delete(m.Folded, table)
+		m.removeTable(table)
 	} else {
 		f := o.Fields[p.Field]
 		ft := before.FieldTypes[f.Type]
@@ -112,4 +107,13 @@ func (m *Model) PreparePurge(prior, candidate []byte, p metadata.PurgeTarget) ([
 	}
 	m.Retired = append(m.Retired, p)
 	return normalized, m.Validate()
+}
+
+func (m *Model) removeTable(table string) {
+	delete(m.Tables, table)
+	delete(m.References, table)
+	delete(m.Required, table)
+	delete(m.Unique, table)
+	delete(m.Indexes, table)
+	delete(m.Folded, table)
 }

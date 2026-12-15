@@ -1,15 +1,21 @@
+import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
+import type { SectionDisclosure } from '../ui/card/CardSection'
+import { contactList, displayContact, displayUrl } from '../ui/contact-value'
 import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
+import { urlLink } from '../ui/UrlControl'
 import { useInputLabels } from './input-labels'
 import { RecordFile } from './RecordFile'
 import { RecordScalar, scalarTypes } from './RecordScalar'
+import { RecordInputOptions, writableCatalog } from './RecordInputOptions'
+import { RecordTags } from './RecordTags'
 import { RecordRelation } from './RecordRelation'
-import { collectionTypes, contact, RecordCollection, RecordContact } from './RecordCollection'
+import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
-import { useFieldDisplay } from './field-display'
-import { fieldVisible, label, type FieldInfo } from './schema'
+import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
+import { fieldVisible, label, type FieldInfo, type Placement, type Schema } from './schema'
 
 export type RecordInputProps = {
   name: string
@@ -17,10 +23,19 @@ export type RecordInputProps = {
   row: RecordProjection
   csrfToken: string
   dark: boolean
-  mode: 'saved' | 'create' | 'transition' | 'admin'
+  mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
   cardTitle?: boolean
+  cardTags?: boolean | 'compact'
+  publishing?: (busy: boolean) => void
   hideLabel?: boolean
-  relationView?: 'tags' | 'rows'
+  relationView?: Placement['relationView']
+  relationSection?: { title: string; height: number; disclosure: SectionDisclosure }
+  tables?: Placement['tables']
+  allowAdd?: boolean
+  createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined
+  relatedDrafts?: readonly RecordProjection[]
+  onEditMember?: (target: Schema, id: string) => void
+  candidateSource?: { object: string; id: string; draftRevision: number }
   candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
   onInvalid?: (name: string, issue?: string) => void
@@ -34,38 +49,67 @@ export function RecordInput(props: RecordInputProps) {
   const { name, field, row, mode, issue } = props
   const { feedback } = useInputLabels()
   const display = useFieldDisplay()
+  const formatPhone = usePhoneFormat(field)
   const hints = row.ruleStates?.[name]
   if (hints?.visible === false) return null
-  const admin = mode === 'transition' || mode === 'admin'
+  const admin = mode === 'transition' || mode === 'admin' || mode === 'createMember'
   const kind = field.component ?? field.type
-  const editable = (mode === 'create' ? field.create : field.update) && hints?.editable !== false &&
+  const editable = (mode === 'create' || mode === 'createMember' ? field.create : field.update) && hints?.editable !== false &&
     (mode !== 'saved' || fieldVisible(field, 'inlineEditable'))
   const required = mode === 'transition' || (hints?.required ?? field.settings?.required === true)
   const warning = props.warning ?? (row.warnings && fieldFeedback(row.warnings, {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
   }, feedback, 'warning').warning)
+  const table = props.relationView === 'table'
   const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
-    hideLabel: props.cardTitle || props.hideLabel, widthUnits: props.cardTitle || props.hideLabel ? 'full' as const : undefined }
+    hideLabel: table || props.cardTitle || props.hideLabel, widthUnits: table || props.cardTitle || props.hideLabel ? 'full' as const : undefined }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
+  const tags = props.cardTags && kind === 'multi_enum'
+  const catalogId = (kind === 'enum' || kind === 'multi_enum') && !tags && writableCatalog(props)
   const relation = !!field.relation
   const hasIdentity = field.attributes.some(attr => attr.role === 'id') &&
     (!field.relation?.startsWith('parent') || field.attributes.some(attr => attr.role === 'type'))
-  const validItems = kind !== 'multi_contact' || row.values[name] == null || contact.array().safeParse(row.values[name]).success
+  const validItems = kind !== 'multi_contact' || row.values[name] == null || contactList.safeParse(row.values[name]).success
   const document = row.values[field.attributes[0]?.key]
   const Editor = kind === 'rich_text' && (document == null || editableDocument(document)) ? RecordDocument :
     kind === 'contact' ? RecordContact : collectionTypes.has(kind) ? RecordCollection :
     scalarTypes.has(kind) ? RecordScalar : null
-  return <FieldSet usage={admin ? 'admin' : 'card'}>
-    {files || relation || (editable && complete && validItems && Editor)
+  const vertical = !admin && (files || collectionTypes.has(kind) || kind === 'long_text' || kind === 'rich_text' ||
+    table || props.relationView === 'rows' && ['many', 'parents'].includes(field.relation ?? ''))
+  function readOnly() {
+    const text = display(field, row.values, name)
+    if (kind === 'url') return <CrmValue {...shared} value={urlLink(text) ?? text} copyText={text} />
+    const raw = row.values[name]
+    const contact = kind === 'contact' && readContact(field, row.values)
+    const items = contact ? [contact] : kind === 'multi_contact' ? contactList.safeParse(raw).data
+      : kind === 'multi_url' && Array.isArray(raw) ? raw.flatMap(value =>
+        typeof value === 'string' && displayUrl(value) ? [{ kind: 'url' as const, label: '', value }] : []) : undefined
+    if (items?.some(item => item.kind === 'url')) {
+      const entries = items.filter(item => displayContact(item, formatPhone))
+      return <CrmValue {...shared} copyText={text} value={<span className="min-w-0 wrap-anywhere">
+        {entries.map((item, index) => {
+          const link = item.kind === 'url' && urlLink(item.value)
+          return <Fragment key={index}>{index > 0 && ', '}
+            {link ? <>{link}{item.label && ' · ' + item.label}</> : displayContact(item, formatPhone)}
+          </Fragment>
+        })}
+      </span>} />
+    }
+    return <CrmValue {...shared} value={text} />
+  }
+  return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
+    {files || tags || relation || (editable && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required}>
-          {control => files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
+          {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
+            : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />
+            : catalogId ? <RecordInputOptions {...props} control={control} catalogId={catalogId} />
             : Editor && <Editor {...props} control={control} />}
         </CrmField>
-      : <CrmValue {...shared} value={display(field, row.values, name)} />}
+      : readOnly()}
   </FieldSet>
 }

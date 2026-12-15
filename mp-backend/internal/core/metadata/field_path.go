@@ -174,8 +174,8 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			if !cat.AttributeUse(object, key).Calculable {
 				break
 			}
-			// A formula configured on a regular input is a rule. Consumers
-			// read its column and must keep the actual attribute kind.
+			// Bind ordinary formulas too, so cycles through their stored
+			// attributes are rejected. Keep the declared column kind.
 			if a.Kind == "result" {
 				kind, err := computed(object, a.Field)
 				if err != nil {
@@ -187,6 +187,10 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 				a.Kind = kind
 			} else if a.Storage != "column" {
 				break
+			} else if f.Settings["formula"] != nil {
+				if _, err := computed(object, a.Field); err != nil {
+					return result, err
+				}
 			}
 		} else {
 			if !QueryEnabled(f, "filter") {

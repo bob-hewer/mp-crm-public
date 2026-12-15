@@ -46,6 +46,14 @@ func relationStorage(b metadata.RelationBinding) (table, anchor, member string) 
 	return table, anchor, member
 }
 
+// Restrict an authorized target selection to a previously authorized source
+// endpoint. The target's own selection supplies the object type and row ACL.
+func (plan *selection) restrictMembers(b metadata.RelationBinding, sourceID string) {
+	table, anchor, member := relationStorage(b)
+	id := addArg(&plan.args, sourceID)
+	plan.from += " AND EXISTS (SELECT FROM " + table + " e WHERE e." + anchor + "=" + id + "::uuid AND e." + member + "=o.id)"
+}
+
 // When targets is supplied, read only edges between the tracked identities.
 func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
 	return t.readMembers(ids, b, targets, 0)
@@ -379,8 +387,10 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	manualBoard        bool
 	liveWindow         *records.LiveWindow
 	cursorProjection   *records.Query
+	cursorScope        []byte
 	filesReadable      *bool
 	includeAvatar      *bool
 	includeCover       bool

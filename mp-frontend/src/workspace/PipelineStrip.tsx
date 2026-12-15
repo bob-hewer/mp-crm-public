@@ -1,37 +1,34 @@
 import { Button } from '@base-ui/react/button'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { IconClock, IconChevronDown } from '@tabler/icons-react'
-import { useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, request, type RecordProjection, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
+import { Hint } from '../ui/Hint'
 import { buttonTone } from '../ui/button-preview'
 import { Modal } from '../ui/Modal'
-import { feedbackLabels, describeIssue } from '../ui/feedback/messages'
 import { Alert } from '../ui/feedback/Feedback'
-import { FieldSet } from '../ui/field-presentation'
 import { RecordTable } from '../ui/records/RecordTable'
 import { options, label, stageWindow } from './schema'
 import { arrows, elapsed, paint, pipeline, transitionRecord, type Edge } from './pipeline'
 import { usePipelineLabels } from './pipeline-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
-import { RecordInput } from './RecordInput'
+import { useCardDisplay } from './useCardRelations'
+import { TransitionDialog, TransitionFailure } from './TransitionDialog'
 
 type Props = Screen & { row: RecordProjection; version: number; paused: boolean; refresh: () => void }
 
 export function PipelineStrip(props: Props) {
   const { row, version, dark, schema, csrfToken, paused } = props
-  const { t, i18n, action, primary, problem } = useLabels(dark)
+  const { t, i18n, action, problem } = useLabels(dark)
   const { t: p } = usePipelineLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const small = { ...action, variant: 'soft', size: 'xs', fontSize: 'xs' } as const
   const path = 'records/' + schema.object + '/' + row.id
   const [history, setHistory] = useState(false)
   const [edge, choose] = useState<Edge>()
-  const [values, setValues] = useState<RecordValues>({})
-  const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
-  const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(640)
   const stages = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'pipeline', path, version, schema.revision], initialPageParam: 0,
@@ -47,18 +44,24 @@ export function PipelineStrip(props: Props) {
     },
     getNextPageParam: page => page?.nextBefore,
   })
-  const state = stages.data?.pages[0]
-  useLayoutEffect(() => {
-    if (!track.current) return
-    const resize = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
-    resize.observe(track.current)
+  const pages = useCardDisplay([path, schema.revision], stages.isError && !stages.isFetchNextPageError
+    ? undefined : stages.data?.pages, stages.isPending)
+  const state = pages?.[0]
+  // A transition can temporarily remove the strip while the previous
+  // response is still cached. Follow the mounted track across that gap.
+  const track = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const resize = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) setWidth(entry.contentRect.width)
+    })
+    resize.observe(node)
     return () => resize.disconnect()
-  }, [!!state])
+  }, [])
   const previous = useRef<{ command: string; key: string }>(undefined)
   const send = useMutation({
-    mutationFn: async (target: Edge) => {
+    mutationFn: async ({ target, values = {} }: { target: Edge; values?: RecordValues }) => {
       if (!state || state.version !== version || state.modelRevision !== schema.revision) throw new RecordRequestError(409)
-      const body = { version: state.version, modelRevision: state.modelRevision, to: target.to, values: edge ? values : {} }
+      const body = { version: state.version, modelRevision: state.modelRevision, to: target.to, values }
       const command = JSON.stringify(body)
       if (previous.current?.command !== command) previous.current = { command, key: crypto.randomUUID() }
       return transitionRecord(path, csrfToken, body, previous.current.key)
@@ -68,17 +71,25 @@ export function PipelineStrip(props: Props) {
       if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') props.refresh()
     },
   })
+  // Dialogs and retry keys belong to a specific transition source version.
+  useLayoutEffect(() => {
+    setHistory(false)
+    choose(undefined)
+    previous.current = undefined
+    send.reset()
+  }, [path, version, schema.revision, send.reset])
   const reload = <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} disabled={stages.isFetching}
     onClick={() => { props.refresh(); void stages.refetch() }} />
   if (stages.isError && !state) return <div className="flex items-center gap-2">
     <Alert dark={dark} tone="error" title={problem(stages.error)} />{reload}
   </div>
-  if (!stages.data || !state || !schema.fields[state.field]) return null
+  if (!pages || !state || !schema.fields[state.field] || row.ruleStates?.[state.field]?.visible === false) return null
+  if (stages.isPending && (state.modelRevision !== schema.revision || row.values[state.field] !== state.stage)) return null
   const field = schema.fields[state.field]
   const choices = options(field)
   const option = (key: string) => choices.find(item => item.key === key)
   const name = (key: string) => option(key)?.label || key
-  const visits = stages.data.pages.flatMap(page => page?.history ?? [])
+  const visits = pages.flatMap(page => page?.history ?? [])
   const order = arrows(state.stage, visits, state.transitions)
   // Incoming history is linear. Unvisited alternatives share one position
   // after the current stage, so no sequence is implied between siblings.
@@ -87,14 +98,14 @@ export function PipelineStrip(props: Props) {
     .map(key => order.indexOf(key) <= current ? [key] : order.slice(current + 1, current + 4))
   const visible = slots.flat()
   const ended = state.kind === 'success' || state.kind === 'failure'
-  const stale = state.version !== version || state.modelRevision !== schema.revision
+  const stale = !stages.isPending && (state.version !== version || state.modelRevision !== schema.revision)
+  const latest = state.history[0]
+  const visit = !stale && latest?.stage === state.stage && !latest.exitedAt ? latest : undefined
   const locked = paused || send.isPending || stale
   function select(target: Edge) {
-    if (locked) return
+    if (locked || stages.isPending) return
     send.reset()
-    if (!target.required?.length) { send.mutate(target); return }
-    setInvalid({})
-    setValues({})
+    if (!target.required?.length) { send.mutate({ target }); return }
     choose(target)
   }
   const commands = (list: Edge[]) => list.map(target => ({
@@ -103,23 +114,24 @@ export function PipelineStrip(props: Props) {
   const reopen = commands(state.transitions.filter(e => e.kind === 'reopen'))
   const extra = commands(state.transitions.filter(e => e.kind === 'move' && !visible.includes(e.to)))
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
-  const issues = send.error instanceof RecordRequestError ? send.error.issues : []
-  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  const code = send.error instanceof RecordRequestError ? send.error.code : undefined
-  const failure = send.isError && <Alert tone="error" dark={dark}
-    title={code === 'PIPELINE_CAPACITY' ? p('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? p('stale') : problem(send.error)}
-    description={issues.map(issue => issue.code === 'pipeline_entry' ? p('entryFailed') :
-      issue.code === 'pipeline_exit' ? p('exitFailed') : describeIssue(issue, labels)).join(' ')} />
-  return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3">
+  return <section aria-label={t('stages')} className="grid gap-2 border-b border-divider p-3" inert={stages.isPending}>
     {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
     <div className="flex flex-wrap items-center gap-2">
-      <strong className="me-auto truncate text-sm">{label(state.field, field)}</strong>
+      <div className="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+        <strong className="truncate text-sm">{[schema.pipelines?.find(item => item.key === state.pipeline)?.label, label(state.field, field)].filter(Boolean).join(' · ')}</strong>
+        {visit && <div className="flex flex-wrap gap-x-3 text-xs text-muted">
+          <span>{t('entered')} <time dateTime={visit.enteredAt}>{date.format(new Date(visit.enteredAt))}</time></span>
+          <span>{t('elapsed')} <span className="tabular-nums">{elapsed(visit.durationSeconds)}</span></span>
+        </div>}
+      </div>
       {ended ? !!reopen.length && <ActionMenu label={t('reopen')} appearance={action} items={reopen}
         trigger={<ButtonControl label={t('reopen')} trailing={<IconChevronDown />} appearance={small} disabled={locked} />} /> :
         (['cancel', 'complete'] as const).map(kind => {
           const target = state.transitions.find(edge => edge.kind === kind)
-          return target && <ButtonControl key={kind} label={name(target.to)} title={t(kind === 'cancel' ? 'reject' : kind)}
-            appearance={{ ...small, tone: buttonTone(dark, kind === 'cancel' ? 'red' : 'green') }} disabled={locked} onClick={() => select(target)} />
+          return target && <Hint key={kind} content={t(kind === 'cancel' ? 'reject' : kind)} trigger={
+            <ButtonControl label={name(target.to)} appearance={{ ...small, tone: buttonTone(dark, kind === 'cancel' ? 'red' : 'green') }}
+              disabled={locked} onClick={() => select(target)} />
+          } />
         })}
     </div>
     <div className="flex min-w-0 items-center gap-1" ref={track}>
@@ -134,21 +146,21 @@ export function PipelineStrip(props: Props) {
             const end = index === slots.length - 1
             const tip = end ? '100% 0,100% 100%' : 'calc(100% - 6px) 0,100% 50%,calc(100% - 6px) 100%'
             const notch = index ? ',6px 50%' : ''
-            return <Button key={key} type="button" disabled={locked || !target} aria-current={key === state.stage ? 'step' : undefined}
-              title={name(key)} onClick={() => target && select(target)}
+            return <Hint key={key} content={name(key)} trigger={<Button type="button" disabled={locked || !target}
+              aria-current={key === state.stage ? 'step' : undefined} onClick={() => target && select(target)}
               style={{ clipPath: 'polygon(0 0,' + tip + ',0 100%' + notch + ')', ...done && paint(option(key)?.color) }}
               className={'min-h-7.5 min-w-0 flex-1 cursor-pointer truncate px-4 py-1 text-sm ' +
                 (index === 0 ? 'rounded-s-md ' : '') + (end ? 'rounded-e-md ' : '') +
                 'motion-safe:transition-colors enabled:hover:brightness-90 focus-visible:inset-ring-2 disabled:cursor-default aria-[current=step]:font-semibold ' +
                 (done ? 'bg-accent text-white' : 'bg-muted/10 text-muted enabled:hover:bg-accent/20 enabled:hover:text-content')}>
               {name(key)}
-            </Button>
+            </Button>} />
           })}
           </div>)}
         </div>}
       {!ended && !!extra.length && <ActionMenu appearance={action} items={extra} label={t('transitions')} />}
     </div>
-    {!edge && failure}
+    {!edge && <TransitionFailure dark={dark} error={send.error} />}
     <Modal open={history} onClose={() => setHistory(false)} title={t('visits')}>
       <div className="grid w-3xl max-w-full gap-3 p-3">
         <h2 className="font-semibold">{t('visits')}</h2>
@@ -165,24 +177,7 @@ export function PipelineStrip(props: Props) {
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={() => setHistory(false)} />
       </div>
     </Modal>
-    {edge && <Modal open onClose={() => { if (!send.isPending) choose(undefined) }} title={name(edge.to)}>
-      <FieldSet usage="admin"><div className="grid w-96 max-w-full gap-3 p-3">
-        <h2 className="font-semibold">{name(edge.to)}</h2>
-        <fieldset className="grid min-w-0 gap-3" disabled={send.isPending}>
-          {edge.required?.map(key => {
-            const issue = issues.find(item => item.field === key && (!item.id || item.id === row.id))
-            return schema.fields[key] && <RecordInput key={key} name={key} mode="transition" row={row}
-              issue={invalid[key] ?? (issue && describeIssue(issue, labels))}
-              field={schema.fields[key]} csrfToken={csrfToken} dark={dark}
-              onChange={patch => { send.reset(); setValues(prev => ({ ...prev, ...patch })) }}
-              onInvalid={(k, v) => setInvalid(prev => ({ ...prev, [k]: v }))} />
-          })}
-        </fieldset>
-        {failure}
-        <ButtonControl label={t('move')} appearance={{ ...primary, size: 'md' }} disabled={locked || Object.values(invalid).some(Boolean)}
-          onClick={() => send.mutate(edge)} />
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={send.isPending} onClick={() => choose(undefined)} />
-      </div></FieldSet>
-    </Modal>}
+    {edge && <TransitionDialog {...props} edge={edge} title={name(edge.to)} pending={send.isPending} locked={locked}
+      error={send.error} clear={send.reset} close={() => choose(undefined)} submit={values => send.mutate({ target: edge, values })} />}
   </section>
 }

@@ -1,4 +1,10 @@
 {
+  "board.order": "Порядок карточек",
+  "board.automatic": "Автоматический (по сортировке)",
+  "board.manual": "Ручной (общий для доски)",
+  "board.pipeline": "Воронка",
+  "board.allPipelines": "Все воронки",
+  "board.pipelineMissing": "Воронка недоступна. Выберите другую в настройках доски.",
   "board.min": "Минимум",
   "board.max": "Максимум",
   "board.legend": "Легенда диаграммы",

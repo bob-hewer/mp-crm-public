@@ -44,6 +44,10 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			}
 			required = []string{field}
 			plan.from += " AND o." + attr(field) + "=" + addArg(&plan.args, q.ID)
+		case "crm":
+			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
+				return err
+			}
 		case "context":
 			if err := t.taskContextAccess(records.Ref{Object: q.Object, ID: q.ID}, false); err != nil {
 				return err
@@ -123,17 +127,31 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 	}
 	var page tasks.Page
 	err := r.runMutation(ctx, p, "Task", func(t *recordTx) error {
+		// Check all submitted versions in a single graph. An earlier edit can
+		// itself change a later participant's inverse collections and version.
 		ids := make([]string, 0, len(edits))
-		for _, edit := range edits {
-			node := records.Node{Object: "Task", ID: edit.ID, Version: edit.Version, Values: edit.Values}
-			graph, err := records.CommandGraph(t.cat, node, nil)
-			if err != nil {
-				return err
+		first := records.Row{ID: edits[0].ID, Version: edits[0].Version}
+		graph, err := records.NewGraphWithRoots(t.cat, "Task", first, len(edits))
+		if err != nil {
+			return err
+		}
+		for i, edit := range edits {
+			node := graph.Root()
+			if i > 0 {
+				node, err = graph.Track("Task", records.Row{ID: edit.ID, Version: edit.Version})
+				if err != nil {
+					return err
+				}
 			}
-			if _, err = t.persistGraph(graph); err != nil {
+			if err = node.Assign(edit.Values); err != nil {
 				return err
 			}
 			ids = append(ids, edit.ID)
+		}
+		plan := t.newGraph(graph.Root().Ref())
+		plan.batchRoots = ids
+		if _, err = plan.persistGraph(graph); err != nil {
+			return err
 		}
 		if preview {
 			if err := t.validateTaskChanges(); err != nil {
@@ -198,8 +216,26 @@ func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id 
 	})
 }
 
+func (t *recordTx) taskContextObject(object string) bool {
+	return metadata.ValidObjectKey(object) && t.cat.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
+}
+
+func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
+	if !t.cat.TasksEnabled(object) || !t.cat.ObjectUse(object).ManualRelationTarget {
+		return records.ErrInvalid
+	}
+	if err := t.allow(object, "read"); err != nil {
+		return err
+	}
+	// An explicit workspace placement is independent of the number of
+	// linked records. For new tasks use only live, readable context rows.
+	permitted := t.scopeFilter(object, t.decisions[object], "read", &plan.args)
+	plan.from += " AND (o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object) + " OR (o." + attr("importedLocation") + " IS NULL AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND EXISTS (SELECT FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) WHERE o.id=tc.context_id AND l.deleted_at IS NULL AND " + permitted + "))))"
+	return nil
+}
+
 func (t *recordTx) taskContextAccess(target records.Ref, edit bool) error {
-	if !metadata.ValidObjectKey(target.Object) || !records.ValidID(target.ID) || !t.cat.ObjectUse(target.Object).ManualRelationTarget || target.Object == "User" || target.Object == "Group" || target.Object == "Role" {
+	if !records.ValidID(target.ID) || !t.taskContextObject(target.Object) {
 		return records.ErrInvalid
 	}
 	if err := t.readableTarget(target); err != nil {
@@ -244,9 +280,18 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		}
 		stmt := "INSERT INTO " + taskContexts + " (task_id,context_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
 		if remove {
-			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2"
+			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
 		}
-		_, err = t.Exec(ctx, stmt, id, target.ID)
+		tag, err := t.Exec(ctx, stmt, id, target.ID)
+		if err == nil && remove && tag.RowsAffected() == 0 {
+			var root bool
+			if err := t.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" WHERE task_id=$1 AND context_id=$2 AND crm_root)", id, target.ID).Scan(&root); err != nil {
+				return err
+			}
+			if root {
+				return records.ErrForbidden
+			}
+		}
 		return err
 	})
 }

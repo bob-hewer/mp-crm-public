@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"maps"
+
 	"mpcrm/internal/core/records"
 )
 
@@ -35,7 +37,23 @@ func collaborationSchemas() map[string]obj {
 	page := func(item string) obj {
 		return object(obj{"items": obj{"type": "array", "items": ref(item)}, "nextCursor": obj{"type": "string"}}, "items")
 	}
-	input := obj{"id": uuid, "text": obj{"type": "string", "description": "Plain text up to 16384 UTF-8 bytes. Nonblank text or a staged attachment is required."}, "replyTo": uuid, "mentions": ids(records.MaxMentions), "attachments": ids(records.MaxCommentAttachments)}
+	flag := obj{"type": "boolean"}
+	span := object(obj{
+		"from": obj{"type": "integer", "minimum": 0}, "to": obj{"type": "integer", "minimum": 1},
+		"bold": flag, "italic": flag, "strike": flag, "code": flag,
+		"href": obj{"type": "string", "format": "uri", "minLength": 1, "maxLength": records.MaxCommentHrefBytes,
+			"description": fmt.Sprintf("Absolute HTTP(S) URL with a host, up to %d UTF-8 bytes. Credentials, whitespace, control characters and backslashes are forbidden.", records.MaxCommentHrefBytes)},
+	}, "from", "to")
+	enabled := func(key string) obj {
+		return obj{"required": []string{key}, "properties": obj{key: obj{"const": true}}}
+	}
+	span["oneOf"] = []obj{enabled("code"), {"anyOf": []obj{enabled("bold"), enabled("italic"), enabled("strike"), {"required": []string{"href"}}}}}
+	input := obj{
+		"id": uuid, "text": obj{"type": "string", "description": "Plain text up to 16384 UTF-8 bytes. Nonblank text or a staged attachment is required."},
+		"format": obj{"type": "array", "maxItems": records.MaxCommentSpans, "items": ref("CommentSpan"),
+			"description": fmt.Sprintf("Ordered, nonempty, nonoverlapping [from, to) ranges in Unicode code points of text. Code is exclusive. Links total at most %d UTF-8 bytes.", records.MaxCommentLinksBytes)},
+		"replyTo": uuid, "mentions": ids(records.MaxMentions), "attachments": ids(records.MaxCommentAttachments),
+	}
 	comment := maps.Clone(input)
 	comment["authorId"] = uuid
 	comment["createdAt"] = at
@@ -49,6 +67,7 @@ func collaborationSchemas() map[string]obj {
 	inbox["properties"].(obj)["unread"] = obj{"type": "integer", "minimum": 0, "description": "Unread entries across all visible pages for the selected category."}
 	inbox["required"] = []string{"items", "unread"}
 	return map[string]obj{
+		"CommentSpan":  span,
 		"CommentInput": object(input, "id"),
 		"Comment":      object(comment, "id", "text", "createdAt"),
 		"CommentPage":  page("Comment"),

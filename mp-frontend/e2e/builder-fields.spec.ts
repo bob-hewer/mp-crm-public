@@ -11,24 +11,27 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
-test('shared options support keyboard and pointer reordering and retain option metadata', async ({ page }) => {
+test('shared options support reordering, localized edits and Enter in the persistent entry row', async ({ page }) => {
   const id = 'eeb11b42-42e5-4db4-b254-c9faf388e537'
-  const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review', order: 1, color: '#808080' }
-  const lists = { [id]: ['draft', review] }
+  const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review',
+    labels: { ru: 'Проверка' }, order: 1, color: '#808080' }
+  const optionCatalogs: Record<string, { name: string; options: unknown[] }> = { [id]: { name: 'Statuses', options: ['draft', review] } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'status', open: true, properties: [
       { path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } },
-    ] }],
-    properties: [{ path: '/settings/optionCatalogs', editable: true, value: lists }] }
+    ] }] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], objects: [item], fieldTypes: [],
+    revision, relationTargets: [], objects: [item], fieldTypes: [], optionCatalogs,
   } }))
-  await page.route('**/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals', optionCatalogs: lists } } }, records: [],
-  } }))
-  await page.route('**/admin/metadata/preview', route =>
-    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
+  await page.route('**/api/web/admin/metadata/catalogs', route => {
+    const { id, name, options } = route.request().postDataJSON()
+    optionCatalogs[id] = { name, options }
+    return route.fulfill({ json: { revision: 'b'.repeat(64) } })
+  })
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 0, items: [] } }))
   await page.goto('/crm/settings/catalogs')
+  await expect(page.getByRole('row', { name: /Tags.*0 \/ 0.*All objects/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Object manager', exact: true })).toHaveCount(0)
   const catalog = page.getByRole('row', { name: /Review/ })
   await catalog.focus()
   await page.keyboard.press('Tab')
@@ -39,6 +42,7 @@ test('shared options support keyboard and pointer reordering and retain option m
   await page.keyboard.press('Escape')
   await expect(page.getByRole('tooltip')).toBeHidden()
   await catalog.click()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Order statuses')
   const list = page.getByRole('list', { name: 'Choices' })
   const moving = list.getByRole('listitem', { name: 'Move option · review' })
   const first = list.getByRole('listitem').first()
@@ -48,18 +52,54 @@ test('shared options support keyboard and pointer reordering and retain option m
   await page.keyboard.press('Escape')
   await expect(first).toHaveAttribute('data-record', 'draft')
   await expect(moving).not.toHaveAttribute('data-drop-slot')
-  await moving.getByText('review', { exact: true }).dragTo(first, { targetPosition: { x: 16, y: 4 } })
+  await expect(moving.getByRole('textbox', { name: 'Option key' })).not.toBeEditable()
+  await moving.locator('[data-option-key]').dragTo(first, { targetPosition: { x: 16, y: 4 } })
   await expect(first).toHaveAttribute('data-record', 'review')
-  await moving.getByRole('switch', { name: 'Available for selection' }).click()
-  await moving.getByRole('button', { name: 'Color and description · review' }).click()
-  const dialog = page.getByRole('dialog', { name: /Color and description/ })
-  await dialog.getByRole('textbox', { name: 'Description' }).fill('Awaiting review')
-  await dialog.getByRole('button', { name: 'Apply' }).click()
-  await expect(dialog).toBeHidden()
-  const request = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  expect((await request).postDataJSON().objects.Deal.settings.optionCatalogs)
-    .toEqual({ [id]: [{ ...review, order: 0, active: false, description: 'Awaiting review' }, 'draft'] })
+  const dialog = page.getByRole('dialog', { name: 'Shared list' })
+  await expect(dialog).toHaveCSS('width', '640px')
+  await moving.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'rose' }).click()
+  await moving.getByRole('button', { name: 'Choose icon' }).click()
+  await page.getByRole('combobox', { name: 'Search icons' }).fill('star')
+  await page.getByRole('option', { name: 'star', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Option labels' })).toHaveCount(0)
+  const appearance = dialog.getByRole('combobox', { name: 'Appearance' })
+  await appearance.click()
+  const pill = page.getByRole('option', { name: 'Pill · Soft' })
+  await expect(pill.locator('.tag-frame')).toHaveText('Pill · Soft')
+  await pill.click()
+  await expect(appearance.locator('.tag-frame')).toHaveText('Pill · Soft')
+  await expect(moving.locator('.tag-frame svg')).toBeVisible()
+  await moving.getByRole('textbox', { name: 'Value' }).fill('Under review')
+  await expect(moving.locator('.tag-frame')).toHaveText('Under review')
+  const key = dialog.getByRole('textbox', { name: 'Option key' }).last()
+  const name = dialog.getByRole('textbox', { name: 'Value' }).last()
+  const add = dialog.getByRole('button', { name: 'Add option' })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(add).toBeDisabled()
+  await expect(add).toHaveText('')
+  await key.fill('inQueue-2')
+  await expect(add).toBeDisabled()
+  await name.fill('Waiting')
+  await expect(add).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  await name.press('Enter')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await expect(list.getByRole('listitem').last().getByRole('textbox', { name: 'Option key' })).not.toBeEditable()
+  await expect(key).toHaveValue('')
+  await expect(key).toBeFocused()
+  await expect(name).toHaveValue('')
+  const request = page.waitForRequest('**/api/web/admin/metadata/catalogs')
+  await page.getByRole('button', { name: 'Save list' }).click()
+  const put = await request
+  expect(put.method()).toBe('PUT')
+  expect(put.postDataJSON()).toEqual({ revision, id, name: 'Order statuses',
+    options: [
+      { ...review, order: 0, icon: 'star', color: 'rose', labels: { ru: 'Проверка', en: 'Under review' } }, 'draft',
+      { id: expect.any(String), key: 'inQueue-2', label: 'Waiting', labels: { en: 'Waiting' }, order: 2, color: 'neutral', active: true },
+    ] })
+  await expect(page.getByRole('row', { name: /Order statuses.*Under review.*Waiting.*3 \/ 3/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/crm\/settings\/catalogs$/)
 })
 
 test('saved date and rich text defaults use the administrative calendar and document editor', async ({ page }) => {
@@ -86,7 +126,8 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await page.route('**/admin/metadata/preview', route =>
     route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
   await page.goto('/crm/settings/Deal')
-  await page.getByRole('row', { name: /Due date/ }).click()
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Due date', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Due date' })
   const date = dialog.getByRole('textbox', { name: 'Default value' })
   await expect(date).toHaveValue('12/15/2026')
@@ -98,7 +139,7 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await expect(dialog.getByRole('textbox', { name: 'Due date' })).toHaveValue('12/24/2026')
   await expect(dialog.locator('[data-field-usage=card]')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('row', { name: /Notes/ }).click()
+  await page.getByRole('cell', { name: 'Notes', exact: true }).click()
   const notes = page.getByRole('dialog', { name: 'Notes' })
   const editor = notes.getByRole('textbox', { name: 'Default value' })
   await expect(editor).toHaveText('Draft')
@@ -115,7 +156,7 @@ test('saved date and rich text defaults use the administrative calendar and docu
 test('finds a field type by its description and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],
-    fieldTypes: ['short_text', 'enum', 'multi_enum'].map(key => ({
+    fieldTypes: ['short_text', 'enum', 'multi_enum', 'contact', 'multi_contact'].map(key => ({
       key, instanceOpen: true,
       properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
       composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
@@ -128,20 +169,30 @@ test('finds a field type by its description and tries local choices without chan
   await page.goto('/crm/settings')
   const input = (name: string) => page.getByRole('textbox', { name, exact: true })
   const box = (name: string) => page.getByRole('combobox', { name, exact: true })
-  await input('Object name').fill('Deals')
+  await input('Singular name').fill('Deal')
+  await input('Plural name').fill('Deals')
   await input('Object key').fill('Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('button', { name: 'Add field' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add field' })
   await input('Field name').fill('Priority')
   await input('Field key').fill('priority')
+  await box('Field type').fill('contact')
+  await expect(page.getByRole('option')).toHaveCount(0)
   await box('Field type').fill('multi_enum')
   await expect(page.getByRole('option')).toHaveCount(1)
   await box('Field type').fill('one option')
   await expect(page.getByRole('option')).toHaveCount(1)
   await expect(page.getByRole('option')).toContainText('Choose one option')
   await box('Field type').press('Enter')
-  await expect(box('Field type')).toHaveValue('Single choice')
-  await input('Description').last().fill('Delivery priority')
-  await page.getByRole('textbox', { name: /Options/ }).fill('normal = Normal\nhigh = High')
+  await expect(box('Field type')).toHaveValue('Enum')
+  await input('Description').fill('Delivery priority')
+  for (const [key, value] of [['normal', 'Normal'], ['high', 'High']]) {
+    await dialog.getByRole('textbox', { name: 'Option key' }).last().fill(key)
+    const name = dialog.getByRole('textbox', { name: 'Value', exact: true }).last()
+    await name.fill(value)
+    await name.press('Enter')
+  }
   await box('Default value').click()
   await page.getByRole('option', { name: 'Normal' }).click()
   await page.getByRole('button', { name: 'Try field' }).click()
@@ -151,11 +202,15 @@ test('finds a field type by its description and tries local choices without chan
   await expect(box('Priority')).toContainText('High')
   await expect(box('Default value')).toContainText('Normal')
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('button', { name: 'Priority · priority' })).toBeVisible()
   const review = page.waitForRequest('**/api/web/admin/metadata/preview')
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   expect((await review).postDataJSON().objects.Deal.fields.priority).toEqual({ type: 'enum', settings: {
     label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
-    options: [{ key: 'normal', label: 'Normal' }, { key: 'high', label: 'High' }],
+    options: ['Normal', 'High'].map((label, order) => ({
+      id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
+    })),
   } })
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
 })

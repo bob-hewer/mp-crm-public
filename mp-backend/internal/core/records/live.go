@@ -66,6 +66,7 @@ type LiveState struct {
 	Window    *LiveWindow `json:"-"`
 	Cursor    int64
 	Changes   []RecordChange
+	Relations []string
 	Page      *QueryPage
 	UsesClock bool
 	Sources   []string

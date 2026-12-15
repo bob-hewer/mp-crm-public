@@ -4,15 +4,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
+
+	"mpcrm/internal/core/fieldtypes"
 )
 
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
-	"archived":       {Kind: "boolean"},
-	"optionCatalogs": {Kind: "optionCatalogs"},
+	"tasksEnabled":          {Kind: "boolean"},
+	"historyEnabled":        {Kind: "boolean"},
+	"priorityEnabled":       {Kind: "boolean"},
+	"priorityField":         {Kind: "text"},
+	"bookingEnabled":        {Kind: "boolean"},
+	"calendarEnabled":       {Kind: "boolean"},
+	"kanbanEnabled":         {Kind: "boolean"},
+	"kanbanField":           {Kind: "text"},
+	"kanbanColorColumns":    {Kind: "boolean"},
+	"kanbanCreateInOptions": {Kind: "textList"},
+	"kanbanTotalField":      {Kind: "text"},
+	"kanbanTotalOperation":  {Kind: "text", Choices: []string{"sum", "avg", "min", "max", "count"}},
+	"scheduleStartField":    {Kind: "text"},
+	"scheduleEndField":      {Kind: "text"},
+	"scheduleDurationField": {Kind: "text"},
+	"scheduleAllDayField":   {Kind: "text"},
+	"taskDeadlineField":     {Kind: "text"},
+	"archived":              {Kind: "boolean"},
+
 	"indexes":        {Kind: "indexes"},
 	"pipeline":       {Kind: "pipeline"},
 	"label":          {Kind: "text"},
@@ -25,9 +43,6 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"titleField":     {Kind: "text"},
 }
 
-var objectIcon = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-var objectColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
 func validateObjectSetting(key string, value any) error {
 	if err := validateSetting(baseObjectSettings, key, value); err != nil {
 		return err
@@ -35,12 +50,12 @@ func validateObjectSetting(key string, value any) error {
 	text, _ := value.(string)
 	switch key {
 	case "icon":
-		if !objectIcon.MatchString(text) {
+		if text == "" || !fieldtypes.ValidOptionIcon(text) {
 			return InvalidSetting("invalid_icon", nil, fmt.Errorf("expected a lowercase icon key"))
 		}
 	case "color":
-		if !objectColor.MatchString(text) {
-			return InvalidSetting("invalid_color", nil, fmt.Errorf("expected a six-digit RGB color"))
+		if text == "" || !fieldtypes.ValidOptionColor(text) {
+			return InvalidSetting("invalid_color", nil, fmt.Errorf("expected a palette name or a six-digit RGB color"))
 		}
 	}
 	return nil
@@ -93,6 +108,16 @@ func installTitle(o *Object, types map[string]FieldType) {
 		o.Settings = map[string]json.RawMessage{}
 	}
 	o.Settings["titleField"] = json.RawMessage(`"name"`)
+}
+
+// TitleField returns the compiled title, including the default installed for
+// compatible name fields. A schema may expose it only if the field is readable.
+func (c *Catalog) TitleField(object string) string {
+	var field string
+	if json.Unmarshal(c.definitions.Objects[object].Settings["titleField"], &field) != nil {
+		return ""
+	}
+	return field
 }
 
 type Translation struct {
@@ -172,11 +197,9 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
 		}
-		if name == "titleField" {
-			policy := c.definitions.Protection["objects/"+object]
+		if objectFieldSetting(name) {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
-				f := o.Fields[key]
-				if canTitleObject(f, c.definitions.FieldTypes) && c.FieldAccess(object, key).Visible && fieldKeyVisible(policy.Fields[key], c.definitions.Protection["field-types/"+f.Type]) {
+				if c.listedFieldAccess(object, key).Visible && c.canBindObjectField(object, name, key, "") {
 					decl.Choices = append(decl.Choices, key)
 				}
 			}

@@ -68,6 +68,12 @@ func TestResourceHTTP(t *testing.T) {
 		t.Fatal(page)
 	}
 	request("backlog", "{}", "", 200)
+	source := fCreate(t, repo, p, "TaskList", map[string]any{"name": "Studio", "bookingEnabled": true})
+	request("backlog", `{"listId":"`+source.ID+`"}`, "", 200)
+	request("backlog", `{"sourceObject":"Task","listId":"`+source.ID+`"}`, "", 400)
+	request("backlog", `{"sourceObject":"User"}`, "", 400)
+	request("backlog", `{"sourceObject":null}`, "", 400)
+	request("backlog", `{"listId":"invalid"}`, "", 400)
 	request("assignments", `{"taskId":"`+records.NewID()+`"}`, "", 404)
 	change := `{"id":"` + row.ID + `","version":1,` + strings.Replace(create[1:], "Visit", "New", 1)
 	request("reservations/change", change, "change", 200)

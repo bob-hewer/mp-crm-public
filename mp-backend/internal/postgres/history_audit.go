@@ -17,7 +17,10 @@ func (r *RecordRepository) Audit(ctx context.Context, p access.Principal, ref re
 	}
 	var page records.HistoryPage
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := lockAdministrator(ctx, t.Tx, p, records.ErrForbidden); err != nil {
+		if _, ok := humanPrincipal(t.actor); !ok {
+			return records.ErrForbidden
+		}
+		if err := requirePublishedSettings(ctx, t.Tx, t.cat, t.actor, "audit", "read", records.ErrForbidden); err != nil {
 			return err
 		}
 		var err error

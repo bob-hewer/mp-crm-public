@@ -51,5 +51,5 @@ func reconcileViews(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("record view storage was lost or replaced")
 	}
-	return nil
+	return reconcileBoardOrder(ctx, tx)
 }

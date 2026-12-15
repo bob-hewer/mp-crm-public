@@ -181,7 +181,27 @@ func nativePackage(value any) (pack transfer.Package, ok bool) {
 	rows, haveRows := doc["records"].([]any)
 	pack.Format, _ = doc["format"].(string)
 	version, _ := doc["version"].(json.Number)
-	if len(doc) != 4 || pack.Format == "" || version != "1" || !haveObjects || !haveRows || len(objects) > records.MaxRequestRecords || len(rows) > records.MaxRequestRecords {
+	expected := 4
+	if raw, exists := doc["catalogs"]; exists {
+		expected++
+		catalogs, ok := raw.(map[string]any)
+		if !ok {
+			return pack, false
+		}
+		pack.Catalogs = make(map[string]json.RawMessage, len(catalogs))
+		for id, entry := range catalogs {
+			catalog, ok := entry.(map[string]any)
+			if !ok || !metadata.ValidCatalogID(id) || len(catalog) != 2 || catalog["name"] == nil || catalog["options"] == nil {
+				return pack, false
+			}
+			data, err := json.Marshal(catalog)
+			if err != nil {
+				return pack, false
+			}
+			pack.Catalogs[id] = data
+		}
+	}
+	if len(doc) != expected || pack.Format == "" || version != "1" || !haveObjects || !haveRows || len(objects) > records.MaxRequestRecords || len(rows) > records.MaxRequestRecords {
 		return pack, false
 	}
 	pack.Version = 1

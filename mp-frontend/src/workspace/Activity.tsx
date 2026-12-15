@@ -1,7 +1,7 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
-import { queryAttachmentTree, queryCardTasks, recordRow, request } from '../records'
+import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
 import { Activity as CardActivity } from '../ui/card/CardBody'
@@ -18,11 +18,15 @@ import { People } from './People'
 import { usePersonalLabels } from './Personal'
 import { Actor } from './Presence'
 import { PreferencesContext } from './preferences'
-import { quiet, type Screen, useLabels } from './runtime'
+import { catalogQuery, quiet, schemaQuery, type Screen, useLabels, useSubject } from './runtime'
 import { display, label } from './schema'
 import { localDateTime, useFieldDisplay } from './field-display'
 
-type Props = Screen & { id: string; focusComments?: string; onOpen?: (object: string, id: string) => void }
+type Props = Screen & {
+  id: string; focusComments?: string; onOpen?: (object: string, id: string) => void
+  onDiscussionDenied?: (denied: boolean) => void
+  onFilesDenied?: (id: string) => void
+}
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
 
 const actions = ['create', 'update', 'delete', 'restore'] as const
@@ -135,17 +139,37 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
 
 type Folder = { object: string; id: string; field: string }
 type FileBranch = { path: Folder[]; field?: string; prefix: string; render: RenderFile }
-function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileBranch }) {
+function Files({ schema, id, csrfToken, dark, branch, onFilesDenied }: Props & { branch?: FileBranch }) {
   const { t, action, problem, i18n } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = frameLabels[locale]
   const { path = [], field, prefix = id } = branch ?? {}
+  const subject = useSubject()
+  const object = path.at(-1)?.object ?? schema.object
+  const nested = useQuery({ ...schemaQuery(subject, object, locale), enabled: object !== schema.object && !field,
+    refetchOnMount: false })
+  const source = object === schema.object ? schema : nested.data
+  const catalog = useQuery({ ...catalogQuery(subject, locale), enabled: false })
+  function folderName(key: string, fallback?: string) {
+    const info = source?.fields[key]
+    const caption = info && label(key, info)
+    if (caption && caption !== key) return caption
+    if (fallback && fallback !== key) return fallback
+    const target = info?.targets?.length === 1 && info.targets[0]
+    const related = target && catalog.data?.items.find(entry => entry.object === target)
+    return related && (related.pluralLabel || related.label) || key
+  }
   const files = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'files', schema.object, id, path, field], initialPageParam: 0,
     queryFn: ({ signal, pageParam }) => queryAttachmentTree({ object: schema.object, id, csrfToken },
       { field, path: path.length ? path : undefined, offset: pageParam }, signal),
     getNextPageParam: page => page.nextOffset,
   })
+  // Only a denial at the root applies to the whole tab. A linked record may
+  // be inaccessible without affecting the other folders in the graph.
+  useEffect(() => {
+    if (!branch && files.error instanceof RecordRequestError && files.error.status === 403) onFilesDenied?.(id)
+  }, [branch, files.error, id, onFilesDenied])
   function entries(render: RenderFile) {
     const feedback = (name: string, content: React.ReactNode) =>
       render({ kind: 'feedback', id: prefix + '/$feedback', name, content })
@@ -161,7 +185,7 @@ function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileB
         if (item.kind === 'file') return render({ ...item, id: prefix + '/' + item.id, href: '/api/web/attachments/' + item.id })
         const record = item.kind === 'record'
         const key = prefix + '/' + (record ? item.object + '/' + item.id : item.field)
-        const name = record ? item.name || item.object : item.kind === 'comments' ? t('comments') : item.label || item.field
+        const name = record ? item.name || item.object : item.kind === 'comments' ? t('comments') : folderName(item.field, item.label)
         return render({ kind: item.kind, id: key, name,
           branch: <Files schema={schema} id={id} csrfToken={csrfToken} dark={dark} branch={{ render, prefix: key,
             path: record && field ? [...path, { object: item.object, id: item.id, field }] : path,

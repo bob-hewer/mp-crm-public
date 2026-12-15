@@ -5020,6 +5020,27 @@
           "titleField": {
             "type": "string"
           },
+          "tagField": {
+            "type": "string",
+            "description": "When present, the logical multi_enum field for shared tags. Its value is an array of option keys."
+          },
+          "pipelines": {
+            "type": "array",
+            "description": "Visible stage choices in configuration order. The first entry is the default. Use selector only at creation.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": { "type": "string" },
+                "field": { "type": "string" },
+                "label": { "type": "string" },
+                "selector": { "type": "string" },
+                "start": { "type": "string" },
+                "stages": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["key", "field", "label", "start", "stages"]
+            }
+          },
           "maxHops": {
             "type": "integer"
           },
@@ -5075,6 +5096,40 @@
           "fields"
         ]
       },
+      "OptionKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$"
+      },
+      "OptionLabels": {
+        "type": "object",
+        "description": "Optional localized names. Use label when a translation is absent.",
+        "additionalProperties": false,
+        "properties": {
+          "ru": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "en": { "type": "string", "minLength": 1, "maxLength": 120 }
+        }
+      },
+      "RecordOption": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/OptionKey" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "label"],
+            "properties": {
+              "key": { "$ref": "#/components/schemas/OptionKey" },
+              "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "labels": { "$ref": "#/components/schemas/OptionLabels" },
+              "icon": { "type": "string", "description": "Tabler icon name in kebab case, optionally ending in -filled. Existing lists may contain legacy names." },
+              "color": { "type": "string", "description": "Palette name without a shade suffix, primary, secondary, neutral or a legacy color." },
+              "active": { "type": "boolean" },
+              "id": { "type": "string" },
+              "order": { "type": "integer" },
+              "description": { "type": "string", "maxLength": 1000 }
+            }
+          }
+        ]
+      },
       "RecordFieldDescription": {
         "type": "object",
         "additionalProperties": false,
@@ -5116,6 +5171,13 @@
           "settings": {
             "type": "object",
             "description": "Visible presentation and value constraints. Read individual uniqueness from the object schema indexes.",
+            "properties": {
+              "options": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": { "$ref": "#/components/schemas/RecordOption" }
+              }
+            },
             "not": {
               "required": [
                 "unique"
@@ -5585,11 +5647,18 @@
                 },
                 "icon": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+                  "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                  "maxLength": 100
                 },
                 "color": {
                   "type": "string",
-                  "pattern": "^#[0-9a-fA-F]{6}$"
+                  "pattern": "^(#[0-9a-fA-F]{6}|primary|secondary|neutral|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)$"
+                },
+                "tasksEnabled": {
+                  "type": "boolean"
+                },
+                "bookingEnabled": {
+                  "type": "boolean"
                 },
                 "navigation": {
                   "type": "boolean"
@@ -6570,6 +6639,10 @@
           "field": {
             "type": "string",
             "minLength": 1
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Immutable selector key for an object with multiple pipelines."
           },
           "stage": {
             "type": "string",

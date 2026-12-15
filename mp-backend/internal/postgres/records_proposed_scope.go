@@ -92,7 +92,7 @@ func (t *recordTx) checkGraphFields(g *records.Graph, r *records.Record, fields 
 		}
 	}
 	d := t.decisions[ref.Object]
-	mask, err := t.proposedScopes(g, ref, r.IsDraft(), d, d.RequiredScopes(action))
+	mask, err := t.proposedScopes(g, ref, r.IsDraft(), d, fieldScopes(ref.Object, d, action))
 	if err != nil {
 		return err
 	}

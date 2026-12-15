@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import { replaceEqualDeep, useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { isSupportedCountry } from 'libphonenumber-js'
 import { createContext } from 'react'
 import { z } from 'zod'
@@ -15,11 +15,15 @@ export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
 export const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 export const zones = [...new Set([systemZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])]
 export const dayStart = /^([01]\d|2[0-3]):[0-5]\d$/
-const actions = z.array(z.enum(['read', 'update'])).optional()
+const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
 export const workspaceSnapshot = z.object({
   workspace: document.extend({ formatVersion: z.literal(1) }), personal: document, canManage: z.boolean(),
-  adminActions: z.object({ jobs: actions, metadata: actions, storage: actions, apiKeys: actions }).optional(),
+  adminActions: z.object({
+    jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
+    audit: actions, automations: actions, triggers: actions, webhooks: actions,
+    users: actions, roles: actions, sharedFilters: actions,
+  }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 
@@ -82,26 +86,46 @@ export function resolvePreferences(data?: WorkspaceSnapshot) {
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
+export function workspaceQuery(subject?: string) {
+  return {
+    ...quiet, queryKey: ['web', 'workspace', subject], staleTime: Infinity, refetchOnWindowFocus: false,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
+  }
+}
+
 export function useWorkspacePreferences(subject: string, csrfToken: string) {
   const client = useQueryClient()
-  const queryKey = ['web', 'workspace', subject]
-  const read = useQuery({
-    ...quiet, queryKey, staleTime: Infinity, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
-  })
+  const query = workspaceQuery(subject)
+  const { queryKey } = query
+  const read = useQuery(query)
   const save = useMutation({
     ...quiet,
+    scope: { id: 'workspace-preferences:' + subject },
     mutationFn: async ({ layer, patch, base }: {
       layer: 'workspace' | 'personal'
       patch: Partial<PersonalSettings & PhoneDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
+        cardSections?: WorkspaceSnapshot['personal']['values'][string]
         dashboard?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }
       base: WorkspaceSnapshot
     }) => {
+      // The API replaces a complete layer. A queued personal edit (e.g. a
+      // card and a table) can reuse the previous response only if its own
+      // keys are unchanged in both layers. Keep conflicting edits on the
+      // original revision check, including changes to inherited defaults.
+      const latest = client.getQueryData<WorkspaceSnapshot>(queryKey)
+      if (layer === 'personal' && latest && latest !== base &&
+          latest.workspace.revision >= base.workspace.revision && latest.personal.revision >= base.personal.revision) {
+        const unchanged = (key: string, document: 'personal' | 'workspace') => {
+          const previous = base[document].values[key]
+          return replaceEqualDeep(previous, latest[document].values[key]) === previous
+        }
+        if (Object.keys(patch).every(key => unchanged(key, 'personal') && unchanged(key, 'workspace'))) base = latest
+      }
       const current = base[layer]
       const values = editThemeValues(current.values, patch)
       const revision = current.revision

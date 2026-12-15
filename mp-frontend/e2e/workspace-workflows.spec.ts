@@ -15,6 +15,182 @@ function firstFieldOffsets(element: Element) {
 const run = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const object = 'Order'
 
+test('module permissions select the landing page and independent action settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let modules = ['tasks']
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { actions: ['read'], apiKeys: ['create'],
+      ...Object.fromEntries(modules.map(key => [key, ['read']])) },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'Order'].map(object => ({ object, navigation: true, actions: ['read'] })) } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    revision: 'r', maxHops: 2, object: 'Task', titleField: 'name', fields: { name: {
+      type: 'short_text', multiple: false, create: false, update: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }],
+    } },
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [{
+    key: 'review', label: 'Review task', scope: 'object', object: 'Task', revision: 1, published: 1, placements: ['button'],
+  }] } }))
+  const rail = page.locator('[data-shell=rail]')
+  const menu = page.locator('[data-shell=menu]')
+  const crm = rail.getByRole('button', { name: 'CRM', exact: true })
+  const tasks = rail.getByRole('button', { name: 'Tasks', exact: true })
+  async function loadWorkspace(path?: string) {
+    // Module visibility comes from the authenticated workspace snapshot. The
+    // document load event can precede both that request and the lazy route.
+    const snapshot = page.waitForResponse('**/api/web/workspace')
+    if (path) await page.goto(path)
+    else await page.reload()
+    expect((await snapshot).ok()).toBe(true)
+  }
+  await loadWorkspace('/crm')
+  await expect(page).toHaveURL(/\/crm\/tasks$/)
+  await expect(tasks).toBeVisible()
+  await expect(crm).toHaveCount(0)
+  await rail.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL(/\/crm\/general$/)
+  await expect(menu.getByRole('button', { name: 'Integrations' })).toBeVisible()
+  await menu.getByRole('button', { name: 'Workflow actions' }).click()
+  await expect(page.getByRole('link', { name: 'Review task' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Deactivate' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add action' })).toHaveCount(0)
+  modules = ['crm']
+  await loadWorkspace('/crm/general')
+  await expect(crm).toBeVisible()
+  await expect(tasks).toHaveCount(0)
+  modules = ['crm', 'tasks']
+  await loadWorkspace()
+  await expect(tasks).toBeVisible()
+  await expect(crm).toBeVisible()
+})
+
+test('CRM stays accessible alongside Tasks before import and with all objects hidden', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let clean = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: clean ? {} : { navigation: [
+      { id: 'object-Order', kind: 'object', objectKey: 'Order', parentId: null, hidden: true },
+    ] } },
+    personal: { revision: 0, values: {} }, canManage: clean,
+    adminActions: clean ? undefined : { crm: ['read'], tasks: ['read'] },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: (clean ? ['Task'] : ['Task', 'Order']).map(object => ({ object, navigation: true, actions: ['read'] })) } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    revision: 'r', maxHops: 2, object: 'Task', titleField: 'name', fields: { name: {
+      type: 'short_text', multiple: false, create: false, update: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }],
+    } },
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  const rail = page.locator('[data-shell=rail]')
+  const crm = rail.getByRole('button', { name: 'CRM', exact: true })
+  await page.goto('/crm?view=mine#today')
+  const home = page.getByRole('tab', { name: 'Overview' })
+  await expect(home).toBeVisible()
+  await expect(page).toHaveURL('/crm/dashboard?view=mine#today')
+  const archive = page.getByRole('button', { name: 'Archive import', exact: true })
+  await expect(archive).toBeVisible()
+  await rail.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await expect(page).toHaveURL('/crm/tasks')
+  await crm.click()
+  await expect(home).toBeVisible()
+  await expect(archive).toBeVisible()
+  await archive.click()
+  await expect(page).toHaveURL('/crm/backup')
+  clean = false
+  await page.goto('/crm/tasks')
+  await crm.click()
+  await expect(home).toBeVisible()
+  await expect(page).toHaveURL('/crm/dashboard')
+  await expect(archive).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Object settings', exact: true })).toHaveCount(0)
+})
+
+test('a delegated reader sees audit and automation drafts without publishing or editing them', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { audit: ['read'], automations: ['read'] },
+  } }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
+    { key: 'review', label: 'Review order', object: 'Order', revision: 1, published: 1 },
+  ] } }))
+  await page.route('**/api/web/admin/workflows/review', route => route.fulfill({ json: {
+    revision: 1, published: 1, definition: { label: 'Review order', scope: 'object', object: 'Order',
+      start: 'later', nodes: { end: { kind: 'end' }, later: { kind: 'wait', seconds: 60, next: 'end' } } },
+  } }))
+  await page.goto('/crm/general')
+  const menu = page.locator('[data-shell=menu]')
+  await menu.getByRole('button', { name: 'Audit log', exact: true }).click()
+  await expect(page.getByRole('table', { name: 'Audit log' })).toBeVisible()
+  await expect(menu.getByRole('button', { name: 'Background jobs', exact: true })).toHaveCount(0)
+  await menu.getByRole('button', { name: 'Automations', exact: true }).click()
+  await page.getByRole('link', { name: 'Review order' }).click()
+  await expect(page.getByLabel('Seconds', { exact: true })).toBeDisabled()
+  for (const name of ['Deactivate', 'Save draft', 'Publish and activate']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
+})
+
+test('adds capacity to a chosen group and loads a one-off change by record name', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const first = '2dc3a30e-5918-4fe9-9b96-f6dfc7baa3ca'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { jobs: ['read', 'create', 'update'] },
+  } }))
+  const additions: string[] = []
+  const group = { enabled: true, cron: '', timezone: 'UTC', nextRun: null }
+  await page.route('**/api/web/admin/jobs/groups', route => route.fulfill({ json: [
+    { ...group, id: 'bulk', queues: 1 }, { ...group, id: 'workflows', queues: 2 + additions.length },
+  ] }))
+  for (const path of ['runs?*', 'queues', 'statistics']) {
+    await page.route('**/api/web/admin/jobs/' + path, route => route.fulfill({ json: [] }))
+  }
+  await page.route('**/api/web/admin/jobs/groups/*/queues', route => {
+    const req = route.request()
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    additions.push(new URL(req.url()).pathname)
+    return route.fulfill({ status: 201, json: { id: run, group: 'workflows' } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r1',
+    items: [{ object, navigation: true, actions: ['read', 'update'] }] } }))
+  const row = { id: first, version: 3, values: { name: 'Spring' } }
+  await page.route('**/api/web/records/Order/query', route => route.fulfill({ json: { items: [row] } }))
+  await page.route('**/api/web/records/Order/' + first, route => route.fulfill({ json: row }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    revision: 'r1', maxHops: 1, object, titleField: 'name', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
+    },
+  } }))
+  await page.goto('/crm/jobs')
+  await page.getByRole('tab', { name: 'Queues' }).click()
+  await page.getByRole('button', { name: 'Add queue' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add queue' })
+  await dialog.getByRole('combobox', { name: 'Group' }).click()
+  await page.getByRole('option', { name: 'Workflows (workflows)' }).click()
+  await expect(dialog.getByText('2 → 3')).toBeVisible()
+  expect(additions).toEqual([])
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByText('Queue added')).toBeVisible()
+  await expect(page.getByRole('article', { name: 'Workflows (workflows)' }).getByText('3', { exact: true })).toBeVisible()
+  expect(additions).toEqual(['/api/web/admin/jobs/groups/workflows/queues'])
+  await page.getByRole('button', { name: 'Update one record' }).click()
+  const edit = page.getByRole('dialog', { name: 'Update one record' })
+  await edit.getByRole('combobox', { name: 'Record' }).click()
+  await page.getByRole('option', { name: 'Spring' }).click()
+  await expect(edit.getByLabel('name', { exact: true })).toHaveValue('Spring')
+  await expect(edit.getByRole('button', { name: 'Load record' })).toHaveCount(0)
+})
+
 test('a delegated monitor can find jobs and answer a personal automation task through settings', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {

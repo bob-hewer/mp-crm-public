@@ -24,6 +24,9 @@ type Limits struct {
 }
 
 type Model struct {
+	Key, Selector string
+	Alternatives  []*Model
+	StageOrder    []string
 	Limits
 	Field       string
 	Assignee    string
@@ -52,7 +55,46 @@ type effect struct {
 	columns     map[string]any
 }
 
+// A single pipeline has an empty key. A multi-pipeline object shares one
+// stage field and one create-only selector, with a graph per selector option.
+// The first graph owns pre-existing rows without a selector.
+func (m *Model) Variants() []*Model {
+	return append([]*Model{m}, m.Alternatives...)
+}
+
+func (m *Model) HasStage(key string) bool {
+	for _, graph := range m.Variants() {
+		if _, ok := graph.Stages[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) Select(key string) *Model {
+	if m.Key == key {
+		return m
+	}
+	for _, other := range m.Alternatives {
+		if other.Key == key {
+			return other
+		}
+	}
+	return nil
+}
+
+// Store the primary graph under the original empty key so adding a second
+// graph never cuts off pre-existing visits or rewrites their provenance.
+func (m *Model) VisitKey(key string) string {
+	if m.Key == key {
+		return ""
+	}
+	return key
+}
+
 type definition struct {
+	Key, Selector string
+	Alternatives  []definition
 	Limits
 	Field, Assignee string
 	Stages          []struct {
@@ -95,6 +137,48 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	if err := json.Unmarshal(raw, &def); err != nil {
 		return nil, err
 	}
+	m, err := compileGraph(c, object, def, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(def.Alternatives) == 0 {
+		if m.Selector != "" || m.Key != "" {
+			return nil, errors.New("a pipeline selector requires additional graphs")
+		}
+		return m, nil
+	}
+	f, _, ok := c.RecordField(object, m.Selector)
+	if !ok || f.Type != "enum" || m.Selector == m.Field || string(f.Settings["allowCustomOptions"]) == "true" ||
+		!records.WritableField(c, access.Principal{}, object, m.Selector, true) {
+		return nil, errors.New("pipeline selector requires a separate fixed enum")
+	}
+	var key string
+	if json.Unmarshal(f.Settings["defaultValue"], &key) != nil || key != m.Key {
+		return nil, errors.New("selector default must identify the primary pipeline")
+	}
+	for _, alt := range def.Alternatives {
+		alt.Field, alt.Selector = m.Field, m.Selector
+		other, err := compileGraph(c, object, alt, false)
+		if err != nil {
+			return nil, err
+		}
+		if m.Select(other.Key) != nil {
+			return nil, errors.New("duplicate pipeline key")
+		}
+		m.Alternatives = append(m.Alternatives, other)
+	}
+	for _, graph := range m.Variants() {
+		if graph.Key == "" {
+			return nil, errors.New("missing pipeline key")
+		}
+		if _, err := records.DecodeDraftValues(c, access.Principal{}, records.Ref{Object: object}, map[string]any{m.Selector: graph.Key}, true); err != nil {
+			return nil, fmt.Errorf("unknown pipeline selector option %q", graph.Key)
+		}
+	}
+	return m, nil
+}
+
+func compileGraph(c *metadata.Catalog, object string, def definition, primary bool) (*Model, error) {
 	f, _, ok := c.RecordField(object, def.Field)
 	if !ok || !c.HasRecordObject(object) || object == "User" || object == "Role" || object == "Group" || f.Type != "enum" || !records.WritableField(c, access.Principal{}, object, def.Field, false) || string(f.Settings["allowCustomOptions"]) == "true" {
 		return nil, errors.New("pipeline requires a writable enum with fixed options")
@@ -102,7 +186,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	if def.Assignee != "" && !userField(c, object, def.Assignee) {
 		return nil, errors.New("assignee must be a single User relation")
 	}
-	m := &Model{Limits: def.Limits, Field: def.Field, Assignee: def.Assignee, Stages: map[string]Stage{}}
+	m := &Model{Key: def.Key, Selector: def.Selector, Limits: def.Limits, Field: def.Field, Assignee: def.Assignee, Stages: map[string]Stage{}}
 	if m.PerAssignee > 0 && m.Assignee == "" {
 		return nil, errors.New("missing assignee field")
 	}
@@ -131,11 +215,12 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 		}
 		kinds[s.Kind]++
 		m.Stages[s.Key] = stage
+		m.StageOrder = append(m.StageOrder, s.Key)
 	}
 	if kinds["start"] != 1 || kinds["success"] != 1 || kinds["failure"] != 1 {
 		return nil, errors.New("expected one start, success and failure stage")
 	}
-	if value := f.Settings["defaultValue"]; value != nil {
+	if value := f.Settings["defaultValue"]; primary && value != nil {
 		var key string
 		if json.Unmarshal(value, &key) != nil || key != m.Start {
 			return nil, errors.New("stage default must be the start option")
@@ -162,7 +247,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 		if !uniqueKeys(e.Roles, records.ValidID) || !uniqueKeys(e.Hooks, workflows.ValidName) {
 			return nil, errors.New("expected unique role UUIDs and process keys")
 		}
-		used := map[string]bool{m.Field: true}
+		used := map[string]bool{m.Field: true, m.Selector: true}
 		for _, a := range e.Effects {
 			if used[a.Field] {
 				return nil, fmt.Errorf("conflicting effect on %q", a.Field)

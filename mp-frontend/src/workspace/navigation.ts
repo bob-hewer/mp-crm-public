@@ -2,6 +2,7 @@ import { useLingui } from '@lingui/react'
 import { IconAdjustments, IconFolderOpen, IconLink, type Icon } from '@tabler/icons-react'
 import { z } from 'zod'
 import type { ShellMenuGroup, ShellMenuItem } from '../ui/shell/ShellSidebar'
+import { colorAccent } from '../ui/catalog-colors'
 import { buildEntries, linkTarget, navigationDocument, type NavigationEntry } from './navigation-model'
 import { objectIcons } from './object-icons'
 import type { useWorkspacePreferences } from './preferences'
@@ -46,7 +47,7 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
       if (!item || entry.hidden) return []
       first ??= item
       return [{ id: item.object, nested, label: entry.label || item.pluralLabel || item.label || item.object,
-        icon: iconFor(item), color: item.color, select: () => go('/' + item.object) }]
+        icon: iconFor(item), color: colorAccent(item.color), select: () => go('/' + item.object) }]
     }
     if (entry.kind !== 'link') return []
     const target = linkTarget(entry.target, allowed)

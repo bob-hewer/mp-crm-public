@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 3,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -37,6 +37,30 @@
       "open": false
     },
     "contact": {
+      "visible": true,
+      "open": false
+    },
+    "allBookingUsers": {
+      "visible": true,
+      "open": false
+    },
+    "bookingUsers": {
+      "visible": true,
+      "open": false
+    },
+    "allManagers": {
+      "visible": true,
+      "open": false
+    },
+    "managers": {
+      "visible": true,
+      "open": false
+    },
+    "taskWipLimit": {
+      "visible": true,
+      "open": false
+    },
+    "showInCalendar": {
       "visible": true,
       "open": false
     }

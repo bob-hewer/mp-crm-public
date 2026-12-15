@@ -43,11 +43,13 @@ func (t *recordTx) restoreWorkflows(sections map[string][]byte) error {
 		if model == nil {
 			return transfer.SectionError("legacy_pipeline")
 		}
-		for _, edge := range model.Transitions {
-			for _, key := range edge.Hooks {
-				d := active[key]
-				if !d.Trigger.Pipeline || d.Object != object {
-					return transfer.SectionError("legacy_workflow")
+		for _, graph := range model.Variants() {
+			for _, edge := range graph.Transitions {
+				for _, key := range edge.Hooks {
+					d := active[key]
+					if !d.Trigger.Pipeline || d.Object != object {
+						return transfer.SectionError("legacy_workflow")
+					}
 				}
 			}
 		}
@@ -59,12 +61,15 @@ func (t *recordTx) restoreWorkflows(sections map[string][]byte) error {
 	// the results of effects and running hooks again would duplicate writes.
 	for _, v := range visits {
 		model := t.pipelines[v.Object]
+		if model != nil && v.Pipeline != "" {
+			model = model.Select(v.Pipeline)
+		}
 		if model == nil || model.Field != v.Field || model.Stages[v.Stage].Kind == "" {
 			return transfer.SectionError("legacy_pipeline")
 		}
-		tag, err := t.Exec(t.ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at,exited_at)
- SELECT $1,$2,o.id,$4,$5,$6 FROM `+objectTable(v.Object)+` o JOIN `+lifecycle+` l USING (id)
- WHERE o.id=$3 AND ($6::timestamptz IS NOT NULL OR (l.deleted_at IS NULL AND o.`+attr(v.Field)+`=$4))`, v.Object, v.Field, v.ID, v.Stage, v.Entered, v.Exited)
+		tag, err := t.Exec(t.ctx, `INSERT INTO `+pipelineVisits+`(object_key,field_key,record_id,stage,entered_at,exited_at,pipeline_key,origin)
+ SELECT $1,$2,o.id,$4,$5,$6,$7,$8 FROM `+objectTable(v.Object)+` o JOIN `+lifecycle+` l USING (id)
+ WHERE o.id=$3 AND ($6::timestamptz IS NOT NULL OR (l.deleted_at IS NULL AND o.`+attr(v.Field)+`=$4))`, v.Object, v.Field, v.ID, v.Stage, v.Entered, v.Exited, v.Pipeline, v.Origin)
 		if err != nil {
 			return err
 		}

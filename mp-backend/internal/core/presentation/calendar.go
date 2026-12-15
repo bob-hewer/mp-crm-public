@@ -16,12 +16,15 @@ type Calendar struct {
 }
 
 type Source struct {
-	Object     string        `json:"object"`
-	StartField string        `json:"startField"`
-	EndField   string        `json:"endField,omitempty"`
-	TitleField string        `json:"titleField,omitempty"`
-	ColorField string        `json:"colorField,omitempty"`
-	Query      records.Query `json:"query"`
+	MembersOf     *Membership   `json:"membersOf,omitempty"`
+	Object        string        `json:"object"`
+	StartField    string        `json:"startField"`
+	EndField      string        `json:"endField,omitempty"`
+	AllDayField   string        `json:"allDayField,omitempty"`
+	DurationField string        `json:"durationField,omitempty"`
+	TitleField    string        `json:"titleField,omitempty"`
+	ColorField    string        `json:"colorField,omitempty"`
+	Query         records.Query `json:"query"`
 }
 
 type Event struct {
@@ -53,7 +56,7 @@ func (c Calendar) Location() (*time.Location, error) {
 	}
 	total := 0
 	for _, s := range c.Sources {
-		if s.Query.Limit < 0 || s.Query.Limit > records.MaxRequestRecords || s.Query.CountOnly || s.Query.Sort != nil {
+		if s.MembersOf != nil && !s.MembersOf.valid() || s.Query.Limit < 0 || s.Query.Limit > records.MaxRequestRecords || s.Query.CountOnly || s.Query.Sort != nil {
 			return nil, records.ErrInvalid
 		}
 		total += Limit(s.Query.Limit, len(c.Sources))
@@ -87,6 +90,8 @@ func (s Source) Kind(cat *metadata.Catalog) (string, error) {
 	kind := scalarKind(cat, s.Object, s.StartField)
 	if kind != "date" && kind != "datetime" || s.StartField == s.EndField ||
 		s.EndField != "" && scalarKind(cat, s.Object, s.EndField) != kind ||
+		s.AllDayField != "" && (kind != "datetime" || scalarKind(cat, s.Object, s.AllDayField) != "boolean") ||
+		s.DurationField != "" && (kind != "datetime" || scalarKind(cat, s.Object, s.DurationField) != "integer") ||
 		s.TitleField != "" && scalarKind(cat, s.Object, s.TitleField) != "text" ||
 		s.ColorField != "" && scalarKind(cat, s.Object, s.ColorField) != "text" {
 		return "", records.ErrInvalid
@@ -108,16 +113,20 @@ func scalarKind(cat *metadata.Catalog, object, field string) string {
 	return ft.Attributes[0].Kind
 }
 
+func (c Calendar) Start(loc *time.Location) time.Time {
+	return startOfDay(c.From, loc)
+}
+
 func (c Calendar) PageQuery(i int, loc *time.Location, allDay bool) (records.Query, error) {
 	s := c.Sources[i]
 	from, to := c.From, c.To
 	if !allDay {
-		from = startOfDay(from, loc).UTC().Format(time.RFC3339)
+		from = c.Start(loc).UTC().Format(time.RFC3339)
 		to = startOfDay(to, loc).UTC().Format(time.RFC3339)
 	}
 	q := s.Query
 	q.Fields = slices.Clone(q.Fields)
-	for _, field := range []string{s.StartField, s.EndField, s.TitleField, s.ColorField} {
+	for _, field := range []string{s.StartField, s.EndField, s.TitleField, s.ColorField, s.AllDayField, s.DurationField} {
 		if field != "" && !slices.Contains(q.Fields, field) {
 			q.Fields = append(q.Fields, field)
 		}
@@ -126,6 +135,11 @@ func (c Calendar) PageQuery(i int, loc *time.Location, allDay bool) (records.Que
 	q.Limit = Limit(q.Limit, len(c.Sources))
 	// Intersect half-open intervals. With no end, use the start as a point.
 	upper := map[string]any{"field": s.StartField, "op": "lt", "value": to}
+	if s.DurationField != "" {
+		// The derived end is not a record field. The store applies its
+		// lower bound to the authorized selection before counting or paging.
+		return narrow(q, upper)
+	}
 	lower := map[string]any{"field": s.StartField, "op": "gte", "value": from}
 	if s.EndField != "" {
 		lower = map[string]any{"op": "or", "args": []any{
@@ -148,12 +162,15 @@ func (c Calendar) Merge(loc *time.Location, pages []records.QueryPage, allDay []
 	for i, p := range pages {
 		out.Sources[i] = Continuation{NextCursor: p.NextCursor, Total: p.Total}
 		for _, row := range p.Items {
-			out.Items = append(out.Items, Event{Source: i, AllDay: allDay[i], Row: row})
+			flag := c.Sources[i].AllDayField
+			visible := row.RuleStates[flag].Visible
+			whole := flag != "" && (visible == nil || *visible) && row.Values[flag] == true
+			out.Items = append(out.Items, Event{Source: i, AllDay: allDay[i] || whole, Row: row})
 		}
 	}
 	start := func(e Event) time.Time {
 		raw, _ := e.Row.Values[c.Sources[e.Source].StartField].(string)
-		if e.AllDay {
+		if allDay[e.Source] {
 			return startOfDay(raw, loc)
 		}
 		t, _ := time.Parse(time.RFC3339Nano, raw)

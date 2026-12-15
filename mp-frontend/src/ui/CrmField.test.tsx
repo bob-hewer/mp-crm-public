@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { InputControl } from './ActionControls'
@@ -53,13 +53,16 @@ it.each(['tile', 'linear'] as const)('prioritizes an error over a warning and a 
   expect(input).toHaveAccessibleDescription('Invalid')
   expect(input).toHaveAttribute('aria-invalid', 'true')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'issue')
+  expect(screen.getByRole('button').tabIndex).toBe(0)
   rerender(view('Check'))
   expect(input).not.toHaveAttribute('aria-invalid', 'true')
   expect(input).toHaveAccessibleDescription('Check')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'warning')
+  expect(screen.getByRole('button').tabIndex).toBe(0)
   rerender(view())
   expect(input).toHaveAccessibleDescription('Help')
   expect(screen.getByRole('button')).toHaveAttribute('data-field-help', 'info')
+  expect(screen.getByRole('button').tabIndex).toBe(-1)
 })
 
 it('links the caption to its input and reserves the outline across focus changes', async () => {
@@ -68,7 +71,7 @@ it('links the caption to its input and reserves the outline across focus changes
     <CrmField fieldType="short_text" label="Title" required dark={false}>
       {control => <InputControl {...control} defaultValue="Nine" data-variant={control.appearance.variant} />}
     </CrmField>
-    <CrmValue fieldType="auto_number" label="Number" value="ALB-42" />
+    <CrmValue fieldType="auto_number" label="Number" value="ALB-42" description="Generated album number" />
     <button>Next</button>
   </>)
   const input = screen.getByRole('textbox', { name: 'Title' })
@@ -126,6 +129,14 @@ it.each([
     const sample = (id: string) => fieldType === 'multi_email' ? id + '@example.org'
       : fieldType === 'multi_url' ? 'https://example.org/' + id : id
     const displayed = (id: string) => sample(id).replace('https://', '')
+    function expectViewing(index: number, id: string) {
+      const row = rows()[index]
+      if (fieldType === 'multi_url') {
+        const link = within(row.parentElement!).getByRole('link', { name: sample(id) })
+        expect(link).toHaveAttribute('href', sample(id))
+        expect(row).toHaveValue('')
+      } else expect(row).toHaveValue(sample(id))
+    }
     await user.keyboard(sample('123') + '{Enter}')
     expect(rows()).toHaveLength(3)
     expect(rows()[1]).toHaveValue(displayed('123'))
@@ -140,8 +151,8 @@ it.each([
     expect(input).not.toHaveFocus()
     expect(input).toHaveValue('')
     expect(rows()).toHaveLength(4)
-    expect(rows()[1]).toHaveValue(displayed('123'))
-    expect(rows()[2]).toHaveValue(displayed('456'))
+    expectViewing(1, '123')
+    expectViewing(2, '456')
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
 
     await user.click(screen.getByRole('button', { name: 'remove List 2' }))
@@ -151,7 +162,7 @@ it.each([
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
     await user.keyboard(sample('789'))
     await user.click(screen.getByText('Next'))
-    expect(rows()[2]).toHaveValue(displayed('789'))
+    expectViewing(2, '789')
     expect(rows()[3]).toBe(input)
     expect(input).toHaveValue('')
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')

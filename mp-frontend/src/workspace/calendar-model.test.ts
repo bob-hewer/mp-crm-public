@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
 import {
-  calendarFields, calendarEntry, calendarMove, calendarStreams, defaultCalendarSource, loadCalendar,
+  calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
 } from './calendar-model'
 
@@ -22,9 +22,46 @@ const range = { start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) }
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps mapped datetime events on whole local days across a clock change, including moves', () => {
+  const zone = 'America/New_York'
+  const mapping = { ...source, durationField: 'seconds', allDayField: 'wholeDay' }
+  const whole = { ...row, values: { starts: '2026-03-08T05:00:00Z', seconds: 86400, wholeDay: true } }
+  const item = calendarEntry(mapping, { source: 0, row: whole, allDay: true }, zone)
+  expect(item).toMatchObject({ date: new Date('2026-03-08T05:00Z'), end: new Date('2026-03-09T04:00Z'), allDay: true, point: false })
+  expect(calendarMove(mapping, item!, { date: item!.date, end: item!.end, allDay: true }, zone)).toMatchObject({
+    start: '2026-03-08T05:00:00.000Z', end: '2026-03-09T04:00:00.000Z', durationField: 'seconds', dayZone: zone,
+  })
+  const timed = { ...whole, values: { ...whole.values, wholeDay: false, seconds: 1800 } }
+  expect(calendarEntry(mapping, { source: 0, row: timed, allDay: false }, zone)?.end).toEqual(new Date('2026-03-08T05:30Z'))
+  const explicit = { ...timed, values: { ...timed.values, ends: '2026-03-08T05:15:00Z' } }
+  expect(calendarEntry(mapping, { source: 0, row: explicit, allDay: false }, zone)?.end).toEqual(new Date('2026-03-08T05:15Z'))
+  const hidden = { ...timed, ruleStates: { seconds: { visible: false } } }
+  expect(calendarEntry(mapping, { source: 0, row: hidden, allDay: false }, zone)?.point).toBe(true)
+})
+
 it('selects only sortable local dates with the required filter operators', () => {
   const hidden = { ...field('hidden'), attributes: [{ ...field('hidden').attributes[0], operators: ['eq'] }] }
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])
+})
+
+it('shares the object schedule with the global calendar and keeps a personal mapping separate', () => {
+  const driver = (key: string, type: string, kind = type) => ({
+    ...field(key, type), attributes: [{ ...field(key).attributes[0], kind, operators: ['eq', 'gt', 'lt', 'gte', 'isNull'] }],
+  })
+  const views = { calendarEnabled: true, scheduleStartField: 'from', scheduleEndField: 'until',
+    scheduleDurationField: 'seconds', scheduleAllDayField: 'day' }
+  const model = { ...schema, views, fields: {
+    ...schema.fields, from: driver('from', 'datetime'), until: driver('until', 'datetime'),
+    seconds: driver('seconds', 'duration', 'integer'), day: driver('day', 'boolean'),
+  } }
+  const expected = { startField: 'from', endField: 'until', titleField: 'title', durationField: 'seconds', allDayField: 'day' }
+  expect(defaultMapping(model)).toEqual(expected)
+  expect(defaultCalendarSource(model)).toMatchObject(expected)
+  expect(configuredSource(model, { startField: 'starts' })).toMatchObject({ startField: 'starts' })
+  const disabled = { ...model, views: { ...views, calendarEnabled: false } }
+  expect(canCalendar(disabled)).toBe(false)
+  expect(defaultMapping(disabled)).toBeUndefined()
+  expect(defaultCalendarSource(disabled)).toBeUndefined()
 })
 
 it('allows explicit point mappings, and rejects stale fields, invalid hours and resource IDs in global options', () => {
@@ -36,6 +73,9 @@ it('allows explicit point mappings, and rejects stale fields, invalid hours and 
   expect(configuredSource(schema, { ...mapping, colorField: 'title' })).toBeUndefined()
   const display = { period: 'day', startHour: 10, endHour: 10 }
   expect(calendarDisplay.safeParse(display).success).toBe(false)
+  for (const allDayHeight of [23, 24, 120.5, 600, 601]) {
+    expect(calendarDisplay.safeParse({ ...display, endHour: 24, allDayHeight }).success).toBe([24, 600].includes(allDayHeight))
+  }
   expect(globalCalendar.safeParse({ hidden: ['Order'], objects: { Order: mapping },
     display: { ...display, endHour: 24 } }).success).toBe(true)
   expect(globalCalendar.safeParse({ resources: [id] }).success).toBe(false)
@@ -79,6 +119,41 @@ it('checks field visibility before turning calendar values into a title, time or
   expect(masked?.title).toEqual('Order')
   expect(masked?.color).toBeUndefined()
   expect(calendarEntry(mapping, { ...event, row: { ...full, ruleStates: { starts: hidden } } })).toBeUndefined()
+})
+
+it('orders related events across loaded pages, with hidden values last and ties by start, original title and id', () => {
+  const fee = { ...field('feeValue', 'decimal'), type: 'currency' }
+  const model = { ...schema, fields: { ...schema.fields, fee } }
+  const order = calendarTerms(model, [{ field: 'feeValue', desc: true }])
+  const related = { ...source, extra: ['label'], order }
+  const scope = { revision: 'v1', acl: 1, cursor: 1, objects: ['Order'] }
+  function event(number: number, title: string, starts: string, feeValue: string | null, hidden = false) {
+    return { source: 0, allDay: true, row: { id: id.slice(0, -1) + number, version: 1, values: { title, starts, feeValue },
+      ruleStates: hidden ? { fee: { visible: false } } : undefined } }
+  }
+  const pages = [
+    { scope, items: [event(1, 'A', '2026-03-01', '100', true), event(2, 'Z', '2026-03-04', '8'),
+      event(4, 'C', '2026-03-04', '8.0'), event(6, 'Early', '2026-03-03', '8')] },
+    { scope, items: [event(3, 'C', '2026-03-04', '8'), event(5, 'D', '2026-03-05', '8.000000000000000001'),
+      event(7, 'B', '2026-03-01', null)] },
+  ]
+  const entries = workspaceEntries([related], pages, 'UTC', (_, row) => row.id.endsWith('3') ? 'Z' : 'A')
+  expect(entries.map(item => item.recordId.at(-1))).toEqual(['5', '6', '3', '4', '2', '1', '7'])
+  expect(entries[2].title).toEqual('C · Z')
+  expect(workspaceEntries([source], pages).map(item => item.recordId.at(-1))).toEqual(['1', '7', '6', '2', '4', '3', '5'])
+})
+
+it('uses the saved option order for related calendar events and a secondary sort within each option', () => {
+  const stage = { ...field('stage', 'text'), type: 'enum', settings: {
+    options: [{ key: 'alpha', order: 2 }, { key: 'zeta', order: 1 }],
+  } }
+  const model = { ...schema, fields: { ...schema.fields, stage } }
+  const order = calendarTerms(model, [{ field: 'stage' }, { field: 'title', desc: true }])
+  const items = ['alpha', 'other', 'zeta', 'zeta'].map((stage, index) => ({ source: 0, allDay: true,
+    row: { ...row, id: id.slice(0, -1) + index, values: { ...row.values, stage, title: 'Order ' + index } } }))
+  const scope = { revision: 'v1', acl: 1, cursor: 1, objects: ['Order'] }
+  expect(workspaceEntries([{ ...source, order }], [{ scope, items }]).map(item => item.title))
+    .toEqual(['Order 3', 'Order 2', 'Order 0', 'Order 1'])
 })
 
 it('preserves local days on a move and omits the visual fallback end of a point', () => {

@@ -19,15 +19,16 @@ import (
 // Presentation contains only the data accepted by current owners. The archive
 // itself and unrecognized settings never enter an opaque preference document.
 type Presentation struct {
-	Layouts       []ImportedLayout
-	Preferences   []ImportedPreferences
-	Favorites     []ImportedFavorite
-	Notifications []ImportedNotice
-	Views         []ImportedView
-	ViewFavorites []ImportedStar
-	Seen          []ImportedAssignment
-	TaskOrder     map[string]int64
-	Warnings      []string
+	BoardPositions []BoardPosition
+	Layouts        []ImportedLayout
+	Preferences    []ImportedPreferences
+	Favorites      []ImportedFavorite
+	Notifications  []ImportedNotice
+	Views          []ImportedView
+	ViewFavorites  []ImportedStar
+	Seen           []ImportedAssignment
+	TaskOrder      map[string]int64
+	warningReport
 }
 type ImportedLayout struct {
 	Object, Kind string
@@ -53,14 +54,22 @@ type ImportedStar struct{ User, View string }
 type ImportedAssignment struct{ User, Task string }
 
 type presentationBuilder struct {
+	tags      legacyTags
+	pipelines map[string]*pipelineOwner
 	Presentation
-	cat *metadata.Catalog
+	cat              *metadata.Catalog
+	identities       map[string]string
+	viewLinks        map[string]bool
+	tableCatalogs    map[string]oldTableCatalog
+	listColumns      map[string][]records.ViewColumn
+	relatedDefaults  map[relationScope]*expandedDefaults
+	personalTables   map[relationScope][]personalTable
+	personalDisplays []*display
+	relatedViews     map[string]oldRelatedViews
 }
 
 func (b *presentationBuilder) warn(code string) {
-	if !slices.Contains(b.Warnings, code) {
-		b.Warnings = append(b.Warnings, code)
-	}
+	b.Warn(code)
 }
 
 func parsePresentation(raw []byte, target any) bool {
@@ -70,137 +79,29 @@ func parsePresentation(raw []byte, target any) bool {
 	return json.Unmarshal(raw, target) == nil
 }
 
-type localeSource struct {
-	Common   map[string]string `json:"common"`
-	Entities map[string]struct {
-		Singular string            `json:"singular"`
-		Plural   string            `json:"plural"`
-		Fields   map[string]string `json:"fields"`
-	} `json:"entities"`
-}
-
-// TranslateObjects runs before manager validation so that labels and fields
-// introduced by the same archive have a single metadata revision.
-func TranslateObjects(current *metadata.Catalog, changes map[string]json.RawMessage, sections map[string][]byte) error {
-	data, selected := sections["translations"]
-	if !selected {
-		return nil
-	}
-	var locales map[string]localeSource
-	if current == nil || !parsePresentation(data, &locales) || locales == nil {
-		return SectionError("legacy_translation")
-	}
-	defs := current.Definitions()
-	for _, locale := range []string{"en", "ru"} {
-		for _, original := range slices.Sorted(maps.Keys(locales[locale].Entities)) {
-			source := locales[locale].Entities[original]
-			key := DestinationObject(original)
-			if !metadata.ValidObjectKey(key) {
-				return SectionError("legacy_translation")
-			}
-			var obj metadata.Object
-			if pending, ok := changes[key]; ok {
-				if json.Unmarshal(pending, &obj) != nil {
-					return SectionError("legacy_translation")
-				}
-			} else {
-				if !current.HasRecordObject(key) || !current.InstanceObject(key) {
-					continue
-				}
-				obj = defs.Objects[key]
-			}
-			if current.HasRecordObject(key) && (!current.ObjectAccess(key).Open || !current.ObjectSetting(key, "/settings/translations").Editable) {
-				continue
-			}
-			if obj.Settings == nil {
-				obj.Settings = map[string]json.RawMessage{}
-			}
-			messages := map[string]metadata.Translation{}
-			old := obj.Settings["translations"]
-			if len(old) > 0 && (json.Unmarshal(old, &messages) != nil || messages == nil) {
-				return SectionError("legacy_translation")
-			}
-			before := entityJSON(messages)
-			text := messages[locale]
-			if text.Label == "" {
-				text.Label = source.Singular
-			}
-			if text.PluralLabel == "" {
-				text.PluralLabel = source.Plural
-			}
-			if text.Fields == nil {
-				text.Fields = map[string]string{}
-			}
-			for _, name := range slices.Sorted(maps.Keys(source.Fields)) {
-				field, caption := DestinationField(original, name), source.Fields[name]
-				if _, ok := obj.Fields[field]; ok && text.Fields[field] == "" {
-					text.Fields[field] = caption
-				}
-			}
-			if text.Label == "" && text.PluralLabel == "" && len(text.Fields) == 0 {
-				continue
-			}
-			messages[locale] = text
-			next := entityJSON(messages)
-			if string(next) == string(before) {
-				continue
-			}
-			obj.Settings["translations"] = next
-			changes[key] = entityJSON(obj)
-		}
-	}
-	return nil
-}
-
-func (b *presentationBuilder) checkTranslations(data []byte) error {
-	var locales map[string]localeSource
-	if !parsePresentation(data, &locales) || locales == nil {
-		return SectionError("legacy_translation")
-	}
-	for lang, source := range locales {
-		if len(source.Common) > 0 || lang != "ru" && lang != "en" {
-			b.warn("legacy_ui_translation")
-		}
-		for object, item := range source.Entities {
-			text := b.cat.Translations(DestinationObject(object))[lang]
-			if item.Singular != "" && item.Singular != text.Label || item.Plural != "" && item.Plural != text.PluralLabel {
-				b.warn("legacy_ui_translation")
-			}
-			for key, name := range item.Fields {
-				if name != text.Fields[DestinationField(object, key)] {
-					b.warn("legacy_ui_translation")
-				}
-			}
-		}
-	}
-	return nil
-}
-
 func ConvertPresentation(candidate *metadata.Catalog, sections map[string][]byte) (Presentation, error) {
+	return (&RestorePlan{Sections: sections}).ConvertPresentation(candidate)
+}
+
+func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Presentation, error) {
 	if candidate == nil {
 		return Presentation{}, SectionError("legacy_presentation")
 	}
-	b := presentationBuilder{cat: candidate}
+	sections := plan.Sections
+	b := presentationBuilder{cat: candidate, tags: plan.tags, identities: plan.Identities, viewLinks: map[string]bool{}}
+	b.pipelines = map[string]*pipelineOwner{}
+	for section, raw := range sections {
+		if object, ok := strings.CutPrefix(section, "pipeline:"); ok {
+			owner, err := readPipeline(object, raw)
+			if err != nil {
+				return Presentation{}, err
+			}
+			b.pipelines[object] = owner
+		}
+	}
 	shared := newDisplay("")
 	if err := b.objectViews(sections, shared); err != nil {
 		return Presentation{}, err
-	}
-	for _, key := range slices.Sorted(maps.Keys(sections)) {
-		data := sections[key]
-		var err error
-		switch {
-		case key == "navigation":
-			err = b.menu(data, shared, sections)
-		case key == "settings":
-			err = b.boardSettings(data, shared)
-		case key == "translations":
-			err = b.checkTranslations(data)
-		case strings.HasPrefix(key, "layout:"):
-			err = b.layout(key, data, sections, shared)
-		}
-		if err != nil {
-			return Presentation{}, err
-		}
 	}
 	if data, ok := sections["instancePreferences"]; ok {
 		var err error
@@ -208,16 +109,67 @@ func ConvertPresentation(candidate *metadata.Catalog, sections map[string][]byte
 		if err != nil {
 			return Presentation{}, err
 		}
+		if plan.Identities != nil {
+			restoreAppearanceDefaults(shared.defaults)
+		}
 	}
-	// Shared dashboards may refer to a public filter from the preferences
-	// supplement. Resolve those references before materializing the dashboard.
+	b.relatedDefaults = map[relationScope]*expandedDefaults{}
+	for name, raw := range property(shared.defaults, "records") {
+		settings, _ := raw.(map[string]any)
+		b.readRelatedTables(DestinationObject(name), settings, nil)
+	}
+	b.personalTables = map[relationScope][]personalTable{}
+	keys := slices.Sorted(maps.Keys(sections))
+	cards, err := b.readLayouts(keys, sections, shared)
+	if err != nil {
+		return Presentation{}, err
+	}
+	// V1 widgets without explicit fields use the published list, independent
+	// of the viewer's personal selection or the workspace column defaults.
+	b.listColumns = map[string][]records.ViewColumn{}
+	for object, tabs := range shared.tabs {
+		b.listColumns[object], _ = tabs["table"]["columns"].([]records.ViewColumn)
+	}
+	// A board which has never been reordered has no position rows. Its
+	// creation-time order still applies even without a settings supplement.
+	if err := b.boardSettings(shared, sections); err != nil {
+		return Presentation{}, err
+	}
+	for _, key := range keys {
+		data := sections[key]
+		var err error
+		switch {
+		case key == "navigation":
+			err = b.menu(data, shared, sections)
+		case key == "translations":
+			err = b.checkTranslations(sections)
+		}
+		if err != nil {
+			return Presentation{}, err
+		}
+	}
+	// Shared dashboards and card analytics may refer to public filters from
+	// the preferences supplement. Bind those before materializing widgets.
 	if data, ok := sections["preferences"]; ok {
 		if err := b.personal(data, sections, shared); err != nil {
 			return Presentation{}, err
 		}
 	}
-	personal := b.Preferences
-	b.Preferences = nil
+	for _, doc := range cards {
+		if err := b.cardLayout(doc, sections); err != nil {
+			return Presentation{}, err
+		}
+	}
+	for scope, defaults := range b.relatedDefaults {
+		if !defaults.used {
+			b.WarnAt("legacy_relation_view", WarningLocation{Object: scope.object, Section: "detail", Setting: "relatedTables"})
+		}
+	}
+	for scope, entries := range b.personalTables {
+		for range entries {
+			b.WarnAt("legacy_relation_personal", WarningLocation{Object: scope.object, Section: "detail", Setting: "relatedTables"})
+		}
+	}
 	if err := b.preferenceScope(shared, shared.defaults); err != nil {
 		return Presentation{}, err
 	}
@@ -229,7 +181,12 @@ func ConvertPresentation(candidate *metadata.Catalog, sections map[string][]byte
 	if err := b.addDisplay(shared); err != nil {
 		return Presentation{}, err
 	}
-	b.Preferences = append(b.Preferences, personal...)
+	for _, d := range b.personalDisplays {
+		if err := b.addDisplay(d); err != nil {
+			return Presentation{}, err
+		}
+	}
+	b.sortLocations()
 	slices.Sort(b.Warnings)
 	return b.Presentation, nil
 }
@@ -292,6 +249,9 @@ func (b *presentationBuilder) menu(raw []byte, prefs *display, sections map[stri
 		}
 		switch item.Kind {
 		case "object":
+			if legacyTagObject(item.Object) {
+				continue
+			}
 			item.Object = DestinationObject(item.Object)
 			if !b.cat.HasRecordObject(item.Object) {
 				return SectionError("legacy_presentation")
@@ -314,7 +274,7 @@ func (b *presentationBuilder) menu(raw []byte, prefs *display, sections map[stri
 		case "link":
 			entry.Target = item.Target
 			if !menuURL.MatchString(entry.Target) {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_menu_link")
 				continue
 			}
 		case "section":
@@ -322,7 +282,7 @@ func (b *presentationBuilder) menu(raw []byte, prefs *display, sections map[stri
 			return SectionError("legacy_presentation")
 		}
 		if seen[entry.ID] {
-			b.warn("legacy_ui_preference")
+			b.warn("legacy_menu_duplicate")
 			continue
 		}
 		seen[entry.ID] = true

@@ -11,9 +11,7 @@ import (
 	"mpcrm/resources"
 )
 
-// Use a separate fixture for a protected relation pair so the shipped
-// task definitions and their bindings stay intact.
-func relationAuthoringFactory(t *testing.T) fstest.MapFS {
+func factorySnapshot(t *testing.T) fstest.MapFS {
 	t.Helper()
 	base := resources.Factory()
 	files := fstest.MapFS{}
@@ -30,6 +28,14 @@ func relationAuthoringFactory(t *testing.T) fstest.MapFS {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return files
+}
+
+// Use a separate fixture for a protected relation pair so the shipped
+// task definitions and their bindings stay intact.
+func relationAuthoringFactory(t *testing.T) fstest.MapFS {
+	t.Helper()
+	files := factorySnapshot(t)
 	for name, doc := range map[string]string{
 		"definition/objects/SampleTask.json": `{"fields":{"contexts":{"type":"parent_many"}},"relations":{"contexts":{"targets":["Case"]}}}`,
 		"protection/objects/SampleTask.json": `{"objectUse":{"relatable":true}}`,
@@ -89,6 +95,28 @@ func TestRelationTargetCandidatesExcludeUnusableObjects(t *testing.T) {
 	got[0] = "changed"
 	if !slices.Equal(c.RelationTargetCandidates(), want) {
 		t.Fatal("caller mutated the compiled catalog")
+	}
+}
+
+func TestSystemTagField(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range []string{"Contact", "Task", "User"} {
+		f, _, ok := c.RecordField(object, "tags")
+		if !ok || !tagSource(f) || c.TagField(object) != "tags" || c.FieldAccess(object, "tags").Open || !c.FieldUse(object, "tags").Visible {
+			t.Fatalf("%s: expected one managed tag list", object)
+		}
+		if got := string(f.Settings["presentation"]); got != `{"copyable":false}` {
+			t.Fatalf("%s: unexpected tag presentation: %s", object, got)
+		}
+	}
+	if c.HasRecordObject("TaskTag") || c.HasRecordObject("Tag") {
+		t.Fatal("obsolete tag objects")
+	}
+	if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Contact.json": `{"fields":{"tags":{"type":"short_text"}}}`})); err == nil {
+		t.Fatal("overrode system field")
 	}
 }
 

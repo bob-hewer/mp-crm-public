@@ -27,6 +27,8 @@ func (q Query) Valid() bool {
 		return q.ID == "" && q.Object == ""
 	case "list", "children", "board":
 		return records.ValidID(q.ID) && q.Object == ""
+	case "crm":
+		return q.ID == "" && metadata.ValidObjectKey(q.Object)
 	case "context":
 		return records.ValidID(q.ID) && metadata.ValidObjectKey(q.Object)
 	}
@@ -65,4 +67,19 @@ type Repository interface {
 	TaskPlan(context.Context, access.Principal, []Edit, bool) (Page, error)
 	TaskSeen(context.Context, access.Principal, string, int64) error
 	TaskContext(context.Context, access.Principal, string, int64, records.Ref, bool) error
+	TaskContexts(context.Context, access.Principal, string, int) (ContextPage, error)
+}
+
+type Context struct {
+	Object    string `json:"object"`
+	ID        string `json:"id"`
+	Title     string `json:"title,omitempty"`
+	Removable bool   `json:"removable,omitempty"`
+}
+
+type ContextPage struct {
+	Items      []Context         `json:"items"`
+	NextOffset *int              `json:"nextOffset,omitempty"`
+	CanAttach  bool              `json:"canAttach,omitempty"`
+	Templates  map[string]string `json:"templates,omitempty"`
 }

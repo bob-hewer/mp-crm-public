@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { hashKey, useMutation } from '@tanstack/react-query'
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import { RecordRequestError, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
@@ -12,14 +12,16 @@ import type { InterfaceLocale } from '../ui/InterfaceSettings'
 import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, useLabels, type Screen } from './runtime'
-import { fieldVisible, options } from './schema'
+import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
 import { useTaskEditor } from './TaskEditor'
+import { taskCompletion } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 
 type Props = Screen & {
   row?: RecordProjection & { version?: number }
   draft: boolean
   disabled: boolean
+  pending: boolean
   expanded: boolean
   locale: InterfaceLocale
   grants: string[]
@@ -83,10 +85,11 @@ export function useTaskHeader(props: Props) {
     },
   })
   const fields = new Set<string>()
-  if (schema.object !== 'Task' || !row) return { fields, task: undefined, feedback: null, busy: false }
-  const task: TaskHeaderData = { recordKey: row.id + ':' + row.version }
+  if (!row) return { fields, task: undefined, feedback: null, busy: false }
   const busy = save.isPending || editor.busy
-  const locked = busy || disabled
+  const pending = !disabled && (busy || props.pending)
+  const task: TaskHeaderData = { recordKey: row.id, pending }
+  const locked = pending || disabled
   const { values, ruleStates } = row
   function visible(name: string, type: string) {
     const field = schema.fields[name]
@@ -105,39 +108,45 @@ export function useTaskHeader(props: Props) {
       return
     }
     for (const [key, value] of Object.entries(changes)) {
-      if (value === values[key] || ((key === 'start' || key === 'end') && typeof value === 'string' &&
+      if (value === values[key] || (schema.object === 'Task' && (key === 'start' || key === 'end') && typeof value === 'string' &&
         typeof values[key] === 'string' && Temporal.Instant.compare(value, values[key]) === 0)) delete changes[key]
     }
     const keys = Object.keys(changes)
     if (locked || !keys.length || !keys.every(writable)) return
     save.mutate(changes)
   }
-  if (visible('status', 'enum') && writable('status')) {
-    const checked = values.status === 'completed' || values.status === 'cancelled'
-    const target = checked ? 'open' : 'completed'
-    const mode = checked ? 'reopen' : 'complete'
-    const allowed = ruleStates?.status?.optionKeys
-    if ((!allowed || allowed.includes(target)) && options(schema.fields.status).some(item => item.active && item.key === target)) {
-      task.completion = { checked, label: i18n._('tasks.' + mode), disabled: locked, onCheckedChange() {
-        if (locked) return
-        if (draft) change({ status: target })
-        else if (row.version) editor.show({ object: 'Task', mode, row: { ...row, version: row.version } })
-      } }
-    }
-  }
-  if (visible('priority', 'enum')) {
-    const field = schema.fields.priority
-    const allowed = ruleStates?.priority?.optionKeys
+  const priority = priorityKey(schema)
+  if (priority && visible(priority, 'enum')) {
+    const field = schema.fields[priority]
+    const state = ruleStates?.[priority]
+    const allowed = state?.optionKeys
     const choices = options(field).map(item => ({ ...item, active: item.active && (!allowed || allowed.includes(item.key)) }))
-    const value = typeof values.priority === 'string' ? values.priority : null
-    const canEdit = writable('priority') && choices.some(item => item.active)
-    if (value || canEdit) {
-      fields.add('priority')
-      task.priority = <CardPriority options={choices} dark={dark} locale={locale} value={value}
-        disabled={locked || !canEdit} required={ruleStates?.priority?.required ?? field.settings?.required === true}
-        label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
-        onChange={(priority: string | null) => change({ priority })} />
-    }
+    const raw = values[priority]
+    // Display the default without writing it over a removed option in storage.
+    const value = typeof raw === 'string' && (!catalogOnly(field) || choices.some(item => item.key === raw)) ? raw : null
+    const canEdit = writable(priority) && choices.some(item => item.active)
+    fields.add(priority)
+    task.priority = <CardPriority options={choices} dark={dark} locale={locale} value={value}
+      disabled={locked || !canEdit} pending={pending && canEdit}
+      label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
+      onChange={(value: string) => change({ [priority]: value })} />
+  }
+  const feedback = <>
+    {editor.content}
+    {save.isError && !recordNeedsReload(save.error) && <Alert dark={dark} tone="error" title={problem(save.error)}
+      description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
+  </>
+  // Only a task owns the completion command and the schedule model. Other
+  // records can have unrelated fields called status, start, end or deadline.
+  if (schema.object !== 'Task') return { fields, task, feedback, busy }
+  const completion = taskCompletion(schema, row)
+  if (completion?.available && visible('status', 'enum') && writable('status')) {
+    const { checked, mode, target } = completion
+    task.completion = { checked, label: i18n._('tasks.' + mode), disabled: locked, onCheckedChange() {
+      if (locked) return
+      if (draft) change({ status: target })
+      else if (row.version) editor.show({ object: 'Task', mode, row: { ...row, version: row.version } })
+    } }
   }
   const interval = visible('start', 'datetime') && visible('end', 'datetime') && visible('duration', 'integer')
     && !(visible('milestone', 'boolean') && values.milestone) ? intervalValue(values, timeZone) : undefined
@@ -147,16 +156,12 @@ export function useTaskHeader(props: Props) {
   const value = { ...interval ?? emptySchedule, timeZone, deadline: deadline && typeof values.deadline === 'string'
     ? localDateTime(values.deadline, timeZone) : '' }
   if (canEditInterval || canEditDeadline || value.range || value.deadline) {
+    task.recordKey = hashKey([row.id, value, canEditInterval, canEditDeadline])
     if (canEditInterval) for (const key of ['start', 'end', 'duration']) fields.add(key)
     if (canEditDeadline) fields.add('deadline')
     task.schedule = { value, disabled: locked || !canEditInterval && !canEditDeadline,
       available: { interval: canEditInterval, deadline: canEditDeadline },
       onChange: next => change(scheduleChanges(value, next)) }
   }
-  const feedback = <>
-    {editor.content}
-    {save.isError && !recordNeedsReload(save.error) && <Alert dark={dark} tone="error" title={problem(save.error)}
-      description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
-  </>
   return { fields, task, feedback, busy }
 }

@@ -24,11 +24,18 @@ func (t *recordTx) pipelineActions(object string) ([]pipelines.Action, error) {
 	if err != nil || !writable {
 		return nil, err
 	}
-	return t.stageActions(object, "", metadata.AnyScope), nil
+	var actions []pipelines.Action
+	root := t.pipelines[object]
+	if root.Selector != "" && !records.ReadableField(t.cat, t.actor, object, root.Selector) {
+		return nil, nil
+	}
+	for _, m := range root.Variants() {
+		actions = append(actions, t.stageActions(object, m, "", metadata.AnyScope)...)
+	}
+	return actions, nil
 }
 
-func (t *recordTx) stageActions(object, from string, mask metadata.RowScopes) []pipelines.Action {
-	m := t.pipelines[object]
+func (t *recordTx) stageActions(object string, m *pipelines.Model, from string, mask metadata.RowScopes) []pipelines.Action {
 	d := t.decisions[object]
 	actions := []pipelines.Action{}
 	if !d.Permits("update", mask, "") || !t.cat.FieldSetting(object, m.Field, "/settings/options").Visible {
@@ -91,13 +98,27 @@ func (t *recordTx) currentStage(ref records.Ref) (pipelines.State, metadata.RowS
 	plan := t.baseSelection(ref.Object)
 	needed := d.RequiredScopes("read") | d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate")
 	scope := t.scopeExpr(ref.Object, d, needed, &plan.args)
-	stmt := "SELECT l.version,o." + attr(m.Field) + "," + scope + plan.tables + plan.from + " AND o.id=" + addArg(&plan.args, ref.ID)
+	selector := "''::text"
+	if m.Selector != "" {
+		if !records.ReadableField(t.cat, t.actor, ref.Object, m.Selector) {
+			return state, 0, records.ErrForbidden
+		}
+		selector = "coalesce(o." + attr(m.Selector) + "," + addArg(&plan.args, m.Key) + ")"
+	}
+	stmt := "SELECT l.version,o." + attr(m.Field) + "," + selector + "," + scope + plan.tables + plan.from + " AND o.id=" + addArg(&plan.args, ref.ID)
 	var mask metadata.RowScopes
-	if err := t.QueryRow(t.ctx, stmt, plan.args...).Scan(&state.Version, &state.Stage, &mask); err != nil {
+	if err := t.QueryRow(t.ctx, stmt, plan.args...).Scan(&state.Version, &state.Stage, &state.Pipeline, &mask); err != nil {
 		return state, 0, err
 	}
 	if !d.Permits("read", mask, m.Field) || !d.PermitsValue("read", mask, m.Field, m.Field) {
 		return pipelines.State{}, 0, records.ErrForbidden
+	}
+	if m.Selector != "" && (!d.Permits("read", mask, m.Selector) || !d.PermitsValue("read", mask, m.Selector, m.Selector)) {
+		return pipelines.State{}, 0, records.ErrForbidden
+	}
+	m = m.Select(state.Pipeline)
+	if m == nil {
+		return pipelines.State{}, 0, records.ErrUnavailable
 	}
 	stage, ok := m.Stages[state.Stage]
 	if !ok {
@@ -127,7 +148,7 @@ func (r *RecordRepository) Pipeline(ctx context.Context, p access.Principal, ref
 			return err
 		}
 		if writable {
-			state.Transitions = t.stageActions(ref.Object, state.Stage, mask)
+			state.Transitions = t.stageActions(ref.Object, t.pipelines[ref.Object].Select(state.Pipeline), state.Stage, mask)
 		}
 		return t.stageHistory(ref, before, &state)
 	})
@@ -158,7 +179,7 @@ func (r *RecordRepository) Transition(ctx context.Context, p access.Principal, r
 		if state.Version != cmd.Version {
 			return records.ErrVersionConflict
 		}
-		m := t.pipelines[ref.Object]
+		m := t.pipelines[ref.Object].Select(state.Pipeline)
 		for _, e := range m.Transitions {
 			if e.From != state.Stage || e.To != cmd.To || !t.canTransition(ref.Object, e, mask) {
 				continue
@@ -173,6 +194,7 @@ func (r *RecordRepository) Transition(ctx context.Context, p access.Principal, r
 			}
 			g := t.newGraph(ref)
 			g.transition = &e
+			g.transitionGraph = m
 			if _, err = g.persistGraph(input); err != nil {
 				return err
 			}
@@ -202,6 +224,19 @@ func (g *recordGraph) checkStageAssignment(node *plannedRecord) error {
 	if m == nil {
 		return nil
 	}
+	if m.Selector != "" {
+		value, assigned := node.data.Columns[m.Selector]
+		if assigned && !node.create {
+			return records.ErrForbidden
+		}
+		if node.create {
+			selected, _ := value.(string)
+			if !assigned || m.Select(selected) == nil {
+				return fieldIssue(endpoint{node.ref, m.Selector}, "invalid")
+			}
+			m = m.Select(selected)
+		}
+	}
 	stage, assigned := node.data.Columns[m.Field]
 	if node.create {
 		if !assigned {
@@ -228,7 +263,8 @@ func (g *recordGraph) finishPipelines() error {
 		return nil
 	}
 	inputs := t.ruleInputs(nil)
-	entering := map[string][]string{}
+	type admission struct{ object, origin string }
+	entering := map[admission][]string{}
 	capacity := map[string]bool{}
 	for _, id := range sortedKeys(g.nodes) {
 		node := g.nodes[id]
@@ -241,7 +277,24 @@ func (g *recordGraph) finishPipelines() error {
 		if !node.create && !transition && !(g.merge != nil && g.merge.restore && ref == g.root) {
 			continue
 		}
+		origin := "restore"
 		if node.create || transition {
+			if transition {
+				m = g.transitionGraph
+				origin = "transition"
+				if g.transition.Kind == "reopen" {
+					origin = "reopen"
+				}
+			} else {
+				origin = "create"
+				if m.Selector != "" {
+					selected, _ := node.data.Columns[m.Selector].(string)
+					m = m.Select(selected)
+				}
+			}
+			if m == nil {
+				return records.ErrInvalid
+			}
 			stage := m.Stages[m.Start]
 			required := stage.Required
 			var exit *expressions.Predicate
@@ -257,23 +310,30 @@ func (g *recordGraph) finishPipelines() error {
 				return err
 			}
 		}
-		entering[ref.Object] = append(entering[ref.Object], id)
+		a := admission{ref.Object, origin}
+		entering[a] = append(entering[a], id)
 		capacity[ref.Object] = true
 	}
 	// A reassignment can be submitted from the inverse endpoint or from
 	// an ordinary edit without an explicit stage or even a tracked card.
 	for ep := range g.single {
-		if m := t.pipelines[ep.anchor.Object]; m != nil && ep.field == m.Assignee {
-			capacity[ep.anchor.Object] = true
+		if m := t.pipelines[ep.anchor.Object]; m != nil {
+			for _, graph := range m.Variants() {
+				if ep.field == graph.Assignee {
+					capacity[ep.anchor.Object] = true
+				}
+			}
 		}
 	}
 	for _, object := range sortedKeys(capacity) {
 		if err := checkPipelineCapacity(t.ctx, t.Tx, object, t.pipelines[object]); err != nil {
 			return err
 		}
-		if ids := entering[object]; len(ids) > 0 {
-			if err := t.enterStages(object, ids); err != nil {
-				return err
+		for _, origin := range []string{"create", "transition", "reopen", "restore"} {
+			if ids := entering[admission{object, origin}]; len(ids) > 0 {
+				if err := t.enterStages(object, ids, origin); err != nil {
+					return err
+				}
 			}
 		}
 	}

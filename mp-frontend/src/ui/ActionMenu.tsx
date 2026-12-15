@@ -15,11 +15,12 @@ export type Command = {
   onClick: () => void
 }
 
-export function ActionMenu({ label, items, appearance, className, trigger, onOpenChange }: {
+export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange }: {
   label: string
   items: readonly Command[]
   appearance: ControlAppearance<'subtle' | 'ghost'>
   trigger?: ReactElement
+  placement?: Pick<Menu.Positioner.Props, 'side' | 'align'>
   onOpenChange?: (open: boolean) => void
   className?: string
 }) {
@@ -33,7 +34,7 @@ export function ActionMenu({ label, items, appearance, className, trigger, onOpe
         } />
       } />
       <Menu.Portal container={portal}>
-        <Menu.Positioner align="end" sideOffset={4} className="z-30">
+        <Menu.Positioner align="end" {...placement} sideOffset={4} className="z-30">
           <Menu.Popup className={`${popup} outline-none`}>
             {items.map(item => (
               <Menu.Item key={item.id} className={row} disabled={item.disabled} onClick={item.onClick}>

@@ -26,6 +26,148 @@ const schema = { ...shared, object: 'Task', fields: {
   outcome: field('outcome', 'long_text'), predecessors: relation('predecessors', 'Task', true),
 } }
 
+test('Trash opens independently from Home, Tasks and settings and confirms both purge scopes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const rail = page.locator('[data-shell=rail]')
+  const trash = rail.getByRole('button', { name: 'Trash', exact: true })
+  const items = [task, previous].map((id, index) => ({
+    id, version: 5, values: { name: 'Deleted task ' + index }, deletedAt: '2026-02-02T10:10:00Z',
+  }))
+  const purges: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: true, actions: [...actions, 'purge'] },
+    { object: 'Deal', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/trash', route => route.fulfill({ json: {
+    items: items.length ? [{ object: 'Task', total: items.length }] : [],
+  } }))
+  await page.route('**/api/web/records/Task/trash?*', route => route.fulfill({ json: { items } }))
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    expect(route.request().postDataJSON()).toEqual({ ids: items.map(row => row.id), trash: true })
+    return route.fulfill({ json: { revision: 'r', items: items.map(({ id, version }) => ({ id, version, actions: ['purge'] })) } })
+  })
+  await page.route('**/api/web/records/Task/trash/' + task + '/purge', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ version: 5, confirm: true })
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    purges.push('one')
+    items.shift()
+    return route.fulfill({ status: 204 })
+  })
+  const job = 'bcf53bd8-9349-4bf1-9ab1-e3998997d35e'
+  const queued = { mode: 'chunked', action: 'purge', state: 'queued', total: 1, processed: 0, jobId: job }
+  await page.route('**/api/web/records/Task/trash/empty', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ confirm: true })
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    purges.push('all')
+    return route.fulfill({ status: 201, json: queued })
+  })
+  await page.route('**/api/web/records/Task/bulk/' + job, route => {
+    items.length = 0
+    return route.fulfill({ json: { ...queued, state: 'succeeded', processed: 1 } })
+  })
+  for (const path of ['/crm/dashboard', '/crm/tasks', '/crm/general']) {
+    await page.goto(path)
+    await trash.click()
+    await expect(page).toHaveURL('/crm/trash')
+    await expect(trash).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId('work-area').getByRole('link', { name: /Tasks/ })).toBeVisible()
+  }
+  await page.getByTestId('work-area').getByRole('link', { name: /Tasks/ }).click()
+  await expect(page).toHaveURL('/crm/trash/Task')
+  const row = page.getByRole('row', { name: /Deleted task 0/ })
+  const remove = row.getByRole('button', { name: 'Delete permanently' })
+  const dialog = page.getByRole('dialog')
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(purges).toEqual([])
+  await remove.click()
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByText('Deleted task 1')).toBeVisible()
+  await page.getByRole('button', { name: 'Empty trash' }).click()
+  expect(purges).toEqual(['one'])
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByText('No records', { exact: true })).toBeVisible()
+  expect(purges).toEqual(['one', 'all'])
+  await trash.click()
+  await expect(page.getByText('Trash is empty', { exact: true })).toBeVisible()
+})
+
+test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
+  const sort = [{ field: 'name', desc: true }]
+  const values = { 'recordViews.Task': { tabs: { board: { boardOrder: 'manual', sort } } } }
+  const state = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const body = route.request().postDataJSON()
+    expect(body.values['recordViews.Task'].tabs.board).toEqual({ boardOrder: 'automatic' })
+    state.personal = { revision: 2, values: body.values }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [{ object: 'Task', navigation: true, actions }] } }))
+  const status = { ...schema.fields.status, attributes: [{ ...field('status').attributes[0], operators: ['isNull', 'eq'] }] }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: { ...schema.fields, status } } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  let order = ''
+  await page.route('**/api/web/presentation/kanban', route => {
+    const body = route.request().postDataJSON()
+    expect(body.groupBy).toBe('status')
+    if (body.manual) expect(body.query.sort).toBeUndefined()
+    else expect(body.query.sort).toEqual(sort)
+    order = body.manual ? 'manual' : 'automatic'
+    const columns = body.columns.map(({ value }: { value: string | null }) =>
+      value === 'open' ? { items: [record], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, columns, ...body.manual && { boardVersion: 5 } } })
+  })
+  await page.goto('/crm/tasks/all')
+  const board = page.getByRole('tab', { name: 'Kanban' })
+  await board.click()
+  await expect(page.getByRole('button', { name: 'Send designs' })).toBeVisible()
+  expect(order).toBe('manual')
+  await board.hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: /Automatic/ }).click()
+  await expect.poll(() => state.personal.revision).toBe(2)
+  await expect.poll(() => order).toBe('automatic')
+})
+
+test('the task calendar uses the imported date and priority fields without removing planning', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const mapping = { startField: 'start', endField: 'end', titleField: 'name', colorField: 'priority',
+    allDayField: 'allDay', durationField: 'duration' }
+  const display = { period: 'day', startHour: 7, endHour: 21, allDayHeight: 55 }
+  const values = { 'recordViews.Task': { tabs: { calendar: { calendar: mapping, display } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  const scalar = (key: string, type: string) => ({
+    ...field(key, type), attributes: [{ key, role: 'value', kind: type, sortable: true, operators: ['lt', 'gte', 'gt', 'isNull', 'eq'] }],
+  })
+  const fields = { ...schema.fields, start: scalar('start', 'datetime'), end: scalar('end', 'datetime'),
+    allDay: scalar('allDay', 'boolean'), duration: scalar('duration', 'integer'),
+    priority: { ...field('priority', 'enum'), settings: { options: [{ key: 'high', label: 'high', color: '#c2410c' }] } } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [{ object: 'Task', navigation: true, actions }] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
+    scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, items: [], sources: [{}],
+  } }))
+  await page.goto('/crm/tasks/all')
+  const request = page.waitForRequest('**/api/web/presentation/calendar')
+  await page.getByRole('tab', { name: 'Calendar' }).click()
+  expect((await request).postDataJSON().sources[0]).toMatchObject({ object: 'Task', ...mapping })
+  await expect(page.getByRole('button', { name: 'Planning', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next day' })).toBeVisible()
+  await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
+})
+
 test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'
@@ -257,6 +399,7 @@ test('task list drops preview the server order and parent together and survive a
 
 test('task card writes only the selected real priority and the changed schedule through the field queue', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
   const fields = {
     ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
     duration: field('duration', 'integer'),
@@ -316,4 +459,111 @@ test('task card writes only the selected real priority and the changed schedule 
   await expect.poll(() => row.version).toBe(5)
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Result' })).toBeVisible()
+})
+
+test('a CRM task source selects the object instead of an unrelated task list', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: true, actions },
+    { object: 'Deal', label: 'Recording sessions', navigation: true, actions, tasksEnabled: true },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/tasks/all')
+  const query = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().scope === 'crm')
+  await page.getByText('Recording sessions', { exact: true }).first().click()
+  expect((await query).postDataJSON()).toMatchObject({ scope: 'crm', object: 'Deal' })
+  await expect(page).toHaveURL(/tasks\/crm-Deal$/)
+})
+
+test('task card loads CRM links once per visit and falls back when a list template is withdrawn', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const row = { version: 5, id: task, values: { name: 'Delivery', status: 'open', listId: list } }
+  const template = 'compactList' + list.replaceAll('-', '')
+  let requests = 0
+  let published = true
+  await page.routeWebSocket('**/api/web/live', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+      page: { items: [row], order: [task], total: 1, nextCursor: '' } })))
+  })
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/tasks/contexts', route => {
+    expect(route.request().postDataJSON()).toEqual({ id: task, offset: 0 })
+    requests++
+    return route.fulfill({ json: { templates: { compact: template },
+      items: [{ id: previous, object: 'Deal', title: 'Prototype' }] } })
+  })
+  await page.route(/\/api\/web\/records(\/.*)?$/, route => {
+    const req = route.request()
+    const reply = (json: object) => route.fulfill({ json })
+    const path = new URL(req.url()).pathname.slice('/api/web/records'.length)
+    switch (path) {
+      case '': return reply({ revision: 'r', items: [{ object: 'Task', actions, navigation: true },
+        { object: 'Deal', actions: ['read'], navigation: true, label: 'Contract' }] })
+      case '/Task/schema': return reply(schema)
+      case '/Task/views': return reply({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
+      case '/Task/' + task + '/pipeline': return route.fulfill({ status: 404 })
+      case '/Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case '/Task/layouts/' + template: case '/Task/layouts/compact': {
+        if (!published && path.endsWith(template)) return route.fulfill({ status: 404 })
+        const title = path.endsWith(template) ? 'Individual links' : 'General links'
+        const group = { title, style: 'linear', labelWidth: 160, width: 'full', widget: 'taskContexts', rows: [] }
+        return reply({ schema, layout: { revision: 'r', version: 1, fields: [], content: [{ title: '', groups: [group] }] } })
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/Task/record/' + task)
+  await expect(page.getByText('Individual links', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Contract · Prototype' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unlink' })).toHaveCount(0)
+  expect(requests).toBe(1)
+  published = false
+  await page.reload()
+  await expect(page.getByText('General links', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Contract · Prototype' })).toBeVisible()
+  expect(requests).toBe(2)
+})
+
+test('the task menu opens a category directly and offers category creation', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items:
+    ['Task', 'ResourceSection', 'PlanningResource'].map(object => ({ object, navigation: true, actions })) } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  let saved: unknown
+  await page.route('**/api/web/records/PlanningResource/query', route => {
+    const filter = route.request().postDataJSON().filter
+    expect([previous, folder]).toContain(filter.value)
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.route('**/api/web/records/ResourceSection/query', route => route.fulfill({ json: { items: [
+    { id: previous, version: 1, values: { name: 'Studios', kind: 'place' } },
+    { id: member, version: 1, values: { name: 'Mixing', kind: 'person' } },
+    ...(saved ? [{ id: folder, version: 1, values: saved }] : []),
+  ] } }))
+  await page.route('**/api/web/records/ResourceSection/schema', route => route.fulfill({ json: { ...shared,
+    object: 'ResourceSection', fields: { name: field('name'), kind: field('kind', 'enum'),
+      requiresPresence: field('requiresPresence','boolean'), wipLimit: field('wipLimit','integer') } } }))
+  await page.route('**/api/web/records/ResourceSection', route => {
+    saved = route.request().postDataJSON().values
+    return route.fulfill({ json: { id: folder, version: 1, values: saved } })
+  })
+  await page.goto('/crm/tasks/all')
+  await expect(page.getByRole('button', { name: 'Mixing', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Studios', exact: true }).click()
+  await expect(page).toHaveURL('/crm/ResourceSection/category/' + previous)
+  await page.getByRole('button', { name: 'New resource category' }).click()
+  const modal = page.getByRole('dialog', { name: 'New resource category' })
+  await modal.getByRole('textbox', { name: 'Name' }).fill('Arrangers')
+  await modal.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'Places' }).click()
+  await expect(modal.getByText('Presence required')).toHaveCount(0)
+  await modal.getByRole('combobox').click()
+  await page.getByRole('option', { name: 'People', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Category WIP limit' }).fill('3')
+  await modal.getByRole('button', { name: 'Create category' }).click()
+  await expect(page).toHaveURL('/crm/ResourceSection/category/' + folder)
+  await expect(page.getByRole('button', { name: 'Arrangers', exact: true })).toBeVisible()
+  await expect.poll(() => saved).toEqual({ name: 'Arrangers', kind: 'person', requiresPresence: false, wipLimit: 3 })
 })

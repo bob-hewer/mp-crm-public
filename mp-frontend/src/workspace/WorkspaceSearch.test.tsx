@@ -16,7 +16,9 @@ function Location() {
   return <p>{useLocation().pathname}</p>
 }
 
-async function mount(response: (init: RequestInit) => Response | Promise<Response>, compact = false) {
+const trigger = () => screen.getByRole('button', { name: 'Search' })
+
+async function mount(response: (init: RequestInit) => Response | Promise<Response>) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/search')
     expect(init.method).toBe('POST')
@@ -27,22 +29,25 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
   const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
-      <WorkspaceSearch dark={false} csrfToken="csrf" compact={compact} items={items} current="Album" />
+      <WorkspaceSearch dark={false} csrfToken="csrf" items={items} current="Album" />
+      <button>Outside</button>
       <Location />
     </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
-  if (compact) await userEvent.click(screen.getByRole('combobox', { name: 'Search' }))
-  const box = await screen.findByLabelText('Search', { selector: 'input' })
-  if (!compact) await userEvent.click(box)
-  return { mock, box, change: (value: string) => fireEvent.input(box, { target: { value } }) }
+  expect(screen.queryByRole('combobox')).toBeNull()
+  const outside = screen.getByRole('button', { name: 'Outside' })
+  await userEvent.click(trigger())
+  const box = await screen.findByRole('combobox', { name: 'Search' })
+  expect(box).toHaveFocus()
+  expect(box).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('listbox')).toBeNull()
+  return { mock, box, outside, change: (value: string) => fireEvent.input(box, { target: { value } }) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
 it.each(['Albums', 'Other objects'])('previews five matches per group and shows all of %s without another search', async scope => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))
   const { change, mock } = await mount(() => Response.json({ items }))
-  change('   ')
-  expect(await screen.findByText('Enter part of a record title.')).toBeVisible()
   change('x'.repeat(257))
   expect(await screen.findByText(/256 characters/)).toBeVisible()
   expect(mock).not.toHaveBeenCalled()
@@ -67,10 +72,10 @@ it.each(['Albums', 'Other objects'])('previews five matches per group and shows 
   expect(mock).toHaveBeenCalledOnce()
 })
 
-it('opens a server result by keyboard in the compact menu and cancels an obsolete query', async () => {
+it('opens a server result by keyboard in the header and cancels an obsolete query', async () => {
   const hit = match('Artist', 2)
   const { mock, change, box } = await mount(init => JSON.parse(String(init.body)).search === 'old'
-    ? new Promise<Response>(() => {}) : Response.json({ items: [hit] }), true)
+    ? new Promise<Response>(() => {}) : Response.json({ items: [hit] }))
   change('old')
   await waitFor(() => expect(mock).toHaveBeenCalledOnce())
   await userEvent.keyboard('{Control>}a{/Control}artist')
@@ -97,31 +102,60 @@ it('retries a failed query, explains the server cap and clears matches immediate
   expect(screen.queryByRole('option')).toBeNull()
 })
 
-it('restores focus without opening an empty popup after viewing all matches', async () => {
-  const { change, box, mock } = await mount(() => Response.json({ items: [match('Album', 1)] }))
+it('keeps a header query on blur, restores focus after all results and collapses an empty search', async () => {
+  const { change, box, mock, outside } = await mount(() => Response.json({ items: [match('Album', 1)] }))
+  change('   ')
+  await userEvent.keyboard('{ArrowDown}')
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect(mock).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(box).toHaveFocus()
+  expect(box).toHaveValue('')
+  expect(screen.queryByRole('listbox')).toBeNull()
   change('Album')
+  await screen.findByRole('option', { name: 'Album 1' })
+  await userEvent.click(outside)
+  expect(outside).toHaveFocus()
+  expect(box).toHaveValue('Album')
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  await userEvent.click(box)
   await userEvent.click(await screen.findByRole('option', { name: /All results/ }))
   const dialog = within(await screen.findByRole('dialog'))
   await userEvent.click(dialog.getByRole('button', { name: 'Close' }))
-  await waitFor(() => expect(box).toHaveFocus())
-  expect(box).toHaveValue('')
-  expect(box).toHaveAttribute('aria-expanded', 'false')
+  await waitFor(() => expect(trigger()).toHaveFocus())
   expect(screen.queryByRole('listbox')).toBeNull()
   expect(mock).toHaveBeenCalledOnce()
-  await userEvent.click(box)
-  expect(await screen.findByText('Enter part of a record title.')).toBeVisible()
+
+  await userEvent.keyboard('{Enter}')
+  const empty = screen.getByRole('combobox', { name: 'Search' })
+  expect(empty).toHaveValue('')
+  expect(empty).toHaveFocus()
+  expect(screen.queryByRole('listbox')).toBeNull()
+  await userEvent.click(outside)
+  expect(outside).toHaveFocus()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(trigger()).toBeVisible()
 })
 
-it('keeps the compact trigger keyboard accessible after moving the input into the popup', async () => {
-  const client = new QueryClient()
-  const view = (compact: boolean) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <MemoryRouter><WorkspaceSearch dark={false} csrfToken="csrf" compact={compact} items={[]} /></MemoryRouter>
-  </QueryClientProvider></I18nProvider>
-  const { rerender } = render(view(false))
-  expect(screen.getByRole('combobox', { name: 'Search' }).tagName).toBe('INPUT')
-  rerender(view(true))
-  const trigger = screen.getByRole('combobox', { name: 'Search' })
-  expect(trigger).toHaveAttribute('tabindex', '0')
-  await userEvent.click(trigger)
-  expect(await screen.findByLabelText('Search', { selector: 'input' })).toHaveFocus()
+it('keeps text when Escape dismisses the suggestions and restores keyboard focus when empty', async () => {
+  const { change, box } = await mount(() => Response.json({ items: [] }))
+  change('Album')
+  await screen.findByText('No matches')
+  expect(screen.getByRole('button', { name: 'Clear search' })).toBeEnabled()
+  await userEvent.keyboard('{Escape}')
+  expect(box).toHaveValue('Album')
+  expect(box).toHaveFocus()
+  expect(box).toHaveAttribute('aria-expanded', 'false')
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  await userEvent.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('listbox')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(box).toHaveValue('')
+  expect(box).toHaveFocus()
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  await userEvent.keyboard('{Escape}')
+  expect(trigger()).toHaveFocus()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(box).toBeInTheDocument()
+  expect(box.closest('[role="group"]')).toHaveAttribute('inert')
 })

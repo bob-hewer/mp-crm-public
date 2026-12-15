@@ -91,6 +91,7 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		decoded := map[records.Ref]records.Input{}
 		chosen := map[records.Ref]map[string]bool{}
 		proposed := map[records.Ref]metadata.RowScopes{}
+		var tags tagEdits
 		for _, rec := range g.Records() {
 			if err := t.authorizeGraphAccess(rec); err != nil {
 				return err
@@ -115,6 +116,11 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 				return err
 			}
 			proposed[rec.Ref()] = mask
+			if field := t.cat.TagField(ref.Object); field != "" {
+				if _, ok := selected[ref][field]; ok {
+					tags.add(rec, field)
+				}
+			}
 			in, fields, invalid, err := t.previewDraftNode(rec, selected[rec.Ref()], mask)
 			if err != nil {
 				return err
@@ -135,6 +141,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		err = plan.previewRelations(g, proposed, chosen, false)
 		if err == nil {
 			err = plan.bindFiles(true)
+		}
+		if err == nil && len(issues) == 0 {
+			err = t.validateTags(tags)
 		}
 		details := records.ValidationIssues(err)
 		if err != nil && len(details) == 0 {

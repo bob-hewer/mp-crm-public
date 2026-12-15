@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -21,6 +20,7 @@ type display struct {
 	theme, workspace preferences.Values
 	base             *display
 	tabs             map[string]map[string]map[string]any
+	taskOutcomeBoard bool
 	globalCalendar   map[string]bool
 	defaults         map[string]any
 }
@@ -54,10 +54,10 @@ func (b *presentationBuilder) addDisplay(d *display) error {
 	return nil
 }
 
-func (b *presentationBuilder) fieldList(object string, fields []string) []string {
+func (b *presentationBuilder) fieldList(object string, fields []string, section string) []string {
 	result := []string{}
 	for _, name := range fields {
-		key := b.fieldKey(object, name)
+		key := b.listColumn(object, name, section)
 		if key != "" && !slices.Contains(result, key) {
 			result = append(result, key)
 		}
@@ -76,6 +76,56 @@ var snapshotDefaults = map[string]any{
 	"cardWidths":     map[string]any{"standard": json.Number("640"), "full": json.Number("1280")},
 	"sidebarFolders": map[string]any{}, "records": map[string]any{},
 	"calendar": map[string]any{"objects": []any{}, "defaultView": "week", "startHour": json.Number("8"), "endHour": json.Number("24"), "colorByObject": true},
+}
+
+// V1 exported only differences from installation defaults. A whole restore
+// must preserve those defaults even if the new browser would choose differently.
+func restoreAppearanceDefaults(values map[string]any) {
+	for _, key := range []string{"theme", "language", "timeZone"} {
+		if _, supplied := values[key]; !supplied {
+			values[key] = snapshotDefaults[key]
+		}
+	}
+}
+
+// Each v1 column was a single palette, with one base swatch and three
+// alternatives. The current shell owns the shade in light and dark mode.
+var legacyAccentColumns = []struct {
+	palette, base, pale, light, dark string
+}{
+	{"red", "#fb2c36", "#fee2e2", "#fca5a5", "#9f0712"},
+	{"orange", "#f97316", "#ffedd5", "#fdba74", "#9a3412"},
+	{"yellow", "#efb100", "#fef9c3", "#fde047", "#894b00"},
+	{"lime", "#84cc16", "#ecfccb", "#bef264", "#3f6212"},
+	{"green", "#00c950", "#dcfce7", "#86efac", "#016630"},
+	{"teal", "#14b8a6", "#ccfbf1", "#5eead4", "#115e59"},
+	{"cyan", "#00cddd", "#cffafe", "#67e8f9", "#155e75"},
+	{"sky", "#0ea5e9", "#e0f2fe", "#7dd3fc", "#075985"},
+	{"blue", "#3b82f6", "#dbeafe", "#93c5fd", "#1e40af"},
+	{"indigo", "#6366f1", "#e0e7ff", "#a5b4fc", "#3730a3"},
+	{"purple", "#a855f7", "#f3e8ff", "#d8b4fe", "#6b21a8"},
+	{"zinc", "#52525b", "#e4e4e7", "#a1a1aa", "#000000"},
+}
+
+func (b *presentationBuilder) accent(d *display, color string) {
+	if color == snapshotDefaults["accentColor"] {
+		d.workspace["accentColor"] = entityJSON("blue")
+		return
+	}
+	// Vue inverted both black and white to the same monochrome accent.
+	if color == "#ffffff" {
+		color = "#000000"
+	}
+	for _, column := range legacyAccentColumns {
+		if color == column.pale || color == column.light || color == column.dark {
+			b.warn("legacy_ui_palette")
+		} else if color != column.base {
+			continue
+		}
+		d.workspace["accentColor"] = entityJSON(column.palette)
+		return
+	}
+	b.warn("legacy_ui_accent")
 }
 
 func removeCopiedDefaults(raw, defaults map[string]any) {
@@ -157,13 +207,14 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				return SectionError("legacy_preference")
 			}
 			if size.Standard != nil && *size.Standard > 1280 || size.Full != nil && *size.Full != 1280 {
-				b.warn("legacy_ui_preference")
+				b.warn("legacy_ui_card_width")
 			}
 			continue
 		case "density":
-			if text == "comfortable" {
-				continue
+			if text != "comfortable" {
+				b.warn("legacy_ui_density")
 			}
+			continue
 		case "dashboard":
 			if err := b.dashboard(d, value); err != nil {
 				return err
@@ -175,26 +226,33 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				continue
 			}
 		case "language":
-			lang, _, _ := strings.Cut(text, "-")
-			if lang == "ru" || lang == "en" {
+			if lang := legacyLocale(text); lang != "" {
 				d.theme["locale"] = entityJSON(lang)
-				continue
+			} else {
+				b.warn("legacy_ui_language")
 			}
+			continue
 		case "timeZone":
 			if _, err := time.LoadLocation(text); text != "" && err == nil {
 				d.workspace[key] = entityJSON(text)
-				continue
+			} else {
+				b.warn("legacy_ui_time_zone")
 			}
+			continue
 		case "taskDayStart":
 			if dayStart.MatchString(text) {
 				d.workspace[key] = entityJSON(text)
-				continue
+			} else {
+				b.warn("legacy_ui_day_start")
 			}
+			continue
 		case "kanbanColumnWidth":
 			if n, err := strconv.Atoi(string(entityJSON(value))); err == nil && n >= 240 && n <= 480 && n%20 == 0 {
 				d.workspace[key] = entityJSON(n)
-				continue
+			} else {
+				b.warn("legacy_ui_column_width")
 			}
+			continue
 		case "interfaceMode":
 			if text == "auto" || text == "desktop" || text == "mobile" {
 				d.workspace[key] = entityJSON(text)
@@ -217,9 +275,12 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 				return SectionError("legacy_preference")
 			}
 			for original, settings := range items {
+				if legacyTagObject(original) {
+					continue
+				}
 				object := DestinationObject(original)
 				if !b.cat.HasRecordObject(object) {
-					b.warn("legacy_ui_preference")
+					b.WarnAt("legacy_view_options", WarningLocation{Object: original, Section: "table", Setting: "records"})
 					continue
 				}
 				if d.base != nil {
@@ -273,24 +334,29 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 					channels["mention"] = v
 					channels["reply"] = v
 				default:
-					b.warn("legacy_ui_preference")
+					b.warn("legacy_ui_notification")
 				}
 			}
 			next["categories"] = channels
 			d.workspace[key] = entityJSON(next)
 			continue
 		case "accentColor":
-			if strings.EqualFold(text, "#2563eb") {
-				d.workspace[key] = entityJSON("blue")
-				continue
-			}
+			b.accent(d, strings.ToLower(text))
+			continue
 		case "calendar":
 			if err := b.calendarOptions(d, entityJSON(value)); err != nil {
 				return err
 			}
 			continue
+		case "taskCalendar":
+			// The separate task calendar has no preference consumer. Applying
+			// its hours to the global calendar would change a different view.
+			if settings, ok := value.(map[string]any); !ok || len(settings) > 0 {
+				b.warn("legacy_ui_task_calendar")
+			}
+			continue
 		}
-		b.warn("legacy_ui_preference")
+		b.warn("legacy_ui_appearance")
 	}
 	return nil
 }
@@ -298,7 +364,7 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	var cal struct {
 		ColorByObject *bool
-		AllDayHeight  int
+		AllDayHeight  *int
 		Objects       []struct {
 			ObjectKey string
 			Mapping   map[string]any
@@ -316,8 +382,8 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	if cal.ColorByObject != nil {
 		settings["colorByObject"] = *cal.ColorByObject
 	}
-	if cal.AllDayHeight != 0 {
-		b.warn("legacy_ui_preference")
+	if cal.AllDayHeight != nil {
+		b.allDayHeight(display, "", *cal.AllDayHeight)
 	}
 	// Published choices are authoritative for both shared and personal
 	// calendars. An explicit false also excludes personal mappings.
@@ -341,7 +407,7 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 			continue
 		}
 		if !b.cat.HasRecordObject(object) {
-			b.warn("legacy_ui_preference")
+			b.WarnAt("legacy_ui_calendar_object", WarningLocation{Object: source.ObjectKey, Section: "calendar"})
 			continue
 		}
 		spec := published(object)
@@ -354,8 +420,9 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 		}
 		if spec["startField"] != "" {
 			objects[object] = spec
-		} else {
-			b.warn("legacy_view")
+		} else if source.Mapping["enabled"] != true {
+			// Explicit mappings already reported any invalid start field.
+			b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: source.ObjectKey, Section: "calendar", Setting: "startField"})
 		}
 	}
 	var hidden []string
@@ -375,6 +442,15 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	return nil
 }
 
+func (b *presentationBuilder) allDayHeight(display map[string]any, object string, height int) bool {
+	if display == nil || height < 24 || height > 600 {
+		b.WarnAt("legacy_ui_calendar_height", WarningLocation{Object: object, Section: "calendar", Setting: "allDayHeight"})
+		return false
+	}
+	display["allDayHeight"] = height
+	return true
+}
+
 func (b *presentationBuilder) recordOptions(d *display, object string, raw map[string]any) {
 	var src struct {
 		Columns, ColumnOrder, KanbanFields, HiddenKanbanColumns []string
@@ -382,12 +458,63 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		Sort                                                    struct{ Field, Direction string }
 		RowHeight, View                                         string
 	}
+	warnOption := func(key string) {
+		b.WarnAt("legacy_view_options", WarningLocation{Object: object, Section: "table", Setting: key})
+	}
 	if json.Unmarshal(entityJSON(raw), &src) != nil {
-		b.warn("legacy_ui_preference")
+		warnOption("records")
 		return
 	}
-	if !entityKeys(raw, "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view") {
-		b.warn("legacy_ui_preference")
+	for key, value := range raw {
+		switch key {
+		case "columns", "columnOrder", "kanbanFields", "hiddenKanbanColumns", "widths", "sort", "rowHeight", "view", "relatedTables":
+			// Converted below.
+		case "favoriteOverdue", "hideTaskStageHint":
+			if value == true {
+				warnOption(key)
+			}
+		case "paneWidth":
+			// The v1 schema retained this key, but record panes already read
+			// cardWidths from the shell. Never overwrite that active preference.
+			var width int
+			if value != nil && (json.Unmarshal(entityJSON(value), &width) != nil || width < 240 || width > 1600) {
+				warnOption(key)
+			}
+		case "metricPresets":
+			for metric, id := range property(raw, key) {
+				if id != nil && id != "" {
+					warnOption(key + "." + metric)
+				}
+			}
+		case "allDayHeight":
+			if value == nil {
+				continue
+			}
+			// A tab override replaces the entire display document. Keep the
+			// published period and hours without mutating other users' defaults.
+			base := d
+			if d.base != nil {
+				base = d.base
+			}
+			shared, _ := base.tabs[object]["calendar"]["display"].(map[string]any)
+			display := maps.Clone(shared)
+			var height int
+			if json.Unmarshal(entityJSON(value), &height) != nil {
+				height = 0
+			}
+			if b.allDayHeight(display, object, height) {
+				d.tab(object, "calendar")["display"] = display
+			}
+		case "cardRelatedFields":
+			if fields, _ := value.([]any); len(fields) > 0 {
+				b.WarnAt("legacy_relation_view", WarningLocation{Object: object, Section: "detail", Setting: key})
+			}
+		default:
+			warnOption(key)
+		}
+	}
+	if d.base != nil {
+		b.readRelatedTables(object, raw, d)
 	}
 	table := d.tab(object, "table")
 	if src.Columns != nil || src.ColumnOrder != nil || src.Widths != nil {
@@ -405,7 +532,16 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				widths[col.Field] = col.Width
 			}
 			if len(keys) == 0 {
-				keys, _ = b.cat.RecordFields(object)
+				// A width override alone inherits the list's visible columns.
+				// A hidden field may still have its own saved width.
+				fields, _ := b.cat.RecordFields(object)
+				for _, field := range fields {
+					if _, _, visible := b.listField(object, field); visible {
+						keys = append(keys, field)
+					} else if _, explicit := src.Widths[field]; explicit && !b.tags.field(object, field) {
+						b.WarnAt("legacy_placement_field", WarningLocation{Object: object, Field: field, Section: "list", Setting: "widths"})
+					}
+				}
 			}
 		}
 		var columns []records.ViewColumn
@@ -414,7 +550,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 			if src.Columns != nil && !slices.Contains(src.Columns, old) {
 				continue
 			}
-			name := b.fieldKey(object, old)
+			name := b.listColumn(object, old, "list")
 			if name == "" || seen[name] {
 				continue
 			}
@@ -424,7 +560,7 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				width = widths[name]
 			}
 			if width != 0 && (width < 40 || width > 4096) {
-				b.warn("legacy_ui_preference")
+				b.WarnAt("legacy_placement_size", WarningLocation{Object: object, Field: old, Section: "list", Setting: "widths"})
 				width = 0
 			}
 			columns = append(columns, records.ViewColumn{Field: name, Width: width})
@@ -432,31 +568,49 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 		if len(columns) > 0 {
 			table["columns"] = columns
 		} else {
-			b.warn("legacy_ui_preference")
+			b.WarnAt("legacy_placement_empty", WarningLocation{Object: object, Section: "list", Setting: "columns"})
 		}
 	}
 	if src.KanbanFields != nil {
-		d.tab(object, "board")["extra"] = b.fieldList(object, src.KanbanFields)
+		d.tab(object, "board")["extra"] = b.fieldList(object, src.KanbanFields, "kanban")
 	}
 	if src.HiddenKanbanColumns != nil {
 		base := d
 		if d.base != nil {
 			base = d.base
 		}
-		// Personal choices operate within the published set of lanes.
-		// V1 used a string sentinel for an empty status.
+		// Published exclusions already use destination keys. Convert only
+		// the v1 visibility preferences, then combine the two sets.
 		omitted, _ := base.tabs[object]["board"]["hidden"].([]string)
-		hidden := []any{}
-		for _, key := range append(slices.Clone(omitted), src.HiddenKanbanColumns...) {
-			var value any = key
+		hidden := make([]any, len(omitted))
+		for i, key := range omitted {
+			hidden[i] = key
+		}
+		for _, key := range src.HiddenKanbanColumns {
+			options := []any{key}
 			if key == "__null" {
-				value = nil
+				options[0] = nil
+			} else if object == "Task" && base.taskOutcomeBoard {
+				translated, ok := taskOutcomeOptions(options)
+				if !ok {
+					b.WarnAt("legacy_board_columns", WarningLocation{Object: object, Section: "kanban", Field: "taskOutcome", Setting: "hiddenKanbanColumns"})
+					continue
+				}
+				options = translated
 			}
-			if !slices.Contains(hidden, value) {
-				hidden = append(hidden, value)
+			for _, value := range options {
+				if !slices.Contains(hidden, value) {
+					hidden = append(hidden, value)
+				}
 			}
 		}
-		d.tab(object, "board")["hidden"] = hidden
+		board := d.tab(object, "board")
+		board["hidden"] = hidden
+		// Personal exclusions belong to the imported grouping, even if the
+		// workspace later switches to a field with overlapping option keys.
+		if group, ok := base.tabs[object]["board"]["groupBy"].(string); ok {
+			board["groupBy"] = group
+		}
 	}
 	if lines := map[string]string{"small": "oneLine", "medium": "twoLines", "large": "fourLines"}[src.RowHeight]; lines != "" {
 		table["lines"] = lines
@@ -464,8 +618,13 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 	if mode := map[string]string{"table": "table", "kanban": "board", "calendar": "calendar"}[src.View]; mode != "" {
 		table["mode"] = mode
 	}
-	if src.Sort.Field != "" && b.fieldKey(object, src.Sort.Field) != "" {
-		table["sort"] = []records.QuerySort{{Field: DestinationField(object, src.Sort.Field), Desc: src.Sort.Direction == "desc"}}
+	if src.Sort.Field != "" && !b.tags.field(object, src.Sort.Field) {
+		key := b.tableAttribute(object, src.Sort.Field, true)
+		if _, _, visible := b.listField(object, viewFieldKey(object, src.Sort.Field)); !visible || key == "" || src.Sort.Direction != "asc" && src.Sort.Direction != "desc" {
+			b.WarnAt("legacy_view_sort", WarningLocation{Object: object, Section: "table", Setting: "sort", Field: src.Sort.Field})
+		} else {
+			table["sort"] = []records.QuerySort{{Field: key, Desc: src.Sort.Direction == "desc"}}
+		}
 	}
 }
 
@@ -481,7 +640,8 @@ type oldPreference struct {
 	ID, Name, Conditions, Kind string
 	Owner                      string `json:"owner_id"`
 	Preset                     string `json:"preset_id"`
-	Shared, Incremental        bool
+	Shared                     bool
+	Incremental                *bool
 	Created                    time.Time  `json:"created_at"`
 	Read                       *time.Time `json:"read_at"`
 	Dismissed                  *time.Time `json:"dismissed_at"`
@@ -495,6 +655,7 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 	}
 	bad := SectionError("legacy_preference")
 	views := map[string]bool{}
+	skipped := map[string]bool{}
 	var tasks map[string]json.RawMessage
 	for _, key := range slices.Sorted(maps.Keys(rows)) {
 		row := rows[key]
@@ -515,10 +676,13 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			if err := b.preferenceScope(d, overrides); err != nil {
 				return err
 			}
-			if err := b.addDisplay(d); err != nil {
-				return err
-			}
+			// Resolve per-widget overrides against the published layouts
+			// before validating and emitting this account's documents.
+			b.personalDisplays = append(b.personalDisplays, d)
 		case "mp_record_favorite":
+			if legacyTagObject(row.Object) {
+				continue
+			}
 			if !records.ValidID(row.Recipient) || !records.ValidID(row.Record) || !b.cat.HasRecordObject(row.Object) {
 				return bad
 			}
@@ -527,6 +691,9 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			object, record, kind := row.Payload.ObjectKey, row.Payload.RecordID, row.Kind
 			switch kind {
 			case "record_feed":
+				if legacyTagObject(object) {
+					continue
+				}
 				kind = "favorite"
 			case "task_reminder", "workflow_request":
 				object, record = "Task", row.Payload.TaskID
@@ -565,6 +732,10 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			}
 			b.TaskOrder[row.Task] = row.Rank
 		case "mp_filter_preset":
+			if legacyTagObject(row.Object) {
+				skipped[row.ID] = true
+				continue
+			}
 			if !records.ValidID(row.ID) || !records.ValidID(row.Owner) || !b.cat.HasRecordObject(row.Object) {
 				return bad
 			}
@@ -573,12 +744,19 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			if err != nil || !ok {
 				return bad
 			}
-			filter, valid := oldConditions(row.Object, "and", list)
-			if !valid || row.Incremental {
-				b.warn("legacy_view")
-			}
+			conditions := viewFilter{presentationBuilder: b, object: row.Object, allowLinks: true}
+			filter, valid := conditions.convert(list)
 			if !valid {
+				b.warn("legacy_filter_preset")
 				continue
+			}
+			// V1's default and the quick-filter bar both append conditions.
+			// A preset that replaced the selection now needs an explicit action.
+			if row.Incremental != nil && !*row.Incremental {
+				b.warn("legacy_filter_incremental")
+			}
+			if conditions.linked {
+				b.viewLinks[row.ID] = true
 			}
 			spec := records.ViewSpec{Name: row.Name, Scope: records.PersonalView, Filter: filter}
 			if row.Shared {
@@ -600,84 +778,31 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 		}
 	}
 	b.ViewFavorites = slices.DeleteFunc(b.ViewFavorites, func(s ImportedStar) bool {
+		if skipped[s.View] {
+			return true
+		}
 		if views[s.View] {
 			return false
 		}
-		b.warn("legacy_view")
+		b.warn("legacy_filter_preset")
 		return true
 	})
 	return nil
 }
 
-func oldConditions(object, logic string, list []any) (json.RawMessage, bool) {
-	if logic != "and" && logic != "or" {
-		return nil, false
-	}
-	var args []json.RawMessage
-	for _, raw := range list {
-		item, ok := raw.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if group, ok := item["filters"].([]any); ok {
-			child, valid := oldConditions(object, stringValue(item, "logic"), group)
-			if !valid || child == nil {
-				return nil, false
-			}
-			args = append(args, child)
-			continue
-		}
-		field, op := DestinationField(object, stringValue(item, "field")), stringValue(item, "op")
-		if !metadata.ValidResourceKey(field) {
-			return nil, false
-		}
-		negated := op == "is_not_null"
-		switch op {
-		case "eq", "ne", "gt", "gte", "lt", "lte", "contains":
-		case "not_contains":
-			op = "notContains"
-		case "starts_with":
-			op = "startsWith"
-		case "in":
-			op = "oneOf"
-		case "not_in":
-			op = "notOneOf"
-		case "is_null", "is_not_null":
-			op = "isNull"
-		default:
-			return nil, false
-		}
-		term := map[string]any{"field": field, "op": op}
-		if op != "isNull" {
-			value, exists := item["value"]
-			if _, complex := value.(map[string]any); complex || !exists {
-				return nil, false
-			}
-			term["value"] = value
-		}
-		if negated {
-			term = map[string]any{"op": "not", "args": []any{term}}
-		}
-		args = append(args, entityJSON(term))
-	}
-	switch len(args) {
-	case 0:
-		return nil, true
-	case 1:
-		return args[0], true
-	default:
-		return entityJSON(map[string]any{"op": logic, "args": args}), true
-	}
-}
-
-func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
-	settings, err := jsonutil.ParseObject(data)
+func (b *presentationBuilder) boardSettings(d *display, sections map[string][]byte) error {
+	settings, err := sectionRows(sections, "settings")
 	if err != nil {
 		return SectionError("legacy_setting")
 	}
 	// Revision rows can survive a change of the active status field. Only
 	// use one as a fallback when it identifies a single unambiguous board.
 	fallback := map[string]string{}
+	rows := map[string]map[string]any{}
+	var stages taskBoardStages
+	positions := map[[3]string]int{}
+	byOutcome := map[string]bool{}
+	taskStatus := false
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
 		row := settings[key]
 		table, _, _ := strings.Cut(key, "/")
@@ -693,27 +818,98 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
 			if d.tabs[object]["board"]["groupBy"] != nil {
 				continue
 			}
-			field = b.fieldKey(object, field)
-			if field == "" {
-				b.warn("legacy_view")
+			source := WarningLocation{Object: owner, Field: field, Section: "kanban"}
+			field = viewFieldKey(object, field)
+			if _, valid := b.boardOptions(object, field); !valid {
+				b.WarnAt("legacy_board_group", source)
 				continue
 			}
 			if previous, ok := fallback[object]; ok && previous != field {
-				b.warn("legacy_view")
+				b.WarnAt("legacy_board_group", source)
 				fallback[object] = ""
 				continue
 			}
 			fallback[object] = field
 		case "mp_kanban_position":
-			// A shared workspace document is visible even to readers denied
-			// access to the records. Never publish record UUIDs there.
-			b.warn("legacy_view")
+			values, _ := row.(map[string]any)
+			rank, _ := values["rank_value"].(json.Number)
+			if value, err := rank.Int64(); err == nil && value > 0 {
+				owner := stringValue(values, "object_id")
+				if _, ok := rows[owner]; !ok {
+					rows[owner], err = sectionRows(sections, "records:"+owner)
+					if err != nil {
+						return SectionError("legacy_record")
+					}
+				}
+				field, qualified := strings.CutPrefix(stringValue(values, "status_field_id"), owner+".")
+				if !qualified {
+					field = ""
+				}
+				if stages == nil && owner == "Task" && (field == "stageId" || field == "taskOutcome") {
+					stages = sourceTaskStages(settings)
+				}
+				pos, reason := b.boardPosition(owner, field, values, rows[owner], value, stages)
+				if reason == inactiveBoardPosition {
+					// The v1 backup included old ranks even when the board read
+					// the record as unranked in its current column.
+					continue
+				}
+				id := [3]string{pos.Object, pos.Field, pos.Record}
+				if index, duplicate := positions[id]; reason == "" && duplicate {
+					reason = "duplicatePosition"
+					// The task workspace's own stage rank takes priority over
+					// a second board grouped by the coarser outcome enum.
+					if owner == "Task" && field == "stageId" && byOutcome[pos.Record] {
+						b.BoardPositions[index] = pos
+						delete(byOutcome, pos.Record)
+						field = "taskOutcome"
+					}
+				}
+				if reason != "" {
+					location := WarningLocation{Object: owner, Field: field, Section: "kanban", Setting: reason}
+					b.WarnAt("legacy_board_position", location)
+					continue
+				}
+				positions[id] = len(b.BoardPositions)
+				b.BoardPositions = append(b.BoardPositions, pos)
+				if pos.Object == "Task" && pos.Field == "status" {
+					taskStatus = true
+					byOutcome[pos.Record] = field == "taskOutcome"
+				}
+			}
 		}
+	}
+	// The dedicated v1 task workspace used stageId independently of the
+	// object's view definition. Its ranks alone identify the status board.
+	if taskStatus && d.tabs["Task"]["board"]["groupBy"] == nil {
+		fallback["Task"] = "status"
 	}
 	for object, field := range fallback {
 		if field != "" {
 			d.tab(object, "board")["groupBy"] = field
 		}
+	}
+	for _, object := range slices.Sorted(maps.Keys(d.tabs)) {
+		board := d.tabs[object]["board"]
+		field, _ := board["groupBy"].(string)
+		if field == "" {
+			continue
+		}
+		// RecordListPage never passed its table sort to the v1 KanbanBoard.
+		// Personal table settings must not override this shared default.
+		board["boardOrder"] = "manual"
+		if object == "Task" && field == "status" {
+			// A status can combine several unrelated workspace stages.
+			continue
+		}
+		source, ok := rows[object]
+		if !ok {
+			source, err = sectionRows(sections, "records:"+object)
+			if err != nil {
+				return SectionError("legacy_record")
+			}
+		}
+		b.completeBoardOrder(object, field, source, positions)
 	}
 	return nil
 }

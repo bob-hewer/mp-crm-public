@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
 )
 
@@ -413,11 +414,13 @@ func TestRecoverV4FieldTypesAndResourcePolicies(t *testing.T) {
 
 func TestStageAndRecoverAdditionalSourceCollections(t *testing.T) {
 	dir, state, _, _ := saveFixture(t)
+	const catalog = "a4326ff0-310a-4fdb-ab1d-c6d3ab8d29a6"
 	source := json.RawMessage(`{"RevisionVersion":1,"FormatVersion":1}`)
 	changes := publication.Changes{
 		FieldTypes: map[string]json.RawMessage{"short_text": source},
 		Admin:      map[string]json.RawMessage{"apiKeys": source},
 		Files:      map[string]json.RawMessage{"files": source}, Roles: map[string]json.RawMessage{"sales_team": source},
+		Catalogs: map[string]json.RawMessage{catalog: source},
 	}
 	store := NewFiles(dir, state)
 	for _, accepted := range []string{baseSaveRevision, newSaveRevision} {
@@ -427,7 +430,10 @@ func TestStageAndRecoverAdditionalSourceCollections(t *testing.T) {
 		if err := recoverObjectSave(dir, state, accepted); err != nil {
 			t.Fatal(err)
 		}
-		for coll, key := range map[publication.Collection]string{publication.FieldTypes: "short_text", publication.AdminPolicies: "apiKeys", publication.FilePolicies: "files", publication.RoleDefinitions: "sales_team"} {
+		for coll, key := range map[publication.Collection]string{
+			publication.FieldTypes: "short_text", publication.AdminPolicies: "apiKeys", publication.FilePolicies: "files",
+			publication.RoleDefinitions: "sales_team", publication.CatalogDefinitions: catalog,
+		} {
 			raw, err := store.ReadOverride(coll, key)
 			if err != nil || accepted == baseSaveRevision && raw != nil || accepted == newSaveRevision && !bytes.Equal(raw, source) {
 				t.Fatalf("recovered %s at %s: %s (%v)", key, accepted, raw, err)
@@ -435,6 +441,7 @@ func TestStageAndRecoverAdditionalSourceCollections(t *testing.T) {
 		}
 	}
 	changes.Admin["apiKeys"] = nil
+	changes.Catalogs[catalog] = nil
 	if err := stageSave(dir, state, newSaveRevision, baseSaveRevision, changes); err != nil {
 		t.Fatal(err)
 	}
@@ -443,6 +450,9 @@ func TestStageAndRecoverAdditionalSourceCollections(t *testing.T) {
 	}
 	if raw, err := store.ReadOverride(publication.AdminPolicies, "apiKeys"); err != nil || raw != nil {
 		t.Fatalf("removed admin override = %s (%v)", raw, err)
+	}
+	if raw, err := store.ReadOverride(publication.CatalogDefinitions, catalog); err != nil || raw != nil {
+		t.Fatalf("removed catalog = %s (%v)", raw, err)
 	}
 }
 
@@ -457,9 +467,12 @@ func TestJournalValidatesKeysInEachNamespace(t *testing.T) {
 		{publication.FieldTypes, "Bad"}, {publication.RoleDefinitions, "../admin/jobs"}, {publication.RoleDefinitions, "grants"},
 		{publication.ObjectDefinitions, "lowercase"},
 		{publication.ObjectPolicies, "Other/Invoice"},
+		{publication.CatalogDefinitions, "../objects/Invoice"},
+		{publication.CatalogDefinitions, "Invoice"},
+		{publication.CatalogDefinitions, metadata.TagCatalogID},
 	} {
 		files := map[string]objectSaveFile{tc.key: {Contents: []byte("{}")}}
-		j := objectSaveJournal{Version: 5, Directory: dir, Base: baseSaveRevision, Next: newSaveRevision, Temporary: ".mpcrm-save-" + baseSaveRevision}
+		j := objectSaveJournal{Version: 6, Directory: dir, Base: baseSaveRevision, Next: newSaveRevision, Temporary: ".mpcrm-save-" + baseSaveRevision}
 		switch tc.collection {
 		case publication.AdminPolicies:
 			j.Admin = files
@@ -473,6 +486,8 @@ func TestJournalValidatesKeysInEachNamespace(t *testing.T) {
 			j.Objects = files
 		case publication.ObjectPolicies:
 			j.ACL = files
+		case publication.CatalogDefinitions:
+			j.Catalogs = files
 		}
 		if err := j.validate(); err == nil {
 			t.Errorf("journal allowed key %q for collection %d", tc.key, tc.collection)
@@ -524,6 +539,14 @@ func TestRoleDefinitionCannotAppearInOlderJournal(t *testing.T) {
 		t.Fatal("v4 journal accepted a role document")
 	}
 	j.Version = 5
+	if err := j.validate(); err != nil {
+		t.Fatal(err)
+	}
+	j.Catalogs = map[string]objectSaveFile{"a4326ff0-310a-4fdb-ab1d-c6d3ab8d29a6": {Contents: []byte("{}")}}
+	if err := j.validate(); err == nil {
+		t.Fatal("v5 journal accepted a catalog document")
+	}
+	j.Version = 6
 	if err := j.validate(); err != nil {
 		t.Fatal(err)
 	}

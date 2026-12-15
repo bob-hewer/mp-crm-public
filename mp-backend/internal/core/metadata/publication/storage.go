@@ -35,6 +35,7 @@ type Acceptance struct {
 	Apply                    func(context.Context, *metadata.Catalog, bool, string) error
 	Current                  func(context.Context) (string, error)
 	LegacyACL                func(context.Context) (map[string]metadata.ObjectACL, error)
+	PublishFieldOption       func(context.Context, *metadata.Catalog, string, access.Principal, records.OptionRequest) error
 	PublishObjectDefinitions func(context.Context, *metadata.Catalog, string, access.Principal, ...metadata.RetypeConfirmation) error
 	PublishObjectACL         func(context.Context, *metadata.Catalog, string, access.Principal, string) error
 }
@@ -48,6 +49,7 @@ const (
 	AdminPolicies
 	FilePolicies
 	RoleDefinitions
+	CatalogDefinitions
 )
 
 // Instance is the durable source and recovery boundary. ReadSources pins the
@@ -65,12 +67,13 @@ type Instance interface {
 	Recover(accepted string) error
 }
 
-// Changes contains per-object replacement documents. A present nil value
+// Changes contains replacement documents by source key. A present nil value
 // removes an override and an absent key leaves the existing source alone.
 type Changes struct {
 	FieldTypes, Admin, Files, Roles map[string]json.RawMessage
 	Objects                         map[string]json.RawMessage
 	ACL                             map[string]json.RawMessage
+	Catalogs                        map[string]json.RawMessage
 }
 
 func readSources[T any](instance Instance, read func(fs.FS) (T, error)) (value T, err error) {

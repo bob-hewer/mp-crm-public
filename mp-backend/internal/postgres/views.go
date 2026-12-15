@@ -55,6 +55,19 @@ func viewIDs(items []records.SavedView) map[string]bool {
 	return ids
 }
 
+// Shared filter delegates can manage a predicate, never an empty tab or
+// a view carrying table settings. Object read access has loaded membership.
+func (t *recordTx) canEditSharedView(object string, spec records.ViewSpec) bool {
+	if t.decisions[object].Admin {
+		return true
+	}
+	if len(spec.Filter) == 0 || len(spec.Sort) != 0 || len(spec.Columns) != 0 {
+		return false
+	}
+	_, human := humanPrincipal(t.actor)
+	return human && t.cat.AllowsResource("admin", "sharedFilters", "update", *t.membership)
+}
+
 func (t *recordTx) listViews(object string, write bool, ids []string) ([]records.SavedView, error) {
 	stmt := "SELECT id::text,version,owner_id IS NULL,spec FROM " + savedViews + " WHERE object_key=$1 AND (owner_id=$2 OR owner_id IS NULL)"
 	args := []any{object, t.actor.SubjectID}
@@ -72,10 +85,11 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 	var raw []byte
 	var items []records.SavedView
 	_, err = pgx.ForEachRow(rows, []any{&id, &version, &shared, &raw}, func() error {
-		view := records.SavedView{ID: id, Version: version, Editable: write && (!shared || t.decisions[object].Admin)}
+		view := records.SavedView{ID: id, Version: version}
 		if err := json.Unmarshal(raw, &view.ViewSpec); err != nil || shared != (view.Scope == records.SharedView) {
 			return records.ErrUnavailable
 		}
+		view.Editable = write && (!shared || t.canEditSharedView(object, view.ViewSpec))
 		items = append(items, view)
 		return nil
 	})
@@ -109,7 +123,7 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		if err != nil {
 			return err
 		}
-		if !write || spec.Scope == records.SharedView && !t.decisions[object].Admin {
+		if !write || spec.Scope == records.SharedView && !t.canEditSharedView(object, spec) {
 			return records.ErrForbidden
 		}
 		if id != "" {
@@ -215,7 +229,15 @@ func (t *recordTx) lockView(object, id string, version int64) (bool, error) {
 		return false, err
 	}
 	if shared && !t.decisions[object].Admin {
-		return false, records.ErrForbidden
+		// Check the locked definition too. A replacement could otherwise
+		// remove columns or overwrite a filter hidden by field or row ACLs.
+		items, err := t.listViews(object, true, []string{id})
+		if err != nil {
+			return false, err
+		}
+		if len(items) != 1 || !items[0].Editable {
+			return false, records.ErrForbidden
+		}
 	}
 	if version != current {
 		return false, records.ErrVersionConflict

@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import pkg from './package.json' with { type: 'json' }
+import { tablerIcons } from './src/tabler-icons.js'
 
 // The HTML and its companion file are published together, including when
 // two different builds share a release version. HMR owns edits in dev.
@@ -30,6 +31,6 @@ function clientRevision(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), clientRevision()],
+  plugins: [react(), tailwindcss(), clientRevision(), tablerIcons()],
   server: { port: 3201, strictPort: true },
 })

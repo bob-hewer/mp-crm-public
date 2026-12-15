@@ -163,6 +163,11 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 					}
 				}
 			}
+			if key == "optionSource" {
+				if src, _ := v.(document); src["catalogId"] == TagCatalogID {
+					return AtSourcePath(SourcePointer("fields", field, "settings", key), InvalidSetting("invalid_option_source", nil, fmt.Errorf("reserved system tag catalog")))
+				}
+			}
 			if err := validateSetting(ft.Settings, key, v); err != nil {
 				return prefixSourcePath("/fields/"+escapePointer(field)+"/settings/"+escapePointer(key), err)
 			}

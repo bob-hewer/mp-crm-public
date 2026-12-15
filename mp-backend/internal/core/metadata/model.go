@@ -9,7 +9,8 @@ import (
 )
 
 type Definitions struct {
-	RoleDefinitionsDigest string `json:"roleDefinitionsDigest,omitempty"`
+	OptionCatalogs        map[string]OptionCatalog `json:"optionCatalogs,omitempty"`
+	RoleDefinitionsDigest string                   `json:"roleDefinitionsDigest,omitempty"`
 	// Only the effective ACL fingerprint belongs in the schema acceptance receipt.
 	ACLDigest  string                       `json:"aclDigest,omitempty"`
 	Protection map[string]ManagerProtection `json:"protection,omitempty"`
@@ -74,10 +75,12 @@ type Attribute struct {
 // Catalog is an immutable compiled snapshot. Its digest covers normalized
 // definitions, including the templates used to derive every attribute.
 type Catalog struct {
-	indexes                               map[string]ObjectIndexes
-	uniqueFields                          map[relationKey]bool
-	sharedOptions                         map[relationKey]json.RawMessage
-	optionOwners                          map[string]string
+	factoryCatalogs  map[string]relationKey
+	indexes          map[string]ObjectIndexes
+	uniqueFields     map[relationKey]bool
+	sharedOptions    map[relationKey]optionBinding
+	pipelineCatalogs map[string]bool
+
 	programs                              map[relationKey]fieldProgram
 	recordFields                          map[string]recordFieldIndex
 	roleDefinitions                       map[string]RoleTemplate
@@ -157,7 +160,7 @@ func cloneDefinitions(d Definitions) Definitions {
 		}
 		objects[name] = object
 	}
-	return Definitions{RoleDefinitionsDigest: d.RoleDefinitionsDigest, ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
+	return Definitions{OptionCatalogs: cloneCatalogs(d.OptionCatalogs), RoleDefinitionsDigest: d.RoleDefinitionsDigest, ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
 }
 
 func cloneSettings(in map[string]json.RawMessage) map[string]json.RawMessage {

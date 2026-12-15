@@ -40,6 +40,8 @@ func TestQueryNumericExpressions(t *testing.T) {
 		{`{"expr":"qty * 9007199254740991","op":"eq","value":"27021597764222973"}`, parent},
 		{`{"expr":"qty","op":"eq","value":{"field":"price"}}`, ""},
 		{`{"expr":"(qty - 1) * -2","op":"eq","value":-4}`, parent},
+		{`{"op":"and","args":[{"expr":"({qty} + 0)","op":"ne","value":"0"},{"expr":"IF(({qty} + 0) = 0, 0, 6 / {qty})","op":"eq","value":"2"}]}`, parent},
+		{`{"op":"and","args":[{"expr":"({qty} - 3)","op":"ne","value":"0"},{"expr":"IF(({qty} - 3) = 0, 0, 6 / ({qty} - 3))","op":"eq","value":"-2"}]}`, child},
 	} {
 		raw := json.RawMessage(tc.raw)
 		node, err := expressions.Parse(raw, "")
