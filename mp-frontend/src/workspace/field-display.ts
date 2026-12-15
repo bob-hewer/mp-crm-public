@@ -4,7 +4,9 @@ import { enUS, ru } from 'date-fns/locale'
 import { parsePhoneNumberFromString, isSupportedCountry } from 'libphonenumber-js'
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
+import type { RecordValues } from '../records'
 import { calendarFormats } from '../ui/calendar-values'
+import { contact, contactList, displayContact } from '../ui/contact-value'
 import { PreferencesContext, phoneFormats, type PhoneDefaults } from './preferences'
 import { display, type FieldInfo } from './schema'
 
@@ -51,17 +53,32 @@ export function dateText(raw: string, field: FieldInfo, locale: 'ru' | 'en', zon
   } catch { return raw }
 }
 
+export function readContact(field: FieldInfo, values: RecordValues) {
+  const roles = Object.fromEntries(field.attributes.map(({ role, key }) => [role, values[key]]))
+  return contact.safeParse({ ...roles, label: roles.label ?? '' }).data
+}
+
 export function useFieldDisplay(): typeof display {
   const { t, locale } = useInputLabels()
   const preferences = useContext(PreferencesContext)
   return (field, values, name) => {
+    const type = field.component ?? field.type
+    const formatPhone = (value: string) => phoneText(value,
+      phoneFormats.find(style => style === field.settings?.displayFormat) ?? preferences.displayFormat)
+    if (type === 'contact') {
+      const item = readContact(field, values)
+      if (item) return displayContact(item, formatPhone)
+      // Partial projections may expose only the value or the label.
+      return display({ ...field, attributes: field.attributes.filter(attr => attr.role !== 'kind') }, values, name)
+    }
+    if (type === 'multi_contact' && name) {
+      const items = contactList.safeParse(values[name]).data
+      if (items) return items.map(item => displayContact(item, formatPhone)).join(', ')
+    }
     const raw = display(field, values, name)
     if (!raw) return raw
     if (field.type === 'boolean' && (raw === 'false' || raw === 'true')) return t(raw === 'true' ? 'yes' : 'no')
-    if (field.type === 'phone' || field.type === 'multi_phone') {
-      const style = phoneFormats.find(value => value === field.settings?.displayFormat) ?? preferences.displayFormat
-      return raw.split(', ').map(value => phoneText(value, style)).join(', ')
-    }
+    if (type === 'phone' || type === 'multi_phone') return raw.split(', ').map(formatPhone).join(', ')
     if (temporalKind(field)) {
       return dateText(raw, field, locale, preferences.timeZone)
     }

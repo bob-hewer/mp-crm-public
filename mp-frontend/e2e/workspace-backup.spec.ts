@@ -32,9 +32,13 @@ test('an administrator previews a compatible subset and verifies the committed c
       revision: step === 'apply' ? 'accepted' : 'fixture',
     } })
   })
-  await page.route('**/api/web/admin/metadata', route => {
+  let releaseCheck!: () => void
+  const check = new Promise<void>(resolve => { releaseCheck = resolve })
+  await page.route('**/api/web/admin/metadata', async route => {
     expect(route.request().method()).toBe('GET')
     requests.push('verify')
+    await check
+    if (requests.length === 4) return route.fulfill({ json: { revision: 'newer' } })
     return route.fulfill({ json: { revision: 'accepted' } })
   })
   await page.goto('/crm/backup')
@@ -49,8 +53,17 @@ test('an administrator previews a compatible subset and verifies the committed c
   expect(requests).toEqual(['sections', 'preview'])
   const apply = page.getByRole('button', { name: 'Import selection' })
   await apply.click()
-  await expect(page.getByText('Import verified')).toBeVisible()
+  await expect(page.getByText('Checking the catalog revision…')).toBeVisible()
+  await expect(page.getByText('Import completed')).toBeInViewport()
+  await expect(page.getByText('Records imported · 0')).toBeVisible()
   await expect(apply).toHaveCount(0)
   await expect(page.getByText(/Catalog revision.*accepted/)).toBeVisible()
-  expect(requests).toEqual(['sections', 'preview', 'apply', 'verify'])
+  const retry = page.getByRole('button', { name: 'Check catalog revision again' })
+  await expect(retry).toBeDisabled()
+  releaseCheck()
+  await expect(page.getByRole('alert')).toContainText('differs from')
+  await retry.click()
+  await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
+  await expect(page.getByText('Import completed')).toBeVisible()
+  expect(requests).toEqual(['sections', 'preview', 'apply', 'verify', 'verify'])
 })

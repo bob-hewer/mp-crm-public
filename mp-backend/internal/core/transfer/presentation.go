@@ -54,7 +54,8 @@ type ImportedAssignment struct{ User, Task string }
 
 type presentationBuilder struct {
 	Presentation
-	cat *metadata.Catalog
+	cat           *metadata.Catalog
+	tableCatalogs map[string]oldTableCatalog
 }
 
 func (b *presentationBuilder) warn(code string) {
@@ -185,7 +186,11 @@ func ConvertPresentation(candidate *metadata.Catalog, sections map[string][]byte
 	if err := b.objectViews(sections, shared); err != nil {
 		return Presentation{}, err
 	}
-	for _, key := range slices.Sorted(maps.Keys(sections)) {
+	keys := slices.Sorted(maps.Keys(sections))
+	if err := b.layouts(keys, sections, shared); err != nil {
+		return Presentation{}, err
+	}
+	for _, key := range keys {
 		data := sections[key]
 		var err error
 		switch {
@@ -195,8 +200,6 @@ func ConvertPresentation(candidate *metadata.Catalog, sections map[string][]byte
 			err = b.boardSettings(data, shared)
 		case key == "translations":
 			err = b.checkTranslations(data)
-		case strings.HasPrefix(key, "layout:"):
-			err = b.layout(key, data, sections, shared)
 		}
 		if err != nil {
 			return Presentation{}, err

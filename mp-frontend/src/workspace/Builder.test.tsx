@@ -415,7 +415,9 @@ it('rejects duplicate source IDs and oversized groups and prevents redirections 
 })
 
 it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on same-name replacement', async () => {
+  let metadataAvailable = true
   const { calls } = mount((url, init) => {
+    if (init.method === 'GET' && !metadataAvailable) return Response.json({ error: 'metadata_unavailable' }, { status: 503 })
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
     const inventory = { selected: ['entity:Invoice'], unsupported: ['permissions'] }
     if (url.endsWith('/legacy/sections')) return Response.json(inventory)
@@ -440,8 +442,14 @@ it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on
   await upload(second)
   await preview()
   expect(calls).toHaveBeenCalledTimes(5)
+  metadataAvailable = false
   await click('Import selection')
-  await screen.findByText('Import verified')
+  await screen.findByText('Could not read the current catalog revision')
+  expect(screen.getByText('Import completed')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
+  metadataAvailable = true
+  await click('Check catalog revision again')
+  await screen.findByText('Catalog revision matches the import receipt')
   const base = '/api/web/admin/imports/legacy/'
   const section = '?section=entity%3AInvoice'
   expect(calls.mock.calls.slice(1, 6).map(([url]) => url)).toEqual([

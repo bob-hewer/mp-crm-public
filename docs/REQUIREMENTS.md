@@ -144,7 +144,7 @@ Equivalent operations, mechanisms, and user interface elements must behave consi
 
 Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.
 
-An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently.
+An expanded card fills the work area. Administrators must be able to configure the actual rendered card in place without shifting its contents. Ellipsis menus and dialogs provide the commands to add widgets, rows and fields. The compact and expanded layouts can be configured independently. A field, including the record title, may appear once per section across multiple sections or tabs. Each placement has its own presentation settings. All placements edit the same value. Moving or removing one must preserve the others.
 
 A pipeline strip must show prior stages, the current stage and allowed transitions, preserving branches. Terminal actions and reopening are separate. A clock opens the transition log with time spent at each stage.
 

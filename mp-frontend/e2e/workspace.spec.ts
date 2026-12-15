@@ -1,5 +1,5 @@
 import { expect, test } from './iam'
-import type { WebSocketRoute } from '@playwright/test'
+import type { Page, WebSocketRoute } from '@playwright/test'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const actions = ['read', 'create', 'update', 'delete', 'restore']
@@ -219,6 +219,80 @@ test('the card follows the live window order and keeps its size when paging and 
   await page.setViewportSize({ width: 390, height: 800 })
   await expect(views).toHaveCSS('visibility', 'hidden')
   expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+})
+
+test('title and linear fields fit their content in a card and the title stops at two lines', async ({ page }) => {
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const title = card.locator('[data-card-title] textarea')
+  const controls = card.locator('[data-card-title] [data-field-controls]')
+  await expect(title).toHaveValue('First')
+  const width = async () => (await controls.boundingBox())!.width
+  expect(await width()).toBeLessThan(200)
+  expect((await card.locator('[data-placement=stage] dd').boundingBox())!.width).toBeLessThan(200)
+  await title.fill('')
+  await expect(controls).toHaveCSS('width', '200px')
+  const height = (await title.boundingBox())!.height
+  await title.fill('X')
+  const short = await width()
+  await title.fill('Longer title')
+  expect(await width()).toBeGreaterThan(short)
+  await title.fill('Very long '.repeat(60))
+  expect((await title.boundingBox())!.height).toBeCloseTo(height * 2, 0)
+  await page.setViewportSize({ width: 375, height: 750 })
+  expect(await width()).toBeLessThanOrEqual(375)
+  await title.press('Escape')
+  await expect(title).toHaveValue('First')
+  expect((await title.boundingBox())!.height).toBe(height)
+})
+
+test('repeated placements share record edits but keep independent layout, drag targets and focus', async ({ page }) => {
+  const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name'], ['stage']] }
+  let layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
+    title: '', sections: [{ title: '', columns: 1 }, { title: 'More', columns: 1 }],
+    groups: [base, { ...base, section: 1, settings: { name: { title: 'Alias' } } }],
+  }] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: { schema, layout } })
+    const body = req.postDataJSON()
+    expect(body).toMatchObject({ version: layout.version, fields: ['name', 'stage'] })
+    layout = { ...body, version: layout.version + 1 }
+    return route.fulfill({ json: layout })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const title = card.locator('[data-card-title] textarea')
+  const second = card.locator('[data-layout-section="1"]')
+  const alias = second.getByRole('textbox', { name: 'Alias' })
+  await expect(alias).toHaveValue('First')
+  expect((await second.locator('[data-placement=name] [data-field-controls]').boundingBox())!.width).toBeLessThan(200)
+  await alias.fill('Updated')
+  await alias.press('Enter')
+  await expect(title).toHaveValue('Updated')
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  const handle = second.getByRole('button', { name: 'Alias', exact: true })
+  await handle.press('Space')
+  await expect(handle).toHaveAttribute('aria-grabbed', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(second.locator('[data-placement=stage] [data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(handle).toBeFocused()
+  await expect(second.locator('[data-placement]').first()).toHaveAttribute('data-placement', 'stage')
+  const publish = () => page.getByRole('dialog').getByRole('button', { name: 'Publish layout', exact: true }).click()
+  await card.getByRole('button', { name: 'Layout options' }).click()
+  await publish()
+  await expect(alias).toHaveValue('Updated')
+  await page.reload()
+  await expect(title).toHaveValue('Updated')
+  await expect(alias).toHaveValue('Updated')
+  await expect(second.locator('[data-placement]').first()).toHaveAttribute('data-placement', 'stage')
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  await second.getByRole('button', { name: 'Field options Alias' }).click()
+  await page.getByRole('button', { name: 'Remove name', exact: true }).click()
+  await publish()
+  await expect(card.locator('[data-placement=name]')).toHaveCount(1)
+  await expect(title).toHaveValue('Updated')
 })
 
 test('a read-only heading wraps at most twice and keeps the full value accessible', async ({ page }) => {
@@ -1415,4 +1489,164 @@ test('filter switches between the literal, a compatible field and two independen
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect.poll(() => filter).toEqual({ expr: '{quantity} + 1', op: 'eq', value: { expr: 'ABS({threshold})' } })
   expect(catalogs).toBe(1)
+})
+
+async function liveCard(page: Page, snapshot: () => { version: number }) {
+  const frames = new Set<() => void>()
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
+    json: { revision: 'r', items: [{ id, version: snapshot().version, actions }] },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    let cursor = 0
+    const send = () => socket.send(JSON.stringify({ type: cursor ? 'update' : 'ready', selection, cursor: ++cursor,
+      page: { items: [snapshot()], order: [id], total: 1, nextCursor: '' } }))
+    frames.add(send)
+    socket.onMessage(message => {
+      if ('query' in JSON.parse(String(message))) { selection++; send() }
+    })
+    socket.onClose(() => frames.delete(send))
+  })
+  return () => frames.forEach(send => send())
+}
+
+const peopleField = {
+  type: 'relation_many', multiple: true, create: true, update: true,
+  relation: 'many', targets: ['Person'], settings: { label: 'People' },
+  attributes: [
+    { key: 'peopleIds', role: 'id', kind: 'json', sortable: false },
+    { key: 'peopleNames', role: 'name', kind: 'json', sortable: false },
+  ],
+}
+
+test('imported to-many table shows allowed columns, expands and changes only the chosen links', async ({ page }) => {
+  const anna = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const bob = '27bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const members = [
+    { id: anna, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false },
+  ]
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  const settings = { people: { relationView: 'table', tables: { Person: { columns: ['name', 'code'], widths: { code: 175 } } } } }
+  const customer = { ...schema, object: 'Person', fields: { name: fields.name, code: { ...fields.name,
+    settings: { label: 'Code' }, attributes: [{ key: 'code', role: 'value', kind: 'text', sortable: true }] } } }
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  await page.route('**/api/web/records/Person/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ source: { object: 'Order', id }, candidateField: 'people' })
+    return route.fulfill({ json: { items: [{ id: bob, version: 1, values: { name: 'Bob' } }] } })
+  })
+  for (const [key, name] of [[anna, 'Anna'], [bob, 'Bob']]) {
+    await page.route('**/api/web/records/Person/' + key + '*', route => route.fulfill({
+      json: { id: key, version: 1, values: { name, code: name + '-42' } },
+    }))
+  }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', sections: [{ title: 'Contacts', columns: 1 }], groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']], settings,
+      }],
+    }] },
+  } }))
+  let version = 1
+  const snapshot = () => ({ id, version, values: { name: 'First', stage: 'new', people: members } })
+  const publish = await liveCard(page, snapshot)
+  await page.route('**/api/web/records/Order/' + id + '/relations/people/delta', route => {
+    const member = { object: 'Person', id: bob }
+    expect(route.request().postDataJSON()).toEqual({ version, add: version === 1 ? [member] : [], remove: version === 1 ? [] : [member] })
+    if (version === 1) members.push({ id: bob, name: 'Bob', canOpen: true })
+    else members.pop()
+    version++
+    publish()
+    return route.fulfill({ json: snapshot() })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const table = page.getByRole('table', { name: 'People' })
+  await expect(table.getByText('Anna-42')).toBeVisible()
+  await expect(table.getByRole('columnheader', { name: 'Code' })).toHaveCSS('width', '175px')
+  await expect(card.getByRole('button', { name: 'Related records' })).toHaveCount(0)
+  await expect(table.getByText('Restricted')).toBeVisible()
+  await expect(table.getByRole('button', { name: /Restricted/ })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Expand People' }).click()
+  const modal = page.getByRole('dialog', { name: 'People' })
+  await expect(modal.getByText('Anna-42')).toBeVisible()
+  await modal.getByRole('button', { name: 'Close', exact: true }).click()
+  await card.getByRole('button', { name: 'Add a relation' }).click()
+  await modal.getByRole('checkbox', { name: 'Bob' }).click()
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect(table.getByText('Bob-42')).toBeVisible()
+  await table.getByRole('button', { name: 'Unlink Bob' }).click()
+  await expect.poll(() => version).toBe(3)
+  await expect(table.getByText('Bob-42')).toHaveCount(0)
+  await expect(table.getByText('Restricted')).toBeVisible()
+})
+
+test('a to-many table respects the field restriction on creation independently of linking', async ({ page }) => {
+  const people = { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } }
+  const owner = { ...schema, fields: { ...fields, people } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+  ] } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', groups: [{
+        title: 'Team', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
+        settings: { people: { relationView: 'table' } },
+      }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const widget = page.locator('[data-widget=relations]')
+  await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
+  await expect(widget.getByRole('button', { name: 'Add a relation' })).toBeVisible()
+  await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+})
+
+test('adds a to-many table and creates a linked record with the version of the open card', async ({ page }) => {
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+  ] } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: { ...fields.name, update: false } },
+  } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  const row = { id, version: 1, values: { name: 'First', stage: 'new', people: [] as object[] } }
+  const publish = await liveCard(page, () => row)
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const body = route.request().postDataJSON()
+    const child = body.related[0]
+    expect(body).toEqual({ version: 1, values: { people: [{ id: child.id }] },
+      related: [{ id: expect.any(String), object: 'Person', values: { name: 'New person' } }] })
+    row.values.people.push({ id: child.id, name: 'New person', canOpen: true })
+    row.version++
+    publish()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  await card.getByRole('button', { name: 'Expand', exact: true }).click()
+  await card.getByRole('button', { name: 'Card layout' }).click()
+  await card.getByRole('button', { name: 'Layout options' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('button', { name: 'Add section' }).click()
+  await modal.getByRole('button', { name: 'Add to-many relation' }).click()
+  await modal.getByRole('button', { name: 'Publish layout' }).click()
+  await expect(card.getByRole('table', { name: 'People' })).toBeVisible()
+  await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Subject' }).fill('New person')
+  await modal.getByRole('button', { name: 'Create record' }).click()
+  await expect(card.getByRole('table', { name: 'People' }).getByText('New person')).toBeVisible()
+  await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(modal.getByRole('button', { name: 'Create record' })).toBeEnabled()
+  row.values.people = [{ name: 'Restricted', canOpen: false }]
+  publish()
+  await expect(modal.getByRole('button', { name: 'Create record' })).toBeDisabled()
+  await modal.getByRole('button', { name: 'Cancel' }).click()
+  await expect(card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
 })

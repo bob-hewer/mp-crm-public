@@ -7,6 +7,7 @@ import {
 
 export type Variant = 'compact' | 'detail' | 'create'
 export type Location = { tab: number; group: number; row?: number; field?: string }
+export type FieldLocation = Location & { field: string }
 export type WorkingCopy = { layout: Layout; version: number }
 export const publication = z.object({
   revision: z.string(), version: z.int().positive(), fields: z.string().array(), content: z.unknown(),
@@ -76,8 +77,18 @@ export function removeSection(tab: Layout[number], section: number) {
   for (const group of tab.groups) if (group.section !== undefined && group.section > section) group.section--
 }
 
+export function sectionFields(tab: Layout[number], section: number) {
+  return new Set(sectionGroups(tab, section).flatMap(index => tab.groups[index].rows.flat()))
+}
+
+export function acceptsWidget(tab: Layout[number], section: number, widget: LayoutGroup) {
+  const placed = sectionFields(tab, section)
+  return !widget.rows.some(row => row.some(name => placed.has(name)))
+}
+
 export function transferWidget(layout: Layout, from: Location, tab: number, section: number): Location {
   const source = layout[from.tab]
+  if (!acceptsWidget(layout[tab], section, source.groups[from.group])) return from
   const [widget] = source.groups.splice(from.group, 1)
   const original = widget.section ?? 0
   if (!sectionGroups(source, original).length) source.groups.push(blank(original))
@@ -105,14 +116,16 @@ export function removePlacement(widget: LayoutGroup, name: string) {
   setPlacement(widget, name)
 }
 
-// Move the placement and overrides together. Resolve an existing destination row
+// Within a section, move the placement with its overrides. Other sections own
+// independent placements of the same field. Resolve an existing destination row
 // by identity before removing an empty source row in the same widget.
 export function placeField(layout: Layout, target: Location, name: string, newRow: boolean): Location {
   const group = layout[target.tab].groups[target.group]
   const current = group.rows[target.row ?? group.rows.length - 1]
   const before = current && group.rows.indexOf(current)
   let settings: Placement | undefined
-  for (const widget of layout.flatMap(tab => tab.groups)) {
+  for (const widget of layout[target.tab].groups) {
+    if ((widget.section ?? 0) !== (group.section ?? 0)) continue
     if (!widget.rows.some(row => row.includes(name))) continue
     settings = widget.settings?.[name]
     removePlacement(widget, name)
@@ -127,12 +140,31 @@ export function placeField(layout: Layout, target: Location, name: string, newRo
   return { ...target, row: next, field: name }
 }
 
-export function swapFields(layout: Layout, tab: number, a: string, b: string, schema: Schema) {
+export function placementId({ tab, group, field }: FieldLocation) {
+  return tab + ':' + group + ':' + field
+}
+
+export function canSwap(layout: Layout, from: FieldLocation, to: FieldLocation, schema: Schema) {
+  if (from.tab !== to.tab) return false
+  const tab = layout[from.tab]
+  const first = tab.groups[from.group]
+  const second = tab.groups[to.group]
+  if (!first?.rows.some(row => row.includes(from.field)) || !second?.rows.some(row => row.includes(to.field)) ||
+    !eligible(schema, first, to.field) || !eligible(schema, second, from.field)) return false
+  const a = first.section ?? 0
+  const b = second.section ?? 0
+  return a === b || from.field === to.field ||
+    !sectionFields(tab, a).has(to.field) && !sectionFields(tab, b).has(from.field)
+}
+
+export function swapFields(layout: Layout, from: FieldLocation, to: FieldLocation, schema: Schema) {
+  if (!canSwap(layout, from, to, schema)) return
   const next = structuredClone(layout)
-  const groups = next[tab].groups
-  const first = groups.find(item => item.rows.some(row => row.includes(a)))
-  const second = groups.find(item => item.rows.some(row => row.includes(b)))
-  if (!first || !second || !eligible(schema, first, b) || !eligible(schema, second, a)) return
+  const groups = next[from.tab].groups
+  const first = groups[from.group]
+  const second = groups[to.group]
+  const a = from.field
+  const b = to.field
   if (first !== second) {
     const left = first.settings?.[a]
     const right = second.settings?.[b]

@@ -1,6 +1,6 @@
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -151,11 +151,10 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
   })
   const verify = useMutation({
     ...operation,
-    mutationFn: async (revision: string) => {
-      const current = catalog.parse(await request('admin/metadata', { method: 'GET' }))
-      if (current.revision !== revision) throw new RecordRequestError(409)
-    },
-    onSettled: () => client.invalidateQueries({ queryKey: ['crm'] }),
+    mutationFn: async () => catalog.parse(await request('admin/metadata', { method: 'GET' })),
+    // Refetching the parent builder during an outage would replace the receipt
+    // and its retry action with the builder's loading error.
+    onSettled: (_, error) => client.invalidateQueries({ queryKey: ['crm'], refetchType: error ? 'none' : 'active' }),
   })
   const apply = useMutation({
     ...operation,
@@ -168,7 +167,10 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
       }
       return result
     },
-    onSuccess: result => verify.mutate(result.revision),
+    onSuccess: () => {
+      setSearch('')
+      verify.mutate()
+    },
     onError: () => {
       preview.reset()
       void client.invalidateQueries({ queryKey: ['crm'] })
@@ -192,10 +194,16 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
     ? complete ? 'restoreIssues' : 'invalidDefinitions' : importProblem(error, apply.isError, complete)
   const receipt = apply.data
   const result = receipt ?? preview.data?.result
+  const summary = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (result) summary.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [result])
   // An apply response can omit notices already reported by the preview.
   const warnings = [...new Set([...(preview.data?.result.warnings ?? []), ...(receipt?.warnings ?? [])])]
   const incomplete = warnings.length > 0
+  const summaryTitle = receipt ? incomplete ? 'incomplete' : 'accepted' : incomplete ? 'incompletePreview' : 'summary'
   const sectionKeys = complete ? result?.selected ?? selected : unsupported
+  const sectionTitle = b(complete ? receipt ? 'processed' : 'included' : 'unsupported')
   const needle = search.trim().toLocaleLowerCase(i18n.locale)
   const sectionRows = sectionKeys.map(key => ({ key, name: sectionName(key) })).filter(row =>
     !needle || (row.name + ' ' + row.key).toLocaleLowerCase(i18n.locale).includes(needle))
@@ -220,11 +228,11 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto p-(--shell-gutter)'} aria-label={b('title')}>
       <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-4">
-        <header className="grid gap-2">
-          {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
+        {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
+        {!receipt && <header className="grid gap-2">
           <p>{b('scope')}</p>
           {!embedded && <Link className={textClasses('link')} to="/crm/settings/transfer">{b('transfer')}</Link>}
-        </header>
+        </header>}
         {embedded && invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
         {!embedded && !receipt && <CrmField fieldType="files" standalone dark={dark} widthUnits="full" disabled={busy}
           label={b('file')} issue={invalidFile ? b('invalidFile') : undefined}>
@@ -240,10 +248,10 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
           {!receipt && <p className="text-sm text-muted">{b(complete ? 'restoreHint' : 'exclusions')}</p>}
           {!receipt && inspect.data.restoreAvailable === false && !!unsupported.length &&
             <Alert tone="info" dark={dark} title={b('partialOnly')} />}
-          {!!sectionKeys.length && <CardSection dark={dark} key={complete ? 'all' : 'excluded'}
-            expanded={complete || sectionKeys.length <= 3} title={b(complete ? 'included' : 'unsupported') + ' · ' + sectionKeys.length}>
+          {!!sectionKeys.length && <CardSection dark={dark} key={receipt ? 'receipt' : complete ? 'all' : 'excluded'}
+            expanded={!receipt && (complete || sectionKeys.length <= 3)} title={sectionTitle + ' · ' + sectionKeys.length}>
             {sectionKeys.length > 10 && <TextEntry label={b('findSection')} dark={dark} required={false} value={search} change={setSearch} />}
-            <RecordTable data={sectionRows} rowId={row => row.key} label={b(complete ? 'included' : 'unsupported')} emptyLabel={b('noMatches')}
+            <RecordTable data={sectionRows} rowId={row => row.key} label={sectionTitle} emptyLabel={b('noMatches')}
               virtual={sectionRows.length > 10 ? { height: 320, criteria: search } : undefined}
               columns={[
                 { id: 'name', header: b('section'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.name}</span> },
@@ -296,16 +304,34 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
             </section>
           </>}
         </>}
-        {result && <Alert dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'}
-          title={b(incomplete ? receipt ? 'incomplete' : 'incompletePreview' : receipt ? 'accepted' : 'summary')}
+        {result && <div ref={summary}>
+          <Alert dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
+            description={<span className="grid gap-1">
+              {!receipt && <span>{b('previewHint')}</span>}
+              {!complete && <span>{result.selected.map(sectionName).join(', ')}</span>}
+              <span>{b('changedObjects')} · {result.objects.length}</span>
+              <span>{b(receipt ? 'imported' : 'records')} · {result.records}</span>
+              <span>{b('revision')} · {result.revision}</span>
+            </span>} />
+        </div>}
+        {receipt && <div className="grid gap-2">
+          {verify.isError ? <Alert tone="error" dark={dark} title={b('verifyFailed')} /> :
+            verify.isSuccess && verify.data.revision !== receipt.revision ?
+              <Alert tone="error" dark={dark} title={b('verifyMismatch')} /> :
+              <p role="status">{b(verify.isSuccess ? 'revisionVerified' : 'checkingRevision')}</p>}
+          <p className="text-sm text-muted">{b('revisionScope')}</p>
+          <ButtonControl label={b('retry')} appearance={secondary} disabled={busy} className="justify-self-start"
+            onClick={() => verify.mutate()} />
+        </div>}
+        {incomplete && <Alert tone="warning" dark={dark} title={b('warnings') + ' · ' + warnings.length}
           description={<span className="grid gap-1">
             {warnings.map(code => <span key={code}>{Object.hasOwn(i18n.messages, 'backup.warning.' + code)
               ? b('warning.' + code) : b('unknownWarning')}</span>)}
-            <span>{complete ? b('included') + ' · ' + result.selected.length : result.selected.map(sectionName).join(', ')}</span>
-            {!!result.objects.length && <span>{b('changedObjects')} · {result.objects.join(', ')}</span>}
-            <span>{b('records')} · {result.records}</span>
-            <span>{b('revision')} · {result.revision}</span>
           </span>} />}
+        {result && !!result.objects.length && <CardSection dark={dark} key={receipt ? 'imported' : 'preview'}
+          title={b('objectList')} expanded={!receipt}>
+          <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>
+        </CardSection>}
         {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)} />}
         {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
           label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
@@ -316,18 +342,11 @@ export function Backup({ dark, csrfToken, embedded }: Props) {
               <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
             { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
           ]} />}
-        {receipt && verify.isError && <Alert tone="error" dark={dark} title={b(verify.error instanceof RecordRequestError &&
-          verify.error.status === 409 ? 'verifyMismatch' : 'verifyFailed')} />}
-        {receipt && verify.isSuccess && <Alert tone={incomplete ? 'info' : 'success'} dark={dark}
-          title={b(incomplete ? 'revisionVerified' : 'verified')} />}
         <footer className="flex flex-wrap items-center justify-end gap-2">
-          {busy && <span role="status">{t('loading')}</span>}
+          {busy && !receipt && <span role="status">{apply.isPending ? b('applying') : preview.isPending ? b('previewing') : t('loading')}</span>}
           {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
-          {receipt ? <>
-            {verify.isError && <ButtonControl label={b('retry')} appearance={submit} disabled={busy}
-              onClick={() => verify.mutate(receipt.revision)} />}
-            <ButtonControl label={b('next')} appearance={secondary} disabled={busy} onClick={embedded?.onReset ?? (() => changeFiles([]))} />
-          </> : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
+          {receipt ? <ButtonControl label={b('next')} appearance={secondary} disabled={busy} onClick={embedded?.onReset ?? (() => changeFiles([]))} />
+            : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
             onClick={() => inspect.mutate()} /> :
             preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
               appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :

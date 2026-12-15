@@ -35,6 +35,10 @@ Keep local text separate from the last parsed value and the accepted server stat
 
 Submit changed fields through the [record editing session](CLIENT_RUNTIME.md#saving-a-field). Use the latest confirmed version and check whether the values being edited have changed since editing began. Use [membership deltas](RECORDS.md#atomic-membership-edits) when the editor has a partial list. A saved card and a [draft graph](RECORDS.md#saving-a-draft-graph) have different write and retry rules. Bind errors to the submitted node, field and row at the time of submission. Discard feedback superseded by newer input. Preserve local edits across conflicts and [live updates](LIVE_UPDATES.md#editing-and-concurrent-saves). Confirm abandonment before deleting a draft.
 
+[Related tables](LAYOUTS.md#related-tables) use the existing membership picker and deltas for linking and unlinking saved records. Creating a linked record from a saved card uses a [separate form](../../mp-frontend/src/workspace/useMemberCreation.tsx) with the target's permitted creation fields. It omits nested relations and files. If these are mandatory, create the record in its own card and link it afterwards.
+
+The creation form supplies a new child UUID and sends the child and the parent's replacement membership in one graph write. This avoids orphan records if linking fails. The client requires a writable source, a permitted target and identifiable, navigable members in the projection. A parent version change invalidates the form. Server authorization covers every affected link, including any omitted by the projection. A rejected write leaves the form open.
+
 ## Planned presentation
 
 A responsive card can appear in a route, dialog or panel stack. The host owns the return destination and protects unsaved work on departure. The same field and edit behavior should apply in every host. Clicking read-only content should retain copy, viewer and permitted link actions without entering edit mode. The renderer can position a related display value alongside local controls while keeping it read-only. Request its schema and data separately from the layout's local dependencies.

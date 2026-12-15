@@ -72,9 +72,27 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
 const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
+const relationTable = z.strictObject({
+  columns: z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length),
+  widths: z.record(z.string(), z.int().min(40).max(4096)).optional(),
+})
+export type RelationTable = z.infer<typeof relationTable>
+
+export function relationColumns(schema: Schema, table?: RelationTable) {
+  const available = Object.keys(schema.fields).filter(key => {
+    const field = schema.fields[key]
+    return (field.component ?? field.type) !== 'rich_text' && fieldVisible(field, 'list')
+  }).sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+  const allowed = new Set(available)
+  const columns = table ? table.columns.filter(key => allowed.has(key)) : available.slice(0, 3)
+  const widths = Object.fromEntries(Object.entries(table?.widths ?? {}).filter(([key]) => allowed.has(key)))
+  return { available, columns, widths }
+}
+
 const placement = z.strictObject({
   title: z.string().optional(), style: fieldStyle.optional(), labelWidth: labelPixels.optional(),
-  units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows']).optional(),
+  units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows', 'table']).optional(),
+  tables: z.record(objectKey, relationTable).optional(), allowAdd: z.boolean().optional(),
 })
 export const group = z.strictObject({
   title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
@@ -94,7 +112,7 @@ export type LayoutGroup = z.infer<typeof group>
 export type Placement = z.infer<typeof placement>
 export type LayoutSection = z.infer<typeof section>
 export function layoutFields(layout: Layout) {
-  return layout.flatMap(tab => tab.groups.flatMap(section => section.rows.flat()))
+  return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
 }
 export function parseLayout(content: unknown, fields: string[], schema: Schema) {
   const { data } = document.safeParse(content)
@@ -102,20 +120,29 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema) 
   if (data.filter(tab => tab.start).length > 1) return
   for (const tab of data) {
     const count = tab.sections?.length ?? 1
-    if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
+    const placed = Array.from({ length: count }, () => new Set<string>())
     for (const item of tab.groups) {
-      if ((item.section ?? 0) >= count) return
+      const section = placed[item.section ?? 0]
+      if (!section) return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
       if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
-      const local = new Set(item.rows.flat())
+      const local = new Set<string>()
+      for (const row of item.rows) for (const name of row) {
+        if (section.has(name)) return
+        section.add(name)
+        local.add(name)
+      }
       for (const [name, settings] of Object.entries(item.settings ?? {})) {
-        if (!local.has(name) || settings.relationView && !['many', 'parents'].includes(schema.fields[name]?.relation ?? '')) return
+        if (!local.has(name)) return
+        if ((settings.relationView || settings.tables || settings.allowAdd !== undefined) &&
+          !['many', 'parents'].includes(schema.fields[name]?.relation ?? '')) return
       }
     }
+    if (new Set(tab.groups.map(item => item.section ?? 0)).size !== count) return
   }
   const actual = layoutFields(data)
   const declared = new Set(fields)
-  if (new Set(actual).size !== actual.length || declared.size !== actual.length || fields.length !== actual.length ||
+  if (declared.size !== actual.length || fields.length !== actual.length ||
     actual.some(key => !declared.has(key) || !Object.hasOwn(schema.fields, key))) return
   return data
 }

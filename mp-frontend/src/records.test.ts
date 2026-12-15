@@ -403,3 +403,18 @@ it('keeps the root when paging linked discussion files and distinguishes missing
     body: JSON.stringify({ scope: 'children', id: record.id }),
   }))
 })
+
+it('creates and links a member in one versioned graph and rejects obsolete membership', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = '27bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const child = { object: 'Person', id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', values: { name: 'Anna' } }
+  await patch.createMember('people', 3, [{ id: first }], child, false)
+  expect(fetch.mock.calls[0][0]).toBe(path)
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    version: 3, values: { people: [{ id: first }, { id: child.id }] }, related: [child],
+  })
+  await expect(patch.createMember('people', 3, [], child, false)).rejects.toMatchObject({ status: 409 })
+  expect(fetch).toHaveBeenCalledTimes(1)
+})

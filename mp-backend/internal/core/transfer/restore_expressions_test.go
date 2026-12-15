@@ -56,6 +56,129 @@ func TestLegacyFormulaConvertsBeforeCatalogPublication(t *testing.T) {
 	}
 }
 
+// Exercise the source conversion, manager overrides and a fresh catalog read.
+// The archive can contain either the original scalar source or a v2 envelope.
+func restoredTextProgram(t *testing.T, source string, tagged bool) *formula.Program {
+	t.Helper()
+	var expression any = source
+	if tagged {
+		expression = map[string]any{"version": 2, "source": "{{ " + source + " }}"}
+	}
+	doc := map[string]any{"formatVersion": 2, "key": "Client", "titleField": "name", "fields": map[string]any{
+		"name": map[string]any{"type": "short_text", "formula": map[string]any{"enabled": true, "expression": expression}},
+		"a":    map[string]any{"type": "short_text"}, "b": map[string]any{"type": "short_text"}, "c": map[string]any{"type": "short_text"},
+	}}
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	sections := map[string][]byte{"entity:Client": entityJSON(doc)}
+	plan := RestorePlan{Policies: map[string]metadata.ObjectACL{}}
+	if err := plan.adaptDefinitions(current, sections); err != nil {
+		t.Fatal(err)
+	}
+	next := publishEntities(t, current, files, sections)
+	name, ok := next.Computation("Client", "name")
+	if !ok || name.Program.Result != "text" {
+		t.Fatal("missing title expression")
+	}
+	return name.Program
+}
+
+func TestLegacyFormulaIndependentAssignmentsPreserveNameSpacing(t *testing.T) {
+	const source = `let result = ""; let first = ""; let last = ""; let middle = "";
+		if (a != null) { first = a; }
+		if (b != null) { last = " " + b; }
+		if (c != null) { middle = " " + c; }
+		result = first + middle + last;
+		return result;`
+	const conditional = `const first = a != null ? a : "";
+		const last = b == null ? "" : " " + b;
+		const middle = c != null ? " " + c : "";
+		return first + middle + last;`
+	// Each row contains the original interpreter results for c = null, "", "C".
+	// An empty string passes the null check and contributes a space.
+	for _, tc := range []struct {
+		source string
+		tagged bool
+	}{{source, false}, {source, true}, {conditional, true}} {
+		program := restoredTextProgram(t, tc.source, tc.tagged)
+		for _, row := range []struct {
+			a, b any
+			want [3]string
+		}{
+			{nil, nil, [3]string{"", " ", " C"}},
+			{nil, "", [3]string{" ", "  ", " C "}},
+			{nil, "B", [3]string{" B", "  B", " C B"}},
+			{"", nil, [3]string{"", " ", " C"}},
+			{"", "", [3]string{" ", "  ", " C "}},
+			{"", "B", [3]string{" B", "  B", " C B"}},
+			{"A", nil, [3]string{"A", "A ", "A C"}},
+			{"A", "", [3]string{"A ", "A  ", "A C "}},
+			{"A", "B", [3]string{"A B", "A  B", "A C B"}},
+		} {
+			for i, c := range []any{nil, "", "C"} {
+				got, err := expressions.EvaluateProgram(program, map[string]expressions.Value{
+					"a": {Kind: "text", Data: row.a}, "b": {Kind: "text", Data: row.b}, "c": {Kind: "text", Data: c},
+				})
+				if err != nil || got.Data != row.want[i] {
+					t.Fatalf("%s tagged=%t inputs=%#v/%#v/%#v: got %#v, want %q (%v)", tc.source, tc.tagged, row.a, row.b, c, got.Data, row.want[i], err)
+				}
+			}
+		}
+	}
+}
+
+func TestLegacyFormulaTextNullPolicies(t *testing.T) {
+	for _, source := range []string{
+		`let label = a; label = label + " / " + b; return label;`,
+		`return a . " / " . b;`,
+		`return concat(a, " / ", b);`,
+	} {
+		for _, tagged := range []bool{false, true} {
+			program := restoredTextProgram(t, source, tagged)
+			for _, row := range []struct {
+				a, b any
+				want string
+			}{
+				{nil, nil, " / "}, {nil, "B", " / B"}, {"A", nil, "A / "}, {"", "B", " / B"}, {"A", "B", "A / B"},
+			} {
+				var want any = row.want
+				if !tagged && (row.a == nil || row.b == nil) {
+					want = nil
+				}
+				got, err := expressions.EvaluateProgram(program, map[string]expressions.Value{
+					"a": {Kind: "text", Data: row.a}, "b": {Kind: "text", Data: row.b},
+				})
+				if err != nil || got.Data != want {
+					t.Errorf("%s tagged=%t inputs=%#v/%#v: got %#v, want %#v (%v)", source, tagged, row.a, row.b, got.Data, want, err)
+				}
+			}
+		}
+	}
+}
+
+func TestLegacyFormulaBranchScopeAndNullChecks(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   [4]any
+	}{
+		{`if (!(a != null)) { return "X" + a; } return a;`, [4]any{"X", "A", "X", "A"}},
+		{`let label = a; if (label != null) { label = b; return "X" + label; } return "-";`, [4]any{"-", "X", "-", "XB"}},
+		{`let label = "old"; if (a == null) { return "none"; } else { let b = "local"; label = "new"; } return label + " " + b;`, [4]any{"none", "new ", "none", "new B"}},
+		{`if (a != null) { return a; } b;`, [4]any{nil, "A", "B", "A"}},
+		{`return a . null . b;`, [4]any{"", "A", "B", "AB"}},
+	} {
+		program := restoredTextProgram(t, tc.source, true)
+		for i, row := range []struct{ a, b any }{{nil, nil}, {"A", nil}, {nil, "B"}, {"A", "B"}} {
+			got, err := expressions.EvaluateProgram(program, map[string]expressions.Value{
+				"a": {Kind: "text", Data: row.a}, "b": {Kind: "text", Data: row.b},
+			})
+			if err != nil || got.Data != tc.want[i] {
+				t.Errorf("%s inputs=%#v/%#v: got %#v, want %#v (%v)", tc.source, row.a, row.b, got.Data, tc.want[i], err)
+			}
+		}
+	}
+}
+
 func TestLegacyFormulaWarnsOnlyForEnabledOrdinaryFields(t *testing.T) {
 	catalog := entityCatalog(t, fstest.MapFS{})
 	for _, enabled := range []bool{false, true} {

@@ -111,7 +111,7 @@ export function CardTitleFrame({ layout, priority, children, heading }: {
         '--spacing-control-md': layout.titleHeight + 'px', '--text-lg': layout.titleSize + 'px',
         '--font-weight-bold': layout.titleWeight,
       } as CSSProperties}>
-        <FieldSet layout="linear" stretch>
+        <FieldSet layout="linear">
           {children}
         </FieldSet>
       </div>

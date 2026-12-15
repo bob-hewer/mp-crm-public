@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"mpcrm/internal/core/access"
@@ -75,7 +76,11 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	data := row(record, obj{"name": "Sample"})
 	data["relations"] = obj{"ownerLink": []obj{{"source_id": record, "target_id": admin}}}
 	sections := obj{
-		"entity:Note":  obj{"key": "Note", "titleField": "name", "formatVersion": 2, "indexes": []obj{{"key": "uniqueName", "fields": []string{"name"}, "unique": true}}, "fields": obj{"name": obj{"type": "short_text"}, "owner": obj{"type": "relation"}}, "relations": obj{"ownerLink": obj{"sourceField": "owner", "kind": "many_to_one", "target": "User"}}, "access": obj{"ownerField": "owner"}},
+		"entity:Note": obj{"key": "Note", "titleField": "name", "formatVersion": 2, "indexes": []obj{{"key": "uniqueName", "fields": []string{"name"}, "unique": true}}, "fields": obj{"name": obj{"type": "short_text"}, "owner": obj{"type": "relation"}}, "relations": obj{"ownerLink": obj{"sourceField": "owner", "kind": "many_to_one", "target": "User"}}, "access": obj{"ownerField": "owner"}},
+		"layout:Note:detail": json.RawMessage(`{"entity":"Note","kind":"detail","formatVersion":5,
+			"main":{"kind":"group","children":[{"kind":"field","field":"name"}]},
+			"tabs":[{"id":"summary","widgets":[{"kind":"field","field":"name","title":"Summary"}]}],
+			"cardTabs":[{"id":"start","sectionIds":["summary"]}]}`),
 		"records:Note": obj{record: data, trashed: oldData},
 		"records:Task": obj{task: row(task, obj{"name": "Settled", "completed": true, "completedAt": "2020-03-02T10:00:00Z", "isCrmRoot": true, "workflowStatus": "completed", "rollUpDueDate": false})},
 		"counters":     obj{"Note": obj{"count": 24}},
@@ -127,6 +132,7 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	if f.catalog.Snapshot().Digest() != done.Revision {
 		t.Fatal("catalog not durable")
 	}
+	checkRestoredLayout(t, f)
 	if id, hash, err := f.db.Accounts().Credential(ctx, "planadmin"); err != nil || id != old || hash != token {
 		t.Fatal("installation login changed")
 	}
@@ -161,6 +167,51 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	}
 	if _, err := process(archive, preview.Digest); !errors.Is(err, records.ErrConflict) {
 		t.Fatal("replay", err)
+	}
+}
+
+func checkRestoredLayout(t *testing.T, f *planFixture) {
+	t.Helper()
+	const path = "/records/Note/layouts/detail"
+	read := func() records.Layout {
+		t.Helper()
+		status, body, _ := editorRequest(t, f.repo, f.actor, "GET", path, "", "")
+		var page records.EditorPage
+		if err := json.Unmarshal([]byte(body), &page); err != nil || status != 200 || page.Layout == nil ||
+			!slices.Equal(page.Layout.Fields, []string{"name"}) || len(page.Schema.Fields) != 1 {
+			t.Fatal("expected one title dependency", status, err, body)
+		}
+		var tabs []struct {
+			Groups []struct {
+				Section  int
+				Rows     [][]string
+				Settings map[string]struct{ Title string }
+			}
+		}
+		if err := json.Unmarshal(page.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 2 {
+			t.Fatal("missing title placements", err, tabs)
+		}
+		for i, group := range tabs[0].Groups {
+			if group.Section != i || !slices.Equal(slices.Concat(group.Rows...), []string{"name"}) ||
+				group.Settings["name"].Title != []string{"", "Summary"}[i] {
+				t.Fatal("incorrect title placement", group)
+			}
+		}
+		return *page.Layout
+	}
+	layout := read()
+	duplicate := layout
+	duplicate.Fields = []string{"name", "name"}
+	raw, _ := json.Marshal(duplicate)
+	if status, _, _ := editorRequest(t, f.repo, f.actor, "PUT", path, string(raw), ""); status != 400 {
+		t.Fatal("duplicate dependency accepted", status)
+	}
+	raw, _ = json.Marshal(layout)
+	if status, body, _ := editorRequest(t, f.repo, f.actor, "PUT", path, string(raw), ""); status != 200 {
+		t.Fatal(status, body)
+	}
+	if read().Version <= layout.Version {
+		t.Fatal("layout version did not advance")
 	}
 }
 

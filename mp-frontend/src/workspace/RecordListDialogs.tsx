@@ -116,13 +116,14 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, apply, close }: Props & Screen & {
+export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, list, widthsOnly, apply, close }: Props & Screen & {
   available: string[]
   fields: string[]
   lines?: Appearance['lines']
   styles: ColumnLayout
   settings: ViewSettings
   list: boolean
+  widthsOnly?: boolean
   apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
 }) {
   const { t, input, primary, action } = useLabels(dark)
@@ -176,10 +177,10 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
               setWidth(value)
               style({ ...layout, [selected]: { ...layout[selected], width: value ? Number(value) : undefined } })
             }} />
-          <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
+          {!widthsOnly && <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
             items={['unpinned', 'left', 'right']} display={key => t(key === 'left' ? 'pinLeft' : key === 'right' ? 'pinRight' : key)}
-            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />
-          {source && <Choice dark={dark} label={t('columnTotal')}
+            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />}
+          {!widthsOnly && source && <Choice dark={dark} label={t('columnTotal')}
             value={selectedTotal && source.operations.includes(selectedTotal) ? selectedTotal : 'none'}
             items={['none', ...source.operations]} display={op => t('total.' + op)} change={setTotal} />}
           <ButtonControl appearance={dialogSecondary(dark)} label={t('resetColumn')} disabled={locked}
@@ -200,7 +201,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
                 <CheckboxControl appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
                   onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
               </div>
-              {height && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
+              {(height || widthsOnly) && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
                 leading={<IconSettings />} aria-expanded={key === selected} disabled={!valid} onClick={() => {
                   select(key === selected ? '' : key)
                   setWidth(String(layout[key]?.width ?? ''))

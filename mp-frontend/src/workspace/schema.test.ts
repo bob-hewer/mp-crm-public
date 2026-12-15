@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { describeLayout, display, parseLayout, recordSchema, stageWindow, translateCatalog, translateSchema } from './schema'
+import { describeLayout, display, parseLayout, recordSchema, relationColumns, stageWindow, translateCatalog, translateSchema } from './schema'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
 const schema = {
@@ -78,4 +78,18 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.createdAt.settings?.label).toBe('Дата создания')
   expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.deadline.settings).toBeUndefined()
   expect(translateSchema(source, 'en').fields.deadline.settings?.label).toBe('Deadline')
+})
+
+it('keeps table settings on multiple relations and projects only readable list columns', () => {
+  const source = recordSchema.parse(schema)
+  const layout = describeLayout(source)
+  const table = { columns: ['price', 'secret'], widths: { price: 250, secret: 140 } }
+  layout[0].groups[0].settings = { title: { relationView: 'table', tables: { Order: table }, allowAdd: false } }
+  expect(parseLayout(layout, ['title', 'price'], source)).toBeUndefined()
+  source.fields.title = { ...source.fields.title, relation: 'many', multiple: true, targets: ['Order'] }
+  expect(parseLayout(layout, ['title', 'price'], source)).toEqual(layout)
+  expect(relationColumns(source, table)).toMatchObject({ columns: ['price'], widths: { price: 250 } })
+  expect(relationColumns(source).columns).toEqual(['title', 'price'])
+  table.columns = ['price', 'price']
+  expect(parseLayout(layout, ['title', 'price'], source)).toBeUndefined()
 })

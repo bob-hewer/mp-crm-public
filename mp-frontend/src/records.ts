@@ -237,9 +237,9 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     live = row
   }
 
-  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, unchanged?: (row: RecordProjection) => boolean) {
+  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
-    const key = hashKey([method, url, changes])
+    const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
     pendingKey = key
 
@@ -248,6 +248,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       // the replacement snapshot before dispatching any queued edits.
       while (paused && !signal?.aborted) await paused
       signal?.throwIfAborted()
+      if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       // Capture values at submission but use the version at the head of the queue.
       const body = { version: currentVersion, ...changes }
@@ -303,5 +304,15 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove })
   }
 
-  return Object.assign(patch, { changeMembers, observe, observeVersion, setPaused })
+  // The graph endpoint replaces the link set. Unlike a membership delta this
+  // command is safe only with the complete membership at the observed version.
+  async function createMember(field: string, expectedVersion: number, members: { id: string; parentType?: string }[],
+    child: { object: string; id: string; values: RecordValues }, polymorphic: boolean) {
+    const link = { id: record.shape.id, ...(polymorphic && { parentType: record.shape.object }) }
+    const values = { [relationKey.parse(field)]: z.object(link).array().parse([...members, { id: child.id, parentType: child.object }]) }
+    const related = [record.pick({ object: true, id: true }).extend({ values: attributes }).parse(child)]
+    return enqueue('PATCH', path, { values, related }, undefined, expectedVersion)
+  }
+
+  return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })
 }

@@ -27,9 +27,9 @@ type oldLayout struct {
 	}
 	TableColoring map[string]any
 	oldVariant
-	FullLayout                          *oldVariant
-	TaskFieldScopes                     map[string]string
-	MiniTableDefaults, MiniTablePresets json.RawMessage
+	oldTableCatalog
+	FullLayout      *oldVariant
+	TaskFieldScopes map[string]string
 }
 type oldVariant struct {
 	Main                   *oldWidget
@@ -56,7 +56,7 @@ type oldWidget struct {
 	Y, Height                                              float64
 	HideTitle                                              bool
 	Children                                               []oldWidget
-	View                                                   json.RawMessage
+	View                                                   *oldRelationView
 	MiniTable                                              *struct {
 		Display string
 		Presets map[string]string
@@ -89,11 +89,18 @@ type cardGroup struct {
 	Settings   map[string]cardPlacement `json:"settings,omitempty"`
 }
 type cardPlacement struct {
-	Title        string `json:"title,omitempty"`
-	Style        string `json:"style,omitempty"`
-	Units        int    `json:"units,omitempty"`
-	LabelWidth   int    `json:"labelWidth,omitempty"`
-	RelationView string `json:"relationView,omitempty"`
+	Title        string                   `json:"title,omitempty"`
+	Style        string                   `json:"style,omitempty"`
+	Units        int                      `json:"units,omitempty"`
+	LabelWidth   int                      `json:"labelWidth,omitempty"`
+	RelationView string                   `json:"relationView,omitempty"`
+	AllowAdd     *bool                    `json:"allowAdd,omitempty"`
+	Tables       map[string]relationTable `json:"tables,omitempty"`
+}
+
+func (p cardPlacement) configured() bool {
+	return p.Title != "" || p.Style != "" || p.Units != 0 || p.LabelWidth != 0 ||
+		p.RelationView != "" || p.AllowAdd != nil || len(p.Tables) > 0
 }
 
 func layoutGroup(widget, title string) cardGroup {
@@ -102,9 +109,29 @@ func layoutGroup(widget, title string) cardGroup {
 
 type cardBuilder struct {
 	*presentationBuilder
-	object string
-	fields []string
-	used   map[string]bool
+	object   string
+	variant  string
+	fields   []string
+	declared map[string]bool
+}
+
+// All rows and nested widgets in one section share placement uniqueness.
+// The layout manifest declares each dependency once across all sections and tabs.
+type sectionBuilder struct {
+	*cardBuilder
+	placed map[string]bool
+}
+
+func (c *cardBuilder) section() *sectionBuilder {
+	return &sectionBuilder{cardBuilder: c, placed: map[string]bool{}}
+}
+
+func (tab *cardTab) addSection(section cardSection, groups []cardGroup) {
+	for i := range groups {
+		groups[i].Section = len(tab.Sections)
+	}
+	tab.Groups = append(tab.Groups, groups...)
+	tab.Sections = append(tab.Sections, section)
 }
 
 func (b *presentationBuilder) fieldKey(object, key string) string {
@@ -142,17 +169,21 @@ func configured(raw json.RawMessage) bool {
 	}
 }
 
-func (c *cardBuilder) accept(raw string) string {
+func (c *sectionBuilder) accept(raw string) string {
 	name := c.fieldKey(c.object, raw)
-	if name == "" || c.used[name] {
+	if name == "" || c.placed[name] {
 		c.warn("legacy_placement")
 		return ""
 	}
-	c.used[name] = true
-	c.fields = append(c.fields, name)
+	c.placed[name] = true
+	if !c.declared[name] {
+		c.declared[name] = true
+		c.fields = append(c.fields, name)
+	}
 	return name
 }
-func (c *cardBuilder) fieldRows(group *cardGroup, fields []string, limit int) {
+
+func (c *sectionBuilder) fieldRows(group *cardGroup, fields []string, limit int) {
 	names := []string{}
 	for _, name := range fields {
 		if key := c.accept(name); key != "" {
@@ -164,11 +195,33 @@ func (c *cardBuilder) fieldRows(group *cardGroup, fields []string, limit int) {
 	}
 }
 
-func (b *presentationBuilder) layout(key string, data []byte, sections map[string][]byte, shared *display) error {
-	var doc oldLayout
-	if !parsePresentation(data, &doc) || doc.FormatVersion < 2 || doc.FormatVersion > 5 || key != "layout:"+doc.Entity+":"+doc.Kind || !b.cat.HasRecordObject(DestinationObject(doc.Entity)) {
-		return SectionError("legacy_layout")
+func (b *presentationBuilder) layouts(keys []string, sections map[string][]byte, shared *display) error {
+	// A relation widget references the target's detail layout, which can occur
+	// later in the archive or refer back to the source object.
+	b.tableCatalogs = map[string]oldTableCatalog{}
+	var docs []oldLayout
+	for _, key := range keys {
+		if !strings.HasPrefix(key, "layout:") {
+			continue
+		}
+		var doc oldLayout
+		if !parsePresentation(sections[key], &doc) || doc.FormatVersion < 2 || doc.FormatVersion > 5 || key != "layout:"+doc.Entity+":"+doc.Kind || !b.cat.HasRecordObject(DestinationObject(doc.Entity)) {
+			return SectionError("legacy_layout")
+		}
+		if doc.Kind == "detail" && doc.FormatVersion >= 4 {
+			b.tableCatalogs[DestinationObject(doc.Entity)] = doc.oldTableCatalog
+		}
+		docs = append(docs, doc)
 	}
+	for _, doc := range docs {
+		if err := b.layout(doc, sections, shared); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *presentationBuilder) layout(doc oldLayout, sections map[string][]byte, shared *display) error {
 	source := doc.Entity
 	doc.Entity = DestinationObject(source)
 	switch doc.Kind {
@@ -198,9 +251,6 @@ func (b *presentationBuilder) layout(key string, data []byte, sections map[strin
 			break
 		}
 	}
-	if configured(doc.MiniTableDefaults) || configured(doc.MiniTablePresets) {
-		b.warn("legacy_widget")
-	}
 	if sections["layout:"+source+":compact"] == nil {
 		if err := b.storeLayout(doc, "compact", &doc.oldVariant); err != nil {
 			return err
@@ -214,13 +264,18 @@ func (b *presentationBuilder) layout(key string, data []byte, sections map[strin
 }
 
 func (b *presentationBuilder) storeLayout(doc oldLayout, kind string, variant *oldVariant) error {
-	c := cardBuilder{presentationBuilder: b, object: doc.Entity, fields: []string{}, used: map[string]bool{}}
+	c := cardBuilder{presentationBuilder: b, object: doc.Entity, fields: []string{}, declared: map[string]bool{}}
+	c.variant = "standard"
+	if kind == "detail" {
+		c.variant = "full"
+	}
 	var tabs []cardTab
 	if variant == nil {
 		if doc.Blocks == nil && doc.Fields == nil {
 			return SectionError("legacy_layout")
 		}
 		tab := cardTab{}
+		section := c.section()
 		limit := 2
 		if kind == "detail" {
 			limit = 4
@@ -233,14 +288,14 @@ func (b *presentationBuilder) storeLayout(doc oldLayout, kind string, variant *o
 				for _, col := range row.Columns {
 					names = append(names, col.Fields...)
 				}
-				c.fieldRows(&group, names, limit)
+				section.fieldRows(&group, names, limit)
 			}
 			tab.Groups = append(tab.Groups, group)
 		}
 		if len(doc.Fields)+len(doc.Sidebar) > 0 {
 			group := layoutGroup("fields", "")
-			c.fieldRows(&group, doc.Fields, 1)
-			c.fieldRows(&group, doc.Sidebar, 1)
+			section.fieldRows(&group, doc.Fields, 1)
+			section.fieldRows(&group, doc.Sidebar, 1)
 			tab.Groups = append(tab.Groups, group)
 		}
 		if len(tab.Groups) > 0 {
@@ -344,16 +399,19 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 	for i, page := range source.CardTabs {
 		tab := cardTab{Title: page.Title, TitleKey: c.titleKey(page.Title, page.TitleKey), Start: page.ID != "" && source.StartCardTab == page.ID}
 		if i == 0 {
+			var main []cardGroup
 			if source.Main != nil {
-				tab.Groups = append(tab.Groups, c.widgets([]oldWidget{*source.Main})...)
+				main = c.section().widgets([]oldWidget{*source.Main})
 			} else if len(source.Left) > 0 {
 				group := layoutGroup("fields", "")
-				c.fieldRows(&group, source.Left, 1)
-				tab.Groups = append(tab.Groups, group)
+				c.section().fieldRows(&group, source.Left, 1)
+				main = []cardGroup{group}
 			}
-			tab.Groups = append(tab.Groups, c.widgets(source.LeftWidgets)...)
-			if len(tab.Groups) > 0 {
-				tab.Sections = append(tab.Sections, cardSection{Columns: 1})
+			if len(main) > 0 {
+				tab.addSection(cardSection{Columns: 1}, main)
+			}
+			if extra := c.section().widgets(source.LeftWidgets); len(extra) > 0 {
+				tab.addSection(cardSection{TitleKey: "details", Columns: 1}, extra)
 			}
 		}
 		for _, key := range page.SectionIDs {
@@ -367,18 +425,15 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 				return nil, SectionError("legacy_layout")
 			}
 			var groups []cardGroup
+			builder := c.section()
 			for _, row := range ordered {
-				groups = append(groups, c.widgets(row)...)
+				groups = append(groups, builder.widgets(row)...)
 			}
 			if len(groups) == 0 {
 				groups = append(groups, layoutGroup("fields", ""))
 			}
-			for j := range groups {
-				groups[j].Section = len(tab.Sections)
-			}
-			tab.Groups = append(tab.Groups, groups...)
-			tab.Sections = append(tab.Sections, cardSection{Title: section.Title, TitleKey: c.titleKey(section.Title, section.TitleKey), Columns: 1,
-				Collapsed: section.ExpandedOnOpen != nil && !*section.ExpandedOnOpen})
+			tab.addSection(cardSection{Title: section.Title, TitleKey: c.titleKey(section.Title, section.TitleKey), Columns: 1,
+				Collapsed: section.ExpandedOnOpen != nil && !*section.ExpandedOnOpen}, groups)
 		}
 		for _, service := range page.Services {
 			// The old default included all services even when the object
@@ -396,11 +451,11 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 				}
 				group = layoutGroup("tasks", "")
 			case "dependencies":
-				if c.object != "Task" || c.used["predecessors"] {
+				if c.object != "Task" {
 					continue
 				}
 				group = layoutGroup("relations", "")
-				c.fieldRows(&group, []string{"predecessors"}, 1)
+				c.section().fieldRows(&group, []string{"predecessors"}, 1)
 			case "files", "history", "comments":
 				group = layoutGroup(service, "")
 			case "resources", "resourceLoad", "bookingAccess":
@@ -412,9 +467,7 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int) ([]cardTab, err
 				c.warn("legacy_widget")
 				continue
 			}
-			group.Section = len(tab.Sections)
-			tab.Groups = append(tab.Groups, group)
-			tab.Sections = append(tab.Sections, cardSection{Columns: 1})
+			tab.addSection(cardSection{Columns: 1}, []cardGroup{group})
 		}
 		if len(tab.Groups) > 0 {
 			tabs = append(tabs, tab)
@@ -476,7 +529,7 @@ func (c *cardBuilder) labelWidth(width int) int {
 	return min(max(64, width), 320)
 }
 
-func (c *cardBuilder) widgets(row []oldWidget) []cardGroup {
+func (c *sectionBuilder) widgets(row []oldWidget) []cardGroup {
 	var groups []cardGroup
 	fields := layoutGroup("fields", "")
 	var names []string
@@ -490,18 +543,6 @@ func (c *cardBuilder) widgets(row []oldWidget) []cardGroup {
 		fields = layoutGroup("fields", "")
 	}
 	for _, item := range row {
-		// The collection can retain tags or list rows, but it does not
-		// support the expanded related view or its column presets.
-		if configured(item.View) {
-			c.warn("legacy_widget")
-		}
-		miniDisplay := ""
-		if item.MiniTable != nil {
-			miniDisplay = item.MiniTable.Display
-			if len(item.MiniTable.Presets) != 0 || miniDisplay != "list" && miniDisplay != "tags" {
-				c.warn("legacy_widget")
-			}
-		}
 		switch item.Kind {
 		case "field", "relation":
 			name := c.accept(item.Field)
@@ -521,11 +562,9 @@ func (c *cardBuilder) widgets(row []oldWidget) []cardGroup {
 				settings.Style = "linear"
 			}
 			if kind.Relation == "many" || kind.Relation == "parents" {
-				if item.CollectionStyle == "chips" || miniDisplay == "tags" {
-					settings.RelationView = "tags"
-				} else if item.Kind == "relation" || configured(item.View) {
-					settings.RelationView = "rows"
-				}
+				c.relationPlacement(name, item, &settings)
+			} else if item.View != nil || item.MiniTable != nil {
+				c.warn("legacy_widget")
 			}
 			if item.Kind == "relation" && kind.Relation != "" {
 				flush()
@@ -533,7 +572,7 @@ func (c *cardBuilder) widgets(row []oldWidget) []cardGroup {
 				fields.HideTitle = item.HideTitle
 			}
 			names = append(names, name)
-			if settings != (cardPlacement{}) {
+			if settings.configured() {
 				if fields.Settings == nil {
 					fields.Settings = map[string]cardPlacement{}
 				}

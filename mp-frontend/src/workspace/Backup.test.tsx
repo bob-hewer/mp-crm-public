@@ -55,8 +55,17 @@ it('offers a full transfer by default and submits the same ZIP, even for more th
   for (const key of restored.selected) expect(sections).toHaveTextContent(key)
   await click('Preview import')
   await screen.findByText('Records · 513')
+  expect(screen.getByText('No changes have been applied.')).toBeVisible()
+  expect(screen.queryByText('Import completed')).toBeNull()
   await click('Apply transfer')
-  await screen.findByText('Import verified')
+  await screen.findByText('Catalog revision matches the import receipt')
+  expect(screen.getByText('Import completed')).toBeVisible()
+  expect(screen.getByText('Records imported · 513')).toBeVisible()
+  expect(screen.getByText('Object definitions · 1')).toBeVisible()
+  expect(screen.getByText('Processed sections · 7')).toBeVisible()
+  expect(screen.getByText(/Record values and settings were not compared/)).toBeVisible()
+  expect(screen.queryByText('No changes have been applied.')).toBeNull()
+  expect(screen.queryByText('Import preview')).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([
     requestPath + 'sections', requestPath + 'preview?restore=true',
     requestPath + 'apply?restore=true&digest=' + review.digest, '/api/web/admin/metadata',
@@ -132,16 +141,19 @@ it('keeps omissions visible after the receipt and revision check, including arch
     Response.json({ ...full, warnings: ['legacy_permission', 'legacy_notification'] }),
     Response.json({ revision: full.revision }))
   await click('Preview import')
-  await screen.findByText('Some data will not be transferred')
+  await screen.findByText('Import preview with warnings')
+  expect(screen.getByText('Warnings · 2')).toBeVisible()
   expect(screen.getByText(/widget settings/)).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
   await click('Transfer with omissions')
-  await screen.findByText('Catalog revision verified')
-  expect(screen.getByText('Transfer partially completed')).toBeVisible()
+  await screen.findByText('Catalog revision matches the import receipt')
+  expect(screen.getByText('Import completed with warnings')).toBeVisible()
+  expect(screen.getByText('Warnings · 3')).toBeVisible()
+  expect(screen.getByText('Object definitions · 0')).toBeVisible()
   expect(screen.getByText(/widget settings/)).toBeVisible()
   expect(screen.getByText(/access rights have no equivalent/)).toBeVisible()
   expect(screen.getByText(/notification data/)).toBeVisible()
-  expect(screen.queryByText(/Import verified|Import applied/)).toBeNull()
+  expect(screen.queryByText('Import completed')).toBeNull()
 })
 
 it('requires explicit selection, preserves the ZIP and mapping, then verifies the accepted revision', async () => {
@@ -160,7 +172,8 @@ it('requires explicit selection, preserves the ZIP and mapping, then verifies th
   await screen.findByText('Catalog revision · ' + review.revision)
   expect(calls).toHaveBeenCalledTimes(2)
   await click('Import selection')
-  await screen.findByText('Import verified')
+  await screen.findByText('Catalog revision matches the import receipt')
+  expect(screen.getByText('Import completed')).toBeVisible()
   expect(screen.getByText('Catalog revision · ' + imported.revision)).toBeInTheDocument()
   expect(client.getQueryState(['crm', 'schema', 'Invoice'])?.isInvalidated).toBe(true)
   expect(calls).toHaveBeenCalledTimes(4)
@@ -199,14 +212,21 @@ it('invalidates preview on edits and forces another preview after a stale digest
 
 it('preserves the import receipt on a changed revision and retries only verification', async () => {
   const { calls } = await mount(Response.json({ selected, unsupported: [] }), Response.json(review), Response.json(imported),
-    Response.json({ revision: 'other' }), Response.json({ revision: 'v2' }))
+    Response.json({ revision: 'other' }), Response.json({ revision: 'v2' }), Response.json({ revision: 'v3' }))
   await click('Preview import')
   await click('Import selection')
-  expect(await screen.findByRole('alert')).toHaveTextContent(/revision/)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/differs from/)
+  expect(screen.getByText('Import completed')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
-  await click('Retry verification')
-  await screen.findByText('Import verified')
-  expect(calls.mock.calls.slice(-2).map(([, init]) => init.method)).toEqual(['GET', 'GET'])
+  await click('Check catalog revision again')
+  await screen.findByText('Catalog revision matches the import receipt')
+  await click('Check catalog revision again')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/differs from/)
+  expect(screen.queryByText('Catalog revision matches the import receipt')).toBeNull()
+  expect(screen.getByText('Catalog revision · v2')).toBeVisible()
+  expect(calls.mock.calls.slice(3).map(([url, init]) => [url, init.method])).toEqual([
+    ['/api/web/admin/metadata', 'GET'], ['/api/web/admin/metadata', 'GET'], ['/api/web/admin/metadata', 'GET'],
+  ])
 })
 
 it('reports field-level import issues and rejects a preview of a different subset', async () => {
@@ -267,7 +287,7 @@ it('drops confirmation after a lost response and never retries a write automatic
   await click('Import selection')
   expect(await screen.findByRole('alert')).toHaveTextContent(/result is unknown/)
   expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
-  expect(screen.queryByText('Import applied')).toBeNull()
+  expect(screen.queryByText(/Import completed/)).toBeNull()
   expect(button('Preview import')).toBeEnabled()
   expect(calls).toHaveBeenCalledTimes(3)
 })

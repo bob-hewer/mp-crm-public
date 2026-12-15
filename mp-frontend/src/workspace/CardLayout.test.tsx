@@ -7,8 +7,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordProjection } from '../records'
 import { CardLayout } from './CardLayout'
+import { LayoutDialog } from './LayoutDialog'
 import {
-  blank, moveSection, placeField, removeSection, setPlacement, swapFields, transferWidget,
+  blank, moveSection, placeField, removePlacement, removeSection, setPlacement, swapFields, transferWidget,
 } from './card-layout-model'
 import { describeLayout, layoutFields, parseLayout, type Layout, type Schema } from './schema'
 
@@ -51,10 +52,19 @@ it('keeps section order, field overrides and dependencies consistent across tab 
   tab.groups.push(blank(1))
   setPlacement(tab.groups[0], 'title', { style: 'tile', units: 2 })
   placeField(layout, { tab: 0, group: 1 }, 'title', true)
-  expect(tab.groups[0].settings).toBeUndefined()
-  expect(tab.groups[1].settings).toEqual({ title: { style: 'tile', units: 2 } })
-  const swapped = swapFields(layout, 0, 'title', 'author', schema)!
-  expect(swapped[0].groups[0].settings).toEqual(tab.groups[1].settings)
+  expect(tab.groups[0].settings).toEqual({ title: { style: 'tile', units: 2 } })
+  expect(tab.groups[1].settings).toBeUndefined()
+  setPlacement(tab.groups[1], 'title', { title: 'Alias', units: 3 })
+  expect(layoutFields(layout)).toEqual(['title', 'author'])
+  expect(parseLayout(layout, ['title', 'author'], schema)).toEqual(layout)
+  expect(parseLayout(layout, ['title', 'author', 'title'], schema)).toBeUndefined()
+  const alias = { tab: 0, group: 1, field: 'title' }
+  const author = { tab: 0, group: 0, field: 'author' }
+  expect(swapFields(layout, alias, author, schema)).toBeUndefined()
+  expect(transferWidget(layout, alias, 0, 0)).toEqual(alias)
+  removePlacement(tab.groups[0], 'title')
+  const swapped = swapFields(layout, alias, author, schema)!
+  expect(swapped[0].groups[0].settings).toEqual({ title: { title: 'Alias', units: 3 } })
   expect(swapped[0].groups[1].settings).toBeUndefined()
   expect(swapped[0].groups[0].rows).toEqual([['title']])
   expect(tab.groups[0].rows).toEqual([['author']])
@@ -63,8 +73,23 @@ it('keeps section order, field overrides and dependencies consistent across tab 
   expect(tab.groups[1].section).toBe(0)
   transferWidget(layout, { tab: 0, group: 1 }, 1, 0)
   removeSection(tab, 0)
-  expect(layout[1].groups[1].settings?.title?.units).toBe(2)
+  expect(layout[1].groups[1].settings?.title?.units).toBe(3)
+  placeField(layout, { tab: 0, group: 0 }, 'title', false)
+  expect(layout[1].groups[1].rows).toEqual([['title']])
   expect(parseLayout(layout, ['title', 'author'], schema)).toEqual(layout)
+})
+
+it('moves the local placement between widgets of the same section and rejects duplicate rows there', () => {
+  const layout = describeLayout(schema)
+  const { groups } = layout[0]
+  groups.push(blank(0))
+  setPlacement(groups[0], 'title', { title: 'Local' })
+  placeField(layout, { tab: 0, group: 1 }, 'title', true)
+  expect(groups[0].rows).toEqual([['author']])
+  expect(groups[0].settings).toBeUndefined()
+  expect(groups[1].settings?.title).toEqual({ title: 'Local' })
+  groups[0].rows.push(['title'])
+  expect(parseLayout(layout, ['title', 'author'], schema)).toBeUndefined()
 })
 
 it('rejects invalid section references, detached overrides, duplicate starts and non-relations in a relation widget', () => {
@@ -124,7 +149,9 @@ it('renders the same placements in edit mode, previews a new section and publish
   expect(init.method).toBe('PUT')
   expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
   const body = JSON.parse(String(init.body))
-  expect(body).toMatchObject({ version: 5, revision: 'r1', fields: ['author', 'title'] })
+  expect(body).toMatchObject({ version: 5, revision: 'r1', fields: ['title', 'author'] })
+  expect(body.content[0].groups[0].rows).toEqual([['title'], ['author']])
+  expect(body.content[0].groups[1].rows).toEqual([['title']])
   expect(body.content[0].groups[1].settings.title.title).toBe('Recipient')
   expect(body.content[0].sections[1].title).toBe('Shipping')
 })
@@ -218,4 +245,99 @@ it('falls back to the permitted fields without overwriting an unknown renderer',
   expect((await screen.findByText(/This layout requires another renderer/)).closest('[role]')).toHaveAttribute('role', 'status')
   expect(screen.queryByRole('button', { name: 'Card layout' })).toBeNull()
   expect(screen.getByText('Blue')).toBeInTheDocument()
+})
+
+function editRelations(layout: Layout, group: number, relation: 'many' | 'parents', targets: string[]) {
+  const links = { ...field('tracks'), type: 'relation_many', multiple: true, relation, targets }
+  const source = { ...schema, fields: {
+    ...schema.fields, tracks: links, owner: { ...links, relation: 'one', multiple: false },
+    hidden: { ...links, settings: { presentation: { layoutEditor: false } } },
+  } }
+  const apply = vi.fn<(layout: Layout, index: number) => void>()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <LayoutDialog dark={false} schema={source} variant="compact" csrfToken="csrf" layout={layout} location={{ tab: 0, group }}
+      busy={false} version={1} onApply={apply} onClose={vi.fn()} onPublish={vi.fn()} onDiscard={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  return apply
+}
+
+it('adds an independent to-many table and keeps columns and widths per target through view changes', async () => {
+  const target = { ...schema, object: 'Track', fields: {
+    title: field('title'), year: field('year'), hidden: { ...field('hidden'), settings: { presentation: { list: false } } },
+  } }
+  const fetch = vi.fn(async (url: string) => Response.json(url === '/api/web/records/Track/schema'
+    ? target : { ...schema, object: 'Recording', fields: { title: field('title') } }))
+  vi.stubGlobal('fetch', fetch)
+  const existing = { ...blank(0), rows: [['tracks']] }
+  setPlacement(existing, 'tracks', { title: 'Featured', relationView: 'tags' })
+  const apply = editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: 'Tracks', columns: 1 }],
+    groups: [existing, { ...blank(1), rows: [['title']] }] }], 1, 'parents', ['Track', 'Recording'])
+  await click('Add to-many relation')
+  const view = screen.getByRole('combobox', { name: 'Show related records as' })
+  expect(view).toHaveTextContent('Table')
+  await userEvent.click(screen.getByRole('switch', { name: 'Allow adding records' }))
+  await click('Columns')
+  const settings = within(await screen.findByRole('dialog', { name: 'Columns' }))
+  expect(settings.queryByRole('checkbox', { name: 'hidden' })).toBeNull()
+  await userEvent.click(settings.getByRole('checkbox', { name: 'year' }))
+  await userEvent.click(settings.getByRole('button', { name: 'Column settings · title' }))
+  expect(settings.queryByRole('combobox', { name: /Pin column|Column total|Row height/ })).toBeNull()
+  fill('Width in pixels', '39')
+  expect(settings.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fill('Width in pixels', '211')
+  await userEvent.click(settings.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Related object' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Recording' }))
+  await click('Columns')
+  const second = within(await screen.findByRole('dialog', { name: 'Columns' }))
+  await userEvent.click(second.getByRole('button', { name: 'Column settings · title' }))
+  expect(second.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('')
+  fill('Width in pixels', '123')
+  await userEvent.click(second.getByRole('button', { name: 'Apply' }))
+  for (const option of ['List', 'Tags', 'Table']) {
+    await userEvent.click(view)
+    await userEvent.click(await screen.findByRole('option', { name: option }))
+    expect(screen.getByRole('switch', { name: 'Allow adding records' })).not.toBeChecked()
+  }
+  await click('Apply')
+  const { groups } = apply.mock.calls[0][0][0]
+  expect(groups[0]).toEqual(existing)
+  expect(groups[2]).toMatchObject({ section: 1, widget: 'relations', hideTitle: true, rows: [['tracks']], settings: { tracks: {
+    relationView: 'table', allowAdd: false, tables: {
+      Track: { columns: ['title'], widths: { title: 211 } }, Recording: { columns: ['title'], widths: { title: 123 } },
+    },
+  } } })
+})
+
+it('moves a local relation into a table and retries loading columns without losing its label', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ ...schema, object: 'Track' }))
+  vi.stubGlobal('fetch', fetch)
+  const existing = { ...blank(0), rows: [['tracks'], ['title']] }
+  setPlacement(existing, 'tracks', { title: 'Favorites', allowAdd: false })
+  const apply = editRelations([{ title: 'Music', groups: [existing] }], 0, 'many', ['Track'])
+  await userEvent.click(await screen.findByRole('combobox', { name: 'To-many relation' }))
+  expect(screen.queryByRole('option', { name: /owner|hidden/ })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: /tracks.*Move/i }))
+  await click('Add to-many relation')
+  await click('Retry')
+  await click('Columns')
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('button', { name: 'Cancel' }))
+  await click('Apply')
+  const { groups } = apply.mock.calls[0][0][0]
+  expect(groups[0].rows).toEqual([['title']])
+  expect(groups[1].settings?.tracks).toEqual({ title: 'Favorites', allowAdd: false, relationView: 'table' })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema', '/api/web/records/Track/schema'])
+})
+
+it('uses the empty group of a new section for a to-many table without adding an empty row above it', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ ...schema, object: 'Track' }))
+  const apply = editRelations([{ title: 'Music', groups: [{ ...blank(0), rows: [['title']] }] }], 0, 'many', ['Track'])
+  await click('Add section')
+  await click('Add to-many relation')
+  await screen.findByRole('button', { name: 'Columns' })
+  await click('Apply')
+  const { groups } = apply.mock.calls[0][0][0]
+  expect(groups).toHaveLength(2)
+  expect(groups[1]).toMatchObject({ section: 1, widget: 'relations', hideTitle: true, rows: [['tracks']] })
 })

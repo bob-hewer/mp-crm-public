@@ -3,18 +3,18 @@ import { useCallback, useRef, useState } from 'react'
 import { Resizable } from 'react-resizable'
 import type { Direction } from '../ui/records/record-outline'
 import { MoreButton } from '../ui/MoreButton'
-import { type Location } from './card-layout-model'
+import { placementId, type FieldLocation, type Location } from './card-layout-model'
 import { useLabels } from './runtime'
 
 type Props = {
-  dark: boolean; name: string; caption: string; location: Location; selected: boolean
-  relation: boolean; relationsOnly: boolean
+  dark: boolean; caption: string; location: FieldLocation; selected: boolean
+  accepts: (source: FieldLocation) => boolean
   inspect: (location: Location) => void; units: number; resize?: (units: number) => void
 }
 
 // The overlay is the handle. dnd-kit moves the actual field, preserving the
 // complete label, value and dimensions in its feedback like the record list.
-export function LayoutLayer({ dark, name, caption, location, selected, inspect, units, resize, relation, relationsOnly }: Props) {
+export function LayoutLayer({ dark, caption, location, selected, inspect, units, resize, accepts }: Props) {
   const { t } = useLabels(dark)
   const manager = useDragDropManager()
   function step(direction: Direction) {
@@ -30,9 +30,10 @@ export function LayoutLayer({ dark, name, caption, location, selected, inspect, 
     void manager.actions.setDropTarget(next.id)
     next.element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
-  const { ref: drag, handleRef, isDragSource } = useDraggable({ id: name, data: { relation, relationsOnly, step } })
+  const id = placementId(location)
+  const { ref: drag, handleRef, isDragSource } = useDraggable({ id, data: { location, step } })
   const { ref: drop, isDropTarget } = useDroppable({
-    id: name, accept: item => (!relationsOnly || item.data.relation) && (!item.data.relationsOnly || relation),
+    id, data: { location }, accept: item => accepts(item.data.location),
   })
   const mount = useCallback((element: HTMLDivElement | null) => {
     drag(element?.closest('[data-placement]') ?? null)

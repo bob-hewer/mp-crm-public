@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -80,6 +81,82 @@ func TestLegacyPresentation(t *testing.T) {
 		if _, err := ConvertPresentation(candidate, map[string][]byte{key: []byte(data)}); err == nil {
 			t.Fatal("bad section accepted", key)
 		}
+	}
+}
+
+func TestLegacyPresentationRepeatedPlacements(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"main":{"kind":"group","children":[{"kind":"field","field":"name"}]},
+		"tabs":[
+			{"id":"summary","widgets":[
+				{"kind":"field","field":"name","title":"Summary","labelPosition":"top"},
+				{"kind":"field","field":"dueAt","widthUnits":3}]},
+			{"id":"other","widgets":[{"kind":"group","children":[
+				{"kind":"field","field":"dueAt","widthUnits":2},
+				{"kind":"field","field":"name","title":"Other","labelPosition":"left","labelWidth":112}]}]},
+			{"id":"notes","widgets":[{"kind":"field","field":"name","title":"Notes"}]}
+		],
+		"cardTabs":[{"id":"first","sectionIds":["summary","other"]},{"id":"second","sectionIds":["notes"]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings, len(result.Layouts))
+	}
+	for _, layout := range result.Layouts {
+		if !slices.Equal(layout.Layout.Fields, []string{"name", "deadline"}) {
+			t.Fatal("layout dependencies", layout.Layout.Fields)
+		}
+		var tabs []cardTab
+		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 2 || len(tabs[0].Groups) != 3 || len(tabs[1].Groups) != 1 {
+			t.Fatal(err, tabs)
+		}
+		main, summary, other, notes := tabs[0].Groups[0], tabs[0].Groups[1], tabs[0].Groups[2], tabs[1].Groups[0]
+		if main.Section != 0 || !slices.Equal(slices.Concat(main.Rows...), []string{"name"}) || len(main.Settings) != 0 ||
+			summary.Section != 1 || !slices.Equal(slices.Concat(summary.Rows...), []string{"name", "deadline"}) ||
+			summary.Settings["name"].Title != "Summary" || summary.Settings["name"].Style != "tile" || summary.Settings["deadline"].Units != 3 ||
+			other.Section != 2 || !slices.Equal(slices.Concat(other.Rows...), []string{"deadline", "name"}) ||
+			other.Settings["name"].Title != "Other" || other.Settings["name"].Style != "linear" || other.Settings["name"].LabelWidth != 112 || other.Settings["deadline"].Units != 2 ||
+			notes.Section != 0 || !slices.Equal(slices.Concat(notes.Rows...), []string{"name"}) || notes.Settings["name"].Title != "Notes" {
+			t.Fatal(tabs)
+		}
+	}
+}
+
+func TestLegacyPresentationSectionDuplicates(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+		"tabs":[{"id":"first","widgets":[
+			{"kind":"field","id":"a","field":"name","title":"First"},
+			{"kind":"group","id":"b","children":[{"kind":"field","field":"name","title":"Duplicate"}]}
+		],"rows":[{"widgetIds":["a"]},{"widgetIds":["b"]}]}],
+		"cardTabs":[{"id":"page","sectionIds":["first"]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_placement"}) {
+		t.Fatal(err, result.Warnings)
+	}
+	for _, layout := range result.Layouts {
+		var tabs []cardTab
+		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != 1 ||
+			!slices.Equal(slices.Concat(tabs[0].Groups[0].Rows...), []string{"name"}) || tabs[0].Groups[0].Settings["name"].Title != "First" {
+			t.Fatal(err, tabs)
+		}
+	}
+}
+
+func TestLegacyPresentationAdditionalSection(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":4,
+		"main":{"kind":"group","children":[{"kind":"field","field":"name"}]},
+		"leftWidgets":[{"kind":"field","field":"name","title":"Details"}],
+		"tabs":[{"id":"other","widgets":[{"kind":"field","field":"dueAt"}]}]}`)
+	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+	if err != nil || len(result.Layouts) != 2 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	var tabs []cardTab
+	if err := json.Unmarshal(result.Layouts[0].Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Sections) != 3 ||
+		len(tabs[0].Groups) != 3 || tabs[0].Groups[1].Section != 1 || tabs[0].Groups[1].Settings["name"].Title != "Details" {
+		t.Fatal(err, tabs)
 	}
 }
 
@@ -191,19 +268,111 @@ func TestLegacyPresentationRelationDisplays(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
 		"taskFieldScopes":{"dueAt":"all"},"left":["name"],"tabs":[{"id":"first","widgets":[
-			{"kind":"relation","id":"a","field":"tags","view":{"views":["table"]},"miniTable":{"display":"tags"}},
-			{"kind":"relation","id":"b","field":"predecessors","view":{"views":["table"]},"miniTable":{"display":"list"}}]}],
+			{"kind":"relation","id":"a","field":"tags","view":{"views":["table"],"allowAdd":false},"miniTable":{"display":"tags"}},
+			{"kind":"relation","id":"b","field":"predecessors","view":{"views":["table"],"allowAdd":false},"miniTable":{"display":"list"}}]}],
 		"cardTabs":[{"id":"page","sectionIds":["first"],"services":["dependencies","bookingAccess","resourceLoad"]}]}`)
 	result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
 	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_widget"}) {
 		t.Fatal(err, result.Warnings)
 	}
 	for _, layout := range result.Layouts {
-		content := string(layout.Layout.Content)
-		if !strings.Contains(content, `"tags":{"relationView":"tags"}`) || !strings.Contains(content, `"predecessors":{"relationView":"rows"}`) {
-			t.Fatal(content)
+		groups := relationGroups(t, layout, 4)
+		tags, rows := groups[1].Settings["tags"], groups[2].Settings["predecessors"]
+		if tags.RelationView != "tags" || tags.AllowAdd == nil || *tags.AllowAdd ||
+			rows.RelationView != "rows" || rows.AllowAdd == nil || *rows.AllowAdd {
+			t.Fatal(groups)
+		}
+		if groups[3].Section != 2 || !slices.Equal(slices.Concat(groups[3].Rows...), []string{"predecessors"}) {
+			t.Fatal("dependency service missing from its own section", groups)
 		}
 	}
+}
+
+func TestLegacyPresentationRelationTables(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{
+		"definition/objects/Batch.json": {Data: []byte(`{"fields":{"links":{"type":"parent_many"}},"relations":{"links":{"targets":["User","Batch"]}}}`)},
+	})
+	sections := map[string][]byte{
+		"layout:Batch:detail": []byte(`{"entity":"Batch","kind":"detail","formatVersion":5,
+			"tabs":[
+				{"id":"summary","widgets":[{"kind":"relation","field":"links","title":"Summary",
+					"view":{"views":["table"],"allowAdd":false,"columns":["name"],"widths":{"name":160}},
+					"miniTable":{"display":"table","presets":{"User":"short"}}}]},
+				{"id":"other","widgets":[{"kind":"relation","field":"links","view":{"views":["table"],"allowAdd":true}}]}
+			],"cardTabs":[{"id":"page","sectionIds":["summary","other"]}]}`),
+		"layout:User:detail": []byte(`{"entity":"User","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"first","widgets":[{"kind":"field","field":"displayName"}]}],
+			"cardTabs":[{"id":"page","sectionIds":["first"]}],
+			"miniTableDefaults":{"standard":{"columns":["displayName"],"widths":{"username":180}},"full":{"columns":["displayName","username"],"widths":{"username":240}}},
+			"miniTablePresets":{"short":{"name":"Short","columns":["username","displayName"],"widths":{"username":120}}}}`),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Layouts) != 4 || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings, len(result.Layouts))
+	}
+	for i, variant := range []string{"compact", "detail"} {
+		layout := result.Layouts[i]
+		if layout.Object != "Batch" || layout.Kind != variant {
+			t.Fatal("expected Batch layout", variant)
+		}
+		groups := relationGroups(t, layout, 2)
+		if !slices.Equal(layout.Layout.Fields, []string{"links"}) || groups[0].Widget != "relations" || groups[1].Widget != "relations" {
+			t.Fatal(layout.Layout.Fields, groups)
+		}
+		summary, other := groups[0].Settings["links"], groups[1].Settings["links"]
+		if summary.RelationView != "table" || summary.AllowAdd == nil || *summary.AllowAdd ||
+			other.RelationView != "table" || other.AllowAdd != nil {
+			t.Fatal(summary, other)
+		}
+		if len(summary.Tables) != 2 || !slices.Equal(summary.Tables["User"].Columns, []string{"login", "name"}) ||
+			!maps.Equal(summary.Tables["User"].Widths, map[string]int{"login": 120}) ||
+			!slices.Equal(summary.Tables["Batch"].Columns, []string{"name"}) || summary.Tables["Batch"].Widths["name"] != 160 {
+			t.Fatal("preset or fallback changed", summary.Tables)
+		}
+		want, width := []string{"name"}, 180
+		if variant == "detail" {
+			want, width = []string{"name", "login"}, 240
+		}
+		if len(other.Tables) != 1 || !slices.Equal(other.Tables["User"].Columns, want) || other.Tables["User"].Widths["login"] != width {
+			t.Fatal("incorrect target defaults", layout.Kind, other.Tables)
+		}
+	}
+}
+
+func TestLegacyPresentationRelationTableWarnings(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, test := range []struct {
+		name, options, warning string
+	}{
+		{"filter", `"view":{"columns":["dueAt"],"filters":[{"field":"name","op":"is_null"}]}`, "legacy_widget"},
+		{"other views", `"view":{"columns":["dueAt"],"views":["table","kanban"]}`, "legacy_widget"},
+		{"missing preset", `"miniTable":{"presets":{"Task":"missing"}},"view":{"columns":["dueAt"]}`, "legacy_widget"},
+		{"unknown column", `"view":{"columns":["removed","dueAt","assignee.name"]}`, "legacy_placement"},
+		{"invalid width", `"view":{"columns":["dueAt"],"widths":{"dueAt":20}}`, "legacy_placement"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			detail := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,
+				"tabs":[{"id":"first","widgets":[{"kind":"relation","field":"predecessors",` + test.options + `}]}],
+				"cardTabs":[{"id":"page","sectionIds":["first"]}]}`)
+			result, err := ConvertPresentation(cat, map[string][]byte{"layout:Task:detail": detail})
+			if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{test.warning}) {
+				t.Fatal(err, result.Warnings)
+			}
+			table := relationGroups(t, result.Layouts[0], 1)[0].Settings["predecessors"].Tables["Task"]
+			if !slices.Equal(table.Columns, []string{"deadline"}) || len(table.Widths) != 0 {
+				t.Fatal(table)
+			}
+		})
+	}
+}
+
+func relationGroups(t *testing.T, layout ImportedLayout, count int) []cardGroup {
+	t.Helper()
+	var tabs []cardTab
+	if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) != 1 || len(tabs[0].Groups) != count {
+		t.Fatal(err, tabs)
+	}
+	return tabs[0].Groups
 }
 
 func TestLegacyPresentationBoardVisibility(t *testing.T) {

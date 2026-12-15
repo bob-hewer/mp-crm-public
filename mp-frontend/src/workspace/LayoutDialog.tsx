@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -9,11 +9,12 @@ import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import {
-  blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
-  sectionGroups, sections, setPlacement, startTab, transferWidget, type Location, type Variant,
+  acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
+  sectionFields, sectionGroups, sections, setPlacement, startTab, transferWidget, type Location, type Variant,
 } from './card-layout-model'
-import { describeLayout, group, label, layoutFields, type Layout, type LayoutGroup, type Placement } from './schema'
-import { useLabels, type Screen } from './runtime'
+import { ColumnSettings } from './RecordListDialogs'
+import { describeLayout, group, label, objectKey, relationColumns, type Layout, type LayoutGroup, type Placement } from './schema'
+import { schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 
 type Props = Screen & {
   layout: Layout; location: Location; variant: Variant; version: number
@@ -44,11 +45,25 @@ function Stepper({ dark, name, value, min, max, step = 1, set }: {
   </CrmField>
 }
 
-function FieldOptions({ dark, schema, name, widget, change }: Pick<Screen, 'dark' | 'schema'> & {
+function toMany(relation?: string) {
+  return relation === 'many' || relation === 'parents'
+}
+
+function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen & {
   name: string; widget: LayoutGroup; change: (settings?: Placement) => void
 }) {
-  const { t, input } = useLabels(dark)
+  const { t, i18n, input, problem } = useLabels(dark)
   const options = widget.settings?.[name] ?? {}
+  const field = schema.fields[name]
+  const view = options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')
+  const targets = field.targets ?? []
+  const [selected, select] = useState('')
+  const [editing, configure] = useState(false)
+  const target = targets.includes(selected) ? selected : targets[0] ?? ''
+  const table = toMany(field.relation) && view === 'table'
+  const available = objectKey.safeParse(target).success
+  const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available })
+  const columns = table && source.data && relationColumns(source.data, options.tables?.[target])
   return <div className="grid gap-2 sm:grid-cols-2">
     <TextEntry dark={dark} label={t('placementTitle')} required={false} value={options.title ?? ''}
       change={title => change({ ...options, title: title || undefined })} />
@@ -60,10 +75,38 @@ function FieldOptions({ dark, schema, name, widget, change }: Pick<Screen, 'dark
     {(options.style ?? widget.style) === 'linear' &&
       <Stepper dark={dark} name="placementLabelWidth" min={64} max={320} step={4} value={options.labelWidth ?? widget.labelWidth}
         set={labelWidth => change({ ...options, labelWidth })} />}
-    {['many', 'parents'].includes(schema.fields[name].relation ?? '') &&
-      <Choice dark={dark} label={t('relationView')} items={['tags', 'rows']} display={t}
-        value={options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')}
-        change={relationView => change({ ...options, relationView: relationView === 'rows' ? 'rows' : 'tags' })} />}
+    {toMany(field.relation) && <>
+      <Choice dark={dark} label={t('relationView')} items={['table', 'rows', 'tags']} display={t}
+        value={view} change={relationView => {
+          if (relationView === 'rows' || relationView === 'tags' || relationView === 'table') change({ ...options, relationView })
+        }} />
+      <Toggle dark={dark} label={t('allowAdd')} checked={options.allowAdd !== false}
+        change={allowAdd => change({ ...options, allowAdd })} />
+    </>}
+    {table && <>
+      {targets.length > 1 && <Choice dark={dark} label={t('relatedObject')} items={targets} value={target} change={select} />}
+      {!available ? <p>{t('noFields')}</p> : source.isError ? <>
+        <Alert dark={dark} tone="error" title={problem(source.error)} />
+        <ButtonControl label={t('retry')} appearance={input} onClick={() => void source.refetch()} />
+      </> : !columns ? <p role="status">{t('loading')}</p> :
+        <ButtonControl label={t(columns.available.length ? 'columns' : 'noFields')} appearance={input}
+          disabled={!columns.available.length} onClick={() => configure(true)} />}
+      {editing && columns && source.data && !source.isError &&
+        <ColumnSettings dark={dark} csrfToken={csrfToken} schema={source.data} available={columns.available} fields={columns.columns}
+          list={false} widthsOnly settings={{}} close={() => configure(false)}
+          styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
+          apply={(fields, styles) => {
+            const widths: Record<string, number> = {}
+            for (const key of fields) {
+              const width = styles[key]?.width
+              if (width !== undefined) widths[key] = width
+            }
+            change({ ...options, tables: { ...options.tables, [target]: {
+              columns: fields, widths: Object.keys(widths).length ? widths : undefined,
+            } } })
+            configure(false)
+          }} />}
+    </>}
     <ButtonControl label={t('resetPlacement')} appearance={input} disabled={!widget.settings?.[name]} onClick={() => change()} />
   </div>
 }
@@ -74,6 +117,7 @@ export function LayoutDialog(props: Props) {
   const [layout, setLayout] = useState(props.layout)
   const [location, go] = useState(props.location)
   const [field, choose] = useState<string>()
+  const [relation, chooseRelation] = useState<string>()
   const [kind, pick] = useState<LayoutGroup['widget']>('fields')
   const [confirm, ask] = useState<'removeShared' | 'baseLayout' | 'copyVariant'>()
   const { tab: index, group: g, row: r } = location
@@ -83,7 +127,12 @@ export function LayoutDialog(props: Props) {
   const section = sections(tab)[s]
   const neighbors = sectionGroups(tab, s)
   const rows = widget.rows
-  const placed = new Set(layoutFields(layout))
+  const placed = sectionFields(tab, s)
+  const relationWidget = blank(s, 'relations')
+  const relations = Object.keys(schema.fields).filter(key => toMany(schema.fields[key].relation) &&
+    eligible(schema, relationWidget, key) && !neighbors.some(i => tab.groups[i].widget === 'relations' &&
+      tab.groups[i].settings?.[key]?.relationView === 'table'))
+  const selectedRelation = relation && relations.includes(relation) ? relation : relations.find(key => !placed.has(key))
   const fields = Object.keys(schema.fields).filter(key => eligible(schema, widget, key) &&
     !(rows[r ?? rows.length - 1]?.includes(key) && r !== undefined))
     .sort((a, b) => Number(placed.has(a)) - Number(placed.has(b)))
@@ -93,6 +142,7 @@ export function LayoutDialog(props: Props) {
     setLayout(next)
     go({ tab, group: 0 })
     choose(undefined)
+    chooseRelation(undefined)
   }
   const other = variant === 'compact' ? 'detail' : 'compact'
   const copy = useMutation({
@@ -107,8 +157,21 @@ export function LayoutDialog(props: Props) {
   function edit(update: (next: Layout, page: Layout[number], item: LayoutGroup) => Location | void) {
     const next = structuredClone(layout)
     const result = update(next, next[index], next[index].groups[g])
-    if (result) { choose(undefined); go(result) }
+    if (result) { choose(undefined); chooseRelation(undefined); go(result) }
     setLayout(next)
+  }
+  function addRelation(name: string) {
+    edit((next, page, current) => {
+      // New tabs and sections already contain an empty field group.
+      const reuse = current.widget === 'fields' && !current.rows.length && !layoutTitle(current, t) && !current.collapsed
+      const group = reuse ? g : page.groups.push(relationWidget) - 1
+      const item = page.groups[group]
+      item.widget = 'relations'
+      item.hideTitle = true
+      const added = placeField(next, { tab: index, group }, name, true)
+      setPlacement(item, name, { ...item.settings?.[name], relationView: 'table' })
+      return added
+    })
   }
   function select<T extends string>(key: string, values: readonly T[], value: T, save: (item: T) => void) {
     return <Choice dark={dark} label={t(key)} items={values} display={t} value={value} change={v => {
@@ -118,7 +181,7 @@ export function LayoutDialog(props: Props) {
   }
   const destinations = layout.flatMap((page, tab) => sections(page).map((part, section) => ({
     tab, section, caption: (layoutTitle(page, t) || t('tab') + ' ' + (tab + 1)) + ' · ' + (layoutTitle(part, t) || t('section') + ' ' + (section + 1)),
-  })))
+  }))).filter(item => item.tab === index && item.section === s || acceptsWidget(layout[item.tab], item.section, widget))
   const fieldWidget = widget.widget === 'fields' || widget.widget === 'relations'
   const valid = publishable(layout, schema)
   return <FieldSet usage="admin" layout="tile">
@@ -170,6 +233,13 @@ export function LayoutDialog(props: Props) {
           <ButtonControl label={t('removeSection')} appearance={input} disabled={sections(tab).length < 2}
             onClick={() => edit((_, page) => { removeSection(page, s); return { tab: index, group: 0 } })} />
         </div>
+        {!!relations.length && <div className="grid items-end gap-2 sm:grid-cols-2">
+          <Choice dark={dark} label={t('toManyRelation')} items={relations} value={selectedRelation ?? ''}
+            display={key => label(key, schema.fields[key]) + (placed.has(key) ? ' · ' + t('moveToTable') : '')}
+            change={chooseRelation} />
+          <ButtonControl label={t('addToManyRelation')} appearance={input} disabled={!selectedRelation}
+            onClick={() => selectedRelation && addRelation(selectedRelation)} />
+        </div>}
         <div className="grid items-end gap-2 border-t border-divider pt-2 sm:grid-cols-2">
           <TextEntry dark={dark} label={t('widgetName')} required={false} value={layoutTitle(widget, t)}
             change={title => edit((_, __, item) => { item.title = title; delete item.titleKey })} />

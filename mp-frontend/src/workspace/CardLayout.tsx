@@ -20,10 +20,11 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { describeLayout, fieldVisible, label, layoutFields, parseLayout, type Layout, type LayoutGroup } from './schema'
 import {
-  eligible, layoutPath, layoutTitle, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
+  canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
+import { useMemberCreation } from './useMemberCreation'
 import { LayoutDialog } from './LayoutDialog'
 import { LayoutLayer } from './LayoutLayer'
 import { Activity } from './Activity'
@@ -45,6 +46,7 @@ export function CardLayout(props: Props) {
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
   const display = useFieldDisplay()
+  const creation = useMemberCreation(props)
   const [active, chooseTab] = useState<{ index: number; comment?: string }>()
   const switchTab = (index?: number) => chooseTab(index === undefined ? undefined : { index, comment: props.focusComments })
   const [location, inspect] = useState<Location>()
@@ -55,7 +57,7 @@ export function CardLayout(props: Props) {
   useLayoutEffect(() => {
     if (!moved.current) return
     // Moving between rows remounts the field and drops the library's original handle.
-    const action = canvas.current?.querySelector<HTMLElement>(`[data-placement="${CSS.escape(moved.current)}"] [data-placement-handle]`)
+    const action = canvas.current?.querySelector<HTMLElement>(`[data-placement-id="${CSS.escape(moved.current)}"] [data-placement-handle]`)
     moved.current = undefined
     const frame = requestAnimationFrame(() => {
       if (document.activeElement === document.body) action?.focus()
@@ -148,24 +150,29 @@ export function CardLayout(props: Props) {
     const cardTitle = slot === 'title'
     const definition = schema.fields[name]
     const options = group.settings?.[name]
-    const field = options?.title ? { ...definition, settings: { ...definition.settings, label: options.title } } : definition
+    const caption = options?.title || (options?.relationView === 'table' && !group.hideTitle && !group.collapsed && layoutTitle(group, t))
+    const field = caption ? { ...definition, settings: { ...definition.settings, label: caption } } : definition
     const feedback = fieldFeedback(issues, {
       object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
       fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
     }, labels)
     const style = options?.labelWidth || options?.style === 'linear' ?
       { '--spacing-field-label': (options.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
-    return <div key={name} data-placement={name} className="relative min-w-0" style={style}>
+    const placement = { tab: group === first ? 0 : index, group: g, row: r, field: name }
+    return <div key={name} data-placement={name} data-placement-id={placementId(placement)} className="relative min-w-0" style={style}>
       <div inert={editing}>
         <FieldSet layout={slot === 'audit' ? 'tile' : cardTitle ? 'linear' : options?.style ?? group.style} usage="card" copy={copyLabels}>
           <RecordInput {...props} name={name} cardTitle={cardTitle} hideLabel={slot === 'tags' || slot === 'editor'} mode={version ? 'saved' : 'create'}
+            tables={options?.tables} allowAdd={options?.allowAdd}
+            createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
             relationView={options?.relationView ?? (group.widget === 'relations' ? 'rows' : undefined)}
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
       </div>
       {editing && copy && (group !== first || index === 0) && eligible(schema, group, name) &&
-        <LayoutLayer dark={dark} name={name} relation={!!field.relation} relationsOnly={group.widget === 'relations'} caption={label(name, field)} selected={selected?.field === name}
-          location={{ tab: index, group: g, row: r, field: name }} inspect={open} units={options?.units ?? 1}
+        <LayoutLayer dark={dark} caption={label(name, field)} accepts={source => canSwap(layout, source, placement, schema)}
+          selected={selected?.tab === index && selected.group === g && selected.field === name}
+          location={placement} inspect={open} units={options?.units ?? 1}
           resize={resizable ? units => {
             const next = structuredClone(layout)
             setPlacement(next[index].groups[g], name, { ...options, units })
@@ -203,13 +210,15 @@ export function CardLayout(props: Props) {
   function renderWidget(g: number, count: number) {
     const group = tab.groups[g]
     const standalone = !layoutTitle(tab, t) && !tab.sections && tab.groups.length === 1 && !layoutTitle(group, t) && !group.collapsed
-    const widgetTitle = group.hideTitle || standalone ? '' : layoutTitle(group, t) ||
+    const table = group.rows.length === 1 && group.rows[0].length === 1 &&
+      group.settings?.[group.rows[0][0]]?.relationView === 'table'
+    const widgetTitle = group.hideTitle || standalone || table && !group.collapsed ? '' : layoutTitle(group, t) ||
       (group.widget === 'fields' && !group.collapsed ? '' : t(group.widget))
     const content = main && group === first ?
       details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')} expanded={schema.object !== 'Task'}>
         <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">{details}</div>
       </CardSection> : group.widget === 'fields' || group.widget === 'relations' ?
-      <FieldSet layout={group.style} usage="card" stretch>
+      <FieldSet layout={group.style} usage="card">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {group.rows.map((keys, r) => {
             if (title && group === first && r === 0) return null
@@ -247,9 +256,9 @@ export function CardLayout(props: Props) {
     {!current.data.layout && <Alert dark={dark} tone="warning" title={t('invalidLayout')} />}
     <DragDropProvider sensors={sensors} onCollision={pointerCollisions} onDragEnd={({ canceled, operation: { source, target, activatorEvent } }) => {
       if (!copy || canceled || !target || !source || source.id === target.id) return
-      const next = swapFields(copy.layout, index, String(source.id), String(target.id), schema)
+      const next = swapFields(copy.layout, source.data.location, target.data.location, schema)
       if (!next) return
-      if (activatorEvent instanceof KeyboardEvent) moved.current = String(source.id)
+      if (activatorEvent instanceof KeyboardEvent) moved.current = placementId({ ...target.data.location, field: source.data.location.field })
       change({ ...copy, layout: next })
     }}>
       {title && <CardTitleFrame layout={metrics} heading={heading}>
@@ -291,11 +300,12 @@ export function CardLayout(props: Props) {
             })}
           </>,
         }])}>
-        {main && <FieldSet layout="linear" usage="card" stretch>
+        {main && <FieldSet layout="linear" usage="card">
           <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}</FieldLayoutGroup>
         </FieldSet>}
       </CardBody>
     </DragDropProvider>
+    {creation.dialog}
     {admin && editing && copy && location && <LayoutDialog {...props} variant={variant} version={copy.version} layout={layout} location={location}
       onApply={(layout, tab) => { change({ ...copy, layout }); switchTab(tab); inspect(undefined) }}
       onClose={() => inspect(undefined)} onDiscard={() => {

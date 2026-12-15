@@ -513,6 +513,39 @@ test('schema-backed draft relations use the private revision, remote search and 
   await expect(page.locator('output')).toContainText('"people":[{"id":"' + id + '"}]')
 })
 
+test('a schema-backed linear contact keeps its three segments on one line and collections stay tiled', async ({ page }) => {
+  await page.goto('/e2e/relations.html?schema&linear')
+  const field = page.locator('[data-field-type=contact]')
+  const controls = field.locator('[data-field-controls]')
+  const address = field.locator('input[inputmode=email]')
+  const note = field.getByRole('textbox', { name: 'Метка контакта' })
+  const kind = field.getByRole('combobox', { name: 'Способ связи' })
+  await expect(field).toHaveAttribute('data-field-layout', 'linear')
+  for (const type of ['multi_contact', 'multi_email']) {
+    await expect(page.locator(`[data-field-type=${type}]`)).toHaveAttribute('data-field-layout', 'tile')
+  }
+  await page.evaluate(() => document.fonts.ready)
+  async function singleRowWidth() {
+    const centres = await Promise.all([address, note, kind].map(item => item.evaluate(element => {
+      const { top, height } = element.getBoundingClientRect()
+      return top + height / 2
+    })))
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThan(1)
+    return controls.evaluate(element => element.getBoundingClientRect().width)
+  }
+  const emptyWidth = await singleRowWidth()
+  await address.fill('Studio@EXAMPLE.ORG')
+  await note.fill('Office')
+  expect(await singleRowWidth()).toBeGreaterThan(emptyWidth)
+  await note.press('Enter')
+  await expect(field).toHaveAttribute('data-field-mode', 'view')
+  await expect(address).toHaveValue('Studio@example.org')
+  expect(await singleRowWidth()).toBeGreaterThan(emptyWidth)
+  expect(JSON.parse(await page.locator('output').innerText())).toMatchObject({
+    officeKind: 'email', officeValue: 'Studio@example.org', officeLabel: 'Office',
+  })
+})
+
 test('schema-backed collections keep the last pending row and normalize it before a form submit', async ({ page }) => {
   await page.goto('/e2e/relations.html?schema')
   const output = page.locator('output')

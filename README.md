@@ -56,7 +56,7 @@ The Go backend exposes the following capabilities through its APIs. The links de
 | [Pipelines](docs/architecture/GO_PIPELINES.md) and [workflows](docs/architecture/GO_WORKFLOWS.md) | Define permitted stage transitions, publish a process and run it from an action or a trigger. |
 | [Collaboration](docs/architecture/GO_COLLABORATION.md) | Read and post comments, track updates and access [record history](docs/architecture/GO_HISTORY.md). |
 | [Files](docs/architecture/GO_STORAGE.md) | Store attachments and [record images](docs/architecture/GO_IMAGES.md) locally or through configured providers. Choose a primary and optional replica for each purpose. |
-| [Data exchange](docs/architecture/RECORD_EXCHANGE.md) | Preview and import new rows from CSV or XLSX, export selected records and import compatible definitions and records from a version 1 ZIP. |
+| [Data exchange](docs/architecture/RECORD_EXCHANGE.md) | Preview and import new rows from CSV or XLSX, export selected records and [import selected sections or migrate a version 1 ZIP to a fresh installation](docs/architecture/GO_LEGACY_IMPORT.md). |
 | [Background jobs](docs/architecture/GO_JOBS_API.md) | Submit bulk operations, follow progress, retrieve results and manage queue schedules. |
 | [Integrations](docs/architecture/GO_OPENAPI.md) | Discover the operations available to an API key through OpenAPI and configure [webhooks](docs/architecture/GO_WEBHOOKS.md). |
 

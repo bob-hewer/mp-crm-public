@@ -15,6 +15,7 @@
   "crm.edit": "Edit",
   "crm.new": "New record",
   "crm.create": "Create record",
+  "crm.createSeparately": "Create the record in its own card, then link it here.",
   "crm.draft": "Save draft",
   "crm.saved": "Draft saved",
   "crm.discard": "Discard draft",
@@ -288,6 +289,11 @@
   "crm.placementLabelWidth": "Field label width",
   "crm.resetPlacement": "Reset field options",
   "crm.relationView": "Show related records as",
+  "crm.toManyRelation": "To-many relation",
+  "crm.addToManyRelation": "Add to-many relation",
+  "crm.moveToTable": "Move to a new table",
+  "crm.allowAdd": "Allow adding records",
+  "crm.relatedObject": "Related object",
   "crm.layoutScope": "Apply previews your changes here. Publishing updates this layout for everyone with access.",
-  "crm.layoutInvalid": "Check field placements. Each field can appear once, up to 1,000 per layout."
+  "crm.layoutInvalid": "Check field placements. Each field can appear once per section. A layout supports up to 1,000 distinct fields."
 }

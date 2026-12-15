@@ -41,7 +41,14 @@ type Single = Options & {
   onValueChange: (value: RelationRecord | null) => void
 }
 
+export type RelationTableSlot = (props: {
+  values: readonly RelationValue[]
+  pick?: () => void
+  remove?: (record: RelationRecord) => void
+}) => ReactNode
+
 type PickerCollection = Options & {
+  renderTable?: RelationTableSlot
   presentation: 'rows' | 'tags'
   placeholder?: string
   removeLabel: string
@@ -330,6 +337,33 @@ function RelationEditor(props: Single | Multiple) {
         : <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />)}
     </div>
   )
+  const table = props.presentation === 'rows' && props.renderTable
+  const picker = (
+    <Modal open={dialog !== null && !disabled && !readOnly} onClose={dismiss} title={label} anchor={table ? undefined : search}>
+      <FieldSet usage="admin" layout="tile">
+      {dialog === 'picker'
+        ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
+            onSearch={searchRecords}
+            multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
+            renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
+        : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
+      </FieldSet>
+    </Modal>
+  )
+  if (table) {
+    const writable = !disabled && !readOnly
+    return <>
+      {table({
+        values: selected,
+        pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
+        remove: writable && (!required || selected.length > 1) ? record => {
+          field?.begin()
+          accept(editable.filter(item => recordKey(item) !== recordKey(record)))
+        } : undefined,
+      })}
+      {picker}
+    </>
+  }
   if (readOnly && props.presentation === 'rows') return <RelationRows options={props} />
   if (staticValue) return display
 
@@ -456,16 +490,7 @@ function RelationEditor(props: Single | Multiple) {
           {searchButton}
         </ControlGroup>
       )}
-      <Modal open={dialog !== null && !disabled} onClose={dismiss} title={label} anchor={search}>
-        <FieldSet usage="admin" layout="tile">
-        {dialog === 'picker'
-          ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
-              onSearch={searchRecords}
-              multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
-              renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
-          : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
-        </FieldSet>
-      </Modal>
+      {picker}
     </>
   )
 }

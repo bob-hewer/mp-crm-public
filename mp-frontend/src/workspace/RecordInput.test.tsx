@@ -24,6 +24,97 @@ const commit = () => fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Ente
 
 afterEach(() => vi.unstubAllGlobals())
 
+const office: FieldInfo = { type: 'contact', create: true, update: true, multiple: false,
+  settings: { label: 'Office' },
+  attributes: [
+    { key: 'officeKind', role: 'kind', kind: 'text', sortable: true },
+    { key: 'officeValue', role: 'value', kind: 'text', sortable: true },
+    { key: 'officeLabel', role: 'label', kind: 'text', sortable: true },
+  ],
+}
+const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
+const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
+
+it('shows contact labels and applies the field or account phone format without exposing kind codes', () => {
+  const phone = '+12025550129'
+  const values = { officeKind: 'phone', officeValue: phone, officeLabel: 'Office',
+    contacts: [{ kind: 'email', value: 'hello@example.org', label: 'Work' }, { kind: 'phone', value: phone, label: 'Home' }] }
+  const contacts = { ...office, type: 'multi_contact', multiple: true, update: false, settings: { displayFormat: 'spaced' } }
+  render(<PreferencesContext.Provider value={{ ...resolvePreferences(), displayFormat: 'compact' }}>
+    <FieldSet locale="en" layout="linear">
+      <RecordInput {...props} name="office" field={{ ...office, update: false }} row={{ ...row, values }} mode="saved" />
+      <RecordInput {...props} name="contacts" field={contacts} row={{ ...row, values }} mode="saved" />
+    </FieldSet>
+  </PreferencesContext.Provider>)
+  expect(screen.getByText('+12025550129 · Office')).toBeVisible()
+  expect(screen.getByText('hello@example.org · Work, +1 202 555 0129 · Home')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it.each([
+  ['label', officeValues.officeValue, officeValues.officeLabel],
+  ['value', officeValues.officeLabel, officeValues.officeValue],
+])('shows only the visible part of a contact when the schema withholds the %s', (role, visible, hidden) => {
+  const partial = { ...office, attributes: office.attributes.filter(attr => attr.role !== role) }
+  render(<RecordInput {...props} name="office" field={partial} row={{ ...row, values: officeValues }} mode="saved" />)
+  expect(screen.getByText(visible)).toBeVisible()
+  expect(screen.queryByText(hidden)).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it.each(['linear', 'tile'] as const)('keeps the contact segments in the %s layout through edit and cancellation', async layout => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(<FieldSet layout={layout} locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={office} row={{ ...row, values: officeValues }} mode="create" onChange={change} />
+  </FieldSet>)
+  const address = screen.getByRole('textbox', { name: 'Office' })
+  const note = screen.getByRole('textbox', { name: 'Contact label' })
+  const group = screen.getByRole('group', { name: 'Office' })
+  expect(group).toContainElement(address)
+  expect(group).toContainElement(screen.getByRole('combobox', { name: 'Contact type' }))
+  expect(group.contains(note)).toBe(layout === 'linear')
+  expect(group).toContainElement(screen.getByRole('button', { name: 'Copy' }))
+  await user.click(note)
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
+  expect(note).toHaveValue('')
+  expect(address).toHaveValue(officeValues.officeValue)
+  expect(change).toHaveBeenLastCalledWith({ ...officeValues, officeLabel: '' })
+  await user.keyboard('{Escape}')
+  expect(note).toHaveValue(officeValues.officeLabel)
+  expect(change).toHaveBeenLastCalledWith(officeValues)
+})
+
+it('retains a pasted website and contact label when the user changes the kind', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(<FieldSet locale="en">
+    <RecordInput {...props} name="office" field={office} row={{ ...row, values: officeValues }} mode="admin" onChange={change} />
+  </FieldSet>)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Office' }), { target: { value: 'example.org' } })
+  await user.click(screen.getByRole('combobox', { name: 'Contact type' }))
+  await user.click(screen.getByRole('option', { name: 'URL' }))
+  expect(change).toHaveBeenLastCalledWith({ ...officeValues, officeKind: 'url', officeValue: 'https://example.org' })
+})
+
+it('shows a contact entry hint and keeps the kind selector and clear actions local to editing', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  const contacts = { ...office, type: 'multi_contact', multiple: true }
+  const saved = { kind: 'email', value: 'first@example.org', label: 'First' }
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="office" field={contacts} row={{ ...row, values: { office: [saved] } }} mode="create" onChange={change} />
+  </FieldSet>)
+  const entry = screen.getByPlaceholderText('Add a contact')
+  expect(screen.getAllByRole('combobox')).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(1)
+  await user.type(entry, 'A@EXAMPLE.ORG')
+  expect(screen.getAllByRole('combobox')).toHaveLength(2)
+  expect(change).toHaveBeenLastCalledWith({ office: [saved, { kind: 'email', value: 'A@example.org', label: '' }] })
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[0])
+  expect(change).toHaveBeenLastCalledWith({ office: [saved] })
+})
+
 it.each(['createdAt', 'updatedAt', 'formula'])('renders %s instants in the selected zone without changing ordinary text', type => {
   const raw = '2026-12-14T22:25:59.677007Z'
   const date = { type, create: false, update: false, multiple: false,
