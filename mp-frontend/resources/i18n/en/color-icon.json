@@ -1,5 +1,8 @@
 {
   "title": "Color and icon",
+  "iconPreview": "With the selected icon",
+  "dotPreview": "With a color swatch",
+  "squarePreview": "With a square swatch",
   "standard": "Standard",
   "wide": "Wide color",
   "disabled": "Disabled",

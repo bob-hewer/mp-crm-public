@@ -11,21 +11,26 @@ function Examples() {
     {({ dark, locale }) => {
       const t = colorIconLabels(locale)
       return <FieldSet usage="admin" locale={locale}>
-        <div className="flex flex-wrap gap-8 rounded-xl bg-surface p-5">
-          <div className="grid justify-items-start gap-2">
-            <h2 className="font-semibold">{t('standard')}</h2>
-            <ColorIconField {...standard} label={t('standard')} dark={dark} onChange={setStandard} />
-            <output className="text-sm text-muted">{[standard.color, standard.icon].filter(Boolean).join(' · ')}</output>
-          </div>
-          <div className="grid justify-items-start gap-2">
-            <h2 className="font-semibold">{t('wide')}</h2>
-            <ColorIconField {...wide} wide label={t('wide')} dark={dark} onChange={setWide} />
-            <output className="text-sm text-muted">{[wide.color, wide.icon].filter(Boolean).join(' · ')}</output>
-          </div>
-          <div className="ms-auto grid content-start justify-items-end gap-2">
-            <h2 className="font-semibold">{t('disabled')}</h2>
-            <ColorIconField disabled label={t('disabled')} dark={dark} color="#64748b" icon="star-filled" onChange={() => {}} />
-          </div>
+        <div className="grid gap-5 rounded-xl bg-surface p-5">
+          {(['icon', 'dot', 'square'] as const).map(marker => (
+            <section key={marker} className="grid gap-3 border-divider not-first:border-t not-first:pt-5">
+              <h2 className="font-semibold">{t(`${marker}Preview`)}</h2>
+              <div className="grid gap-5 sm:grid-cols-3">
+                <div className="grid justify-items-start gap-2">
+                  <h3 className="text-sm text-muted">{t('standard')}</h3>
+                  <ColorIconField {...standard} marker={marker} label={t('standard')} dark={dark} onChange={setStandard} />
+                </div>
+                <div className="grid justify-items-start gap-2">
+                  <h3 className="text-sm text-muted">{t('wide')}</h3>
+                  <ColorIconField {...wide} marker={marker} wide label={t('wide')} dark={dark} onChange={setWide} />
+                </div>
+                <div className="grid justify-items-start gap-2">
+                  <h3 className="text-sm text-muted">{t('disabled')}</h3>
+                  <ColorIconField disabled marker={marker} label={t('disabled')} dark={dark} color="teal" icon="star-filled" onChange={() => {}} />
+                </div>
+              </div>
+            </section>
+          ))}
         </div>
       </FieldSet>
     }}
