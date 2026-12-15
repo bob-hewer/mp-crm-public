@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"reflect"
 	"slices"
@@ -524,6 +525,53 @@ func TestPresentationCalendar(t *testing.T) {
 	move = `{"object":"Holiday","id":"` + holiday.ID + `","version":1,"startField":"starts","start":"2026-03-09","endField":"ends","end":"2026-03-10"}`
 	row = viewMove(t, r, p, "calendar", move, "day", nil)
 	if row.Values["starts"] != "2026-03-09" || row.Values["ends"] != "2026-03-10" {
+		t.Fatal(row)
+	}
+}
+
+func TestPresentationCalendarDuration(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Visit.json": {Data: []byte(`{"fields":{
+		"starts":{"type":"datetime"},"ends":{"type":"datetime"},"whole":{"type":"boolean"},
+		"seconds":{"type":"duration"},"privateSeconds":{"type":"integer","settings":{"query":{"filter":false}}}
+	}}`)}})
+	add := func(start, end string, seconds int, allDay bool) records.Row {
+		t.Helper()
+		values := map[string]any{"name": "Visit", "starts": start, "whole": allDay, "seconds": json.Number(fmt.Sprint(seconds))}
+		if end != "" {
+			values["ends"] = end
+		}
+		return fCreate(t, repo, p, "Visit", values)
+	}
+	// At midnight after the spring shift, one full day has ended but
+	// 86400 elapsed seconds since the previous midnight still overlap.
+	add("2026-03-08T05:00:00Z", "", 86400, true)
+	timed := add("2026-03-08T05:00:00Z", "", 86400, false)
+	add("2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z", 172800, true)
+	whole := add("2026-03-09T04:00:00Z", "", 86400, true)
+	cal := presentation.Calendar{From: "2026-03-09", To: "2026-03-10", TimeZone: "America/New_York",
+		Sources: []presentation.Source{{Object: "Visit", StartField: "starts", EndField: "ends", DurationField: "seconds",
+			AllDayField: "whole", Query: records.Query{Limit: 1, IncludeTotal: true}}}}
+	page, err := repo.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != timed.ID || page.Items[0].AllDay ||
+		page.Sources[0].Total == nil || *page.Sources[0].Total != 2 || page.Sources[0].NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = page.Sources[0].NextCursor
+	page, err = repo.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != whole.ID || !page.Items[0].AllDay {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = ""
+	cal.Sources[0].DurationField = "privateSeconds"
+	if _, err := repo.Calendar(ctx, p, cal); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("filter permission required", err)
+	}
+	move := `{"object":"Visit","id":"` + whole.ID + `","version":1,"startField":"starts","start":"2026-03-08T05:00:00Z",
+		"durationField":"seconds","end":"2026-03-09T04:00:00Z","dayZone":"America/New_York"}`
+	viewMove(t, repo, p, "calendar", strings.Replace(move, "T04:", "T05:", 1), "wrongDay", records.ErrInvalid)
+	row := viewMove(t, repo, p, "calendar", move, "wholeDay", nil)
+	if fmt.Sprint(row.Values["seconds"]) != "86400" || row.Values["ends"] != nil || row.Values["starts"] != "2026-03-08T05:00:00Z" {
 		t.Fatal(row)
 	}
 }

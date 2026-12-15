@@ -221,20 +221,30 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 	} else {
 		result["kind"], result["op"] = kind, op
 	}
-	// The dashboard already shows a legend below each chart.
+	if w.HideTitle {
+		result["hideTitle"] = true
+	}
+	if src.Type != "metric" {
+		return result, ""
+	}
 	style := func(key string) {
 		loc.Setting = key
 		b.WarnAt("legacy_dashboard_style", loc)
 	}
-	if w.HideTitle {
-		style("hideTitle")
+	// Vue defaulted to left, while native dashboard metrics are centered.
+	result["alignment"] = "left"
+	switch src.Alignment {
+	case "", "left":
+	case "center", "right":
+		result["alignment"] = src.Alignment
+	default:
+		style("alignment")
 	}
-	if src.Type == "metric" {
-		if src.TextColor != "" {
+	if src.TextColor != "" {
+		if menuColor.MatchString(src.TextColor) {
+			result["textColor"] = src.TextColor
+		} else {
 			style("textColor")
-		}
-		if src.Alignment != "" && src.Alignment != "left" {
-			style("alignment")
 		}
 	}
 	return result, ""

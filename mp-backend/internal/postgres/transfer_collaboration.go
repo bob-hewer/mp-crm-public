@@ -416,6 +416,10 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 	if destination == typeName {
 		return true
 	}
+	switch destination {
+	case "email", "phone", "multi_email", "multi_phone":
+		return archivedContactField(object, source, typeName, destination, change)
+	}
 	switch object + "." + source {
 	case "User.accountType":
 		if typeName != "short_text" || destination != "enum" {
@@ -485,6 +489,52 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 		return typeName == "relation" && destination == "relation_many"
 	}
 	return false
+}
+
+// V1 upgraded these exact text fields in place, keeping their identities
+// and the old types in earlier feed entries. Preserve the historical text
+// without applying today's address validation or default phone country.
+func archivedContactField(object, source, previous, destination string, change map[string]any) bool {
+	if previous != "short_text" && previous != "long_text" && previous != "string_array" {
+		return false
+	}
+	switch source {
+	case "email":
+		return object != "User" && destination == "email" && previous != "string_array"
+	case "phone", "phoneNumber":
+		return destination == "phone" && previous != "string_array"
+	case "emails":
+		if destination != "multi_email" {
+			return false
+		}
+	case "phones", "phoneNumbers":
+		if destination != "multi_phone" {
+			return false
+		}
+	default:
+		return false
+	}
+	if previous == "string_array" {
+		return true // archivedHistoryValue checks the individual items.
+	}
+	for _, side := range []string{"before", "after"} {
+		if change[side] == nil {
+			continue
+		}
+		text, ok := change[side].(string)
+		if !ok {
+			return false
+		}
+		// The v1 upgrade split explicit separators, never spaces in a phone.
+		items := []any{}
+		for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(",;\r\n", r) }) {
+			if part = strings.TrimSpace(part); part != "" {
+				items = append(items, part)
+			}
+		}
+		change[side] = items
+	}
+	return true
 }
 
 func mergeHistoryValue(target *historyValues, field historyValues) {

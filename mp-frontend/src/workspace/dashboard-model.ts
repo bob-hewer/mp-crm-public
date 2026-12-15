@@ -52,6 +52,7 @@ export function summaryRequest(value: Summary) {
 }
 
 const widget = widgetSource.safeExtend({
+  hideTitle: z.boolean().optional(),
   x: z.int().nonnegative(), y: z.int().nonnegative().max(19998),
   w: z.int().positive().max(12), h: z.int().positive().max(200),
 }).refine(value => value.x + value.w <= 12)

@@ -123,6 +123,7 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	tag := fCreate(t, f.RecordRepository, f.admin, "TaskTag", map[string]any{"name": "Sales"})
 	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
 	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", "tags": []any{map[string]any{"id": tag.ID}}, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+		"priority": "high", "allDay": true,
 		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
 	if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
 		t.Fatal(err)
@@ -149,6 +150,9 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	for _, row := range rows {
+		if row.Values["priority"] != "high" || row.Values["allDay"] != true {
+			t.Fatal("missing task attributes", row)
+		}
 		if row.ID != base.ID && row.Values["deadline"] != due.Add(24*time.Hour).Format(time.RFC3339) {
 			t.Fatal(row)
 		}

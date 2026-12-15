@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,7 +15,7 @@ func TestRestoreArchiveWarningExamples(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	sections := map[string][]byte{
 		"entity:Task":         []byte(`{"key":"Task","ui":{"recordOpening":{"search":{"create":"standard_drawer"}},"recordViews":{"calendar":{"enabled":true,"startField":"dueAt","cardFields":["name"]}}}}`),
-		"instancePreferences": []byte(`{"records":{"Task":{"paneWidth":230,"favoriteOverdue":true,"allDayHeight":56}}}`),
+		"instancePreferences": []byte(`{"records":{"Task":{"paneWidth":230,"favoriteOverdue":true,"allDayHeight":23}}}`),
 		"translations":        []byte(`{"ru":{"entities":{"Task":{"fields":{"lost":"Do not echo"}}}}}`),
 	}
 	view, err := ConvertPresentation(cat, sections)
@@ -78,16 +79,43 @@ func TestLegacyDashboardWarningIdentifiesSourceWidget(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	prefs := []byte(`{"dashboard":{"startTab":"main","tabs":[{"id":"main","title":"Private dashboard","widgets":[
  {"kind":"analytics","id":"rows","x":0,"y":0,"width":6,"height":3,"analytics":{"type":"records","objectKey":"Task","columns":["name"]}},
- {"kind":"analytics","id":"total","x":6,"y":0,"width":6,"height":3,"analytics":{"type":"metric","objectKey":"Task","aggregate":"count","alignment":"right"}}]}]}}`)
+ {"kind":"analytics","id":"total","x":6,"y":0,"width":6,"height":3,"analytics":{"type":"metric","objectKey":"Task","aggregate":"count","alignment":"invalid","textColor":"var(--private)"}}]}]}}`)
 	view, err := ConvertPresentation(cat, map[string][]byte{"instancePreferences": prefs})
 	if err != nil || len(view.WarningDetails) != 1 {
 		t.Fatal(err, view.WarningDetails)
 	}
 	got := string(entityJSON(view.WarningDetails))
-	for _, part := range []string{`"code":"legacy_dashboard_style"`, `"tab":1`, `"widget":2`, `"setting":"alignment"`} {
+	for _, part := range []string{`"code":"legacy_dashboard_style"`, `"tab":1`, `"widget":2`, `"setting":"alignment"`, `"setting":"textColor"`} {
 		if !strings.Contains(got, part) {
 			t.Fatal(got)
 		}
+	}
+	if strings.Contains(got, "private") || strings.Contains(string(view.Preferences[0].Values["dashboard"]), "private") {
+		t.Fatal(got)
+	}
+}
+
+func TestLegacyDashboardMetricAppearance(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	prefs := []byte(`{"dashboard":{"startTab":"main","tabs":[{"id":"main","title":"Home","widgets":[
+ {"kind":"analytics","id":"default","x":0,"y":0,"width":3,"height":3,"analytics":{"type":"metric","objectKey":"Task"}},
+ {"kind":"analytics","id":"total","hideTitle":true,"title":"Tasks","x":3,"y":0,"width":3,"height":3,"analytics":{"type":"metric","objectKey":"Task","alignment":"right","textColor":"#88AaDD"}},
+ {"kind":"analytics","id":"center","x":6,"y":0,"width":3,"height":3,"analytics":{"type":"metric","objectKey":"Task","alignment":"center"}},
+ {"kind":"analytics","id":"list","hideTitle":true,"x":9,"y":0,"width":3,"height":3,"analytics":{"type":"records","objectKey":"Task","alignment":"left","textColor":"#88AaDD"}}
+ ]}]}}`)
+	view, err := ConvertPresentation(cat, map[string][]byte{"instancePreferences": prefs})
+	if err != nil || len(view.Warnings) != 0 || len(view.Preferences) != 1 {
+		t.Fatal(err, view.Warnings)
+	}
+	var dashboard struct{ Tabs []dashboardTab }
+	if err := json.Unmarshal(view.Preferences[0].Values["dashboard"], &dashboard); err != nil || len(dashboard.Tabs) != 1 || len(dashboard.Tabs[0].Widgets) != 4 {
+		t.Fatal(err, dashboard)
+	}
+	w := dashboard.Tabs[0].Widgets
+	if w[0]["alignment"] != "left" || w[0]["textColor"] != nil || w[0]["hideTitle"] != nil ||
+		w[1]["title"] != "Tasks" || w[1]["hideTitle"] != true || w[1]["alignment"] != "right" || w[1]["textColor"] != "#88AaDD" ||
+		w[2]["alignment"] != "center" || w[3]["hideTitle"] != true || w[3]["alignment"] != nil || w[3]["textColor"] != nil {
+		t.Fatal(w)
 	}
 }
 

@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -24,6 +24,10 @@
       "visible": true,
       "open": false
     },
+    "priority": {
+      "visible": true,
+      "open": false
+    },
     "position": {
       "visible": true,
       "open": false
@@ -41,6 +45,10 @@
       "open": false
     },
     "duration": {
+      "visible": true,
+      "open": false
+    },
+    "allDay": {
       "visible": true,
       "open": false
     },

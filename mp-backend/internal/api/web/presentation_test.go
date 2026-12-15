@@ -28,6 +28,9 @@ func (s *presentationStore) Calendar(_ context.Context, p iam.Principal, c prese
 	if p.SubjectID != "account" || len(c.Sources) != 1 || c.Sources[0].StartField != "start" || c.TimeZone != "UTC" {
 		return presentation.CalendarPage{}, records.ErrInvalid
 	}
+	if c.Sources[0].Object == "Visit" && (c.Sources[0].DurationField != "seconds" || c.Sources[0].AllDayField != "whole") {
+		return presentation.CalendarPage{}, records.ErrInvalid
+	}
 	return presentation.CalendarPage{}, nil
 }
 
@@ -71,6 +74,8 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	request("kanban", `{"object":"Deal","groupBy":"phase","query":{"fields":[],"limit":2,"filter":null},"columns":[{"value":"new"}]}`, "session-csrf", 400)
 	request("kanban", `{"object":"Deal","groupBy":"phase","query":{"fields":[],"limit":2,"limit":2},"columns":[{"value":"new"}]}`, "session-csrf", 400)
 	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","query":{"Filter":{}}}]}`, "session-csrf", 400)
+	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Visit","startField":"start","durationField":"seconds","allDayField":"whole"}]}`, "session-csrf", 200)
+	request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","durationField":null}]}`, "session-csrf", 400)
 	request("analytics", `{"object":"Deal","kind":"metric","measures":[{"op":"sum"}]}`, "session-csrf", 400)
 	for _, invalid := range []string{
 		`null`,
@@ -94,7 +99,7 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	for _, invalid := range []string{`null`, `{}`, `{"field":"phase","operation":"count"}`, `{"field":"phase","operation":"transition_count","stage":null}`, `{"field":"phase","operation":"transition_count","groupByStage":true}`} {
 		request("analytics", `{"object":"Deal","kind":"chart","pipelineMetric":`+invalid+`}`, "session-csrf", 400)
 	}
-	if store.calls != 5 {
+	if store.calls != 6 {
 		t.Fatal("unexpected repository calls", store.calls)
 	}
 }

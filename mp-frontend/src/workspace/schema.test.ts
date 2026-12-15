@@ -93,6 +93,27 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema(source, 'en').fields.deadline.settings?.label).toBe('Deadline')
 })
 
+it('localizes task priorities without replacing their calendar colors or custom labels', () => {
+  const field = schema.fields.title
+  const priorities = [
+    { key: 'low', label: 'low', color: '#64748b' },
+    { key: 'normal', label: 'normal', color: '#2563eb' },
+    { key: 'high', label: 'Important', color: '#c2410c' },
+    { key: 'urgent', label: 'urgent', color: '#dc2626' },
+  ]
+  const source = { ...schema, object: 'Task', fields: {
+    allDay: { ...field, type: 'boolean' },
+    priority: { ...field, type: 'enum', settings: { options: priorities } },
+  } }
+  const ru = translateSchema(source, 'ru').fields
+  expect(ru.allDay.settings?.label).toBe('Весь день')
+  expect(ru.priority.settings?.label).toBe('Приоритет')
+  expect(ru.priority.settings?.options).toEqual(priorities.map((item, index) =>
+    ({ ...item, label: ['Низкий', 'Обычный', 'Important', 'Срочный'][index] })))
+  expect(translateSchema(source, 'en').fields.priority.settings?.options).toContainEqual({ ...priorities[3], label: 'Urgent' })
+  expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.priority.settings?.options).toEqual(priorities)
+})
+
 it('labels resource booking and management limits only on the resource card', () => {
   const field = schema.fields.title
   const source = { ...schema, object: 'PlanningResource', fields: {

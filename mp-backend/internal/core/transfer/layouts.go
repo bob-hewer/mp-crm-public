@@ -114,24 +114,24 @@ func layoutGroup(widget, title string) cardGroup {
 type cardBuilder struct {
 	source string
 	*presentationBuilder
-	object     string
-	kind       string
-	variant    string
-	titleField string
-	hasTitle   bool
-	fields     []string
-	declared   map[string]bool
+	object         string
+	kind           string
+	variant        string
+	titleField     string
+	hasNativeField bool
+	fields         []string
+	declared       map[string]bool
 }
 
 // All rows and nested widgets in one section share placement uniqueness.
 // The layout manifest declares each dependency once across all sections and tabs.
 type sectionBuilder struct {
 	*cardBuilder
-	placed map[string]bool
+	placed map[string]string
 }
 
 func (c *cardBuilder) section() *sectionBuilder {
-	return &sectionBuilder{cardBuilder: c, placed: map[string]bool{}}
+	return &sectionBuilder{cardBuilder: c, placed: map[string]string{}}
 }
 
 func (tab *cardTab) addSection(section cardSection, groups []cardGroup) {
@@ -182,8 +182,22 @@ func hiddenCardField(object, raw string) bool {
 	return object == "Task" && raw == "rollUpDueDate"
 }
 
+func (b *presentationBuilder) placementWarning(object, field string) string {
+	if b.pipelines[object].replacedFieldRole(field) != "" {
+		return "legacy_pipeline_presentation"
+	}
+	return "legacy_placement_field"
+}
+
 func (c *sectionBuilder) accept(raw string) string {
 	if hiddenCardField(c.object, raw) {
+		return ""
+	}
+	// Like title-only layouts, a layout with only pipeline data should
+	// keep an empty body instead of falling back to every visible field.
+	if c.pipelines[c.object].replacedFieldRole(raw) != "" {
+		c.hasNativeField = true
+		c.warnLayout("legacy_pipeline_presentation", raw, "fields")
 		return ""
 	}
 	name := viewFieldKey(c.object, raw)
@@ -194,14 +208,20 @@ func (c *sectionBuilder) accept(raw string) string {
 	// The renderer binds the title from the record schema, independently of
 	// body placements. Legacy cards often repeated it in several sections.
 	if name == c.titleField {
-		c.hasTitle = true
+		c.hasNativeField = true
 		return ""
 	}
-	if c.placed[name] {
+	if first := c.placed[name]; first != "" {
+		// V1 placed the completion checkbox and the board stage separately.
+		// Both are represented by one status now. Only merge the pair once.
+		if c.object == "Task" && (first == "completed" && raw == "stageId" || first == "stageId" && raw == "completed") {
+			c.placed[name] = name
+			return ""
+		}
 		c.warnLayout("legacy_placement_duplicate", raw, "fields")
 		return ""
 	}
-	c.placed[name] = true
+	c.placed[name] = raw
 	if !c.declared[name] {
 		c.declared[name] = true
 		c.fields = append(c.fields, name)
@@ -316,6 +336,10 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 	}
 	title := b.cat.TitleField(doc.Entity)
 	for _, raw := range doc.Fields {
+		if b.pipelines[doc.Entity].replacedFieldRole(raw) != "" {
+			b.WarnAt("legacy_pipeline_presentation", WarningLocation{Object: doc.Entity, Field: raw, Section: doc.Kind, Setting: "mobile"})
+			continue
+		}
 		key := viewFieldKey(doc.Entity, raw)
 		if key != title && !hiddenCardField(doc.Entity, raw) {
 			mobile = append(mobile, key)
@@ -372,7 +396,7 @@ func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind str
 			return err
 		}
 	}
-	if len(tabs) == 0 || len(c.fields) == 0 && !c.hasTitle && !hasService(tabs) {
+	if len(tabs) == 0 || len(c.fields) == 0 && !c.hasNativeField && !hasService(tabs) {
 		c.warnLayout("legacy_placement_empty", "", "fields")
 		return nil
 	}
@@ -443,11 +467,23 @@ func (b *presentationBuilder) viewLayout(doc oldLayout, shared *display) error {
 	return nil
 }
 
+// V1 always rendered tags and the description outside the task template.
+// Preserve a placement exported only in a template, without treating its
+// position as a difference between the list and the main layout.
+func fixedTaskField(item oldWidget) bool {
+	return item.Field == "tags" || item.Field == "description" || item.Field == "descriptionMarkdown"
+}
+
 // A v1 task inherited placements explicitly scoped to "all" even when they
 // occurred only in a list template. Never promote a list-only field to every
 // card. Version 4 also considered fields outside the main group already used.
 func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[string]string) {
 	var templates map[string][]oldWidget
+	// V1 applied templates only to main.children. The older flat left
+	// column was always projected directly, even with templates stored.
+	if c.object == "Task" && source.Main == nil && source.Left != nil {
+		return
+	}
 	if c.object != "Task" || source.Main == nil || json.Unmarshal(source.TaskListTemplates, &templates) != nil {
 		c.warnLayout("legacy_layout_task_template", "", "taskListTemplates")
 		return
@@ -470,7 +506,9 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	var common []oldWidget
 	collect := func(items []oldWidget) {
 		for _, item := range items {
-			if item.Kind == "field" && scopes[item.Field] == "all" && !used[item.Field] {
+			scope := scopes[item.Field]
+			commonField := scope == "all" || scope == "" && fixedTaskField(item)
+			if item.Kind == "field" && commonField && !used[item.Field] {
 				used[item.Field] = true
 				common = append(common, item)
 			}
@@ -503,6 +541,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	// Compare what would be rendered, ignoring old IDs and title copies.
 	// A preview must not declare extra fields or warnings on the real card.
 	project := func(group oldWidget) []cardGroup {
+		group.Children = slices.DeleteFunc(slices.Clone(group.Children), fixedTaskField)
 		preview := *c.presentationBuilder
 		preview.Presentation = Presentation{Views: c.Views}
 		card := cardBuilder{presentationBuilder: &preview, source: c.source, object: c.object, kind: c.kind, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}

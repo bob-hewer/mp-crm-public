@@ -19,6 +19,7 @@ type originalMenuItem struct {
 
 func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display) error {
 	fallback := []originalMenuItem{}
+	b.relatedViews = map[string]oldRelatedViews{}
 	for _, key := range slices.Sorted(maps.Keys(sections)) {
 		name, ok := strings.CutPrefix(key, "entity:")
 		if !ok {
@@ -30,6 +31,13 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 			return SectionError("legacy_presentation")
 		}
 		ui := property(row, "ui")
+		views := property(ui, "recordViews")
+		// V1 disabled unconfigured views. Keep this distinction from an
+		// archive without the target definition, where availability is unknown.
+		enabled := b.relatedViews[object]
+		enabled.kanban = enabled.kanban || property(views, "kanban")["enabled"] == true
+		enabled.calendar = enabled.calendar || property(views, "calendar")["enabled"] == true
+		b.relatedViews[object] = enabled
 		if len(ui) == 0 || !b.cat.HasRecordObject(object) {
 			continue
 		}
@@ -51,7 +59,6 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 			entry.Object = object
 			fallback = append(fallback, entry)
 		}
-		views := property(ui, "recordViews")
 		if table := property(views, "table"); table["coloring"] != nil {
 			// V1 list layouts override the earlier object-level rule even
 			// when tableColoring is explicitly null. Do not convert an
@@ -130,8 +137,9 @@ func (b *presentationBuilder) recordOpening(d *display, object string, raw any) 
 		case "kanban":
 			context, canCreate = "board", true
 		case "taskList":
+			// The v1 editor offered this option on every object, but only
+			// the tasks workspace read it, always from the Task definition.
 			if object != "Task" {
-				b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source})
 				continue
 			}
 			canCreate = true
@@ -391,6 +399,16 @@ func (b *presentationBuilder) calendarMapping(object string, src map[string]any)
 	}
 	for _, key := range []string{"allDayField", "durationField"} {
 		if field := stringValue(src, key); field != "" {
+			name := b.tableAttribute(object, field, false)
+			_, ft, ok := b.tableField(object, name)
+			want := "boolean"
+			if key == "durationField" {
+				want = "integer"
+			}
+			if startKind == "datetime" && ok && !ft.Collection && len(ft.Attributes) == 1 && ft.Attributes[0].Kind == want {
+				spec[key] = name
+				continue
+			}
 			b.WarnAt("legacy_calendar_mapping", WarningLocation{Object: object, Section: "calendar", Field: field, Setting: key})
 		}
 	}

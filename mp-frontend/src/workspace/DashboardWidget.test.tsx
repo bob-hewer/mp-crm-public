@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
+import { WidgetSettings } from './DashboardSettings'
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
@@ -41,10 +42,13 @@ afterEach(() => {
 
 it('selects historic visits independently of current stage, flags incomplete totals and blocks removed stages', async () => {
   const pipelineMetric = { field: 'phase', pipeline: 'sales', stage: 'new', operation: 'stage_duration_avg' as const }
-  const widget = { ...base, op: undefined, pipelineMetric }
+  const widget = { ...base, op: undefined, pipelineMetric, alignment: 'left' as const, textColor: '#88AaDD' }
   const { bodies } = mount([widget, { ...widget, id: 'old', pipelineMetric: { ...pipelineMetric, stage: 'removed' } }],
     () => ({ historyAvailable: true, historyComplete: false, groups: [{ keys: [], values: ['125.75'] }] }))
-  expect(await screen.findByText('125.75 s')).toBeVisible()
+  const value = await screen.findByText('125.75 s')
+  expect(value).toBeVisible()
+  expect(value).toHaveStyle({ color: '#88AaDD' })
+  expect(value.parentElement).toHaveClass('text-left')
   expect(screen.getByText(/history is incomplete/i)).toBeVisible()
   expect(screen.getByText(/source has changed/)).toBeVisible()
   expect(bodies()).toEqual([{ object: 'Deal', kind: 'metric', pipelineMetric, query: criteria }])
@@ -55,7 +59,10 @@ it('preserves a formerly single pipeline and never substitutes for an explicitly
   const { bodies } = mount([{ ...base, op: undefined, pipelineMetric: metric },
     { ...base, op: undefined, id: 'old', pipelineMetric: { ...metric, pipeline: 'removed' } }],
     () => ({ historyAvailable: true, historyComplete: true, groups: [{ keys: [], values: [5] }] }))
-  expect(await screen.findByText('5')).toBeVisible()
+  const value = await screen.findByText('5')
+  expect(value).toBeVisible()
+  expect(value.parentElement).toHaveClass('text-center')
+  expect(value.style.color).toBe('')
   expect(screen.getByText(/source has changed/)).toBeVisible()
   expect(bodies()).toEqual([{ object: 'Deal', kind: 'metric', pipelineMetric: { ...metric, pipeline: 'sales' }, query: criteria }])
 })
@@ -94,16 +101,37 @@ function mount(widgets: Widget[], response: (body: Body) => object) {
   return { ...view, sockets, open, fetcher, bodies: () => fetcher.mock.calls.map(([, init]) => JSON.parse(String(init.body))) }
 }
 
-it('keeps exact decimal digits, units and the server selection when opening a metric', async () => {
-  const { open, bodies } = mount([{ ...base, op: 'sum', field: 'amount', unit: 'USD' }], body => body.kind === 'metric'
+it('keeps exact decimal digits, units and the server selection when opening a styled metric', async () => {
+  const { open, bodies } = mount([{ ...base, op: 'sum', field: 'amount', unit: 'USD', textColor: '#88AaDD', alignment: 'right' }], body => body.kind === 'metric'
     ? { groups: [{ keys: [], values: ['9007199254740993.05'], drilldown: criteria }] } : { records: { items: [row] } })
-  fireEvent.click(await screen.findByRole('button', { name: /9,007,199,254,740,993.05 USD/ }))
+  const metric = await screen.findByRole('button', { name: /9,007,199,254,740,993.05 USD/ })
+  expect(metric).toHaveClass('text-right')
+  expect(screen.getByText('9,007,199,254,740,993.05 USD')).toHaveStyle({ color: '#88AaDD' })
+  fireEvent.click(metric)
   fireEvent.click(await screen.findByText('Acme'))
   expect(open).toHaveBeenCalledWith(id)
   expect(bodies()).toEqual([
     { kind: 'metric', object: 'Deal', query: criteria, measures: [{ op: 'sum', field: 'amount' }] },
     { kind: 'records', object: 'Deal', query: { ...criteria, fields: ['name'], includeAvatar: false, limit: 50 } },
   ])
+})
+
+it.each(['dashboard', 'card'])('retains the imported appearance after editing a %s metric', async placement => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(schema)))
+  const source = { id: 'm', kind: 'metric', object: 'Deal', title: 'Deals', op: 'count', alignment: 'right', textColor: '#AA8833' } as const
+  const accept = vi.fn()
+  const target = placement === 'dashboard'
+    ? { widget: { ...base, ...source, hideTitle: true }, accept }
+    : { card: 'Deal', widget: { ...source, currentRecord: true as const }, accept }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale="en"><WidgetSettings dark csrfToken="token" items={[{ object: 'Deal', actions: ['read'], navigation: true }]}
+      close={vi.fn()} {...target} /></FieldSet>
+  </QueryClientProvider></I18nProvider>)
+  fireEvent.change(await screen.findByDisplayValue('Deals'), { target: { value: 'Orders' } })
+  const apply = screen.getByRole('button', { name: 'Apply' })
+  await waitFor(() => expect(apply).toBeEnabled())
+  fireEvent.click(apply)
+  expect(accept).toHaveBeenCalledWith({ ...target.widget, title: 'Orders' })
 })
 
 it.each([

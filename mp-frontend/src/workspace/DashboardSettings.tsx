@@ -95,6 +95,8 @@ export function WidgetSettings(props: EditorTarget & {
     if (!valid) return
     const source: WidgetSource = {
       id: draft.id, object, kind, title: draft.title.trim(),
+      ...kind === 'metric' && draft.alignment && { alignment: draft.alignment },
+      ...kind === 'metric' && draft.textColor && { textColor: draft.textColor },
       ...(history ? { pipelineMetric: history } : kind === 'summary' ? { summary } : { op: single ? op : 'count' }),
       ...chart && !history && { group },
       ...single && !history && measure.field && { field: measure.field }, ...records && { fields },
@@ -104,8 +106,8 @@ export function WidgetSettings(props: EditorTarget & {
     if (props.card !== undefined) {
       if (relationField) props.accept(relationField === '$self' ? { ...source, currentRecord: true } : { ...source, relationField })
     } else {
-      const { x = 0, y = 0, w = 4, h = kind === 'metric' ? 4 : 8 } = props.widget ?? {}
-      props.accept({ ...source, x, y, w, h })
+      const { x = 0, y = 0, w = 4, h = kind === 'metric' ? 4 : 8, hideTitle } = props.widget ?? {}
+      props.accept({ ...source, x, y, w, h, ...hideTitle !== undefined && { hideTitle } })
     }
   }
   const heading = d(widget ? 'editWidget' : 'addWidget')

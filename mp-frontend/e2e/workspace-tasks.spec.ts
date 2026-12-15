@@ -66,6 +66,36 @@ test('the task board inherits manual order and can return to the saved automatic
   await expect.poll(() => order).toBe('automatic')
 })
 
+test('the task calendar uses the imported date and priority fields without removing planning', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const mapping = { startField: 'start', endField: 'end', titleField: 'name', colorField: 'priority',
+    allDayField: 'allDay', durationField: 'duration' }
+  const display = { period: 'day', startHour: 7, endHour: 21, allDayHeight: 55 }
+  const values = { 'recordViews.Task': { tabs: { calendar: { calendar: mapping, display } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  const scalar = (key: string, type: string) => ({
+    ...field(key, type), attributes: [{ key, role: 'value', kind: type, sortable: true, operators: ['lt', 'gte', 'gt', 'isNull', 'eq'] }],
+  })
+  const fields = { ...schema.fields, start: scalar('start', 'datetime'), end: scalar('end', 'datetime'),
+    allDay: scalar('allDay', 'boolean'), duration: scalar('duration', 'integer'),
+    priority: { ...field('priority', 'enum'), settings: { options: [{ key: 'high', label: 'high', color: '#c2410c' }] } } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [{ object: 'Task', navigation: true, actions }] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
+    scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, items: [], sources: [{}],
+  } }))
+  await page.goto('/crm/tasks/all')
+  const request = page.waitForRequest('**/api/web/presentation/calendar')
+  await page.getByRole('tab', { name: 'Calendar' }).click()
+  expect((await request).postDataJSON().sources[0]).toMatchObject({ object: 'Task', ...mapping })
+  await expect(page.getByRole('button', { name: 'Planning', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next day' })).toBeVisible()
+  await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
+})
+
 test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'

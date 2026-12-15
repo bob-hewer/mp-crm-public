@@ -105,7 +105,8 @@ test('dashboard preserves imported date metrics and filters when adding another 
   const filter = { field: 'name', op: 'eq', value: 'Echo Studios' }
   const latest = { op: 'max', field: 'day' }
   const widgets = [
-    { id: 'm', object, title: 'First date', kind: 'metric', op: 'min', field: 'day', x: 0, y: 0, w: 4, h: 5 },
+    { id: 'm', object, title: 'First date', kind: 'metric', op: 'min', field: 'day', x: 0, y: 0, w: 4, h: 5,
+      alignment: 'right', textColor: '#88AaDD', hideTitle: true },
     { id: 's', object, title: 'Deadlines', kind: 'summary', x: 4, y: 0, w: 8, h: 7, filter,
       summary: { groupBy: ['phase'], measures: [latest] } },
   ]
@@ -145,14 +146,27 @@ test('dashboard preserves imported date metrics and filters when adding another 
   await page.setViewportSize({ width: 1400, height: 900 })
   await page.goto('/crm/dashboard')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await expect(page.getByText('03/01/2026', { exact: true })).toBeVisible()
+  const checkMetric = async (title: string) => {
+    const value = page.getByText('03/01/2026', { exact: true })
+    await expect(value).toBeVisible()
+    await expect(value).toHaveCSS('color', 'rgb(136, 170, 221)')
+    await expect(value).toHaveCSS('text-align', 'right')
+    await expect(page.getByRole('heading', { name: title })).toHaveCount(1)
+    await expect(page.getByText(title, { exact: true })).toHaveClass(/\bsr-only\b/)
+    await expect(button('More · ' + title)).toBeVisible()
+  }
+  await checkMetric('First date')
   await expect(page.getByRole('cell', { name: '03/31/2026' })).toBeVisible()
   await page.getByRole('tab', { selected: true }).hover()
   await button('View options').click()
   await page.getByRole('menuitem', { name: 'Customize for me' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Configure widget' })
+  await button('More · First date').click()
+  await page.getByRole('menuitem', { name: 'Configure widget' }).click()
+  await dialog.getByRole('textbox', { name: 'Widget title' }).fill('First entry')
+  await button('Apply').click()
   await button('More · Deadlines').click()
   await page.getByRole('menuitem', { name: 'Configure widget' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Configure widget' })
   await dialog.getByRole('combobox', { name: 'Group by up to 4 fields' }).click()
   await page.getByRole('option', { name: 'Day', exact: true }).click()
   await page.keyboard.press('Escape')
@@ -162,11 +176,15 @@ test('dashboard preserves imported date metrics and filters when adding another 
   const response = page.waitForResponse('**/api/web/workspace/preferences')
   await button('Save').click()
   const { values } = (await response).request().postDataJSON()
+  expect(values.dashboard.tabs[0].widgets[0]).toMatchObject({
+    title: 'First entry', alignment: 'right', textColor: '#88AaDD', hideTitle: true,
+  })
   expect(values.dashboard.tabs[0].widgets[1]).toMatchObject({
     filter, summary: { groupBy: ['phase', 'day'], measures: [latest, { op: 'sum', field: 'amount', unit: 'USD' }] },
   })
   await expect(button('Save')).toHaveCount(0)
   await page.reload()
+  await checkMetric('First entry')
   const row = page.getByRole('row').filter({ hasText: 'New' })
   await expect(row).toContainText('9,007,199,254,740,993.05 USD')
   await row.press('Enter')

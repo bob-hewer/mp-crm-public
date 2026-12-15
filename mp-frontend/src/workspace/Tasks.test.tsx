@@ -163,6 +163,8 @@ const relation = (name: string, target: string) => ({
 const descriptor = { object: 'Task', revision: 'r', maxHops: 1, titleField: 'name', fields: {
   name: field('name'), outcome: field('outcome', 'long_text'),
   status: { ...field('status', 'enum'), settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] } },
+  priority: { ...field('priority', 'enum'), settings: { options: [{ key: 'urgent', label: 'urgent', color: '#dc2626' }] } },
+  allDay: { ...field('allDay', 'boolean'), settings: { displayMode: 'checkbox' } },
   assignee: relation('assignee', 'User'), list: relation('list', 'TaskList'), board: relation('board', 'TaskBoard'),
   predecessors: { ...relation('predecessors', 'Task'), relation: 'many', multiple: true },
 } }
@@ -249,6 +251,29 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
   await click('Create')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
+})
+
+it.each([
+  { section: 'Edit and assign', label: 'Priority', values: { priority: 'urgent' } },
+  { section: 'Schedule and repeat', label: 'All day', values: { allDay: true } },
+])('reviews and applies only the changed task field $label', async ({ section, label, values }) => {
+  const commands: string[] = []
+  loadTasks((path, body) => {
+    commands.push(path)
+    expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
+    return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
+  })
+  await click('Task actions · Prepare notes')
+  await click(section, 'menuitem')
+  if (label === 'Priority') {
+    await click(label, 'combobox')
+    await click('Urgent', 'option')
+  } else await click(label, 'checkbox')
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
 })
 
 it('previews completion with the outcome and retries only the approved versions with a stable key', async () => {

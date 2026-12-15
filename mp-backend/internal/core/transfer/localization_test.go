@@ -41,7 +41,7 @@ func TestLegacyTheme(t *testing.T) {
 		t.Fatal(err, result)
 	}
 	result, err = ConvertPresentation(cat, map[string][]byte{"instancePreferences": []byte(`{
-		"taskCalendar":{"startHour":9}, "calendar":{"allDayHeight":125,"objects":[{"objectKey":"Missing"}]},
+		"taskCalendar":{"startHour":9}, "calendar":{"allDayHeight":601,"objects":[{"objectKey":"Missing"}]},
 		"notifications":{"categories":{"unknown":{"push":false}}}, "timeZone":"Example/Unknown",
 		"kanbanColumnWidth":225, "taskDayStart":"25:00", "interfaceMode":"unknown"
 	}`)})

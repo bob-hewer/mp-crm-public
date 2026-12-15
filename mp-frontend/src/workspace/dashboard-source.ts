@@ -49,6 +49,7 @@ export type PipelineMetric = z.infer<typeof pipelineMetric>
 
 export const widgetSource = z.strictObject({
   id: key, title: dashboardTitle, object: key, kind: z.enum(widgetKinds),
+  alignment: z.enum(['left', 'center', 'right']).optional(), textColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
   op: totalOperation.optional(), field: key.optional(), group: key.optional(), unit: unit.optional(),
   summary: summary.optional(), pipelineMetric: pipelineMetric.optional(),
   fields: key.array().optional(), search: z.string().optional(), filter: z.record(z.string(), z.json()).optional(),
@@ -59,6 +60,7 @@ export const widgetSource = z.strictObject({
   ? value.summary && !value.op && !value.group && !value.field && !value.unit && !value.fields
   : !value.summary && value.op && (!isChart(value.kind) || value.group) &&
     (value.op === 'count' || value.field) && (value.kind !== 'table' || value.fields?.length))
+  .refine(value => value.kind === 'metric' || value.alignment === undefined && value.textColor === undefined)
 export type WidgetSource = z.infer<typeof widgetSource>
 export const cardAnalytics = widgetSource.safeExtend({ relationField: key.optional(), currentRecord: z.literal(true).optional() })
   .refine(value => !!value.relationField !== !!value.currentRecord)

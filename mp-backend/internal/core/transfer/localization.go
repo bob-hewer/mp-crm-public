@@ -223,6 +223,10 @@ func (b *presentationBuilder) checkTranslations(sections map[string][]byte) erro
 				}
 				if _, _, ok := b.cat.RecordField(key, target); ok {
 					b.WarnAt("legacy_ui_caption_kept", loc)
+				} else if role := b.pipelines[object].replacedFieldRole(field); role != "" {
+					if name != legacyPipelineCaptions[lang][role] {
+						b.WarnAt("legacy_pipeline_presentation", loc)
+					}
 				} else {
 					b.WarnAt("legacy_ui_translation", loc)
 				}
@@ -243,6 +247,13 @@ var legacyObjectCaptions = map[string]map[string]entityCaptions{
 		"Contact": {"Контакт", "Контакты", map[string]string{"name": "Имя"}},
 		"Tag":     {"Тег", "Теги", map[string]string{"name": "Название", "color": "Цвет", "isPrivate": "Приватный", "owner": "Владелец"}},
 	},
+}
+
+// V1 wrote these labels into translations when adding a pipeline. Only
+// exact matches are generated defaults, even for custom field keys.
+var legacyPipelineCaptions = map[string]map[string]string{
+	"en": {"model": "Pipeline", "enteredAt": "Stage entry time", "duration": "Time in stage"},
+	"ru": {"model": "Пайплайн", "enteredAt": "Дата входа на стадию", "duration": "Время на стадии"},
 }
 
 var legacyScheduleCaptions = map[string]map[string]string{

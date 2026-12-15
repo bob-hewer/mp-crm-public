@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/presentation"
@@ -121,6 +122,48 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 	return out, nil
 }
 
+// Compare the duration with the distance to the lower boundary. Adding
+// arbitrary integer seconds to a timestamp could overflow PostgreSQL's
+// range. Resolve every input with the regular filter and row-scope checks.
+func (t *recordTx) calendarOverlap(plan *selection, s presentation.Source, from time.Time) error {
+	compiler := filterCompiler{tx: t, object: s.Object, plan: plan, args: &plan.args}
+	start, err := compiler.resolve(s.StartField)
+	if err != nil {
+		return err
+	}
+	duration, err := compiler.resolve(s.DurationField)
+	if err != nil {
+		return err
+	}
+	bound := addArg(&plan.args, from) + "::timestamptz"
+	distance := "extract(epoch FROM (" + bound + " - " + start.sql + "))"
+	guard := "(" + start.guard + ") AND (" + duration.guard + ")"
+	if s.AllDayField != "" {
+		flag, err := compiler.resolve(s.AllDayField)
+		if err != nil {
+			return err
+		}
+		guard += " AND (" + flag.guard + ")"
+		// Subtract local wall times for whole days, including 23/25-hour days.
+		zone := addArg(&plan.args, from.Location().String()) + "::text"
+		distance = "CASE WHEN " + flag.sql + " AND mod(" + duration.sql + ",86400)=0 THEN " +
+			"extract(epoch FROM (timezone(" + zone + "," + bound + ") - timezone(" + zone + "," + start.sql + "))) ELSE " + distance + " END"
+	}
+	overlap := "((" + duration.sql + " IS NULL AND " + start.sql + " >= " + bound + ") OR (" +
+		duration.sql + " > 0 AND " + duration.sql + " > " + distance + "))"
+	if s.EndField != "" {
+		end, err := compiler.resolve(s.EndField)
+		if err != nil {
+			return err
+		}
+		guard += " AND (" + end.guard + ")"
+		overlap = "((" + end.sql + " > " + bound + " AND " + end.sql + " > " + start.sql +
+			") OR (" + end.sql + " IS NULL AND " + overlap + "))"
+	}
+	plan.from += " AND " + guard + " AND " + overlap
+	return nil
+}
+
 func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c presentation.Calendar) (presentation.CalendarPage, error) {
 	loc, err := c.Location()
 	if err != nil {
@@ -144,7 +187,16 @@ func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c p
 			if err != nil {
 				return err
 			}
-			pages[i], err = t.viewPage(s.Object, q)
+			plan, err := t.viewPlan(s.Object, q)
+			if err != nil {
+				return err
+			}
+			if s.DurationField != "" {
+				if err = t.calendarOverlap(&plan, s, c.Start(loc)); err != nil {
+					return err
+				}
+			}
+			pages[i], err = t.pageFromSelection(s.Object, q, plan)
 			if err != nil {
 				return err
 			}

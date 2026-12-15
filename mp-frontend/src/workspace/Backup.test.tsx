@@ -218,6 +218,26 @@ it('requires confirmation even with details alone and only shows bounded schema 
   expect(document.body).not.toHaveTextContent(/private|ref5/i)
 })
 
+it('distinguishes inactive board positions from lost ranks and missing pipeline layouts', async () => {
+  const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
+    { code: 'legacy_board_inactive', count: 4, examples: [
+      { section: 'kanban', object: 'Order', field: 'status', setting: 'columnMismatch' },
+    ] },
+    { code: 'legacy_board_position', count: 1, examples: [
+      { section: 'kanban', object: 'Order', field: 'status', setting: 'missingRecord' },
+    ] },
+    { code: 'legacy_pipeline_presentation', count: 2 },
+  ] }))
+  await click('Preview import')
+  await screen.findByText('Warnings · 3')
+  act(() => i18n.activate('ru'))
+  await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 4/ }))
+  await userEvent.click(screen.getByRole('button', { name: /Срабатываний · 1/ }))
+  expect(screen.getByText(/Order.*status.*другой колонки/)).toBeVisible()
+  expect(screen.getByText(/Order.*status.*запись не найдена/)).toBeVisible()
+  expect(screen.getByText(/истории переходов/)).toBeVisible()
+})
+
 it('locates a dashboard widget without exposing its contents', async () => {
   const { i18n } = await mount(Response.json(entire), Response.json({ ...restored, warningDetails: [
     { code: 'legacy_dashboard_style', count: 1, examples: [

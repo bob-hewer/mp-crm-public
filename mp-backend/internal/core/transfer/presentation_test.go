@@ -85,6 +85,86 @@ func TestLegacyPresentation(t *testing.T) {
 	}
 }
 
+func TestLegacyPresentationCardWidths(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	user := records.NewID()
+	result, err := ConvertPresentation(cat, map[string][]byte{
+		"instancePreferences": []byte(`{"cardWidths":{"standard":720,"full":1280},"records":{"Task":{"paneWidth":240,"columns":["name"],"widths":{"name":315}}}}`),
+		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+			"user_id": user, "values_json": `{"scopes":{"global":{"cardWidths":{"standard":940}},"objectViews":{"records":{"Task":{"paneWidth":1600,"view":"table"}}}}}`,
+		}}),
+	})
+	if err != nil || len(result.WarningDetails) != 0 || len(result.Preferences) != 2 {
+		t.Fatal(err, result.WarningDetails, result.Preferences)
+	}
+	shared, personal := result.Preferences[0], result.Preferences[1]
+	if shared.User != "" || string(shared.Values["cardWidth"]) != "720" ||
+		!strings.Contains(string(shared.Values["recordViews.Task"]), `"width":315`) ||
+		personal.User != user || string(personal.Values["cardWidth"]) != "940" ||
+		!strings.Contains(string(personal.Values["recordViews.Task"]), `"mode":"table"`) {
+		t.Fatal(shared, personal)
+	}
+}
+
+func TestLegacyPresentationOrderCalendar(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Order.json": {Data: []byte(`{"fields":{
+		"scheduleStart":{"type":"datetime"},"scheduleEnd":{"type":"datetime"},"scheduleAllDay":{"type":"boolean"},
+		"scheduleDuration":{"type":"duration"},"privateDuration":{"type":"integer","settings":{"query":{"filter":false}}}
+	}}`)}})
+	sections := map[string][]byte{"entity:Order": []byte(`{"key":"Order","ui":{"recordViews":{"calendar":{"enabled":true,
+		"startField":"scheduleStart","endField":"scheduleEnd","allDayField":"scheduleAllDay","durationField":"scheduleDuration"}}}}`)}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 1 {
+		t.Fatal(err, result)
+	}
+	view := string(result.Preferences[0].Values["recordViews.Order"])
+	if !strings.Contains(view, `"durationField":"scheduleDuration"`) || !strings.Contains(view, `"allDayField":"scheduleAllDay"`) {
+		t.Fatal(view)
+	}
+	sections["entity:Order"] = []byte(`{"key":"Order","ui":{"recordViews":{"calendar":{"enabled":true,
+		"startField":"scheduleStart","allDayField":"scheduleEnd","durationField":"privateDuration"}}}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || len(result.WarningDetails) != 1 || result.WarningDetails[0].Code != "legacy_calendar_mapping" ||
+		result.WarningDetails[0].Count != 2 || strings.Contains(string(result.Preferences[0].Values["recordViews.Order"]), "privateDuration") {
+		t.Fatal(err, result)
+	}
+}
+
+func TestLegacyPresentationTaskCalendar(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	result, err := ConvertPresentation(cat, map[string][]byte{
+		"entity:Task": []byte(`{"key":"Task","ui":{"recordViews":{"calendar":{"enabled":true,
+			"startField":"startAt","endField":"scheduledEndAt","durationField":"duration",
+			"allDayField":"allDay","colorField":"priority","defaultView":"week"}}}}`),
+	})
+	if err != nil || len(result.Preferences) != 1 {
+		t.Fatal(err, result)
+	}
+	views := string(result.Preferences[0].Values["recordViews.Task"])
+	for _, mapping := range []string{`"startField":"start"`, `"endField":"end"`, `"colorField":"priority"`,
+		`"allDayField":"allDay"`, `"durationField":"duration"`} {
+		if !strings.Contains(views, mapping) {
+			t.Fatal(views, result.WarningDetails)
+		}
+	}
+	if len(result.Warnings) != 0 {
+		t.Fatal(result.WarningDetails)
+	}
+	field, _, ok := cat.RecordField("Task", "priority")
+	var options []struct{ Key, Color string }
+	if !ok || field.Type != "enum" || json.Unmarshal(field.Settings["options"], &options) != nil ||
+		!slices.Equal(options, []struct{ Key, Color string }{
+			{"low", "#64748b"}, {"normal", "#2563eb"}, {"high", "#c2410c"}, {"urgent", "#dc2626"},
+		}) {
+		t.Fatal(field)
+	}
+	plan := RestorePlan{}
+	values, err := plan.restoreValues(cat, records.Ref{Object: "Task", ID: records.NewID()}, map[string]any{"priority": "urgent", "allDay": true})
+	if err != nil || len(plan.Warnings) != 0 || values["priority"] != "urgent" || values["allDay"] != true {
+		t.Fatal(err, values, plan.Warnings)
+	}
+}
+
 func TestLegacyPresentationCardTitle(t *testing.T) {
 	files := fstest.MapFS{}
 	cat := publishEntities(t, entityCatalog(t, files), files, map[string][]byte{
@@ -726,6 +806,39 @@ func TestLegacyPresentationListColumnWarnings(t *testing.T) {
 			t.Fatal(test.settings, err, result.Warnings)
 		}
 		requireLayoutWarning(t, result, test.code, WarningLocation{Object: "Task", Field: test.field, Section: "list", Setting: test.setting})
+	}
+}
+
+func TestLegacyPresentationCalendarHeight(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	user := records.NewID()
+	result, err := ConvertPresentation(cat, map[string][]byte{
+		"entity:Task": []byte(`{"key":"Task","ui":{"recordViews":{"calendar":{"enabled":true,
+			"startField":"startAt","defaultView":"day","startHour":9,"endHour":20}}}}`),
+		"instancePreferences": []byte(`{"calendar":{"defaultView":"week","allDayHeight":56},
+			"records":{"Task":{"allDayHeight":24}}}`),
+		"preferences": entityJSON(map[string]any{"mp_user_preference/1": map[string]string{
+			"user_id": user, "values_json": `{"scopes":{"calendar":{"calendar":{"startHour":7},"records":{"Task":{"allDayHeight":600}}}}}`,
+		}}),
+	})
+	if err != nil || len(result.WarningDetails) != 0 || len(result.Preferences) != 2 {
+		t.Fatal(err, result.WarningDetails, result.Preferences)
+	}
+	for i, height := range []int{24, 600} {
+		values := result.Preferences[i].Values
+		var view struct {
+			Tabs map[string]struct{ Display map[string]any }
+		}
+		var global struct{ Display map[string]any }
+		if json.Unmarshal(values["recordViews.Task"], &view) != nil || json.Unmarshal(values["calendar"], &global) != nil {
+			t.Fatal(values)
+		}
+		display := view.Tabs["calendar"].Display
+		if display["allDayHeight"] != float64(height) || display["period"] != "day" || display["startHour"] != float64(9) ||
+			display["endHour"] != float64(20) || global.Display["allDayHeight"] != float64(56) ||
+			global.Display["period"] != "week" || global.Display["startHour"] != float64(8-i) {
+			t.Fatal(i, display, global.Display)
+		}
 	}
 }
 

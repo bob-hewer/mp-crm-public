@@ -29,6 +29,21 @@ describe('dashboard definitions', () => {
     expect(cardAnalytics.safeParse({ ...source, field: undefined }).success).toBe(false)
     expect(cardAnalytics.safeParse({ ...source, relationField: '' }).success).toBe(false)
   })
+  it('accepts metric appearance only on metrics and keeps dashboard headings out of card sources', () => {
+    const source = { id: 'm', title: 'Deals', object: 'Deal', kind: 'metric', op: 'count', alignment: 'right', textColor: '#88AaDD' }
+    const card = { ...source, currentRecord: true }
+    const widget = { ...metric, ...source, hideTitle: true }
+    const parse = (patch: object) => dashboard.safeParse({ ...base, tabs: [{ ...base.tabs[0], widgets: [{ ...widget, ...patch }] }] })
+    expect(parse({}).data?.tabs[0].widgets).toEqual([widget])
+    expect(cardAnalytics.parse(card)).toEqual(card)
+    expect(cardAnalytics.safeParse({ ...card, hideTitle: true }).success).toBe(false)
+    expect(parse({ hideTitle: 'yes' }).success).toBe(false)
+    for (const patch of [{ textColor: 'var(--accent)' }, { textColor: '#000' }, { textColor: '#88888888' },
+      { alignment: 'justify' }, { kind: 'list' }, { kind: 'line', group: 'phase' }, { style: {} }]) {
+      expect(parse(patch).success).toBe(false)
+      expect(cardAnalytics.safeParse({ ...card, ...patch }).success).toBe(false)
+    }
+  })
   it('validates the group and value of a chart and the projection of a table', () => {
     for (const patch of [{ kind: 'bar' }, { op: 'sum' }, { kind: 'table' }, { kind: 'other' }]) {
       expect(dashboard.safeParse({ ...base, tabs: [{ ...base.tabs[0], widgets: [{ ...metric, ...patch }] }] }).success).toBe(false)

@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { CrmField } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { NumberControl } from '../ui/ValueControls'
 import { Choice, Toggle } from './BuilderFields'
 import {
-  calendarFields, configuredSource, defaultMapping, initialDisplay, titleFields, type CalendarSource,
+  calendarFields, configuredSource, defaultMapping, initialDisplay, timeFields, titleFields, type CalendarSource,
   type GlobalCalendar, type Mapping,
 } from './calendar-model'
 import { usePlanningLabels } from './planning-labels'
@@ -39,16 +41,23 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
     if (!mapping) return
     // Omit cleared optional keys from the JSON preference document.
     const next = { ...mapping, ...patch }
+    if (patch.startField && source.schema.fields[patch.startField]?.attributes[0]?.kind !== 'datetime') {
+      delete next.durationField
+      delete next.allDayField
+    }
     if (!next.endField) delete next.endField
     if (!next.titleField) delete next.titleField
     if (!next.colorField) delete next.colorField
+    if (!next.durationField) delete next.durationField
+    if (!next.allDayField) delete next.allDayField
     change({ ...objects, [object]: next })
   }
   function fields(key: keyof Mapping, choices: string[]) {
     const value = mapping?.[key]
     if (!choices.length && !value) return null
     const start = key === 'startField'
-    const none = key === 'endField' ? 'point' : key === 'titleField' ? 'objectName' : 'noColor'
+    const none = key === 'endField' ? 'point' : key === 'titleField' ? 'objectName' :
+      key === 'colorField' ? 'noColor' : 'noMapping'
     return <Choice dark={dark} label={t(key)} items={start ? choices : ['$none', ...choices]}
       value={value && choices.includes(value) ? value : value || start ? '' : '$none'}
       display={id => id === '$none' ? t(none) : label(id, source.schema.fields[id])}
@@ -73,6 +82,17 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
             <Choice dark={dark} label={t('endHour')} items={hours.slice(display.startHour + 1)} value={String(display.endHour)}
               display={time} change={value => setDisplay({ ...display, endHour: Number(value) })} />
           </div>
+          <CrmField dark={dark} standalone fieldType="integer" widthUnits="full" label={t('allDayHeight')}
+            description={t('allDayHeightHint')}>
+            {control => <NumberControl {...control} min={24} max={600} step={1} value={display.allDayHeight ?? null}
+              increase={t('increaseHeight')} decrease={t('decreaseHeight')}
+              onValueChange={value => {
+                const next = { ...display }
+                if (value === null) delete next.allDayHeight
+                else if (Number.isInteger(value) && value >= 24 && value <= 600) next.allDayHeight = value
+                setDisplay(next)
+              }} />}
+          </CrmField>
           {global && <>
             <Toggle dark={dark} label={t('colorByObject')} checked={colorByObject} change={setColor} />
             {!!source && <Choice dark={dark} label={t('source')} items={[...names.keys()]} value={object}
@@ -82,6 +102,8 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
             {!valid && <Alert dark={dark} tone="warning" title={t('missingField')} />}
             {fields('startField', calendarFields(source.schema))}
             {fields('endField', calendarFields(source.schema, mapping.startField))}
+            {fields('durationField', timeFields(source.schema, mapping.startField, 'integer'))}
+            {fields('allDayField', timeFields(source.schema, mapping.startField, 'boolean'))}
             {fields('titleField', titleFields(source.schema))}
             {(!global || !colorByObject) && fields('colorField', enumColors(source.schema))}
             <ButtonControl label={t('resetMapping')} appearance={dialogSecondary(dark)} onClick={() => {

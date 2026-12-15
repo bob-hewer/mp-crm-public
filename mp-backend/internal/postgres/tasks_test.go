@@ -156,7 +156,9 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := next.Definitions()
-	for object, fields := range map[string][]string{"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}} {
+	for object, fields := range map[string][]string{
+		"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority"},
+	} {
 		for _, field := range fields {
 			delete(defs.Objects[object].Fields, field)
 			delete(defs.Objects[object].Relations, field)
@@ -192,8 +194,15 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	if err != nil || got.Values["folderId"] != folder.ID || got.Values["ownerId"] != nil {
 		t.Fatal(err, got.Values)
 	}
-	if _, err := r.Get(ctx, admin, "Task", task.ID); err != nil {
-		t.Fatal(err)
+	previous, err := r.Get(ctx, admin, "Task", task.ID)
+	if err != nil || previous.Values["priority"] != nil || previous.Values["allDay"] != nil {
+		t.Fatal(err, previous.Values)
+	}
+	updated, err := r.Update(ctx, admin, "Task", task.ID, records.Change{Version: previous.Version, Values: map[string]any{
+		"priority": "high", "allDay": true,
+	}})
+	if err != nil || updated.Values["priority"] != "high" || updated.Values["allDay"] != true {
+		t.Fatal(err, updated.Values)
 	}
 	if _, err := r.Update(ctx, admin, "TaskList", list.ID, records.Change{Version: got.Version, Values: map[string]any{"ownerId": user}}); err == nil {
 		t.Fatal("an ordinary write replaced a restored owner")

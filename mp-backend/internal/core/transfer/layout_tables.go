@@ -81,15 +81,15 @@ func (c *cardBuilder) expandedTable(target, widget string, base tableColumns, se
 			// A hidden field can trigger a warning only when explicitly named.
 			order = nil
 			for _, raw := range defaults.ColumnOrder {
-				if key := c.tableColumn(target, raw); key != "" {
+				if key, warning := c.tableColumn(target, raw); key != "" {
 					order = append(order, key)
 				} else {
-					c.WarnAt("legacy_placement_field", WarningLocation{Object: target, Field: raw, Section: c.kind, Setting: "columnOrder"})
+					c.WarnAt(warning, WarningLocation{Object: target, Field: raw, Section: c.kind, Setting: "columnOrder"})
 				}
 			}
 			fields, _ := c.cat.RecordFields(target)
 			for _, key := range fields {
-				if c.tableColumn(target, key) != "" {
+				if column, _ := c.tableColumn(target, key); column != "" {
 					source.Columns = append(source.Columns, key)
 				}
 			}
@@ -121,6 +121,25 @@ type oldRelationView struct {
 	CardFields, CalendarFields, Filters, Sort, Colors json.RawMessage
 }
 
+type oldRelatedViews struct{ kanban, calendar bool }
+
+// V1 always rendered the embedded table. In its expanded dialog additional
+// views required both an inverse relation and an enabled target view.
+func (c *cardBuilder) relatedViewAvailable(name, mode string) bool {
+	binding, exists := c.cat.RelationBinding(c.object, name)
+	enabled, known := c.relatedViews[binding.TargetObject]
+	if !exists || !known {
+		return true
+	}
+	if binding.InverseField == "" && !factoryObject(c.source) {
+		return false
+	}
+	if mode == "kanban" {
+		return enabled.kanban
+	}
+	return enabled.calendar
+}
+
 func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *cardPlacement) {
 	display := ""
 	if item.MiniTable != nil {
@@ -147,8 +166,18 @@ func (c *cardBuilder) relationPlacement(name string, item oldWidget, settings *c
 		if view.AllowAdd != nil && !*view.AllowAdd {
 			settings.AllowAdd = view.AllowAdd
 		}
-		if len(view.Views) > 0 && !slices.Equal(view.Views, []string{"table"}) ||
-			configured(view.CardFields) || configured(view.CalendarFields) ||
+		for _, mode := range view.Views {
+			switch mode {
+			case "table":
+			case "kanban", "calendar":
+				if c.relatedViewAvailable(name, mode) {
+					c.warnLayout("legacy_relation_view", item.Field, mode)
+				}
+			default:
+				c.warnLayout("legacy_relation_view", item.Field, "view")
+			}
+		}
+		if len(view.Views) == 0 && (configured(view.CardFields) || configured(view.CalendarFields)) ||
 			settings.RelationView != "table" && (len(view.Columns) > 0 || len(view.Widths) > 0) {
 			c.warnLayout("legacy_relation_view", item.Field, "view")
 		}
@@ -260,20 +289,38 @@ func (b *presentationBuilder) listField(object, key string) (metadata.Field, met
 
 func (b *presentationBuilder) listColumn(object, raw, section string) string {
 	key := viewFieldKey(object, raw)
-	if _, _, visible := b.listField(object, key); !visible {
+	if field, _, visible := b.listField(object, key); !visible {
+		if section == "list" && b.hiddenTagMembership(object, key, field) {
+			return ""
+		}
 		setting := "columns"
 		if section == "kanban" {
 			setting = "fields"
 		}
-		b.WarnAt("legacy_placement_field", WarningLocation{Object: object, Field: raw, Section: section, Setting: setting})
+		b.WarnAt(b.placementWarning(object, raw), WarningLocation{Object: object, Field: raw, Section: section, Setting: setting})
 		return ""
 	}
 	return key
 }
 
+// V1 added a managed relation to the tag catalog to ordinary objects.
+// The default list contained its key, but the client never drew a column.
+func (b *presentationBuilder) hiddenTagMembership(object, key string, field metadata.Field) bool {
+	if key != "tags" && !strings.HasPrefix(key, "crmTags") {
+		return false
+	}
+	link, ok := b.cat.RelationBinding(object, key)
+	if !ok || link.TargetObject != "Tag" || link.InverseField != "" || link.OwnerCardinality != "many" {
+		return false
+	}
+	var flags struct{ List, LayoutEditor *bool }
+	return json.Unmarshal(field.Settings["presentation"], &flags) == nil &&
+		flags.List != nil && !*flags.List && flags.LayoutEditor != nil && !*flags.LayoutEditor
+}
+
 // Legacy display paths start at the member object. They cross exactly one
 // non-polymorphic to-one relation and end at a readable non-relation field.
-func (c *cardBuilder) tableColumn(target, raw string) string {
+func (c *cardBuilder) tableColumn(target, raw string) (column, warning string) {
 	link, child, related := strings.Cut(raw, ".")
 	prefix := ""
 	if related {
@@ -281,23 +328,23 @@ func (c *cardBuilder) tableColumn(target, raw string) string {
 		_, kind, readable := c.tableField(target, link)
 		_, object, ok := c.cat.DisplayLink(target, link)
 		if !readable || kind.Relation != "one" || !ok || !c.cat.ObjectUse(object).Visible {
-			return ""
+			return "", "legacy_placement_field"
 		}
 		target, raw, prefix = object, child, link+"."
 	}
 	key := viewFieldKey(target, raw)
 	field, kind, ok := c.tableField(target, key)
 	if !ok || field.Type == "rich_text" || kind.Component == "rich_text" || related && kind.Relation != "" {
-		return ""
+		return "", c.placementWarning(target, raw)
 	}
 	if related && field.Settings["presentation"] != nil {
 		var flags struct{ Detail, List *bool }
 		if json.Unmarshal(field.Settings["presentation"], &flags) != nil ||
 			flags.Detail != nil && !*flags.Detail && flags.List != nil && !*flags.List {
-			return ""
+			return "", "legacy_placement_field"
 		}
 	}
-	return prefix + key
+	return prefix + key, ""
 }
 
 func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColumns {
@@ -309,9 +356,9 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 		result.Columns = []string{}
 	}
 	for _, raw := range source.Columns {
-		key := c.tableColumn(target, raw)
+		key, warning := c.tableColumn(target, raw)
 		if key == "" {
-			warn("legacy_placement_field", raw, "columns")
+			warn(warning, raw, "columns")
 			continue
 		}
 		if slices.Contains(result.Columns, key) {
@@ -326,11 +373,12 @@ func (c *cardBuilder) tableColumns(target string, source tableColumns) tableColu
 	}
 	// A user can resize a column and hide it without resetting its width.
 	for _, raw := range slices.Sorted(maps.Keys(source.Widths)) {
-		key, width := c.tableColumn(target, raw), source.Widths[raw]
+		key, warning := c.tableColumn(target, raw)
 		if key == "" {
-			warn("legacy_placement_field", raw, "widths")
+			warn(warning, raw, "widths")
 			continue
 		}
+		width := source.Widths[raw]
 		if width < 60 || width > 1600 {
 			warn("legacy_placement_size", raw, "widths")
 			continue

@@ -125,11 +125,14 @@ export function Dashboard(props: Props) {
       { id: 'remove', label: d('removeWidget'), onClick: () => show({ kind: 'removeWidget', widget }) },
     )
     const label = t('more') + ' · ' + widget.title
-    return <div key={widget.id} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-divider bg-surface">
-      <header className="flex shrink-0 items-center gap-1 px-2 py-1">
+    // Keep the action menu beside a titleless widget. Editing still needs
+    // the full-width drag handle, even when the heading is visually hidden.
+    const sideMenu = widget.hideTitle && !editing
+    return <div key={widget.id} className={`flex min-h-0 min-w-0 overflow-hidden rounded-lg border border-divider bg-surface ${sideMenu ? 'flex-row-reverse' : 'flex-col'}`}>
+      <header className={sideMenu ? 'flex shrink-0 items-start pe-1 pt-1' : 'flex shrink-0 items-center gap-1 px-2 py-1'}>
         <h2 className={editing && !compact ? 'dashboard-grip flex min-w-0 flex-1 cursor-move items-center gap-1 font-semibold' : 'min-w-0 flex-1 font-semibold'}>
           {editing && !compact && <IconGripVertical aria-hidden className="size-icon-sm shrink-0" />}
-          <span className="truncate">{widget.title}</span>
+          <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
         </h2>
         <ActionMenu label={label} appearance={action} items={options} trigger={<MoreButton aria-label={label} />} />
       </header>
@@ -174,7 +177,7 @@ export function Dashboard(props: Props) {
       {dialog?.kind === 'expand' && <Modal open onClose={close} title={dialog.widget.title}>
         <div className="flex h-[92dvh] w-[94dvw] flex-col">
           <header className="flex items-center justify-between p-2">
-            <h2 className="font-semibold">{dialog.widget.title}</h2>
+            <h2 className="font-semibold"><span className={dialog.widget.hideTitle ? 'sr-only' : undefined}>{dialog.widget.title}</span></h2>
             <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
           </header>
           <Source {...props} widget={dialog.widget} />
@@ -216,7 +219,7 @@ function Source({ items, dark, csrfToken, widget, open }: Props & { widget: Widg
   const { t, i18n, input, problem } = useDashboardLabels(dark)
   const allowed = items.some(item => item.object === widget.object && item.actions.includes('read'))
   const result = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), enabled: allowed })
-  return <div className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
     {!allowed ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
       result.isError ? <>
         <Alert dark={dark} tone="warning" title={problem(result.error)} />

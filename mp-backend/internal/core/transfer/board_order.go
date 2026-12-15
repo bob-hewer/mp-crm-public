@@ -34,64 +34,69 @@ func sourceTaskStages(settings map[string]any) taskBoardStages {
 	return stages
 }
 
-func (stages taskBoardStages) status(values map[string]any, column string) string {
-	if values == nil {
-		return ""
-	}
-	if values["boardId"] == nil && values["stageId"] == nil && column == "u" {
+func (stages taskBoardStages) status(values map[string]any) string {
+	if values["boardId"] == nil && values["stageId"] == nil {
 		if values["status"] != nil {
 			return stringValue(values, "status")
 		}
 		return backlogStatus(values)
 	}
-	board, stage := stringValue(values, "boardId"), stringValue(values, "stageId")
-	// Match the original stage before merging equal roles into a status.
-	// Otherwise a stale rank from another stage would become active again.
-	if board == "" || stage == "" || column != "v:"+stage {
-		return ""
-	}
-	return stages[board][stage]
+	return stages[stringValue(values, "boardId")][stringValue(values, "stageId")]
 }
 
-func (b *presentationBuilder) boardPosition(owner string, values, rows map[string]any, rank int64, stages taskBoardStages) (BoardPosition, bool) {
-	key, ok := strings.CutPrefix(stringValue(values, "status_field_id"), owner+".")
+const inactiveBoardPosition = "columnMismatch"
+
+func (b *presentationBuilder) boardPosition(owner, key string, values, rows map[string]any, rank int64, stages taskBoardStages) (BoardPosition, string) {
+	if owner == "" || key == "" {
+		return BoardPosition{}, "unsupportedField"
+	}
 	object := DestinationObject(owner)
 	field := viewFieldKey(object, key)
 	id, column := stringValue(values, "record_id"), stringValue(values, "column_key")
-	row, exists := rows[id]
-	if !ok || !exists || !records.ValidID(id) || owner == "" || key == "" {
-		return BoardPosition{}, false
+	source := property(rows[id], "values")
+	if !records.ValidID(id) || source == nil {
+		return BoardPosition{}, "missingRecord"
 	}
 	choices, valid := b.boardOptions(object, field)
 	if !valid {
-		return BoardPosition{}, false
+		return BoardPosition{}, "unsupportedField"
 	}
-	source := property(row, "values")
-	value := source[key]
-	if owner == "Task" && key == "stageId" {
-		status := stages.status(source, column)
-		if !slices.Contains(choices, status) {
-			return BoardPosition{}, false
-		}
-		// Different boards or stages may share a status. Preserve each
-		// stage's ranks and leave ties to the ordinary board ID ordering.
-		return BoardPosition{object, field, "v:" + status, id, rank}, true
+	if column != "u" && (!strings.HasPrefix(column, "v:") || len(column) == 2) {
+		return BoardPosition{}, "unknownOption"
 	}
-	if value == nil {
-		if column != "u" {
-			return BoardPosition{}, false
-		}
-	} else {
+	value, present := source[key]
+	current := "u"
+	taskStage := owner == "Task" && key == "stageId"
+	if value != nil {
 		status, ok := value.(string)
 		if checked, boolean := value.(bool); boolean {
 			kind, _, known := b.cat.RecordField(object, field)
 			status, ok = strconv.FormatBool(checked), known && kind.Type == "boolean"
 		}
-		if !ok || !slices.Contains(choices, status) || column != "v:"+status {
-			return BoardPosition{}, false
+		if !ok || !taskStage && !slices.Contains(choices, status) {
+			return BoardPosition{}, "unknownOption"
 		}
+		current = "v:" + status
 	}
-	return BoardPosition{object, field, column, id, rank}, true
+	target := current
+	if taskStage {
+		status := stages.status(source)
+		if !slices.Contains(choices, status) {
+			return BoardPosition{}, "unknownOption"
+		}
+		// Merged stages keep their ranks and use ordinary ID ordering for ties.
+		target = "v:" + status
+	}
+	// V1 joined ranks by the exact source column, including "u" for SQL NULL.
+	// A status change outside the board could leave a dormant row. Compare
+	// before merging stages and never infer a mismatch from a missing field.
+	if !present && !(taskStage && column == "u") {
+		return BoardPosition{}, "unknownOption"
+	}
+	if column != current {
+		return BoardPosition{}, inactiveBoardPosition
+	}
+	return BoardPosition{object, field, target, id, rank}, ""
 }
 
 // V1 ordered a board by manual rank. A configured record sort is the

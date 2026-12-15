@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- [Calendars](docs/architecture/GO_PRESENTATION.md#object-and-global-calendars) can use a duration and an all-day flag and remember the all-day row height. Tasks keep priority colors and the all-day flag across repeats.
 - [Kanban](docs/architecture/RECORD_VIEWS.md) supports manual card positions, automatic ordering by saved sort rules, custom column order and per-column totals. A stage move can collect required fields on the board.
 - One object can have several [pipelines](docs/architecture/GO_PIPELINES.md). Widgets show transition counts and total or average time by stage. [Summary tables](docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals) group several measures together. Card widgets can use the open record or linked records.
 - The [v1 importer](docs/architecture/GO_LEGACY_IMPORT.md) restores compatible pipelines, board positions, task owners, resource booking restrictions, analytics and arithmetic filters including division. Filters support the current user, today's date, the current instant and current or previous calendar periods.
@@ -83,6 +84,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- ZIP v1 migration restores compatible earlier phone and email history, metric formatting and calendar mappings. Preview distinguishes inactive board positions and generated pipeline fields from missing data.
 - [ZIP v1 import](docs/architecture/GO_LEGACY_IMPORT.md#reading-the-preview-and-receipt) preserves manual task positions across stage conversion and stops reporting skipped fields introduced by automatic column selection. Preview and receipt show how often each warning occurred and where to check the affected settings.
 - Packaged clients display processed row counts, validation parameters and tag names in translated messages. The import review and completion screens now have the same substitutions in development and release builds.
 - [Whole-system ZIP migration](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration) restores compatible v1 appearance, captions, board settings and dynamic filters. The preview distinguishes an omitted filter from a change to sorting or colors. The workspace refreshes its theme and language after a successful transfer.

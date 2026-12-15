@@ -259,13 +259,15 @@ export function translateSchema(data: Schema, locale: string): Schema {
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
     const label = typeof translated === 'string' ? translated : !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
-    const task = data.object === 'Task' && (key === 'status' || key === 'repeat' || key === 'repeatWeekdays')
+    const priority = data.object === 'Task' && key === 'priority'
+    const task = data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
     if ((task || data.object === 'PlanningResource' && key === 'kind') && Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
         const key = typeof option === 'string' ? option :
-          option && typeof option === 'object' && !Array.isArray(option) && !option.label ? option.key : undefined
+          option && typeof option === 'object' && !Array.isArray(option) &&
+          (!option.label || priority && option.label === option.key) ? option.key : undefined
         if (typeof key !== 'string') return option
         const caption = task ? tasks[`tasks.${key}` as keyof typeof tasks]
           : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined

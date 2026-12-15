@@ -28,18 +28,20 @@ function startOfDay(raw: string, zone: string, offset = 0) {
   const day = Temporal.PlainDate.from(raw).add({ days: offset })
   return new Date(day.toZonedDateTime(zone).epochMilliseconds)
 }
-export type Source = {
-  object: string; startField: string; endField?: string; titleField?: string; label?: string; revision?: string
-  criteria?: Criteria; colorField?: string; colors?: Record<string, string>; color?: string
+export type Source = Mapping & {
+  object: string; label?: string; revision?: string
+  criteria?: Criteria; colors?: Record<string, string>; color?: string
 }
 const key = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 export const calendarMapping = z.strictObject({
   startField: key, endField: key.optional(), titleField: key.optional(), colorField: key.optional(),
+  allDayField: key.optional(), durationField: key.optional(),
 })
 export type Mapping = z.infer<typeof calendarMapping>
 export const calendarDisplay = z.strictObject({
   period: z.enum(['month', 'week', 'day', 'schedule', 'year']),
   startHour: z.int().min(0).max(23), endHour: z.int().min(1).max(24),
+  allDayHeight: z.int().min(24).max(600).optional(),
 }).refine(value => value.startHour < value.endHour)
 export type Display = z.infer<typeof calendarDisplay>
 export const initialDisplay: Display = { period: 'month', startHour: 0, endHour: 24 }
@@ -107,9 +109,20 @@ export function defaultMapping(schema: Schema): Mapping | undefined {
   return { startField, ...endField && { endField }, ...titleField && { titleField } }
 }
 
+export function timeFields(schema: Schema, start: string, kind: 'integer' | 'boolean') {
+  if (schema.fields[start]?.attributes[0]?.kind !== 'datetime') return []
+  return Object.keys(schema.fields).filter(key => {
+    const { multiple, relation, attributes } = schema.fields[key]
+    return !multiple && !relation && attributes.length === 1 && attributes[0].key === key &&
+      attributes[0].kind === kind && attributes[0].operators?.includes(kind === 'integer' ? 'gt' : 'eq')
+  })
+}
+
 export function configuredSource(schema: Schema, mapping: Mapping): Source | undefined {
-  const { startField, endField, titleField, colorField } = mapping
+  const { startField, endField, titleField, colorField, allDayField, durationField } = mapping
   if (!calendarFields(schema).includes(startField) || endField && !calendarFields(schema, startField).includes(endField) ||
+      allDayField && !timeFields(schema, startField, 'boolean').includes(allDayField) ||
+      durationField && !timeFields(schema, startField, 'integer').includes(durationField) ||
       titleField && !titleFields(schema).includes(titleField) || colorField && !enumColors(schema).includes(colorField)) return
   const colors = colorField ? Object.fromEntries(options(schema.fields[colorField])
     .flatMap(item => item.color ? [[item.key, item.color]] : [])) : undefined
@@ -129,8 +142,8 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   const body = {
     from: localDay(range.start, range.timeZone), to: localDay(range.end, range.timeZone), timeZone: range.timeZone ?? systemZone,
     sources: streams.map(({ index, cursor, limit }) => {
-      const { object, startField, endField, titleField, colorField, criteria } = sources[index]
-      return { object, startField, endField, titleField, colorField, query: {
+      const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria } = sources[index]
+      return { object, startField, endField, titleField, colorField, allDayField, durationField, query: {
         search: criteria?.search, filter: criteria?.filter, cursor, limit, fields: [], includeAvatar: false, includeCover: false,
       } }
     }),
@@ -181,11 +194,31 @@ export function calendarEntry(source: Source, { row, allDay }: z.infer<typeof ev
   const value = (key?: string) => key && row.ruleStates?.[key]?.visible !== false ? row.values[key] : undefined
   const start = value(source.startField)
   if (typeof start !== 'string') return
-  const date = allDay ? startOfDay(start, zone) : parseISO(start)
+  // A mapped whole-day timestamp still uses instants on the wire. Only a
+  // date-only source can be decoded and written as a plain calendar date.
+  const civil = allDay && !source.allDayField
+  const date = civil ? startOfDay(start, zone) : parseISO(start)
   const finish = value(source.endField)
-  const point = typeof finish !== 'string' || !finish
-  const end = point ? allDay ? startOfDay(start, zone, 1) : addHours(date, 1) :
-    allDay ? startOfDay(finish, zone) : parseISO(finish)
+  const seconds = value(source.durationField)
+  let end: Date
+  let point = false
+  if (typeof finish === 'string' && finish) {
+    end = civil ? startOfDay(finish, zone) : parseISO(finish)
+  } else if (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0) {
+    if (allDay && seconds % 86400 === 0) {
+      try {
+        end = new Date(Temporal.Instant.from(start).toZonedDateTimeISO(zone).add({ days: seconds / 86400 }).epochMilliseconds)
+      } catch {
+        // An arbitrary integer mapping can exceed the calendar's representable dates.
+        return
+      }
+    } else {
+      end = new Date(date.getTime() + seconds * 1000)
+    }
+  } else {
+    point = true
+    end = allDay ? startOfDay(localDay(date, zone), zone, 1) : addHours(date, 1)
+  }
   if (!(date < end)) return
   const label = value(source.titleField)
   const title = typeof label === 'string' && label || source.label || source.object
@@ -205,19 +238,22 @@ export function workspaceEntries(sources: Source[], pages: EventPage[], zone = s
     if (!entry) continue
     const id = item.source + ':' + source.object + ':' + entry.id
     const states = item.row.ruleStates
-    const end = source.endField
     const fieldsEditable = states?.[source.startField]?.editable !== false &&
-      (!end || states?.[end]?.visible !== false && states?.[end]?.editable !== false)
+      [source.endField, source.durationField].every(key => !key || states?.[key]?.visible !== false && states?.[key]?.editable !== false)
     entries.set(id, { ...entry, id, object: source.object, recordId: entry.id, sourceLabel: source.label || source.object, fieldsEditable })
   }
   return Array.from(entries.values()).sort((a, b) => +a.date - +b.date)
 }
 
 export function calendarMove(source: Source, item: Entry, range: CalendarRange, zone = systemZone) {
-  const encode = (date: Date) => item.allDay ? localDay(date, zone) : date.toISOString()
+  const encode = (date: Date) => item.allDay && !source.allDayField ? localDay(date, zone) : date.toISOString()
   return {
     object: source.object, id: item.id, version: item.version, startField: source.startField, start: encode(range.date),
-    ...(!item.point && source.endField ? { endField: source.endField, end: encode(range.end) } : {}),
+    ...(!item.point && (source.endField || source.durationField) ? {
+      end: encode(range.end),
+      ...source.endField && { endField: source.endField },
+      ...source.durationField && { durationField: source.durationField, ...item.allDay && { dayZone: zone } },
+    } : {}),
   }
 }
 

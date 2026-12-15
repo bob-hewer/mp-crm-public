@@ -176,8 +176,8 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false)
       if (writable('status')) edit(['completed', 'cancelled'].includes(String(row.values.status)) ? 'reopen' : 'complete')
-      if (writable('name') || writable('assignee')) edit('organize')
-      if (writable('start') || writable('deadline')) edit('schedule')
+      if (writable('name') || writable('assignee') || writable('priority')) edit('organize')
+      if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
       if (relate && writable('list')) edit('move')
       if (relate && targets.length) add('context', () => link(row))
@@ -285,7 +285,8 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences 
           <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
             options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
         </> :
-          selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} criteria={criteria} /> :
+          selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+            criteria={criteria} options={personal.tabs.calendar} /> :
           loadState ?? <TaskGantt key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
             catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
             total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}

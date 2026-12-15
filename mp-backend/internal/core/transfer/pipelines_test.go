@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 )
@@ -29,6 +32,87 @@ func pipelineSections() map[string][]byte {
  "transitions":[
  {"id":"11111111-1234-4123-a123-123456789017","fromStageId":"11111111-1234-4123-a123-123456789014","toStageId":"11111111-1234-4123-a123-123456789015","workflowIds":["11111111-1234-4123-a123-123456789020"]},
  {"id":"11111111-1234-4123-a123-123456789018","fromStageId":"11111111-1234-4123-a123-123456789014","toStageId":"11111111-1234-4123-a123-123456789016"}]}]}}`),
+	}
+}
+
+func publishPipelinePresentation(t *testing.T, source map[string][]byte) *metadata.Catalog {
+	t.Helper()
+	definitions := maps.Clone(source)
+	if err := preparePipelines(definitions); err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{}
+	old := entityCatalog(t, files)
+	changes, err := ConvertEntities(old, definitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return publishLegacyCaptions(t, old, files, changes, source)
+}
+
+func TestLegacyPipelineCaptions(t *testing.T) {
+	sections := pipelineSections()
+	sections["translations"] = []byte(`{
+		"ru":{"entities":{"Deal":{"fields":{"status":"Этап сделки","pipeline":"Пайплайн","stageEnteredAt":"Дата входа на стадию","stageDuration":"Время на стадии"}}}},
+		"en":{"entities":{"Deal":{"fields":{"status":"Deal stage","pipeline":"Pipeline","stageEnteredAt":"Stage entry time","stageDuration":"Time in stage"}}}}
+	}`)
+	cat := publishPipelinePresentation(t, sections)
+	messages := cat.Translations("Deal")
+	if messages["ru"].Fields["status"] != "Этап сделки" || messages["en"].Fields["status"] != "Deal stage" {
+		t.Fatal(messages)
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 {
+		t.Fatal(err, result.WarningDetails)
+	}
+	sections["translations"] = []byte(`{
+		"ru":{"entities":{"Deal":{"fields":{"pipeline":"Воронка продаж","stageEnteredAt":"Дата входа на стадию","removed":"Забытое поле"}}}},
+		"en":{"entities":{"Deal":{"fields":{"stageDuration":"Time in Stage"}}}}
+	}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_pipeline_presentation", "legacy_ui_translation"}) ||
+		result.WarningDetails[0].Count != 2 || result.WarningDetails[1].Count != 1 {
+		t.Fatal(err, result.WarningDetails)
+	}
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "pipeline", Section: "translations", Setting: "ru"})
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "stageDuration", Section: "translations", Setting: "en"})
+	requireLayoutWarning(t, result, "legacy_ui_translation", WarningLocation{Object: "Deal", Field: "removed", Section: "translations", Setting: "ru"})
+}
+
+func TestLegacyPipelinePlacementsFollowConfiguredRoles(t *testing.T) {
+	sections := pipelineSections()
+	sections["pipeline:Deal"] = bytes.Replace(sections["pipeline:Deal"], []byte(`"configuration":{`),
+		[]byte(`"configuration":{"pipelineField":"flow","enteredAtField":"since","durationField":"elapsed",`), 1)
+	sections["entity:Deal"] = []byte(strings.NewReplacer(
+		`"pipeline":`, `"flow":`, `"stageEnteredAt":`, `"since":`, `"stageDuration":`, `"stageDuration":{"type":"short_text"},"elapsed":`,
+	).Replace(string(sections["entity:Deal"])))
+	sections["translations"] = []byte(`{"en":{"entities":{"Deal":{"fields":{"flow":"Pipeline","elapsed":"Time in stage","stageDuration":"Custom duration"}}}}}`)
+	cat := publishPipelinePresentation(t, sections)
+	sections["layout:Deal:list"] = []byte(`{"entity":"Deal","kind":"list","formatVersion":3,
+		"blocks":[{"rows":[{"columns":[{"fields":["name","status","flow","stageDuration"]}]}]}]}`)
+	sections["layout:Deal:detail"] = []byte(`{"entity":"Deal","kind":"detail","formatVersion":3,"fields":["name","since","stageDuration","status"]}`)
+	sections["layout:Deal:create"] = []byte(`{"entity":"Deal","kind":"create","formatVersion":3,"fields":["elapsed"]}`)
+	sections["layout:Deal:mobile_detail"] = []byte(`{"entity":"Deal","kind":"mobile_detail","formatVersion":3,"fields":["stageDuration","status","flow"]}`)
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_pipeline_presentation"}) || result.WarningDetails[0].Count != 4 ||
+		len(result.Layouts) != 2 || len(result.Preferences) != 1 {
+		t.Fatal(err, result.WarningDetails, len(result.Layouts))
+	}
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "flow", Section: "list", Setting: "columns"})
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "since", Section: "detail", Setting: "fields"})
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "elapsed", Section: "create", Setting: "fields"})
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "flow", Section: "detail", Setting: "mobile"})
+	if cat.Translations("Deal")["en"].Fields["stageDuration"] != "Custom duration" ||
+		result.Layouts[0].Layout.Fields == nil || len(result.Layouts[0].Layout.Fields) != 0 ||
+		!slices.Equal(result.Layouts[1].Layout.Fields, []string{"stageDuration", "status"}) {
+		t.Fatal(result.Layouts)
+	}
+	var view struct {
+		Tabs map[string]struct{ Columns []records.ViewColumn }
+	}
+	if err := json.Unmarshal(result.Preferences[0].Values["recordViews.Deal"], &view); err != nil ||
+		!slices.Equal(view.Tabs["table"].Columns, []records.ViewColumn{{Field: "name"}, {Field: "status"}, {Field: "stageDuration"}}) {
+		t.Fatal(err, view)
 	}
 }
 
@@ -61,6 +145,32 @@ func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 		var field *records.FieldError
 		if err := preparePipelines(invalid); !errors.As(err, &field) || field.Code != "legacy_pipeline" {
 			t.Fatalf("did not reject %s: %v", section, err)
+		}
+	}
+}
+
+func TestLegacyPipelineRelatedColumns(t *testing.T) {
+	sections := pipelineSections()
+	sections["entity:Deal"] = bytes.Replace(sections["entity:Deal"], []byte(`"fields":{`), []byte(`
+		"relations":{"links":{"kind":"many_to_many","sourceField":"links","target":"Deal"},
+			"parent":{"kind":"many_to_one","sourceField":"parent","target":"Deal"}},
+		"fields":{"links":{"type":"relation_many"},"parent":{"type":"relation"},`), 1)
+	cat := publishPipelinePresentation(t, sections)
+	sections["layout:Deal:detail"] = []byte(`{"entity":"Deal","kind":"detail","formatVersion":5,
+		"tabs":[{"id":"related","widgets":[{"kind":"relation","id":"rows","field":"links","view":{
+			"views":["table"],"columns":["status","stageDuration","parent.stageEnteredAt","missing"],"widths":{"pipeline":120}
+		}}]}],"cardTabs":[{"id":"home","sectionIds":["related"]}]}`)
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Layouts) != 2 || !slices.Equal(result.Warnings, []string{"legacy_pipeline_presentation", "legacy_placement_field"}) ||
+		result.WarningDetails[0].Count != 6 || result.WarningDetails[1].Count != 2 {
+		t.Fatal(err, result.WarningDetails)
+	}
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "parent.stageEnteredAt", Section: "compact", Setting: "columns"})
+	requireLayoutWarning(t, result, "legacy_pipeline_presentation", WarningLocation{Object: "Deal", Field: "pipeline", Section: "compact", Setting: "widths"})
+	for _, layout := range result.Layouts {
+		table := relationGroups(t, layout, 1)[0].Settings["links"].Tables["Deal"]
+		if !slices.Equal(table.Columns, []string{"status"}) || len(table.Widths) != 0 {
+			t.Fatal(table)
 		}
 	}
 }
@@ -135,6 +245,15 @@ func TestLegacyPipelineAlternativesKeepTheirVisitsAndWidgetScope(t *testing.T) {
 	root := models["Deal"]
 	if root.Key != "sale" || root.Selector != "pipeline" || root.Select("support") == nil || len(root.Select("support").Transitions[0].Required) != 0 {
 		t.Fatal(root)
+	}
+	presentation := maps.Clone(sections)
+	presentation["translations"] = []byte(`{"ru":{"entities":{"Deal":{"fields":{"pipeline":"Направление продаж"}}}}}`)
+	presentation["layout:Deal:create"] = []byte(`{"entity":"Deal","kind":"create","formatVersion":3,"fields":["pipeline","name"]}`)
+	localized := publishPipelinePresentation(t, presentation)
+	layout, err := ConvertPresentation(localized, presentation)
+	if err != nil || len(layout.Warnings) != 0 || len(layout.Layouts) != 1 ||
+		!slices.Equal(layout.Layouts[0].Layout.Fields, []string{"pipeline"}) || localized.Translations("Deal")["ru"].Fields["pipeline"] != "Направление продаж" {
+		t.Fatal(err, layout.WarningDetails, layout.Layouts)
 	}
 	values := map[string]any{"record_id": "22222222-1234-4123-a123-123456789019", "status": "won", "pipeline": "22222222-1234-4123-a123-123456789013", "stageEnteredAt": "2026-02-01T04:05:06+03:00"}
 	sections["records:Deal"] = entityJSON(map[string]any{values["record_id"].(string): map[string]any{"identity": map[string]any{"id": values["record_id"]}, "values": values}})

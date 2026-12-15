@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "settings": {
     "titleField": "name"
   },
@@ -27,6 +27,17 @@
         "defaultValue": "open"
       }
     },
+    "priority": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          {"key": "low", "label": "low", "color": "#64748b"},
+          {"key": "normal", "label": "normal", "color": "#2563eb"},
+          {"key": "high", "label": "high", "color": "#c2410c"},
+          {"key": "urgent", "label": "urgent", "color": "#dc2626"}
+        ]
+      }
+    },
     "position": {
       "type": "integer",
       "settings": {
@@ -48,6 +59,13 @@
       "settings": {
         "min": 0,
         "max": 315360000
+      }
+    },
+    "allDay": {
+      "type": "boolean",
+      "settings": {
+        "defaultValue": false,
+        "displayMode": "checkbox"
       }
     },
     "milestone": {

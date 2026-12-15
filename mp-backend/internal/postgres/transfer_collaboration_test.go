@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -64,6 +65,46 @@ func TestTransferCollaboration(t *testing.T) {
 	var settings map[string]string
 	if err := pool.QueryRow(ctx, `SELECT settings FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL`, preferences.Workspace).Scan(&settings); err != nil || settings["defaultCountry"] != "RU" || settings["displayFormat"] != "spaced" {
 		t.Fatal(settings, err)
+	}
+}
+
+func TestTransferCollaborationContactUpgrade(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Contact.json": {Data: []byte(`{"fields":{
+		"name":{"type":"short_text"},"email":{"type":"email"},"phone":{"type":"phone"},
+		"phones":{"type":"multi_phone"},"emails":{"type":"multi_email"},"alias":{"type":"email"}
+	}}`)}})
+	contact := fCreate(t, repo, p, "Contact", map[string]any{"name": "Example"})
+	ref := records.Ref{Object: "Contact", ID: contact.ID}
+	plan := &transfer.RestorePlan{Sections: map[string][]byte{"collaboration": []byte(fmt.Sprintf(`{
+		"mp_record_feed/1":{"sequence":1,"event_type":"record.update","record_id":"%[1]s","author_id":"%[2]s","object_id":"Contact",
+		 "created_at":"2025-01-03T00:00:00Z","changes":{
+		   "email":{"fieldId":"Contact.email","fieldType":"short_text","before":null,"after":"sample@example.com"},
+		   "phone":{"fieldId":"Contact.phone","fieldType":"long_text","before":"+1 202 555 0111","after":null},
+		   "phones":{"fieldId":"Contact.phones","fieldType":"short_text","before":null,"after":"+1 202 555 0123; +1 202 555 0145"},
+		   "emails":{"fieldId":"Contact.emails","fieldType":"string_array","before":[],"after":["other@example.com"]}}},
+		"mp_record_feed/2":{"sequence":2,"event_type":"record.update","record_id":"%[1]s","author_id":"%[2]s","object_id":"Contact",
+		 "created_at":"2025-01-04T00:00:00Z","changes":{
+		   "email":{"fieldId":"retired:obsolete","fieldType":"short_text","before":null,"after":"hidden"},
+		   "alias":{"fieldId":"Contact.alias","fieldType":"short_text","before":null,"after":"hidden"}}}
+	}`, contact.ID, p.SubjectID))}}
+	if err := repo.run(ctx, p, func(tx *recordTx) error { return tx.restoreCollaboration(plan) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.WarningDetails) != 2 || plan.WarningDetails[0].Code != "legacy_history" || plan.WarningDetails[0].Count != 1 ||
+		len(plan.WarningDetails[0].Examples) != 1 || plan.WarningDetails[0].Examples[0].Field != "alias" ||
+		plan.WarningDetails[1].Code != "legacy_history_retired" {
+		t.Fatal(plan.WarningDetails)
+	}
+	h, err := repo.History(ctx, p, ref, records.HistoryQuery{Action: "update"})
+	if err != nil || len(h.Items) != 1 {
+		t.Fatal(h, err)
+	}
+	entry := h.Items[0]
+	if entry.Before["phone"] != "+1 202 555 0111" || entry.After["email"] != "sample@example.com" ||
+		!reflect.DeepEqual(entry.After["phones"], []any{"+1 202 555 0123", "+1 202 555 0145"}) ||
+		!reflect.DeepEqual(entry.After["emails"], []any{"other@example.com"}) {
+		t.Fatal(entry)
 	}
 }
 

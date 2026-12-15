@@ -81,7 +81,8 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 			"tabs":[{"id":"summary","widgets":[{"kind":"field","field":"name","title":"Summary"}]}],
 			"cardTabs":[{"id":"start","sectionIds":["summary"]}]}`),
 		"records:Note": obj{record: data, trashed: oldData},
-		"records:Task": obj{task: row(task, obj{"name": "Settled", "completed": true, "completedAt": "2020-03-02T10:00:00Z", "isCrmRoot": true, "workflowStatus": "completed", "rollUpDueDate": false})},
+		"records:Task": obj{task: row(task, obj{"name": "Settled", "completed": true, "completedAt": "2020-03-02T10:00:00Z",
+			"priority": "urgent", "allDay": true, "isCrmRoot": true, "workflowStatus": "completed", "rollUpDueDate": false})},
 		"counters":     obj{"Note": obj{"count": 24}},
 		"records:Role": obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), role: row(role, obj{"name": "Custom"})},
 		"records:User": obj{admin: row(admin, obj{"isSystemAdministrator": true, "username": "oldadmin", "email": "old@example.com", "displayName": "Moved owner"}), human: row(human, obj{"isSystemAdministrator": false, "accountType": "human", "username": "otheruser", "displayName": "Person"})},
@@ -157,6 +158,9 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	}
 	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("importedCompletedAt")+"='2020-03-02T10:00:00Z' AND "+attr("importedCrmRoot")+" AND "+attr("importedWorkflowStatus")+"='completed' AND NOT "+attr("importedRollUpDueDate")+" AND "+attr("status")+"='completed' FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {
 		t.Fatal("task state", err)
+	}
+	if err := f.db.sessionPool.QueryRow(ctx, "SELECT "+attr("priority")+"='urgent' AND "+attr("allDay")+" FROM "+objectTable("Task")+" WHERE id=$1", task).Scan(&ok); err != nil || !ok {
+		t.Fatal("task calendar fields", err)
 	}
 	if err := f.db.sessionPool.QueryRow(ctx, "SELECT next_value=25 FROM "+numberCounters+" WHERE object_key='Note' AND field_key='$untitled'").Scan(&ok); err != nil || !ok {
 		t.Fatal("counter position", err)

@@ -115,6 +115,25 @@ func readPipeline(name string, raw []byte) (*pipelineOwner, error) {
 	return &p, nil
 }
 
+// A single pipeline is implicit. Stage entry and elapsed time come from
+// visits. Keep the status and any multi-pipeline selector as record fields.
+func (p *pipelineOwner) replacedFieldRole(field string) string {
+	if p == nil {
+		return ""
+	}
+	switch field {
+	case p.Config.Model:
+		if len(p.Config.Models) == 1 {
+			return "model"
+		}
+	case p.Config.Entered:
+		return "enteredAt"
+	case p.Config.Duration:
+		return "duration"
+	}
+	return ""
+}
+
 func (p *pipelineOwner) model(id string) *oldPipeline {
 	for i := range p.Config.Models {
 		if p.Config.Models[i].ID == id {
@@ -296,7 +315,6 @@ func preparePipelines(sections map[string][]byte) error {
 						options = append(options, map[string]any{"key": m.Key, "label": m.Name})
 					}
 					fields[field] = map[string]any{"type": "enum", "defaultValue": c.Models[0].Key, "config": map[string]any{"options": options}}
-					continue
 				}
 			case "enteredAt":
 				if f["type"] != "datetime" {
@@ -307,7 +325,7 @@ func preparePipelines(sections map[string][]byte) error {
 					return SectionError("legacy_pipeline")
 				}
 			}
-			if role != "status" {
+			if owner.replacedFieldRole(field) != "" {
 				delete(fields, field)
 			}
 		}

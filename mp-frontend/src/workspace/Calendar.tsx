@@ -39,7 +39,7 @@ function calendarSetup(rangeOptions: CalendarOptions, display = initialDisplay) 
   const initialView = { month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay',
     schedule: 'listMonth', year: 'multiMonthYear' }[period]
   const time = (hour: number) => String(hour).padStart(2, '0') + ':00:00'
-  return { ...standard, initialView, options: { ...standard.options, ...rangeOptions, editable: false,
+  return { ...standard, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, ...rangeOptions, editable: false,
     views: { ...standard.options.views, timeGrid: { ...timeSlots, slotMinTime: time(startHour), slotMaxTime: time(endHour) } } } }
 }
 
@@ -53,7 +53,8 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   const sourcesByObject = new Map(sources.map(source => [source.object, source]))
   const writable = new Set(schemas.flatMap(schema => {
     const source = sourcesByObject.get(schema.object)
-    if (!source || !schema.fields[source.startField].update || source.endField && !schema.fields[source.endField].update) return []
+    if (!source || !schema.fields[source.startField].update || source.endField && !schema.fields[source.endField].update ||
+      source.durationField && !schema.fields[source.durationField].update) return []
     return [schema.object]
   }))
   const batches = pages.flatMap(({ items, scope }) => {

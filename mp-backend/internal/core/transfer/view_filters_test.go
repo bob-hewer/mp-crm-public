@@ -127,7 +127,7 @@ func TestLegacyPresentationBoardPositions(t *testing.T) {
 	}
 	sections["records:Batch"] = []byte(`{"` + id + `":{"values":{"stage":"b"}}}`)
 	result, err = ConvertPresentation(cat, sections)
-	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_position"}) || len(result.BoardPositions) != 0 {
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_inactive"}) || len(result.BoardPositions) != 0 {
 		t.Fatal(err, result)
 	}
 }
@@ -138,12 +138,12 @@ func TestLegacyBooleanBoardPosition(t *testing.T) {
 	id := records.NewID()
 	data := map[string]any{"status_field_id": "Batch.sent", "column_key": "v:false", "record_id": id}
 	rows := map[string]any{id: map[string]any{"values": map[string]any{"sent": false}}}
-	got, ok := b.boardPosition("Batch", data, rows, 100, nil)
-	if !ok || got.Column != "v:false" {
+	got, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil)
+	if reason != "" || got.Column != "v:false" {
 		t.Fatal(got)
 	}
 	data["column_key"] = "u"
-	if _, ok := b.boardPosition("Batch", data, rows, 100, nil); ok {
+	if _, reason := b.boardPosition("Batch", "sent", data, rows, 100, nil); reason != "columnMismatch" {
 		t.Fatal("false treated as unassigned")
 	}
 }

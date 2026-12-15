@@ -8,6 +8,8 @@
 
 A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
 
+Tasks can store an optional `priority` (low, normal, high or urgent) and an `allDay` flag. They are ordinary fields subject to the same visibility and edit rules as other task fields. Repeated tasks inherit them. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
+
 The ordinary ACL applies first. The factory ownership setting includes the task's `assignee` alongside the creator. A private list restricts visibility of the list and its tasks to the list owner, its `members` and human administrators. Assignment in that list requires the owner or a member. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) use the explicit `owner` restored from v1, falling back to the creator for native lists. The read-only owner relation on lists and folders keeps the original owner distinct from members and authorship. An inaccessible private list or task supplies no display label through another record. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 
 ## Browser workspace

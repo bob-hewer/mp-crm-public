@@ -358,7 +358,7 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	values := map[string]any{}
 	var empty []string
-	for _, field := range []string{"name", "description", "boardId", "listId", "taskTypeId", "parentTaskId", "assigneeId", "start", "deadline", "end", "duration", "milestone", "reminderMinutes", "repeat", "repeatEvery", "repeatWeekdays", "repeatZone", "repeatNth", "repeatUntil", "afterCompletion"} {
+	for _, field := range []string{"name", "description", "priority", "boardId", "listId", "taskTypeId", "parentTaskId", "assigneeId", "start", "deadline", "end", "duration", "allDay", "milestone", "reminderMinutes", "repeat", "repeatEvery", "repeatWeekdays", "repeatZone", "repeatNth", "repeatUntil", "afterCompletion"} {
 		if v, present := row.Values[field]; v != nil {
 			values[field] = v
 		} else if !present || strings.HasSuffix(field, "Id") {

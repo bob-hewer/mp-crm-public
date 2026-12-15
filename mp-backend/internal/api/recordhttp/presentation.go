@@ -127,6 +127,7 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 		var s presentation.Source
 		if !viewSelection(entry, &s.Object, &s.Query) || !viewText(entry, "startField", &s.StartField) ||
 			!optionalText(entry, "endField", &s.EndField) || !optionalText(entry, "titleField", &s.TitleField) ||
+			!optionalText(entry, "allDayField", &s.AllDayField) || !optionalText(entry, "durationField", &s.DurationField) ||
 			!optionalText(entry, "colorField", &s.ColorField) || len(entry) != 0 {
 			return c, records.ErrInvalid
 		}
@@ -261,6 +262,7 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 	case "calendar/move":
 		move := presentation.CalendarMove{Target: target}
 		if !viewText(m, "startField", &move.StartField) || !viewText(m, "start", &move.Start) ||
+			!optionalText(m, "durationField", &move.DurationField) || !optionalText(m, "dayZone", &move.DayZone) ||
 			!optionalText(m, "endField", &move.EndField) || !optionalText(m, "end", &move.End) || len(m) != 0 {
 			return Result{}, records.ErrInvalid
 		}

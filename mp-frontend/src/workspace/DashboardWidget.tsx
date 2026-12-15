@@ -57,6 +57,20 @@ export function DashboardWidget(props: Props) {
   </WidgetBoundary>
 }
 
+function MetricValue({ widget, value, caption, open }: {
+  widget: WidgetSource; value: ReactNode; caption: string; open?: () => void
+}) {
+  const align = widget.alignment === 'left' ? 'items-stretch text-left' :
+    widget.alignment === 'right' ? 'items-stretch text-right' : 'items-center text-center'
+  const frame = `flex h-full flex-col justify-center gap-1 p-2 wrap-anywhere ${align}`
+  const content = <>
+    <strong className="text-3xl tabular-nums" style={{ color: widget.textColor }}>{value}</strong>
+    <span className="text-sm text-muted">{caption}</span>
+  </>
+  return open ? <Button type="button" className={`${frame} w-full cursor-pointer rounded-md hover:bg-elevated focus-visible:outline-accent`}
+    onClick={open}>{content}</Button> : <div className={frame}>{content}</div>
+}
+
 // A chart of historic events has no equivalent current-state filter. The
 // record being inspected is already open for a single-record widget.
 function ScopedAggregate(props: Props & { summary?: Summary }) {
@@ -99,10 +113,7 @@ function ScopedAggregate(props: Props & { summary?: Summary }) {
     {kind === 'summary' && summary ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} /> :
       by ? <DashboardChart widget={metric ? { ...widget, unit } : widget} field={schema.fields[by]}
         groups={groups} dark={dark} measure={caption} /> :
-      <div className="flex h-full flex-col items-center justify-center gap-1 p-2 text-center wrap-anywhere">
-        <strong className="text-3xl tabular-nums">{measure ? measure.value(raw) : quantity(raw, unit, i18n.locale, b('emptyValue'))}</strong>
-        <span className="text-sm text-muted">{caption}</span>
-      </div>}
+      <MetricValue widget={widget} value={measure ? measure.value(raw) : quantity(raw, unit, i18n.locale, b('emptyValue'))} caption={caption} />}
   </>
 }
 
@@ -134,11 +145,7 @@ function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
   return <>
     {widget.kind === 'summary' ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} select={select} /> :
       by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure.title} select={select} /> :
-      <Button type="button" className="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-md p-2 text-center wrap-anywhere hover:bg-elevated focus-visible:outline-accent"
-        onClick={() => show({ group: metric, title })}>
-        <strong className="text-3xl tabular-nums">{measure.value(metric.values[0])}</strong>
-        <span className="text-sm text-muted">{measure.title}</span>
-      </Button>}
+      <MetricValue widget={widget} value={measure.value(metric.values[0])} caption={measure.title} open={() => show({ group: metric, title })} />}
     {detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />}
   </>
 }

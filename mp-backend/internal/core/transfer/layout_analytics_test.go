@@ -28,7 +28,7 @@ func TestLegacyCardAnalytics(t *testing.T) {
 	sections := map[string][]byte{
 		"layout:Client:detail": []byte(`{"entity":"Client","kind":"detail","formatVersion":5,
 		"tabs":[{"id":"info","widgets":[
-			{"kind":"analytics","title":"Total","id":"total","hideTitle":true,"analytics":{"type":"metric","objectKey":"Order","aggregate":"sum","field":"qty","relationField":"buyer","presetId":"` + preset + `","filters":[{"field":"qty","op":"gt","value":2}]}},
+			{"kind":"analytics","title":"Total","id":"total","hideTitle":true,"analytics":{"type":"metric","objectKey":"Order","alignment":"right","textColor":"#fFaA11","aggregate":"sum","field":"qty","relationField":"buyer","presetId":"` + preset + `","filters":[{"field":"qty","op":"gt","value":2}]}},
 			{"kind":"analytics","id":"rows","analytics":{"type":"records","objectKey":"Order","relationField":"others"}},
 			{"kind":"analytics","id":"chart","analytics":{"type":"chart","objectKey":"Order","groupBy":"active","relationField":"parent"}},
 			{"kind":"analytics","id":"changes","analytics":{"type":"activity","objectKey":"Client"}}
@@ -69,6 +69,7 @@ func TestLegacyCardAnalytics(t *testing.T) {
 			case "total":
 				scope = "buyer"
 				if w["title"] != "Total" || !group.HideTitle || w["kind"] != "metric" || w["op"] != "sum" || w["field"] != "qty" ||
+					w["alignment"] != "right" || w["textColor"] != "#fFaA11" || w["hideTitle"] != nil ||
 					string(entityJSON(w["filter"])) != `{"args":[{"field":"qty","op":"gt","value":2},{"field":"active","op":"eq","value":true}],"op":"and"}` {
 					t.Fatal(group)
 				}

@@ -63,6 +63,7 @@ type presentationBuilder struct {
 	tableCatalogs   map[string]oldTableCatalog
 	listColumns     map[string][]records.ViewColumn
 	relatedDefaults map[relationScope]*expandedDefaults
+	relatedViews    map[string]oldRelatedViews
 }
 
 func (b *presentationBuilder) warn(code string) {

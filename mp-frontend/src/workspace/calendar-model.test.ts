@@ -22,6 +22,23 @@ const range = { start: new Date(2026, 2, 1), end: new Date(2026, 3, 1) }
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps mapped datetime events on whole local days across a clock change, including moves', () => {
+  const zone = 'America/New_York'
+  const mapping = { ...source, durationField: 'seconds', allDayField: 'wholeDay' }
+  const whole = { ...row, values: { starts: '2026-03-08T05:00:00Z', seconds: 86400, wholeDay: true } }
+  const item = calendarEntry(mapping, { source: 0, row: whole, allDay: true }, zone)
+  expect(item).toMatchObject({ date: new Date('2026-03-08T05:00Z'), end: new Date('2026-03-09T04:00Z'), allDay: true, point: false })
+  expect(calendarMove(mapping, item!, { date: item!.date, end: item!.end, allDay: true }, zone)).toMatchObject({
+    start: '2026-03-08T05:00:00.000Z', end: '2026-03-09T04:00:00.000Z', durationField: 'seconds', dayZone: zone,
+  })
+  const timed = { ...whole, values: { ...whole.values, wholeDay: false, seconds: 1800 } }
+  expect(calendarEntry(mapping, { source: 0, row: timed, allDay: false }, zone)?.end).toEqual(new Date('2026-03-08T05:30Z'))
+  const explicit = { ...timed, values: { ...timed.values, ends: '2026-03-08T05:15:00Z' } }
+  expect(calendarEntry(mapping, { source: 0, row: explicit, allDay: false }, zone)?.end).toEqual(new Date('2026-03-08T05:15Z'))
+  const hidden = { ...timed, ruleStates: { seconds: { visible: false } } }
+  expect(calendarEntry(mapping, { source: 0, row: hidden, allDay: false }, zone)?.point).toBe(true)
+})
+
 it('selects only sortable local dates with the required filter operators', () => {
   const hidden = { ...field('hidden'), attributes: [{ ...field('hidden').attributes[0], operators: ['eq'] }] }
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])
@@ -36,6 +53,9 @@ it('allows explicit point mappings, and rejects stale fields, invalid hours and 
   expect(configuredSource(schema, { ...mapping, colorField: 'title' })).toBeUndefined()
   const display = { period: 'day', startHour: 10, endHour: 10 }
   expect(calendarDisplay.safeParse(display).success).toBe(false)
+  for (const allDayHeight of [23, 24, 120.5, 600, 601]) {
+    expect(calendarDisplay.safeParse({ ...display, endHour: 24, allDayHeight }).success).toBe([24, 600].includes(allDayHeight))
+  }
   expect(globalCalendar.safeParse({ hidden: ['Order'], objects: { Order: mapping },
     display: { ...display, endHour: 24 } }).success).toBe(true)
   expect(globalCalendar.safeParse({ resources: [id] }).success).toBe(false)

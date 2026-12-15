@@ -71,7 +71,8 @@ func presentationSchemas() map[string]obj {
 	col := object(obj{"value": scalar, "cursor": position}, "value")
 	board := object(obj{"object": text, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
 	board["description"] = "Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
-	source := object(obj{"object": text, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text}, "object", "startField")
+	source := object(obj{"object": text, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text,
+		"allDayField": text, "durationField": text}, "object", "startField")
 	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
 	calendar["description"] = "Local dates [from,to) in the IANA timeZone. Date fields are all-day, datetime fields are instants. Combined page limits must not exceed 200."
 	event := object(obj{"source": obj{"type": "integer", "minimum": 0, "maximum": presentation.MaxSources - 1}, "allDay": obj{"type": "boolean"}, "row": ref("Record")}, "source", "row", "allDay")
@@ -87,8 +88,10 @@ func presentationSchemas() map[string]obj {
 	// the branches disjoint even when the validator omits format checks.
 	instant := obj{"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6}0*)?(Z|[+-][0-9]{2}:[0-9]{2})$"}
 	timestamp := obj{"oneOf": []any{date, instant}}
-	calendarMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "startField": text, "start": timestamp, "endField": text, "end": timestamp}, "object", "id", "version", "startField", "start")
-	calendarMove["dependentRequired"] = obj{"endField": []string{"end"}, "end": []string{"endField"}}
+	calendarMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "startField": text, "start": timestamp,
+		"endField": text, "end": timestamp, "durationField": text, "dayZone": text}, "object", "id", "version", "startField", "start")
+	calendarMove["dependentRequired"] = obj{"endField": []string{"end"}, "durationField": []string{"end"}, "dayZone": []string{"durationField"}}
+	calendarMove["dependentSchemas"] = obj{"end": obj{"anyOf": []any{obj{"required": []string{"endField"}}, obj{"required": []string{"durationField"}}}}}
 	measure := obj{"oneOf": []any{
 		object(obj{"op": obj{"const": "count"}, "field": text}, "op"),
 		object(obj{"op": obj{"enum": []string{"sum", "avg", "min", "max"}}, "field": text}, "op", "field"),

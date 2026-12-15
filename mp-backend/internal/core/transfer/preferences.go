@@ -361,7 +361,7 @@ func (b *presentationBuilder) preferenceScope(d *display, source map[string]any)
 func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	var cal struct {
 		ColorByObject *bool
-		AllDayHeight  int
+		AllDayHeight  *int
 		Objects       []struct {
 			ObjectKey string
 			Mapping   map[string]any
@@ -379,8 +379,8 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	if cal.ColorByObject != nil {
 		settings["colorByObject"] = *cal.ColorByObject
 	}
-	if cal.AllDayHeight != 0 {
-		b.WarnAt("legacy_ui_calendar_height", WarningLocation{Section: "calendar", Setting: "allDayHeight"})
+	if cal.AllDayHeight != nil {
+		b.allDayHeight(display, "", *cal.AllDayHeight)
 	}
 	// Published choices are authoritative for both shared and personal
 	// calendars. An explicit false also excludes personal mappings.
@@ -439,6 +439,15 @@ func (b *presentationBuilder) calendarOptions(d *display, data []byte) error {
 	return nil
 }
 
+func (b *presentationBuilder) allDayHeight(display map[string]any, object string, height int) bool {
+	if display == nil || height < 24 || height > 600 {
+		b.WarnAt("legacy_ui_calendar_height", WarningLocation{Object: object, Section: "calendar", Setting: "allDayHeight"})
+		return false
+	}
+	display["allDayHeight"] = height
+	return true
+}
+
 func (b *presentationBuilder) recordOptions(d *display, object string, raw map[string]any) {
 	var src struct {
 		Columns, ColumnOrder, KanbanFields, HiddenKanbanColumns []string
@@ -462,7 +471,10 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				warnOption(key)
 			}
 		case "paneWidth":
-			if value != nil {
+			// The v1 schema retained this key, but record panes already read
+			// cardWidths from the shell. Never overwrite that active preference.
+			var width int
+			if value != nil && (json.Unmarshal(entityJSON(value), &width) != nil || width < 240 || width > 1600) {
 				warnOption(key)
 			}
 		case "metricPresets":
@@ -472,8 +484,23 @@ func (b *presentationBuilder) recordOptions(d *display, object string, raw map[s
 				}
 			}
 		case "allDayHeight":
-			if value != nil {
-				b.WarnAt("legacy_ui_calendar_height", WarningLocation{Object: object, Section: "calendar", Setting: key})
+			if value == nil {
+				continue
+			}
+			// A tab override replaces the entire display document. Keep the
+			// published period and hours without mutating other users' defaults.
+			base := d
+			if d.base != nil {
+				base = d.base
+			}
+			shared, _ := base.tabs[object]["calendar"]["display"].(map[string]any)
+			display := maps.Clone(shared)
+			var height int
+			if json.Unmarshal(entityJSON(value), &height) != nil {
+				height = 0
+			}
+			if b.allDayHeight(display, object, height) {
+				d.tab(object, "calendar")["display"] = display
 			}
 		case "cardRelatedFields":
 			if fields, _ := value.([]any); len(fields) > 0 {
@@ -797,10 +824,17 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display, sections ma
 				if stages == nil && owner == "Task" && field == "stageId" {
 					stages = sourceTaskStages(settings)
 				}
-				pos, ok := b.boardPosition(owner, values, rows[owner], value, stages)
+				pos, reason := b.boardPosition(owner, field, values, rows[owner], value, stages)
 				id := [3]string{pos.Object, pos.Field, pos.Record}
-				if !ok || seen[id] {
-					b.WarnAt("legacy_board_position", WarningLocation{Object: owner, Field: field, Section: "kanban"})
+				if seen[id] {
+					reason = "duplicatePosition"
+				}
+				if reason != "" {
+					code := "legacy_board_position"
+					if reason == inactiveBoardPosition {
+						code = "legacy_board_inactive"
+					}
+					b.WarnAt(code, WarningLocation{Object: owner, Field: field, Section: "kanban", Setting: reason})
 					continue
 				}
 				seen[id] = true

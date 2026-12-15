@@ -8,13 +8,13 @@ export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType', '
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'digest']
 
-const schedule = ['start', 'end', 'deadline', 'duration', 'milestone', 'reminderMinutes', 'repeat',
+const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
 export const taskSections = {
   quick: ['name', 'list', 'board', 'taskType', 'assignee', 'deadline', 'tags', 'parentTask', 'description'],
   complete: ['outcome'],
   reopen: [],
-  organize: ['name', 'description', 'status', 'taskType', 'board', 'assignee', 'tags', 'position'],
+  organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'assignee', 'tags', 'position'],
   schedule,
   move: ['list', 'board', 'parentTask', 'position'],
   dependencies: ['predecessors'],
