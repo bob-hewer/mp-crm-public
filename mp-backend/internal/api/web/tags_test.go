@@ -18,6 +18,7 @@ type webTagStore struct {
 	saved   records.TagCatalog
 	source  records.QuerySource
 	label   string
+	locale  string
 	failure error
 }
 
@@ -32,8 +33,8 @@ func (s *webTagStore) SaveTagCatalog(_ context.Context, p iam.Principal, input r
 	return input, s.failure
 }
 
-func (s *webTagStore) CreateTag(_ context.Context, p iam.Principal, source records.QuerySource, label string) (records.TagCatalog, error) {
-	s.actor, s.source, s.label = p, source, label
+func (s *webTagStore) CreateTag(_ context.Context, p iam.Principal, source records.QuerySource, label, locale string) (records.TagCatalog, error) {
+	s.actor, s.source, s.label, s.locale = p, source, label, locale
 	item := records.TagOption{Key: "pechat", Label: label, Color: "neutral", Active: true}
 	return records.TagCatalog{Version: 1, Key: item.Key, Items: []records.TagOption{item}}, s.failure
 }
@@ -126,6 +127,7 @@ func TestBrowserTagCreation(t *testing.T) {
 	headers := []string{"Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
 	for _, body := range []string{
 		`{"label":"New"}`, input + `,"label":"New"}`, input + `,"draftRevision":0}`, input + `,"draftRevision":null}`,
+		input + `,"locale":null}`, input + `,"locale":""}`, input + `,"locale":"fr"}`, input + `,"locale":1}`,
 		input + `,"draftRevision":2,"draft":{}}`, input + `,"key":"new"}`, input + `,"actor":"other"}`,
 		strings.Replace(input, id, "bad", 1) + "}", strings.Replace(input, "Печать", " ", 1) + "}",
 	} {
@@ -136,7 +138,7 @@ func TestBrowserTagCreation(t *testing.T) {
 	if drafts.actor.SubjectID != "" || store.actor.SubjectID != "" {
 		t.Fatal("invalid creation reached the repository or draft service")
 	}
-	const draft = input + `,"draftRevision":2}`
+	const draft = input + `,"draftRevision":2,"locale":"ru"}`
 	if w := call(rt, "POST", "/tags", input+`,"draftRevision":1}`, headers...); w.Code != 409 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -148,7 +150,7 @@ func TestBrowserTagCreation(t *testing.T) {
 	w := call(rt, "POST", "/tags", draft, headers...)
 	var view records.TagCatalog
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Key != "pechat" || len(view.Items) != 1 ||
-		store.actor.SubjectID != "account" || drafts.actor.SubjectID != "account" || store.label != "Печать" ||
+		store.actor.SubjectID != "account" || drafts.actor.SubjectID != "account" || store.label != "Печать" || store.locale != "ru" ||
 		drafts.ref != (records.Ref{Object: "Order", ID: id}) || store.source.DraftRevision != 2 ||
 		store.source.Draft == nil || store.source.Draft.Values["name"] != "Draft" {
 		t.Fatal(w.Code, w.Body.String(), store.source, drafts.ref)
@@ -158,7 +160,7 @@ func TestBrowserTagCreation(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w = call(rt, "POST", "/tags", input+"}", headers...)
-	if w.Code != 200 || store.source != (records.QuerySource{Object: "Order", ID: id}) {
+	if w.Code != 200 || store.locale != "" || store.source != (records.QuerySource{Object: "Order", ID: id}) {
 		t.Fatal(w.Code, w.Body.String(), store.source)
 	}
 	store.failure = records.ErrForbidden

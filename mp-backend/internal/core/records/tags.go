@@ -79,9 +79,9 @@ func tagKey(label string, taken map[string]bool) string {
 	}
 }
 
-func (c TagCatalog) WithTag(label string) (TagCatalog, error) {
+func (c TagCatalog) WithTag(label, locale string) (TagCatalog, error) {
 	label = strings.TrimSpace(label)
-	if label == "" {
+	if label == "" || locale != "" && locale != "ru" && locale != "en" {
 		return TagCatalog{}, ErrInvalid
 	}
 	for _, item := range c.Items {
@@ -93,7 +93,11 @@ func (c TagCatalog) WithTag(label string) (TagCatalog, error) {
 			return c, nil
 		}
 	}
-	next, err := c.ReplaceTags(TagCatalog{Version: c.Version, Items: append(c.Items, TagOption{Label: label, Active: true})})
+	item := TagOption{Label: label, Active: true}
+	if locale != "" {
+		item.Labels = map[string]string{locale: label}
+	}
+	next, err := c.ReplaceTags(TagCatalog{Version: c.Version, Items: append(c.Items, item)})
 	if err == nil {
 		next.Key = next.Items[len(next.Items)-1].Key
 	}
@@ -141,7 +145,7 @@ func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 		if item.Color == "" {
 			item.Color = "neutral"
 		}
-		if !fieldtypes.ValidOptionColor(item.Color) || !fieldtypes.ValidOptionIcon(item.Icon) || !fieldtypes.ValidOptionLabels(item.Labels) {
+		if !fieldtypes.ValidOptionColor(item.Color) || !fieldtypes.ValidOptionIcon(item.Icon) || !fieldtypes.ValidOptionLabels(item.Labels, MaxTagLabel) {
 			return TagCatalog{}, ErrInvalid
 		}
 		if old := previous[strings.ToLower(item.Label)]; old != "" && item.Key != old && !supplied[old] {

@@ -54,7 +54,7 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
     onSettled: () => publishing?.(false),
     mutationFn: async (label: string) => {
       // The quick task editor uses admin mode for both drafts and existing tasks.
-      const body = { object: row.object, id: row.id, draftRevision: mode === 'saved' ? undefined : revision, label }
+      const body = { object: row.object, id: row.id, draftRevision: mode === 'saved' ? undefined : revision, label, locale }
       const result = created.parse(await request('tags', { method: 'POST', csrfToken, body }))
       await storeTagCatalog(client, subject, result)
       if (!current()?.some(item => item.key === result.key && item.active)) throw new RecordRequestError(409)

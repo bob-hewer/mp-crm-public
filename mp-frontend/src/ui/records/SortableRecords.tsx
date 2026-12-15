@@ -1,4 +1,4 @@
-import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers } from '@dnd-kit/react'
+import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers, type useDraggable } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { insertAfter, type Direction } from './record-outline'
@@ -11,6 +11,34 @@ export const recordPointer = PointerSensor.configure({
     return PointerSensor.defaults.preventActivation?.(event, source) ?? false
   },
 })
+
+// Show the closed hand as soon as the sensor accepts a press, including the
+// interval before activation. Once dragging, dnd-kit captures on document.body.
+export class SurfacePointer extends PointerSensor {
+  private root?: HTMLElement
+
+  protected override handlePointerDown(
+    event: PointerEvent, source: ReturnType<typeof useDraggable>['draggable'], options?: typeof PointerSensor.defaults,
+  ) {
+    if (!(event.target instanceof Element)) return
+    // The padding around an editable CRM input also focuses the editor.
+    const control = event.target.closest(`button, input, select, textarea, label, a[href], summary,
+      [contenteditable], [tabindex], [role="button"], .control-frame:not(.tag-frame)`)
+    if (control && control !== source.element && source.element?.contains(control)) return
+    super.handlePointerDown(event, source, options)
+    if (!this.controller || this.root) return
+    this.root = event.target.ownerDocument.documentElement
+    this.root.setAttribute('data-record-grabbing', '')
+    this.root.ownerDocument.defaultView?.addEventListener('blur', this.handleCancel)
+  }
+
+  protected override cleanup() {
+    this.root?.ownerDocument.defaultView?.removeEventListener('blur', this.handleCancel)
+    this.root?.removeAttribute('data-record-grabbing')
+    this.root = undefined
+    super.cleanup()
+  }
+}
 
 // Step over logical destinations even when adjacent rows differ in height.
 export class SlotKeyboard extends KeyboardSensor {

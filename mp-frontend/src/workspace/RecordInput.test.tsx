@@ -481,7 +481,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await open()
   await user.keyboard('  Печать  {Enter}')
   await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
-  expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать' }])
+  expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать', locale: 'en' }])
   expect(screen.getByText('Печать')).toBeVisible()
   expect(patches).toHaveLength(0)
 
@@ -494,7 +494,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await open()
   await user.keyboard('Офис{Enter}')
   await waitFor(() => expect(patches).toEqual([{ version: 4, values: { tags: ['old', 'pechat', 'ofis'] } }]))
-  expect(posts[1]).toEqual({ object: 'Order', id, label: 'Офис' })
+  expect(posts[1]).toEqual({ object: 'Order', id, label: 'Офис', locale: 'en' })
   expect(screen.getByText('Офис').closest<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe('#64748b')
   await user.click(screen.getByRole('button', { name: 'Remove tag Печать' }))
   await waitFor(() => expect(patches[1]).toEqual({ version: 5, values: { tags: ['old', 'ofis'] } }))

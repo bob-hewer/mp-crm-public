@@ -94,7 +94,11 @@ Cards must remember the reader's last section choices across records using the s
 
 Shared [choice catalogs](architecture/FIELD_VALUES_GO.md#contacts-and-shared-choices) have their own identity, name and ordered options. Administrators must be able to create a catalog without any objects and edit it independently of the fields that reference it. Settings list the system tag catalog alongside ordinary catalogs. A tag rename or color change must preserve existing selections. Legacy imports skip tag objects and memberships.
 
-Every single-choice or multiple-choice field, including pipeline stages and selectors, references a catalog. Publishing a new field without a selected catalog creates one with a lower camel case key and the localized singular object and field names separated by ` · `. Administrators can reorder, translate and style choices in a dialog. Its display preview is local to that dialog. Confirm removal from a catalog used by multiple fields and list the visible references. Removing a choice hides it in the fields while preserving its key in existing records. Reintroducing that key restores the selection with the current appearance unless the user has replaced the field value.
+Every single-choice or multiple-choice field, including pipeline stages and selectors, references a catalog. Publishing a new field without a selected catalog creates one with a lower camel case key and the localized singular object and field names separated by ` · `.
+
+Administrators add an option with Enter or the plus button in the empty row below the list. The key locks on addition. Administrators can reorder the options and edit their colors, icons and names in the current interface language. When a Russian option lacks an English translation, the English interface displays words derived from the key. The Appearance selector previews text and tags in the dialog only.
+
+Confirm removal from a catalog used by multiple fields and list the visible references. Removing a choice hides it in the fields while preserving its key in existing records. Reintroducing that key restores the selection with the current appearance unless the user has replaced the field value.
 
 ### Record views and stages in the Go backend
 

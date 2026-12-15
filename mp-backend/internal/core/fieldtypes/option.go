@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 )
 
+const MaxOptionLabel = 120
+
 var optionIcon = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var legacyOptionColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
 
@@ -22,10 +24,10 @@ func ValidOptionColor(color string) bool {
 	return legacyOptionColor.MatchString(color)
 }
 
-func ValidOptionLabels(labels map[string]string) bool {
+func ValidOptionLabels(labels map[string]string, maxLength int) bool {
 	for locale, label := range labels {
 		if locale != "ru" && locale != "en" || strings.TrimSpace(label) == "" ||
-			strings.ContainsRune(label, 0) || utf8.RuneCountInString(label) > 120 {
+			strings.ContainsRune(label, 0) || utf8.RuneCountInString(label) > maxLength {
 			return false
 		}
 	}

@@ -17,7 +17,7 @@ import (
 type tagStore interface {
 	TagCatalog(context.Context, iam.Principal) (records.TagCatalog, error)
 	SaveTagCatalog(context.Context, iam.Principal, records.TagCatalog) (records.TagCatalog, error)
-	CreateTag(context.Context, iam.Principal, records.QuerySource, string) (records.TagCatalog, error)
+	CreateTag(context.Context, iam.Principal, records.QuerySource, string, string) (records.TagCatalog, error)
 }
 
 type tagCatalogRequest records.TagCatalog
@@ -65,6 +65,7 @@ func (c *tagCatalogRequest) UnmarshalJSON(raw []byte) error {
 
 type createTagRequest struct {
 	label  string
+	locale string
 	source records.QuerySource
 }
 
@@ -75,11 +76,19 @@ func (in *createTagRequest) UnmarshalJSON(raw []byte) error {
 		return records.ErrInvalid
 	}
 	delete(body, "label")
+	locale := ""
+	if value, present := body["locale"]; present {
+		locale, ok = value.(string)
+		if !ok || locale != "ru" && locale != "en" {
+			return records.ErrInvalid
+		}
+		delete(body, "locale")
+	}
 	query, err := recordhttp.DecodeRecordQuery(map[string]any{"source": body})
 	if err != nil || query.Source == nil {
 		return records.ErrInvalid
 	}
-	in.label, in.source = label, *query.Source
+	in.label, in.locale, in.source = label, locale, *query.Source
 	return nil
 }
 
@@ -99,7 +108,7 @@ func (rt *Router) createTag(ctx context.Context, p iam.Principal, store tagStore
 		}
 		source.Draft = &view
 	}
-	return store.CreateTag(ctx, p, source, input.label)
+	return store.CreateTag(ctx, p, source, input.label, input.locale)
 }
 
 func (rt *Router) browserTags(w http.ResponseWriter, r *http.Request, p iam.Principal) {

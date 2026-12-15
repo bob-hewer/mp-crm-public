@@ -3,8 +3,32 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef, useState } from 'react'
 import { expect, it } from 'vitest'
+import catalog from './CatalogDialog.stories'
 import { Modal } from './Modal'
 import { ControlPortalContext } from './control-portal'
+
+it('keeps the initially open catalog and its appearance menu inside the changing Storybook theme', async () => {
+  const Catalog = catalog.component
+  const user = userEvent.setup()
+  const { rerender } = render(<Catalog {...catalog.args} dark />)
+  const dialog = await screen.findByRole('dialog')
+  const theme = dialog.closest('[style*="color-scheme"]')
+  expect(theme).toHaveStyle({ colorScheme: 'dark' })
+  await user.click(screen.getByRole('combobox', { name: 'Внешний вид' }))
+  const menu = await screen.findByRole('listbox')
+  expect(theme).toContainElement(menu)
+  const colors = () => Array.from(menu.querySelectorAll<HTMLElement>('.tag-frame'),
+    tag => tag.style.getPropertyValue('--color-control-accent'))
+  const samples = colors()
+  expect(samples).toHaveLength(4)
+  expect(new Set(samples).size).toBe(4)
+  expect(samples).not.toContain('')
+  rerender(<Catalog {...catalog.args} dark={false} />)
+  expect(theme).toHaveStyle({ colorScheme: 'light' })
+  expect(theme).toContainElement(dialog)
+  expect(theme).toContainElement(menu)
+  expect(colors()).toEqual(samples)
+})
 
 function Example() {
   const [open, setOpen] = useState(false)

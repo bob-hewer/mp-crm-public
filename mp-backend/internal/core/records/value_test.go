@@ -15,7 +15,7 @@ import (
 
 func valueCatalog(t *testing.T) *metadata.Catalog {
 	t.Helper()
-	c, e := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"amount":{"type":"currency","settings":{"min":"-1.10","max":"100.50","precision":2}},"count":{"type":"integer"},"quantity":{"type":"integer","settings":{"min":0,"max":99}},"title":{"type":"short_text","settings":{"minLength":2,"maxLength":4}},"choices":{"type":"multi_enum","settings":{"options":["new",{"key":"old","label":"Old","active":false}],"allowCustomOptions":true,"maxItems":3}},"state":{"type":"enum","settings":{"options":["yes","no"]}}}}`)}})
+	c, e := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"amount":{"type":"currency","settings":{"min":"-1.10","max":"100.50","precision":2}},"count":{"type":"integer"},"quantity":{"type":"integer","settings":{"min":0,"max":99}},"title":{"type":"short_text","settings":{"minLength":2,"maxLength":4}},"choices":{"type":"multi_enum","settings":{"options":["new",{"key":"old","label":"Old","active":false}],"allowCustomOptions":true,"maxItems":3}},"state":{"type":"enum","settings":{"options":["yes","no","inProgress","InProgress","IN_PROGRESS","in-progress","in_progress"]}}}}`)}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -28,6 +28,12 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 	in, err := DecodeValuesFor(c, p, r, map[string]any{"amountValue": "100.50", "amountCurrency": "EUR", "title": "ёж", "choices": []any{"custom"}}, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, key := range []string{"inProgress", "InProgress", "IN_PROGRESS", "in-progress", "in_progress"} {
+		values, err := DecodeValuesFor(c, p, r, map[string]any{"state": key, "choices": []any{key}}, false)
+		if err != nil || values.Columns["state"] != key {
+			t.Fatal("option key must round-trip exactly", key, err)
+		}
 	}
 	v := in.Values["amount"]
 	if v.Type() != "currency" || !reflect.DeepEqual(v.Items(), []Item{{"value": "100.50", "currency": "EUR"}}) {
@@ -54,7 +60,7 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 			t.Errorf("choice issue %#v", i)
 		}
 	}
-	for _, x := range []map[string]any{{"amountValue": "0.001", "amountCurrency": "EUR"}, {"choices": []any{"a", "b", "c", "d"}}, {"title": "12345"}} {
+	for _, x := range []map[string]any{{"amountValue": "0.001", "amountCurrency": "EUR"}, {"choices": []any{"a", "b", "c", "d"}}, {"title": "12345"}, {"choices": []any{"-invalid"}}, {"choices": []any{"1Invalid"}}} {
 		if _, err := DecodeValuesFor(c, p, r, x, false); !errors.Is(err, ErrInvalid) {
 			t.Error(x, err)
 		}

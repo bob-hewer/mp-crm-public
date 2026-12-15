@@ -5,7 +5,7 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { CatalogDialog } from '../ui/CatalogDialog'
-import { optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
+import { optionKey, optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { Modal } from '../ui/Modal'
 import { RecordList } from '../ui/records/RecordList'
@@ -187,7 +187,7 @@ export function BuilderOptions({ dark, options, update }: {
   const [initial] = useState(options)
   const fixed = new Set(initial.map(value => optionRecord(value)?.key))
   const nextKey = key.trim() || name.trim()
-  const keyIssue = !nextKey ? undefined : !/^[a-z][a-z0-9_]{0,62}$/.test(nextKey) ? b('optionKeyHint') :
+  const keyIssue = !nextKey ? undefined : !optionKey.test(nextKey) ? b('optionKeyHint') :
     rows.some(row => row.key === nextKey) ? b('duplicateOption') : undefined
   const label = name.trim() || nextKey
   function labelIssue(text: string, adding = false) {

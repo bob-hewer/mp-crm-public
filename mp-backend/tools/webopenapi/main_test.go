@@ -90,15 +90,24 @@ func TestWebContract(t *testing.T) {
 		input := schemas["CreateTag"]
 		properties := input["properties"].(obj)
 		if input["additionalProperties"] != false || properties["draftRevision"] == nil || properties["draft"] != nil ||
-			slices.Contains(input["required"].([]string), "draftRevision") ||
+			slices.Contains(input["required"].([]string), "draftRevision") || slices.Contains(input["required"].([]string), "locale") ||
+			dump(properties["locale"].(obj)["enum"]) != `["ru","en"]` ||
+			schemas["OptionKey"]["pattern"] != "^[A-Za-z][A-Za-z0-9_-]{0,62}$" ||
 			!slices.Contains(schemas["CreatedTag"]["required"].([]string), "key") ||
 			schemas["TagCatalogChange"]["properties"].(obj)["key"] != nil ||
 			schemas["RecordSchema"]["properties"].(obj)["tagField"] == nil {
 			t.Fatal("inconsistent tag creation or catalog schema")
 		}
+		for name, limit := range map[string]string{"TagLabels": "128", "OptionLabels": "120"} {
+			for _, locale := range []string{"ru", "en"} {
+				if dump(schemas[name]["properties"].(obj)[locale].(obj)["maxLength"]) != limit {
+					t.Fatal("wrong translation limit", name, locale)
+				}
+			}
+		}
 		for _, name := range []string{"TagOption", "TagOptionInput"} {
 			fields := schemas[name]["properties"].(obj)
-			if fields["icon"] == nil || dump(fields["labels"]) != dump(ref("OptionLabels")) || !strings.Contains(dump(fields["color"]), "neutral") {
+			if fields["icon"] == nil || dump(fields["labels"]) != dump(ref("TagLabels")) || !strings.Contains(dump(fields["color"]), "neutral") {
 				t.Fatal("missing tag presentation settings", name, fields)
 			}
 		}

@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { IconGripVertical, IconPlus, IconRefresh, IconTrash, IconX } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ButtonControl, dialogSecondary, InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { CatalogIcon, ColorIconField } from './ColorIconField'
@@ -9,40 +9,52 @@ import { Hint } from './Hint'
 import { Modal } from './Modal'
 import { Tag } from './Tag'
 import {
-  catalogKey, cleanOption, optionIssues, optionLabel, translatedLabel,
+  catalogKey, cleanOption, optionIssues, optionLabel,
   type CatalogOption, type CatalogRow, type CatalogValue, type LabelLanguage,
 } from './catalog-model'
+import { chromatic } from './catalog-colors'
 import { defaultAppearance } from './control-appearance'
 import { Alert, MessageDialog } from './feedback/Feedback'
 import { FieldSet } from './field-presentation'
-import { RecordList } from './records/RecordList'
+import { RecordList, rowContent } from './records/RecordList'
 
 export type { CatalogValue } from './catalog-model'
 const previews = ['listText', 'badgeSoft', 'badgeSubtle', 'pillSoft', 'pillSubtle'] as const
-const languages = { base: 'baseLabels', ru: 'ruLabels', en: 'enLabels' }
 type Preview = typeof previews[number]
+const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral' }
 
-function ChoicePreview({ item, language, mode, dark }: {
-  item: CatalogOption; language: LabelLanguage; mode: Preview; dark: boolean
+function ChoicePreview({ name, icon, color, mode, dark }: {
+  name: string; icon?: string; color?: string; mode: Preview; dark: boolean
 }) {
-  const name = optionLabel(item, language)
   if (!name) return null
-  const leading = item.icon ? <CatalogIcon name={item.icon} /> : undefined
+  const leading = icon ? <CatalogIcon name={icon} /> : undefined
   if (mode === 'listText') return <span className="flex min-w-0 items-center gap-1">
     {leading && <span aria-hidden className="size-icon-sm shrink-0 [&_svg]:size-full">{leading}</span>}
     <span className="truncate">{name}</span>
   </span>
   return <Tag label={name} shape={mode.startsWith('pill') ? 'pill' : 'badge'} leading={leading}
-    accent={item.color || 'neutral'} appearance={{ dark, tone: 'accent', border: defaultAppearance.border,
+    accent={color || 'neutral'} appearance={{ dark, tone: 'accent', border: defaultAppearance.border,
       variant: mode.endsWith('Soft') ? 'soft' : 'subtle', state: 'normal' }} />
 }
 
-function Preference<T extends string>({ dark, label, value, items, names, select }: {
-  dark: boolean; label: string; value: T; items: readonly T[]; names: Record<string, string>; select: (value: T) => void
+function Appearance({ dark, value, select }: {
+  dark: boolean; value: Preview; select: (value: Preview) => void
 }) {
+  const { i18n } = useLingui()
+  const label = i18n._('builder.listPreview')
+  const names = Object.fromEntries(previews.map(id => [id, i18n._('builder.' + id)]))
+  const [colors] = useState(() => {
+    const palette = [...chromatic]
+    return Object.fromEntries(previews.slice(1).map(id => [id, palette.splice(Math.floor(Math.random() * palette.length), 1)[0]]))
+  })
   return <CrmField widthUnits="full" standalone dark={dark} label={label} fieldType="enum">
-    {control => <SelectControl {...control} width="full" items={items} itemLabels={names} emptyLabel={label}
-      value={value} onValueChange={next => { const item = items.find(item => item === next); if (item) select(item) }} />}
+    {control => <SelectControl {...control} width="full" items={previews} itemLabels={names} emptyLabel={label}
+      renderItem={id => <ChoicePreview mode={previews.find(mode => mode === id) ?? 'listText'}
+        name={names[id]} color={colors[id]} dark={dark} />}
+      value={value} onValueChange={next => {
+        const mode = previews.find(item => item === next)
+        if (mode) select(mode)
+      }} />}
   </CrmField>
 }
 
@@ -72,28 +84,32 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
   const [key, setKey] = useState(source.key)
   const [rows, setRows] = useState<CatalogRow[]>(() => source.options.map(option => ({ option, rowId: option.key, fixed: true })))
   const [preview, setPreview] = useState<Preview>(tags ? 'pillSoft' : 'listText')
-  const [language, setLanguage] = useState<LabelLanguage>('base')
+  const language: LabelLanguage = i18n.locale === 'ru' ? 'ru' : 'en'
+  const [entry, setEntry] = useState(blank)
+  const draft: CatalogRow = { rowId: '$entry', option: entry, fixed: false }
   const [removing, confirm] = useState<CatalogRow>()
   const [edited, edit] = useState(false)
-  const listArea = useRef<HTMLDivElement>(null)
+  const addRow = useRef<HTMLDivElement>(null)
   const focusNew = useRef(false)
   useLayoutEffect(() => {
     if (!focusNew.current) return
     focusNew.current = false
-    const row = listArea.current?.querySelector('[data-record]:last-child')
-    const inputs = row?.querySelectorAll('input')
+    const inputs = addRow.current?.querySelectorAll('input')
     inputs?.[tags ? 1 : 0]?.focus()
   }, [rows, tags])
   const title = b(creating ? 'addCatalog' : tags ? 'tagCatalog' : 'editList')
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
   const primary = { ...input, variant: 'solid', tone: 'accent' } as const
-  const errors = optionIssues(rows, tags)
+  const pending = !!(entry.key.trim() || entry.label.trim())
+  const complete = !!entry.label.trim() && (tags || !!entry.key.trim())
+  const errors = optionIssues(complete ? [...rows, draft] : rows, tags)
+  const canAdd = complete && !readOnly && !saving && rows.length < 1000 && !errors.has(draft.rowId)
   const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
   const keyRequired = creating || Boolean(source.key)
   const keyIssue = tags ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
     : key.trim() && (key.trim() === 'tags' || keys?.includes(key.trim())) ? b('duplicate') : undefined)
-  const cannotSave = !edited || invalidName || !!keyIssue || !!errors.size || !!onReload || saving
+  const cannotSave = !edited || pending || invalidName || !!keyIssue || !!errors.size || !!onReload || saving
   function dirty() {
     if (!edited) { edit(true); onDirty?.() }
   }
@@ -109,11 +125,18 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
     update(next)
   }
   function add() {
+    if (!canAdd) return
     const rowId = crypto.randomUUID()
-    const option = { key: '', label: '', active: true, color: 'neutral', ...(!tags && { id: rowId, order: rows.length }) }
+    const option = cleanOption({ ...entry, labels: { [language]: entry.label },
+      ...(!tags && { id: rowId, order: rows.length }) }, rows.length)
     focusNew.current = true
-    setLanguage('base')
+    setEntry(blank)
     update([...rows, { rowId, option, fixed: false }])
+  }
+  function addOnEnter(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    add()
   }
   function remove(row: CatalogRow) {
     update(rows.filter(entry => entry.rowId !== row.rowId))
@@ -133,35 +156,47 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
   }
   function content(row: CatalogRow) {
     const { option, fixed, rowId } = row
-    const suffix = ' · ' + (option.key || option.label)
+    const adding = row === draft
+    const suffix = adding ? '' : ' · ' + (option.key || option.label)
     const issue = errors.get(rowId)
     function change(next: CatalogOption) {
+      if (adding) {
+        if (!edited && !pending && (next.key.trim() || next.label.trim())) onDirty?.()
+        setEntry(next)
+        return
+      }
       update(rows.map(item => item.rowId === rowId ? { ...item, option: next } : item))
     }
-    const display = language === 'base' ? option.label : option.labels?.[language] ?? ''
-    return <div data-field-usage="admin" className="flex min-w-0 flex-1 items-center gap-1">
-      {!readOnly && <IconGripVertical data-record-title="" aria-hidden
-        className="size-icon-sm shrink-0 cursor-grab touch-none text-muted active:cursor-grabbing" />}
+    const display = adding ? option.label : option.labels?.[language] ?? optionLabel(option, language)
+    return <div data-field-usage="admin" className="relative flex min-w-0 flex-1 items-center gap-1">
+      {!readOnly && !adding && <IconGripVertical aria-hidden
+        className="absolute -left-3.5 top-1/2 size-3.5 -translate-y-1/2 touch-none text-muted opacity-0 in-[li:hover]:opacity-100" />}
       <ColorIconField label={b('appearance') + suffix} dark={dark} disabled={readOnly || saving}
         color={option.color || 'neutral'} icon={option.icon} onChange={next => change({ ...option, ...next })} />
-      <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-1 @min-[26rem]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] @min-[33rem]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.25fr)_minmax(0,1fr)]">
-        <InputControl label={b('valueKey')} appearance={input} value={option.key} readOnly={fixed || readOnly}
-          placeholder={tags ? b('generatedKey') : b('keyInList')} autoComplete="off"
-          aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
-          onValueChange={key => change({ ...option, key })} />
+      <div className="grid min-w-0 flex-1 grid-cols-1 items-center gap-1 @min-[26rem]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]">
+        <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
+          <InputControl label={b('valueKey')} appearance={input} value={option.key} readOnly={!adding}
+            tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
+            placeholder={tags ? b('generatedKey') : b('keyInList')} autoComplete="off"
+            aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
+            onValueChange={adding ? key => change({ ...option, key }) : undefined} />
+        </div>
         <InputControl label={b('valueName')} appearance={input} value={display} readOnly={readOnly}
-          placeholder={language === 'base' ? b('labelInList') : option.label} autoComplete="off"
+          placeholder={b('labelInList')} autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
           aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
-          onValueChange={text => change(translatedLabel(option, language, text))} />
-        <div className="hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
-          <ChoicePreview item={option} language={language} mode={preview} dark={dark} />
+          onValueChange={text => change(adding ? { ...option, label: text }
+            : { ...option, labels: { ...option.labels, [language]: text } })} />
+        <div className="pointer-events-none hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
+          <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
         </div>
       </div>
       {!readOnly && option.active === false && <Hint content={b('activateChoice')} trigger={
         <ButtonControl label={b('activateChoice') + suffix} appearance={action} iconOnly leading={<IconRefresh />}
           onClick={() => change({ ...option, active: true })} />
       } />}
-      {!readOnly && <Hint content={b('removeValue')} trigger={
+      {adding ? <Hint content={b('addValue')} trigger={
+        <ButtonControl label={b('addValue')} appearance={action} iconOnly leading={<IconPlus />} disabled={!canAdd} onClick={add} />
+      } /> : !readOnly && <Hint content={b('removeValue')} trigger={
         <ButtonControl label={b('removeValue') + suffix} appearance={action} iconOnly leading={<IconTrash />}
           onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
       } />}
@@ -191,26 +226,27 @@ export function CatalogDialog({ source, dark, creating, tags = false, readOnly, 
             </CrmField>
           </div>
           <div className={cells}>
-            <Preference dark={dark} label={b('listPreview')} items={previews} value={preview}
-              names={Object.fromEntries(previews.map(id => [id, b(id)]))} select={setPreview} />
-            <Preference dark={dark} label={b('editLabels')} items={['base', 'ru', 'en'] as const} value={language}
-              names={Object.fromEntries(Object.entries(languages).map(([id, label]) => [id, b(label)]))} select={setLanguage} />
+            <Appearance dark={dark} value={preview} select={setPreview} />
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="ps-1 text-sm font-semibold">{b('values')}</h3>
-            {!readOnly && <ButtonControl label={b('addValue')} appearance={dialogSecondary(dark)}
-              disabled={rows.length >= 1000} leading={<IconPlus />} onClick={add} />}
-          </div>
-          <div ref={listArea} className="min-w-0">
-            {readOnly ? <RecordList {...list} readOnly>{content}</RecordList> :
-              <RecordList {...list} moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}
+          <h3 className="ps-1 text-sm font-semibold">{b('values')}</h3>
+          <div className="flex min-w-0 flex-col gap-1">
+            {readOnly ? <RecordList {...list} dragSurface readOnly>{content}</RecordList> : rows.length > 0 &&
+              <RecordList {...list} dragSurface canMove={() => !saving}
+                moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}
                 onReorder={(row, _, to) => move(row, to)}>{content}</RecordList>}
+            {!readOnly && rows.length < 1000 && <div ref={addRow}
+              className={`sticky bottom-0 rounded-lg border-card border-record-divider bg-record-row ${rowContent(true)}`}>
+              {content(draft)}
+            </div>}
           </div>
           {rows.length >= 1000 && <p className="text-sm text-muted">{b('optionLimit')}</p>}
         </fieldset>
-        {edited && errors.size > 0 && <p role="status" className="text-sm text-danger">{b([...errors.values()][0])}</p>}
         {error && <Alert dark={dark} tone="error" title={error} />}
-        {!readOnly && <footer className="flex flex-wrap justify-end gap-2">
+        {!readOnly && <footer className="flex flex-wrap items-center justify-end gap-2">
+          <div role="status" className="min-w-0 flex-1 text-xs">
+            {errors.size ? <span className="text-danger">{b([...errors.values()][0])}</span>
+              : complete && <span className="text-muted">{b('pendingChoice')}</span>}
+          </div>
           {onReload && <ButtonControl label={t('reload')} appearance={action} onClick={onReload} />}
           <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={saving} onClick={onClose} />
           <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave}

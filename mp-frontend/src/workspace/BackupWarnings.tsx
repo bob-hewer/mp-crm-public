@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { recordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { optionKey } from '../ui/catalog-model'
 import { objectKey } from './schema'
 
 // Removed fields may not exist in the current schema. Only display technical
@@ -12,8 +13,8 @@ import { objectKey } from './schema'
 const path = z.string().max(160).regex(/^(?:\$?[a-zA-Z_][a-zA-Z_0-9]*\.)*(?:\$?[a-zA-Z_][a-zA-Z_0-9]*|\*)$/)
 // Older servers included inactive Kanban positions. Only accept the v1
 // unassigned column, an enum key or a task stage UUID in these diagnostics.
-const column = z.string().max(65).refine(key => key === 'u' || /^v:[a-z][a-z0-9_]{0,62}$/.test(key) ||
-  key.startsWith('v:') && recordRow.shape.id.safeParse(key.slice(2)).success)
+const column = z.string().max(65).refine(key => key === 'u' || key.startsWith('v:') &&
+  (optionKey.test(key.slice(2)) || recordRow.shape.id.safeParse(key.slice(2)).success))
 const location = z.object({
   tab: z.int().positive().max(50).optional().catch(undefined),
   widget: z.int().positive().max(100).optional().catch(undefined),

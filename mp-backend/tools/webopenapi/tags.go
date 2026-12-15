@@ -16,10 +16,11 @@ func extendTagSchemas(s map[string]obj) {
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
 	}}
 	label := obj{"type": "string", "minLength": 1, "maxLength": records.MaxTagLabel}
+	s["TagLabels"] = obj{"type": "object", "properties": obj{"ru": label, "en": label}, "additionalProperties": false}
 	option := func(key, color obj) obj {
 		return object(obj{
 			"key": key, "label": label, "color": color, "active": obj{"type": "boolean"},
-			"labels":      ref("OptionLabels"),
+			"labels":      ref("TagLabels"),
 			"icon":        obj{"type": "string", "maxLength": 100, "pattern": "^([a-z0-9]+(-[a-z0-9]+)*)?$", "description": "Tabler icon name, optionally ending in -filled."},
 			"description": obj{"type": "string", "maxLength": records.MaxTagDescription},
 		}, "key", "label", "color", "active")
@@ -41,6 +42,7 @@ func extendTagSchemas(s map[string]obj) {
 	// POST identifies the same saved card or server-side draft as a candidate query.
 	source := maps.Clone(s["QuerySource"]["properties"].(obj))
 	source["label"] = label
+	source["locale"] = obj{"type": "string", "enum": []string{"ru", "en"}, "description": "Also store the submitted label as the new tag’s translation in this language."}
 	s["CreateTag"] = object(source, "object", "id", "label")
 	selected := catalog("TagOption")
 	selected["key"] = key

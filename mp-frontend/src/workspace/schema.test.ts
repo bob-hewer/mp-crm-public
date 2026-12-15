@@ -22,6 +22,23 @@ it('merges personal expanded columns and widths without altering shared criteria
 })
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
+it('derives missing English option names from the key and keeps explicit translations', () => {
+  const keys = ['inProgress', 'InProgress', 'IN_PROGRESS', 'in-progress', 'in_progress']
+  const options = [
+    ...keys.map(key => ({ key, label: 'В работе', labels: { ru: 'В работе' } })),
+    { key: 'httpAPIError', label: 'Ошибка', labels: { ru: 'Ошибка' } },
+    { key: 'sentOut', label: 'Отправлено', labels: { ru: 'Отправлено', en: 'Delivered' } },
+  ]
+  const data = { revision: 'r', maxHops: 2, object: 'Order', fields: {
+    stage: { ...field, type: 'enum', attributes: [{ key: 'stage', role: 'value', kind: 'text', sortable: true }], settings: { options } },
+  } }
+  const en = translateSchema(data, 'en').fields.stage
+  for (const key of keys) expect(display(en, { stage: key })).toBe('In progress')
+  expect(display(en, { stage: 'httpAPIError' })).toBe('Http api error')
+  expect(display(en, { stage: 'sentOut' })).toBe('Delivered')
+  expect(display(translateSchema(data, 'ru').fields.stage, { stage: 'inProgress' })).toBe('В работе')
+})
+
 it('localizes a resource category, its resources and work mode independently of user fields', () => {
   const items = [{ object: 'ResourceSection', actions: ['read'], navigation: true }]
   const catalog = translateCatalog({ revision: 'r', items }, 'ru')

@@ -23,7 +23,9 @@ function Example({ dark, locale, empty }: { dark: boolean; locale: 'ru' | 'en'; 
   const [value, setValue] = useState<CatalogValue>(empty ? { key: '', name: '', options: [] } : sample)
   const [open, show] = useState(true)
   return <I18nProvider i18n={i18n}>
-    <div ref={portal} className="min-h-screen bg-page p-4 text-content" style={style}>
+    <div className="min-h-screen bg-page p-4 text-content" style={style}>
+      {/* The initially open dialog resolves its portal before an ancestor ref is attached. */}
+      <div ref={portal} />
       <ControlPortalContext.Provider value={portal}>
         <ButtonControl label={value.name || i18n._('builder.addCatalog')} appearance={dialogSecondary(dark)} onClick={() => show(true)} />
         {open && <CatalogDialog dark={dark} source={value} creating={!value.name}

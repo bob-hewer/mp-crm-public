@@ -2,7 +2,7 @@ import { buttonPalettes, color, palettes } from './order-theme'
 
 const roles = ['primary', 'secondary', 'neutral'] as const
 type Hue = Exclude<typeof buttonPalettes[number], typeof palettes[number]>
-const chromatic = buttonPalettes.filter((name): name is Hue => !palettes.some(neutral => neutral === name))
+export const chromatic = buttonPalettes.filter((name): name is Hue => !palettes.some(neutral => neutral === name))
 export const catalogColors = [...roles, ...chromatic]
 const accents = new Map<string, string>(chromatic.map(palette => [palette, color({ palette, shade: '500' })]))
 for (const name of roles) {

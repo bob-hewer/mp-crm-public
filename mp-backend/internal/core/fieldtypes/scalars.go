@@ -11,7 +11,7 @@ const MaxSafeInteger int64 = 1<<53 - 1
 
 var decimalPattern = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
-var optionPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var optionPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
 
 func ValidDecimal(s string) bool  { return len(s) <= MaxDecimalLength && decimalPattern.MatchString(s) }
 func ValidCurrency(s string) bool { return currencyPattern.MatchString(s) }

@@ -1,6 +1,7 @@
 import { validatePhoneNumberLength } from 'libphonenumber-js'
 import { test as isLink } from 'linkifyjs'
 import { isPossiblePhoneNumber, isValidPhoneNumber } from 'react-phone-number-input'
+import { optionKey } from '../catalog-model'
 
 // A check consumes one logical editor input and the readable values of its dependencies.
 // "ok" covers only this local check. Graph and private rules still belong to the server.
@@ -178,7 +179,7 @@ function textInput(type: string, text: string, settings: Settings): InputCheck {
     if (!options) return unresolved
     const option = options.find(item => (typeof item === 'string' ? item : item.key) === text)
     if (typeof option === 'object' && option.active === false) return invalid('option_unavailable')
-    if (option === undefined && !(settings.allowCustomOptions && /^[a-z][a-z0-9_]{0,62}$/.test(text))) {
+    if (option === undefined && !(settings.allowCustomOptions && optionKey.test(text))) {
       return invalid('unknown_option')
     }
   } else if (type !== 'short_text' && type !== 'long_text') return unresolved

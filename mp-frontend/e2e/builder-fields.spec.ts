@@ -11,9 +11,10 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
-test('shared options support keyboard and pointer reordering and retain option metadata', async ({ page }) => {
+test('shared options support reordering, localized edits and Enter in the persistent entry row', async ({ page }) => {
   const id = 'eeb11b42-42e5-4db4-b254-c9faf388e537'
-  const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review', order: 1, color: '#808080' }
+  const review = { id: '60c91187-57d2-48c5-a91d-5d06f8731013', key: 'review', label: 'Review',
+    labels: { ru: 'Проверка' }, order: 1, color: '#808080' }
   const optionCatalogs: Record<string, { name: string; options: unknown[] }> = { [id]: { name: 'Statuses', options: ['draft', review] } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'status', open: true, properties: [
@@ -51,7 +52,8 @@ test('shared options support keyboard and pointer reordering and retain option m
   await page.keyboard.press('Escape')
   await expect(first).toHaveAttribute('data-record', 'draft')
   await expect(moving).not.toHaveAttribute('data-drop-slot')
-  await moving.locator('[data-record-title]').dragTo(first, { targetPosition: { x: 16, y: 4 } })
+  await expect(moving.getByRole('textbox', { name: 'Option key' })).not.toBeEditable()
+  await moving.locator('[data-option-key]').dragTo(first, { targetPosition: { x: 16, y: 4 } })
   await expect(first).toHaveAttribute('data-record', 'review')
   const dialog = page.getByRole('dialog', { name: 'Shared list' })
   await expect(dialog).toHaveCSS('width', '640px')
@@ -60,20 +62,43 @@ test('shared options support keyboard and pointer reordering and retain option m
   await moving.getByRole('button', { name: 'Choose icon' }).click()
   await page.getByRole('combobox', { name: 'Search icons' }).fill('star')
   await page.getByRole('option', { name: 'star', exact: true }).click()
-  await dialog.getByRole('combobox', { name: 'Preview' }).click()
-  await page.getByRole('option', { name: 'Pill · Soft' }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Option labels' })).toHaveCount(0)
+  const appearance = dialog.getByRole('combobox', { name: 'Appearance' })
+  await appearance.click()
+  const pill = page.getByRole('option', { name: 'Pill · Soft' })
+  await expect(pill.locator('.tag-frame')).toHaveText('Pill · Soft')
+  await pill.click()
+  await expect(appearance.locator('.tag-frame')).toHaveText('Pill · Soft')
   await expect(moving.locator('.tag-frame svg')).toBeVisible()
-  await dialog.getByRole('combobox', { name: 'Option labels' }).click()
-  await page.getByRole('option', { name: 'Russian' }).click()
-  await moving.getByRole('textbox', { name: 'Option name' }).fill('Проверка')
-  await expect(moving.locator('.tag-frame')).toHaveText('Проверка')
+  await moving.getByRole('textbox', { name: 'Option name' }).fill('Under review')
+  await expect(moving.locator('.tag-frame')).toHaveText('Under review')
+  const key = dialog.getByRole('textbox', { name: 'Option key' }).last()
+  const name = dialog.getByRole('textbox', { name: 'Option name' }).last()
+  const add = dialog.getByRole('button', { name: 'Add option' })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(add).toBeDisabled()
+  await expect(add).toHaveText('')
+  await key.fill('inQueue-2')
+  await expect(add).toBeDisabled()
+  await name.fill('Waiting')
+  await expect(add).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  await name.press('Enter')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await expect(list.getByRole('listitem').last().getByRole('textbox', { name: 'Option key' })).not.toBeEditable()
+  await expect(key).toHaveValue('')
+  await expect(key).toBeFocused()
+  await expect(name).toHaveValue('')
   const request = page.waitForRequest('**/api/web/admin/metadata/catalogs')
   await page.getByRole('button', { name: 'Save list' }).click()
   const put = await request
   expect(put.method()).toBe('PUT')
   expect(put.postDataJSON()).toEqual({ revision, id, name: 'Order statuses',
-    options: [{ ...review, order: 0, icon: 'star', color: 'rose', labels: { ru: 'Проверка' } }, 'draft'] })
-  await expect(page.getByRole('row', { name: /Order statuses.*2 \/ 2/ })).toBeVisible()
+    options: [
+      { ...review, order: 0, icon: 'star', color: 'rose', labels: { ru: 'Проверка', en: 'Under review' } }, 'draft',
+      { id: expect.any(String), key: 'inQueue-2', label: 'Waiting', labels: { en: 'Waiting' }, order: 2, color: 'neutral', active: true },
+    ] })
+  await expect(page.getByRole('row', { name: /Order statuses.*Under review.*Waiting.*3 \/ 3/ })).toBeVisible()
   await expect(page).toHaveURL(/\/crm\/settings\/catalogs$/)
 })
 

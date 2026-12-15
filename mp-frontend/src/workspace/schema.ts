@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { englishOptionName } from '../ui/catalog-model'
 import enIdentity from '../../resources/i18n/en/identity.json'
 import ruIdentity from '../../resources/i18n/ru/identity.json'
 import enPlanning from '../../resources/i18n/en/planning.json'
@@ -350,6 +351,8 @@ export function translateSchema(data: Schema, locale: string): Schema {
           const labels = option.labels
           const name = labels && typeof labels === 'object' && !Array.isArray(labels) && labels[locale]
           if (typeof name === 'string' && name) return { ...option, label: name }
+          if (locale === 'en' && labels && typeof labels === 'object' && !Array.isArray(labels) &&
+            labels.ru && typeof option.key === 'string') return { ...option, label: englishOptionName(option.key) }
         }
         if (!task && !resourceKind) return option
         const key = typeof option === 'string' ? option :

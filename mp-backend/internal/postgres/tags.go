@@ -123,7 +123,7 @@ func (r *RecordRepository) SaveTagCatalog(ctx context.Context, p iam.Principal, 
 	return result, err
 }
 
-func (r *RecordRepository) CreateTag(ctx context.Context, p iam.Principal, source records.QuerySource, label string) (records.TagCatalog, error) {
+func (r *RecordRepository) CreateTag(ctx context.Context, p iam.Principal, source records.QuerySource, label, locale string) (records.TagCatalog, error) {
 	var result records.TagCatalog
 	if p.KeyID != "" {
 		return result, records.ErrForbidden
@@ -154,7 +154,7 @@ func (r *RecordRepository) CreateTag(ctx context.Context, p iam.Principal, sourc
 		if err != nil {
 			return err
 		}
-		result, err = current.WithTag(label)
+		result, err = current.WithTag(label, locale)
 		if err != nil {
 			return err
 		}

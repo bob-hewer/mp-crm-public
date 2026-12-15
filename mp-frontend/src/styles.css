@@ -182,6 +182,9 @@
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
   }
+  :root[data-record-grabbing], :root[data-record-grabbing] * {
+    cursor: grabbing !important;
+  }
   :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
   [contenteditable]:read-write { @apply cursor-text; }
   :is(input, textarea):is(:disabled, [readonly]) { @apply cursor-default caret-transparent; }

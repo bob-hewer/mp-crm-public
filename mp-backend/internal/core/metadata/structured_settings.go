@@ -48,7 +48,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"invalidWhen": predicate, "message": {Kind: "text", MinLength: 1, MaxLength: 512},
 		"relatedObject": nonempty, "onEnter": predicate,
 	}, "invalidWhen", "message")
-	label := SettingShape{Kind: "text", MinLength: 1, MaxLength: 120}
+	label := SettingShape{Kind: "text", MinLength: 1, MaxLength: fieldtypes.MaxOptionLabel}
 	options := objectShape(members{
 		"key": nonempty, "label": label, "labels": objectShape(members{"ru": label, "en": label}), "id": text, "order": integer,
 		"color": text, "active": boolean, "icon": text, "description": {Kind: "text", MaxLength: 1000},
@@ -125,7 +125,7 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 					for lang, label := range labels {
 						names[lang] = label.(string)
 					}
-					if !fieldtypes.ValidOptionLabels(names) {
+					if !fieldtypes.ValidOptionLabels(names, fieldtypes.MaxOptionLabel) {
 						return AtSourcePath(fmt.Sprintf("/%d/labels", i), InvalidSetting("invalid_option_labels", nil, fmt.Errorf("invalid option labels")))
 					}
 				}
