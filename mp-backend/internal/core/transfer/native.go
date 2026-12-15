@@ -114,7 +114,7 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 		fields, _ := doc["fields"].(map[string]any)
 		for _, field := range fields {
 			id := fieldCatalogID(field)
-			if id == "" || pack.Catalogs[id] != nil {
+			if id == "" || current.IsFactoryCatalog(id) || pack.Catalogs[id] != nil {
 				continue
 			}
 			if catalogs == nil {
@@ -210,6 +210,9 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	}
 	candidate := c
 	if !changes.empty() {
+		if err = changes.splitCatalogs(c); err != nil {
+			return empty, err
+		}
 		candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
 		if err != nil {
 			return empty, err

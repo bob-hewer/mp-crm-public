@@ -995,47 +995,45 @@ it('edits stored currency and collection defaults through the same administrativ
   expect(draft.recipients.settings.defaultValue).toEqual(['a@example.org', 'new@example.org'])
 })
 
-it('saves the system tags list without an owner, with stable keys, names, order, colors and descriptions', async () => {
-  const first = { key: 'tag_first', label: 'First', active: true, color: '#808080' }
+it('saves system tag choices in the catalog dialog, confirms removal and keeps descriptions', async () => {
+  const first = { key: 'tag_first', label: 'First', active: true, color: '#808080', description: 'First in line' }
   const second = { key: 'tag_second', label: 'Second', active: true, color: '#64748b' }
   const { calls, published } = mount((url, init) => {
     if (url === path) return Response.json(metadata)
     if (init.method === 'GET') return Response.json({ version: 4, items: [first, second] })
     const body = JSON.parse(String(init.body))
-    return Response.json({ version: 5, items: [...body.items.slice(0, 2), { ...second, key: 'tag_third', label: 'Третий' }] })
+    return Response.json({ version: 5, items: [body.items[0], { ...body.items[1], key: 'tag_third' }] })
   }, 'catalogs')
-  const row = await screen.findByRole('row', { name: /Tags.*First, Second.*All objects/ })
-  expect(screen.queryByRole('combobox')).toBeNull()
-  fireEvent.click(row)
-  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
-  expect(screen.queryByRole('button', { name: /Remove option/ })).toBeNull()
-  const original = await screen.findByDisplayValue('First')
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*First, Second.*All objects/ }))
+  expect(await screen.findByRole('dialog', { name: 'Tags' })).toBeVisible()
+  expect(screen.getByDisplayValue('tag_first')).toHaveAttribute('readonly')
+  const original = screen.getByDisplayValue('First')
   fireEvent.change(original, { target: { value: ' second ' } })
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   fireEvent.change(original, { target: { value: ' Priority ' } })
-  await click('Color and description · tag_first')
-  fireEvent.change(await screen.findByLabelText('Option color'), { target: { value: '#123456' } })
-  await input('Description', 'First in line')
-  await click('Apply')
-  fireEvent.click(screen.getAllByRole('switch', { name: 'Available for selection' })[0])
-  await click('Move down · tag_first')
+  fireEvent.click(screen.getAllByRole('button', { name: 'Choose color' })[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
+  await click('Remove option · tag_second')
+  expect(await screen.findByRole('dialog', { name: /Remove .*Second/ })).toHaveTextContent('All objects')
+  await click('Remove')
+  await click('Add option')
   const entry = screen.getAllByRole('textbox', { name: 'Option name' }).at(-1)!
   for (const value of [' priority ', 'a'.repeat(129)]) {
     fireEvent.change(entry, { target: { value } })
-    expect(screen.getByRole('button', { name: 'Add option' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   }
   fireEvent.change(entry, { target: { value: 'Третий' } })
-  await click('Add option')
-  expect(screen.getByText('Assigned on save')).toBeVisible()
   await click('Save list')
-  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Second, Priority, Третий/ }))
-  expect(await screen.findByText('tag_third')).toBeVisible()
-  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [tagsPath, 'GET'], [tagsPath, 'PUT']])
-  const put = calls.mock.calls[2][1]
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий/ }))
+  expect(await screen.findByDisplayValue('tag_third')).toBeVisible()
+  const updates = calls.mock.calls.filter(([, init]) => init.method !== 'GET')
+  expect(updates).toHaveLength(1)
+  const [url, put] = updates[0]
+  expect(url).toBe(tagsPath)
   expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'session' })
   expect(JSON.parse(String(put.body))).toEqual({ version: 4, items: [
-    second, { ...first, label: 'Priority', active: false, color: '#123456', description: 'First in line' },
-    { key: '', label: 'Третий', active: true, color: '' },
+    { ...first, label: 'Priority', color: 'rose' },
+    { key: '', label: 'Третий', active: true, color: 'neutral' },
   ] })
   expect(published).not.toHaveBeenCalled()
 })
@@ -1047,8 +1045,8 @@ it('keeps unsaved system tags after a version conflict and discards them only on
     return Response.json({ error: 'conflict' }, { status: 409 })
   }, 'catalogs')
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*0 \/ 0/ }))
-  await input('Option name', 'First tag')
   await click('Add option')
+  await input('Option name', 'First tag')
   await click('Save list')
   expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
   expect(screen.getByDisplayValue('First tag')).toBeVisible()
@@ -1064,9 +1062,10 @@ it('shows system tags read-only to a delegated metadata manager', async () => {
   const { calls } = mount(url => Response.json(url === path ? metadata : { version: 1, items: [tag] }),
     'catalogs', { admin: false, canManage: true })
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority/ }))
-  expect(await screen.findByRole('row', { name: /Priority.*#64748b.*tag_1/ })).toBeVisible()
+  expect(await screen.findByDisplayValue('Priority')).toHaveAttribute('readonly')
+  expect(screen.getByDisplayValue('tag_1')).toHaveAttribute('readonly')
   expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
-  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Add option' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, tagsPath])
 })
 
@@ -1092,15 +1091,15 @@ it('opens a shared catalog by a visible field and preserves published identities
   fireEvent.click(await screen.findByRole('row', { name: /Started.*2 \/ 2/ }))
   await input('List name', 'Order statuses')
   fireEvent.change(await screen.findByDisplayValue('Started'), { target: { value: 'In progress' } })
-  expect(screen.queryByRole('button', { name: /Remove option/ })).toBeNull()
-  fireEvent.click(screen.getAllByRole('switch', { name: 'Available for selection' })[0])
-  await click('Move down · started')
-  await input('Option key', 'Bad key')
-  expect(screen.getByRole('button', { name: 'Add option' })).toBeDisabled()
-  await input('Option key', 'done')
-  expect(screen.getByRole('button', { name: 'Add option' })).toBeDisabled()
-  await input('Option key', 'review')
+  expect(screen.getByDisplayValue('started')).toHaveAttribute('readonly')
   await click('Add option')
+  const key = screen.getAllByRole('textbox', { name: 'Option key' }).at(-1)!
+  fireEvent.change(screen.getAllByRole('textbox', { name: 'Option name' }).at(-1)!, { target: { value: 'Review' } })
+  for (const value of ['Bad key', 'done']) {
+    fireEvent.change(key, { target: { value } })
+    expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  }
+  fireEvent.change(key, { target: { value: 'review' } })
   await click('Remove option · review')
   await click('Save list')
   await screen.findByRole('button', { name: 'Create list' })
@@ -1110,7 +1109,7 @@ it('opens a shared catalog by a visible field and preserves published identities
   expect(updates[0][1].method).toBe('PUT')
   expect(updates[0][1].headers).toMatchObject({ 'X-CSRF-Token': 'session' })
   expect(JSON.parse(String(updates[0][1].body))).toEqual({
-    revision, id, name: 'Order statuses', options: ['done', { ...started, label: 'In progress', order: 1, active: false }],
+    revision, id, name: 'Order statuses', options: [{ ...started, label: 'In progress' }, 'done'],
   })
   expect(published).not.toHaveBeenCalled()
 })
@@ -1133,12 +1132,13 @@ it('creates an independent empty list and returns to the directory even with no 
     expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   }
   await input('List name', '  New list  ')
+  await input('List key', 'orderStatus')
   await click('Save list')
   await screen.findByRole('row', { name: /New list.*0 \/ 0/ })
   expect(screen.getByRole('row', { name: /Existing/ })).toBeVisible()
   const put = calls.mock.calls.find(([url]) => url === path + '/catalogs')![1]
   const body = JSON.parse(String(put.body))
-  expect(body).toEqual({ revision, id: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/), name: 'New list', options: [] })
+  expect(body).toEqual({ revision, id: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/), name: 'New list', key: 'orderStatus', options: [] })
   expect(body.id).not.toBe(first)
   expect(published).not.toHaveBeenCalled()
 })
@@ -1151,11 +1151,12 @@ it('preserves the list draft on a concurrent update until the user confirms disc
   }, 'catalogs')
   await click('Create list')
   await input('List name', 'Priority')
+  await input('List key', 'priority')
   await click('Save list')
   expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
   expect(screen.getByDisplayValue('Priority')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
-  await click('Shared lists')
+  await click('Close')
   fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
   expect(await screen.findByRole('button', { name: 'Create list' })).toBeEnabled()
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
@@ -1349,10 +1350,11 @@ it('opens a list read-only without any object definition or update grant', async
   const { calls } = mount(url => Response.json(url === tagsPath ? emptyTags : { ...metadata, optionCatalogs }),
     'catalogs', { admin: false, canManage: false })
   fireEvent.click(await screen.findByRole('row', { name: /Statuses.*In progress/ }))
-  expect(await screen.findByRole('row', { name: /In progress.*#808080.*todo/ })).toBeVisible()
+  expect(await screen.findByDisplayValue('In progress')).toHaveAttribute('readonly')
+  expect(screen.getByDisplayValue('todo')).toHaveAttribute('readonly')
   expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
-  expect(screen.queryByRole('textbox')).toBeNull()
-  await click('Shared lists')
+  expect(screen.queryByRole('button', { name: 'Add option' })).toBeNull()
+  await click('Close')
   expect(screen.queryByRole('button', { name: 'Create list' })).toBeNull()
   expect(calls.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
 })

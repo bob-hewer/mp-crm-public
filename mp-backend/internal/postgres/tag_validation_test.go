@@ -12,15 +12,16 @@ func TestSystemTagAssignments(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Proposal.json": {Data: []byte(`{}`)},
+		"definition/objects/Request.json":  {Data: []byte(`{}`)},
 	})
 	field := repo.snapshot().TagField("Proposal")
 	if field != "tags" {
 		t.Fatal("expected system tags", field)
 	}
 	catalog, err := repo.SaveTagCatalog(ctx, p, records.TagCatalog{Items: []records.TagOption{
-		{Label: "First", Active: true}, {Label: "Second", Active: true},
+		{Label: "First", Active: true}, {Label: "Second", Active: true}, {Label: "Third", Active: true},
 	}})
-	if err != nil || len(catalog.Items) != 2 {
+	if err != nil || len(catalog.Items) != 3 {
 		t.Fatal(catalog, err)
 	}
 	first, second := catalog.Items[0].Key, catalog.Items[1].Key
@@ -30,8 +31,14 @@ func TestSystemTagAssignments(t *testing.T) {
 	if err != nil {
 		t.Fatal(row, err)
 	}
+	third := catalog.Items[2].Key
+	other, err := repo.Create(ctx, p, "Request", records.Change{Values: map[string]any{"name": "Three", field: []any{third, second, first}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	catalog.Items[0].Active = false
-	if _, err := repo.SaveTagCatalog(ctx, p, catalog); err != nil {
+	catalog, err = repo.SaveTagCatalog(ctx, p, catalog)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,5 +86,39 @@ func TestSystemTagAssignments(t *testing.T) {
 	_, err = repo.Update(ctx, p, ref.Object, ref.ID, records.Change{Version: row.Version, Values: edit.Values})
 	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != "option_unavailable" {
 		t.Fatal("could reassign an inactive tag", err)
+	}
+	catalog.Items = []records.TagOption{catalog.Items[0], catalog.Items[2]}
+	catalog, err = repo.SaveTagCatalog(ctx, p, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := repo.Get(ctx, p, "Request", other.ID)
+	stored := []any{third, second, first}
+	if values, _ := current.Values[field].([]any); err != nil || current.Version != other.Version || !slices.Equal(values, stored) {
+		t.Fatal("catalog deletion rewrote the record", current, err)
+	}
+	current, err = repo.Update(ctx, p, "Request", current.ID, records.Change{Version: current.Version, Values: map[string]any{"name": "Edited"}})
+	if values, _ := current.Values[field].([]any); err != nil || !slices.Equal(values, stored) {
+		t.Fatal("unrelated update lost the missing tag", current, err)
+	}
+	current, err = repo.Update(ctx, p, "Request", current.ID, records.Change{Version: current.Version, Values: map[string]any{field: []any{second, third}}})
+	if err != nil {
+		t.Fatal("retaining a previously selected key", err)
+	}
+	_, err = repo.Update(ctx, p, ref.Object, row.ID, records.Change{Version: row.Version, Values: map[string]any{field: []any{second}}})
+	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != "unknown_option" {
+		t.Fatal("could reassign an absent tag", err)
+	}
+	catalog.Items = append(catalog.Items, records.TagOption{Key: second, Label: "Restored", Color: "sky", Icon: "star", Active: true})
+	if _, err := repo.SaveTagCatalog(ctx, p, catalog); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := repo.Get(ctx, p, "Request", other.ID)
+	if tags, _ := restored.Values[field].([]any); err != nil || restored.Version != current.Version || !slices.Equal(tags, []any{second, third}) {
+		t.Fatal("restoring the tag must reuse the existing selections", restored, err)
+	}
+	live, err := repo.TagCatalog(ctx, p)
+	if err != nil || len(live.Items) != 3 || live.Items[2].Key != second || live.Items[2].Color != "sky" || live.Items[2].Icon != "star" {
+		t.Fatal(live, err)
 	}
 }

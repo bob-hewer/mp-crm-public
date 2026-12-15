@@ -193,13 +193,29 @@ func (rt *Router) saveOptionCatalog(w http.ResponseWriter, r *http.Request, prin
 	body, err := jsonutil.ParseObject(raw)
 	revision, _ := body["revision"].(string)
 	id, _ := body["id"].(string)
+	key, hasKey := body["key"].(string)
+	names, hasNames := body["names"].(map[string]any)
 	name, _ := body["name"].(string)
 	items, ok := body["options"].([]any)
-	if err != nil || r.URL.RawQuery != "" || len(body) != 4 || !validMetadataRevision(revision) || !metadata.ValidCatalogID(id) || name == "" || !ok {
+	if hasKey {
+		delete(body, "key")
+	}
+	if hasNames {
+		delete(body, "names")
+	}
+	if err != nil || r.URL.RawQuery != "" || len(body) != 4 || !validMetadataRevision(revision) || !metadata.ValidCatalogID(id) ||
+		key != "" && !metadata.ValidCatalogKey(key) || name == "" || !ok {
 		reject(w, 400, "invalid_metadata_request")
 		return
 	}
-	input, err := json.Marshal(map[string]any{"name": name, "options": items})
+	doc := map[string]any{"name": name, "options": items}
+	if key != "" {
+		doc["key"] = key
+	}
+	if hasNames {
+		doc["names"] = names
+	}
+	input, err := json.Marshal(doc)
 	if err != nil {
 		reject(w, 400, "invalid_metadata_request")
 		return

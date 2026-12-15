@@ -59,6 +59,7 @@ type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'pal
   presentation: 'pills'
   polymorphic?: never
   recordHref?: Options['recordHref']
+  memberIcon?: (key: string) => ReactNode
   memberAccent?: (key: string) => string | undefined
   removeLabel: (name: string) => string
   renderAdd: (candidates: readonly RelationRecord[], add: (record: RelationRecord) => void) => ReactNode
@@ -123,6 +124,7 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
   const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
   return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+    leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
     accent={'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />

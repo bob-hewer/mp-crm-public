@@ -56,6 +56,12 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 		return nil, err
 	}
 	catalog.installationObjects = definitions.installationObjects
+	catalog.factoryCatalogs = definitions.factoryCatalogs
+	for field, binding := range catalog.sharedOptions {
+		if source, ok := catalog.factoryCatalogs[binding.id]; ok && field != source && !catalog.FieldAccess(source.object, source.field).Visible {
+			return nil, AtObjectSource(field.object, ErrChangeForbidden)
+		}
+	}
 	catalog.roleKeys, err = indexRoleKeys(roles)
 	if err != nil {
 		return nil, err
@@ -102,7 +108,7 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 	return readChanges(factory, custom, objects, nil)
 }
 
-func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage) (sourceDefinitions, error) {
+func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage, catalogChanges ...map[string]json.RawMessage) (sourceDefinitions, error) {
 	if factory == nil {
 		return sourceDefinitions{}, errors.New("missing factory metadata filesystem")
 	}
@@ -164,6 +170,20 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			return sourceDefinitions{}, fmt.Errorf("%w: invalid ACL override: %w", ErrInvalidChange, err)
 		}
 		instance.policies[key] = doc
+	}
+	// Derive the same factory catalog keys during preview and after a restart,
+	// including when an installation catalog changes its own key.
+	for _, changes := range catalogChanges {
+		for id, raw := range changes {
+			list, err := decodeCatalog(id, raw)
+			if err != nil {
+				return sourceDefinitions{}, fmt.Errorf("%w: catalog %s: %w", ErrInvalidChange, id, err)
+			}
+			if instance.catalogs == nil {
+				instance.catalogs = map[string]OptionCatalog{}
+			}
+			instance.catalogs[id] = list
+		}
 	}
 	result := Definitions{OptionCatalogs: instance.catalogs, FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
 	for _, file := range slices.Sorted(maps.Keys(base.definitions)) {
@@ -238,7 +258,11 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			installationObjects[name] = true
 		}
 	}
-	return sourceDefinitions{roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
+	factoryCatalogs, err := installFactoryCatalogs(&result, base.definitions)
+	if err != nil {
+		return sourceDefinitions{}, err
+	}
+	return sourceDefinitions{factoryCatalogs: factoryCatalogs, roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
 }
 
 // CollectInstanceFiles checks the same tree as the compiler, including

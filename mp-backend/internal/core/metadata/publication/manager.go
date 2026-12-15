@@ -170,6 +170,11 @@ func (s *Service) submitDefinitions(ctx context.Context, expected string, object
 	if err != nil {
 		return "", err
 	}
+	for id, raw := range catalogs {
+		if err := s.Snapshot().ValidateCatalogEdit(id, raw); err != nil {
+			return "", err
+		}
+	}
 	return s.save(ctx, src, expected, changes, publish)
 }
 
@@ -203,7 +208,7 @@ func (s *Service) prepareDefinitions(ctx context.Context, expected string, objec
 	if err != nil {
 		return sources{}, Changes{}, err
 	}
-	changes := Changes{Catalogs: catalogs}
+	changes := Changes{Catalogs: maps.Clone(catalogs)}
 	if len(objects) == 0 {
 		// No object overrides or initial grants to derive. The caller still
 		// compiles and validates these documents via changedCatalog.
@@ -220,6 +225,12 @@ func (s *Service) prepareDefinitions(ctx context.Context, expected string, objec
 		return sources{}, Changes{}, err
 	}
 	changes.Objects = minimal
+	if changes.Catalogs == nil {
+		changes.Catalogs = map[string]json.RawMessage{}
+	}
+	if err := s.Snapshot().SplitInlineCatalogs(minimal, changes.Catalogs); err != nil {
+		return sources{}, Changes{}, invalidChange(err)
+	}
 	candidate, err := src.candidate(changes)
 	if err != nil {
 		return sources{}, Changes{}, invalidChange(err)

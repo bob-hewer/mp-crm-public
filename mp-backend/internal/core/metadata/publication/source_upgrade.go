@@ -15,18 +15,67 @@ func (s sources) publicationInputs() (*metadata.Catalog, Changes, error) {
 	if err != nil {
 		return nil, Changes{}, err
 	}
-	if changes.count() != 0 {
-		c, err := s.candidate(changes)
-		return c, changes, err
+	if changes.count() == 0 {
+		if err := s.repair(); err != nil {
+			return nil, Changes{}, err
+		}
+		changes, err = s.normalizeSource()
+		if err != nil {
+			return nil, Changes{}, err
+		}
 	}
-	if err := s.repair(); err != nil {
-		return nil, Changes{}, err
-	}
-	c, err := s.candidate(Changes{})
+	c, err := s.candidate(changes)
 	if err != nil {
 		return nil, Changes{}, err
 	}
-	changes, err = s.normalizeSource()
+	inline := c.InlineChoiceObjects()
+	unnamed := c.UnnamedFieldCatalogs()
+	if len(inline) == 0 && len(unnamed) == 0 {
+		return c, changes, nil
+	}
+	// Preserve the complete accepted document, including sparse overrides,
+	// repairs and any earlier upgrade staged for the same object.
+	objects := map[string]json.RawMessage{}
+	for _, name := range inline {
+		file := "definition/objects/" + name + ".json"
+		raw := changes.Objects[name]
+		if raw == nil {
+			raw = s.overlay[file]
+		}
+		if raw == nil {
+			raw = s.observed[file]
+		}
+		if raw == nil {
+			return nil, Changes{}, fmt.Errorf("missing inline choice source for %s", name)
+		}
+		objects[name] = raw
+	}
+	if changes.Catalogs == nil {
+		changes.Catalogs = map[string]json.RawMessage{}
+	}
+	for id, catalog := range unnamed {
+		file := metadata.CatalogDirectory + "/" + id + ".json"
+		if !bytes.Equal(s.prior[file], s.observed[file]) {
+			return nil, Changes{}, metadata.ErrRevisionConflict
+		}
+		changes.Catalogs[id], err = json.Marshal(catalog)
+		if err != nil {
+			return nil, Changes{}, err
+		}
+	}
+	if err := c.SplitInlineCatalogs(objects, changes.Catalogs); err != nil {
+		return nil, Changes{}, err
+	}
+	if changes.Objects == nil {
+		changes.Objects = map[string]json.RawMessage{}
+	}
+	for name, raw := range objects {
+		changes.Objects[name] = raw
+	}
+	c, err = s.candidate(changes)
+	if err == nil && len(c.InlineChoiceObjects()) != 0 {
+		err = fmt.Errorf("unable to detach all inline choice catalogs")
+	}
 	return c, changes, err
 }
 

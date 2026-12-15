@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
 import { requestRaw, type RecordValues } from '../records'
+import { optionKey } from '../ui/catalog-model'
 import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
@@ -23,7 +24,14 @@ const managerObject = z.object({
   fields: managerField.array().optional(), properties: property.array().optional(),
 })
 const revision = z.string().regex(/^[0-9a-f]{64}$/)
-const optionCatalogs = z.record(z.guid(), z.object({ name: z.string().min(1), options: z.json().array() }))
+const optionCatalog = z.object({
+  name: z.string().min(1), key: z.string().optional(), options: z.json().array(),
+  names: z.object({ ru: z.string().optional(), en: z.string().optional() }).optional(),
+})
+const optionCatalogs = z.record(z.guid(), optionCatalog.extend({
+  multiUse: z.boolean().optional(), readOnly: z.boolean().optional(),
+  factoryObject: z.string().optional(), factoryField: z.string().optional(),
+}))
 export const manager = z.object({
   revision, objects: managerObject.array(), relationTargets: objectKey.array(), optionCatalogs: optionCatalogs.default({}),
   fieldTypes: z.object({
@@ -45,11 +53,13 @@ const definition = z.strictObject({
 })
 export const exported = z.strictObject({
   format: z.literal('mpcrm.configuration'), version: z.literal(1),
-  catalogs: optionCatalogs.optional(),
+  catalogs: z.record(z.guid(), optionCatalog).optional(),
   objects: z.record(objectKey, definition), records: z.array(z.never()).length(0),
 })
 export type Definition = z.infer<typeof definition>
-export type Manager = z.infer<typeof manager>
+export type Manager = z.infer<typeof manager> & {
+  optionCatalogs: Record<string, z.infer<typeof optionCatalogs>[string] & { displayName?: string }>
+}
 export type ObjectSummary = z.infer<typeof managerObject>
 export type FieldSummary = z.infer<typeof managerField>
 export type FieldDefinition = NonNullable<Definition['fields']>[string]
@@ -112,7 +122,14 @@ export function setting(item: FieldSummary | undefined, key: string) {
 // These captions only decorate the visible manager summary. Never insert a
 // translated default into the authored definition sent for publication.
 export function managerCaptions(data: Manager, locale: string): Manager {
-  return { ...data, objects: data.objects.map(item => ({
+  const optionCatalogs = Object.fromEntries(Object.entries(data.optionCatalogs).map(([id, list]) => {
+    const { factoryObject: object, factoryField: key } = list
+    const displayName = object && key
+      ? [factoryCaptions(object, locale)?.label ?? object, factoryFieldCaption(object, key, locale) ?? key].join(' · ')
+      : list.names?.[locale === 'ru' ? 'ru' : 'en']
+    return [id, { ...list, displayName }]
+  }))
+  return { ...data, optionCatalogs, objects: data.objects.map(item => ({
     ...item, fallback: factoryCaptions(item.key, locale)?.label,
     fields: item.fields?.map(field => ({ ...field, fallback: factoryFieldCaption(item.key, field.key, locale) })),
   })) }
@@ -125,7 +142,7 @@ export function caption(item: FieldSummary & { fallback?: string }) {
 
 // Two independently imported lists may have the same name. Only disambiguate their display labels.
 export function catalogLabels(catalogs: Manager['optionCatalogs']) {
-  const entries = Object.entries(catalogs)
+  const entries = Object.entries(catalogs).map(([id, list]) => [id, { ...list, name: list.displayName || list.name }] as const)
   const counts = new Map<string, number>()
   for (const [, { name }] of entries) counts.set(name, (counts.get(name) ?? 0) + 1)
   return new Map(entries.map(([id, { name }]) => [id, counts.get(name) === 1 ? name : name + ' · ' + id]))
@@ -255,8 +272,10 @@ export function fieldProblem(field: DraftField, fields: DraftField[], existing: 
   if ((field.type === 'lookup' || field.type === 'rollup') && !objectValue(field.settings.calculation).path) return 'missingPath'
   if ((field.type === 'enum' || field.type === 'multi_enum') && !field.catalog) {
     const options = choices(field.options)
-    if (!options.length || options.some(item => !item.key || !item.label) ||
-        new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
+    if (options.length > 1000) return 'optionLimit'
+    if (!options.length || new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
+    if (options.some(item => !optionKey.test(item.key))) return 'optionKeyHint'
+    if (options.some(item => !item.label || [...item.label].length > 120)) return 'optionLabelHint'
     if (field.pipeline && options.length < 3) return 'shortPipeline'
     if (field.pipeline && field.moves.size) {
       const keys = options.map(option => option.key)
@@ -305,7 +324,10 @@ export function compileFields(source: Definition, label: string, added: DraftFie
     else if (field.type === 'enum' || field.type === 'multi_enum') {
       const options = choices(field.options)
       config.options = options
-      if (field.pipeline) settings.pipeline = pipeline(field, options.map(option => option.key))
+      if (field.pipeline) {
+        delete config.allowCustomOptions
+        settings.pipeline = pipeline(field, options.map(option => option.key))
+      }
     }
     if (relationType(field.type)) relations[field.key] = {
       targets: field.type.startsWith('parent') ? field.targets : [field.target],

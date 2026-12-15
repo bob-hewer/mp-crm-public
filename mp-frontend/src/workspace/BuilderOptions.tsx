@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import { Alert } from '../ui/feedback/Feedback'
+import { CatalogDialog } from '../ui/CatalogDialog'
+import { optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { Modal } from '../ui/Modal'
 import { RecordList } from '../ui/records/RecordList'
@@ -17,19 +18,31 @@ import { storeTagCatalog, tagCatalog, type TagCatalog } from './tag-catalog'
 
 type Value = Settings[string]
 
-function catalogSummary(entries: Value[]) {
-  const options = entries.map(optionRecord)
+function catalogOptions(entries: Value[]): CatalogOption[] {
+  return entries.flatMap(value => {
+    const row = optionRecord(value)
+    if (!row) return []
+    const { id, order, color, icon, labels, description, active } = objectValue(value)
+    const { ru, en } = objectValue(labels)
+    return [{
+      key: row.key, label: row.label,
+      ...typeof id === 'string' && { id }, ...typeof order === 'number' && { order },
+      ...typeof color === 'string' && { color }, ...typeof icon === 'string' && { icon },
+      ...typeof description === 'string' && { description }, ...typeof active === 'boolean' && { active },
+      ...labels && { labels: { ...typeof ru === 'string' && { ru }, ...typeof en === 'string' && { en } } },
+    }]
+  })
+}
+
+function catalogSummary(entries: Value[], locale: string) {
+  const options = catalogOptions(entries)
   return {
-    names: options.map(entry => entry?.label).join(', '), keys: options.map(entry => entry?.key),
-    active: options.filter(entry => entry?.active).length, total: entries.length,
+    names: options.map(entry => optionLabel(entry, locale)).join(', '), keys: options.map(entry => entry.key),
+    active: options.filter(entry => entry.active !== false).length, total: entries.length,
   }
 }
 
-export function CatalogDirectory({ dark, data, open, canManage, tags }: {
-  dark: boolean; data: Manager; open: (id: string) => void; canManage: boolean; tags?: TagCatalog
-}) {
-  const { action, b, t, i18n } = useBuilderLabels(dark)
-  const [query, search] = useState('')
+function catalogUsages(data: Manager) {
   // Only projected fields are available to delegated readers.
   const usages = new Map<string, string[]>()
   for (const object of data.objects) {
@@ -43,11 +56,21 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
       usages.set(catalogId, names)
     }
   }
+  return usages
+}
+
+export function CatalogDirectory({ dark, data, open, canManage, tags }: {
+  dark: boolean; data: Manager; open: (id: string) => void; canManage: boolean; tags?: TagCatalog
+}) {
+  const { action, b, t, i18n } = useBuilderLabels(dark)
+  const [query, search] = useState('')
+  const usages = catalogUsages(data)
   const lists = Object.entries(data.optionCatalogs).map(([id, catalog]) => ({
-    id, label: catalog.name, usages: usages.get(id) ?? [], ...catalogSummary(catalog.options),
+    id, key: catalog.key ?? '', label: catalog.displayName || catalog.name, usages: usages.get(id) ?? [],
+    ...catalogSummary(catalog.options, i18n.locale),
   }))
-  if (tags) lists.unshift({ id: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items) })
-  const rows = lists.filter(row => [row.label, row.id, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
+  if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale) })
+  const rows = lists.filter(row => [row.label, row.id, row.key, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
     .includes(query.trim().toLocaleLowerCase(i18n.locale)))
     .sort((a, b) => a.label.localeCompare(b.label, i18n.locale) || a.names.localeCompare(b.names, i18n.locale))
   return <section className="grid gap-3">
@@ -64,7 +87,7 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
         { id: 'usages', header: b('listUsages'), accessorFn: row => row.usages.length, cell: ({ row }) =>
           row.original.id === 'tags' ? b('allObjects') : row.original.usages.length > 0 ? <Hint immediate content={row.original.usages.join(', ')}
             trigger={<span tabIndex={0}>{row.original.usages.length}</span>} /> : 0 },
-        { id: 'id', header: b('listKey'), accessorFn: row => row.id === 'tags' ? '' : row.id },
+        { id: 'key', header: b('listKey'), accessorFn: row => row.key || row.id },
       ]} />
   </section>
 }
@@ -74,82 +97,66 @@ type CatalogEditor = {
   onDirty: () => void; cancel: () => void; saved: () => void; reload: () => void
 }
 
+function useCatalogStatus(dark: boolean, stale: boolean, error: Error | null, reload: () => void) {
+  const { t, problem } = useBuilderLabels(dark)
+  const conflict = stale || error instanceof RecordRequestError && error.status === 409
+  return { onReload: conflict ? reload : undefined, error: conflict ? t('conflict') : error ? problem(error) : undefined }
+}
+
 export function SharedOptions({ dark, csrfToken, data, selected, editable, onDirty, cancel, saved, reload }: CatalogEditor & {
   data: Manager; selected: string
 }) {
-  const { b } = useBuilderLabels(dark)
   const client = useQueryClient()
-  // Keep the original revision and UUID through retries and background refetches.
-  const [source] = useState(() => ({
-    revision: data.revision, id: selected === 'new' ? crypto.randomUUID() : selected,
-    name: data.optionCatalogs[selected]?.name ?? '', options: data.optionCatalogs[selected]?.options ?? [],
-  }))
-  const [name, rename] = useState(source.name)
-  const [options, setOptions] = useState(source.options)
+  // Keep the original revision, localized name and UUID across background refetches and retries.
+  const [source] = useState(() => {
+    const list = data.optionCatalogs[selected]
+    return {
+      revision: data.revision, id: selected === 'new' ? crypto.randomUUID() : selected, list,
+      value: { name: list?.displayName || list?.name || '', key: list?.key ?? '', options: catalogOptions(list?.options ?? []) },
+    }
+  })
+  const { list } = source
   const save = useMutation({
     ...quiet,
-    mutationFn: async () => receipt.parse(await request('admin/metadata/catalogs', {
-      method: 'PUT', csrfToken, body: { revision: source.revision, id: source.id, name: name.trim(), options },
-    })),
-    // The list can supply fields on any object, including schemas already cached in this workspace.
+    mutationFn: async (value: CatalogValue) => {
+      const renamed = value.name !== source.value.name
+      const literals = new Set(list?.options.filter(item => typeof item === 'string'))
+      const options = value.options.map(option => literals.has(option.key) && option.key === option.label &&
+        !option.labels && !option.color && !option.icon ? option.key : option)
+      const body = { revision: source.revision, id: source.id, key: value.key || undefined,
+        name: renamed ? value.name : list?.name ?? value.name, names: renamed ? undefined : list?.names, options }
+      return receipt.parse(await request('admin/metadata/catalogs', { method: 'PUT', csrfToken, body }))
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm'] }),
   })
-  if (!editable) {
-    const list = data.optionCatalogs[selected]
-    return list && <PublishedOptions dark={dark} label={list.name} options={list.options} />
-  }
-  const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
-  const invalid = invalidName || options.some(item => {
-    const label = optionRecord(item)?.label
-    return !label?.trim() || Array.from(label).length > 120
-  })
-  return <fieldset disabled={save.isPending} className="grid min-w-0 gap-4">
-    <TextEntry dark={dark} label={b('listName')} value={name} change={value => {
-      rename(value)
-      onDirty()
-    }} issue={invalidName && (name || source.name) ? b('listNameHint') : undefined} />
-    <BuilderOptions dark={dark} options={options} published={source.options} update={values => {
-      setOptions(values)
-      onDirty()
-    }} />
-    <CatalogFooter dark={dark} cancel={cancel} reload={reload} save={() => save.mutate(undefined, { onSuccess: saved })} error={save.error}
-      stale={source.revision !== data.revision && !save.isPending}
-      disabled={save.isPending || invalid || name.trim() === source.name && options === source.options} />
-  </fieldset>
+  const status = useCatalogStatus(dark, !save.isPending && source.revision !== data.revision, save.error, reload)
+  const keys = Object.entries(data.optionCatalogs).flatMap(([id, entry]) => id !== selected && entry.key ? [entry.key] : [])
+  return <CatalogDialog {...status} dark={dark} creating={selected === 'new'} readOnly={!editable || list?.readOnly}
+    source={source.value} keys={keys} multiUse={list?.multiUse} usages={catalogUsages(data).get(selected) ?? []}
+    onClose={cancel} onDirty={onDirty} saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
 }
 
-function PublishedOptions({ dark, label, options }: { dark: boolean; label: string; options: Value[] }) {
-  const { b, t } = useBuilderLabels(dark)
-  const rows = options.flatMap(value => {
-    const row = optionRecord(value)
-    const { color, description } = objectValue(value)
-    return row ? [{ ...row, color: typeof color === 'string' ? color : '', description: typeof description === 'string' ? description : '' }] : []
+export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, saved, reload }: CatalogEditor & { data: TagCatalog }) {
+  const { b } = useBuilderLabels(dark)
+  const client = useQueryClient()
+  const subject = useSubject()
+  const [source] = useState(data)
+  const save = useMutation({
+    ...quiet,
+    mutationFn: async (value: CatalogValue) => {
+      const items = value.options.map(option => ({ ...option, color: option.color || 'neutral', active: option.active !== false }))
+      return tagCatalog.parse(await request('tags', { method: 'PUT', csrfToken, body: { version: source.version, items } }))
+    },
+    onSuccess: async next => {
+      await storeTagCatalog(client, subject, next)
+      // Refresh layouts that embed the choices, even if a record still has the same keys.
+      await client.invalidateQueries({ queryKey: ['crm'], predicate: query => query.queryKey[1] !== 'tags' })
+    },
   })
-  return <section className="grid gap-3">
-    <p className="text-sm text-muted">{b('readOnly')}</p>
-    <RecordTable data={rows} label={label} emptyLabel={t('empty')} rowId={row => row.key} columns={[
-      { id: 'label', header: b('valueName'), accessorFn: row => row.label },
-      { id: 'color', header: b('optionColor'), accessorFn: row => row.color },
-      { id: 'active', header: b('active'), accessorFn: row => t(row.active ? 'yes' : 'no') },
-      { id: 'description', header: b('description'), accessorFn: row => row.description },
-      { id: 'key', header: b('valueKey'), accessorFn: row => row.key },
-    ]} />
-  </section>
-}
-
-function CatalogFooter({ dark, cancel, reload, stale, error, disabled, save }: Pick<CatalogEditor, 'dark' | 'cancel' | 'reload'> & {
-  stale: boolean; error: Error | null; disabled: boolean; save: () => void
-}) {
-  const { action, primary, b, t, problem } = useBuilderLabels(dark)
-  const conflict = stale || error instanceof RecordRequestError && error.status === 409
-  return <>
-    {(conflict || error) && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(error)} />}
-    <footer className="flex flex-wrap justify-end gap-2">
-      {conflict && <ButtonControl label={t('reload')} appearance={action} onClick={reload} />}
-      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={cancel} />
-      <ButtonControl label={b('saveList')} appearance={primary} disabled={disabled || conflict} onClick={save} />
-    </footer>
-  </>
+  const status = useCatalogStatus(dark, !save.isPending && source.version !== data.version, save.error, reload)
+  return <CatalogDialog {...status} dark={dark} tags readOnly={!editable} usages={[b('allObjects')]}
+    source={{ name: b('tagCatalog'), key: 'tags', options: source.items }} onClose={cancel} onDirty={onDirty}
+    saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
 }
 
 export function optionRecord(value: Value) {
@@ -165,53 +172,8 @@ function ordered(options: Value[]) {
     Object.hasOwn(value, 'order') ? { ...value, order } : value)
 }
 
-const tagLabelLimit = 128
-
-export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, saved, reload }: CatalogEditor & { data: TagCatalog }) {
-  const { b } = useBuilderLabels(dark)
-  const client = useQueryClient()
-  const subject = useSubject()
-  // Keep the version that the user started editing, even if a refetch discovers a new tag.
-  const [source] = useState(data)
-  const [options, setOptions] = useState<Value[]>(source.items)
-  const save = useMutation({
-    ...quiet,
-    mutationFn: async () => {
-      const fixed = new Set(source.items.map(item => item.key))
-      const items = options.map(value => {
-        const { key, label, active } = optionRecord(value)!
-        const { color, description } = objectValue(value)
-        // A temporary row key only keeps a new row stable during edits and reordering.
-        return { key: fixed.has(key) ? key : '', label: label.trim(), active,
-          color: typeof color === 'string' ? color : '', description: typeof description === 'string' ? description : undefined }
-      })
-      return tagCatalog.parse(await request('tags', { method: 'PUT', csrfToken, body: { version: source.version, items } }))
-    },
-    onSuccess: next => storeTagCatalog(client, subject, next),
-  })
-  if (!editable) return <PublishedOptions dark={dark} label={b('tagCatalog')} options={data.items} />
-  const names = new Map<string, number>()
-  let invalid = false
-  for (const option of options) {
-    const label = optionRecord(option)!.label.trim()
-    const key = label.toLowerCase()
-    if (!label || Array.from(label).length > tagLabelLimit || names.has(key)) invalid = true
-    names.set(key, (names.get(key) ?? 0) + 1)
-  }
-  return <fieldset disabled={save.isPending} className="grid min-w-0 gap-4">
-    <p className="text-sm text-muted">{b('tagCatalogHint')}</p>
-    <BuilderOptions dark={dark} options={options} published={source.items} tagNames={names} update={values => {
-      setOptions(values)
-      onDirty()
-    }} />
-    <CatalogFooter dark={dark} cancel={cancel} reload={reload} save={() => save.mutate(undefined, { onSuccess: saved })} error={save.error}
-      stale={source.version !== data.version} disabled={invalid || options === source.items || save.isPending} />
-  </fieldset>
-}
-
-export function BuilderOptions({ dark, options, published, update, tagNames }: {
-  dark: boolean; options: Value[]; published?: Value[]; update: (values: Value[]) => void
-  tagNames?: ReadonlyMap<string, number>
+export function BuilderOptions({ dark, options, update }: {
+  dark: boolean; options: Value[]; update: (values: Value[]) => void
 }) {
   const { action, primary, b, t } = useBuilderLabels(dark)
   const [key, setKey] = useState('')
@@ -223,17 +185,15 @@ export function BuilderOptions({ dark, options, published, update, tagNames }: {
   })
   // Published keys are permanent. Only rows added in this draft can be removed.
   const [initial] = useState(options)
-  const fixed = new Set((published ?? initial).map(value => optionRecord(value)?.key))
-  const nextKey = tagNames ? '' : key.trim() || name.trim()
+  const fixed = new Set(initial.map(value => optionRecord(value)?.key))
+  const nextKey = key.trim() || name.trim()
   const keyIssue = !nextKey ? undefined : !/^[a-z][a-z0-9_]{0,62}$/.test(nextKey) ? b('optionKeyHint') :
     rows.some(row => row.key === nextKey) ? b('duplicateOption') : undefined
   const label = name.trim() || nextKey
   function labelIssue(text: string, adding = false) {
     const value = text.trim()
-    if (!value) return adding ? undefined : b(tagNames ? 'tagLabelHint' : 'optionLabelHint')
-    if (!tagNames) return Array.from(text).length > 120 ? b('optionLabelHint') : undefined
-    if (Array.from(value).length > tagLabelLimit) return b('tagLabelHint')
-    if ((tagNames.get(value.toLowerCase()) ?? 0) > (adding ? 0 : 1)) return b('duplicateTag')
+    if (!value) return adding ? undefined : b('optionLabelHint')
+    return Array.from(text).length > 120 ? b('optionLabelHint') : undefined
   }
   const newLabelIssue = labelIssue(label, true)
   const invalid = !!keyIssue || !label || !!newLabelIssue || options.length >= 1000
@@ -253,7 +213,7 @@ export function BuilderOptions({ dark, options, published, update, tagNames }: {
     if ('description' in patch) next = withSetting(next, 'description', patch.description)
     update(options.map((v, i) => i === index ? next : v))
   }
-  const rowName = (row: { key: string; label: string }) => tagNames && !fixed.has(row.key) ? row.label : row.key
+  const rowName = (row: { key: string; label: string }) => row.key
   const detailsTitle = detail && b('optionDetails') + ' · ' + rowName(optionRecord(options[detail.index])!)
   const longDescription = !!detail && Array.from(detail.description).length > 1000
   return <section className="grid min-w-0 gap-3">
@@ -268,9 +228,7 @@ export function BuilderOptions({ dark, options, published, update, tagNames }: {
         const suffix = ' · ' + rowName(row)
         return <div className="grid min-w-0 flex-1 items-end gap-2 sm:grid-cols-[1fr_2fr_auto_auto]">
           <CrmValue widthUnits="full" fieldType="text" label={b('valueKey')}
-            value={tagNames && !fixed.has(row.key) ? b('generatedKey') : row.key} framed
-            trailing={tagNames && typeof color === 'string' && <span aria-hidden className="size-icon-sm shrink-0 rounded-full ring ring-control-border"
-              style={{ backgroundColor: color }} />} />
+            value={row.key} framed />
           <TextEntry dark={dark} label={b('valueName')} value={row.label} change={label => change(index, { label })}
             issue={labelIssue(row.label)} />
           <Toggle dark={dark} label={b('optionActive')} checked={row.active} change={active => change(index, { active })} />
@@ -288,15 +246,14 @@ export function BuilderOptions({ dark, options, published, update, tagNames }: {
         </div>
       }}
     </RecordList>
-    <form className={`grid items-end gap-2 ${tagNames ? 'sm:grid-cols-[1fr_auto]' : 'sm:grid-cols-[1fr_2fr_auto]'}`} onSubmit={event => {
+    <form className="grid items-end gap-2 sm:grid-cols-[1fr_2fr_auto]" onSubmit={event => {
       event.preventDefault()
       if (invalid) return
-      update([...options, tagNames ? { key: crypto.randomUUID(), label, active: true }
-        : { id: crypto.randomUUID(), key: nextKey, label, order: options.length, active: true }])
+      update([...options, { id: crypto.randomUUID(), key: nextKey, label, order: options.length, active: true }])
       setKey('')
       setName('')
     }}>
-      {!tagNames && <TextEntry dark={dark} label={b('valueKey')} value={key} change={setKey} required={false} issue={keyIssue} />}
+      <TextEntry dark={dark} label={b('valueKey')} value={key} change={setKey} required={false} issue={keyIssue} />
       <TextEntry dark={dark} label={b('valueName')} value={name} change={setName} required={false}
         issue={newLabelIssue} />
       <ButtonControl label={b('addValue')} appearance={action} leading={<IconPlus />} type="submit" disabled={invalid} />

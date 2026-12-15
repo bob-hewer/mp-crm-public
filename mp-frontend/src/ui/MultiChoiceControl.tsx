@@ -14,6 +14,8 @@ type MultiChoiceProps = {
   appearance: ControlAppearance
   label: string
   items: readonly string[]
+  leading?: (value: string) => ReactNode
+  accent?: (value: string) => string | undefined
   itemLabels?: Readonly<Record<string, string>>
   width?: ChoiceWidth
   defaultValue?: string[]
@@ -89,12 +91,16 @@ export function MultiChoiceEntry({
 }
 
 export function MultiChoiceControl({
-  appearance, label, items, itemLabels, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, ...root
+  appearance, label, items, itemLabels, leading, accent, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, ...root
 }: MultiChoiceProps) {
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   const display = (value: string) => itemLabels?.[value] ?? value
+  function itemIcon(value: string) {
+    const glyph = leading?.(value)
+    return glyph && <span aria-hidden className="size-icon-sm shrink-0 [&_svg]:size-full">{glyph}</span>
+  }
   return (
     <Combobox.Root<string, true> multiple items={items} itemToStringLabel={display} autoHighlight {...root} disabled={disabled}
       onValueChange={(next, details) => {
@@ -106,7 +112,8 @@ export function MultiChoiceControl({
         <Combobox.Value>
           {(selected: string[]) => selected.map(value => (
             <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
-              <Tag shape="badge" label={display(value)} appearance={badge}
+              <Tag shape="badge" label={display(value)} leading={leading?.(value)} accent={accent?.(value)}
+                appearance={accent?.(value) ? { ...badge, tone: 'accent' } : badge}
                 trailingAction={{ label: `${removeLabel} ${display(value)}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
             </Combobox.Chip>
           ))}
@@ -116,6 +123,7 @@ export function MultiChoiceControl({
         <Combobox.List>
           {(value: string) => (
             <Combobox.Item key={value} value={value} className={item}>
+              {itemIcon(value)}
               <span className="truncate">{display(value)}</span>
               <Combobox.ItemIndicator className="ms-auto">
                 <IconCheck aria-hidden className={iconClass(appearance.size)} />

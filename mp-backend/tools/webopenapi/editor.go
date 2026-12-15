@@ -92,11 +92,25 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "key", "instance", "open", "addFields", "addRelations")
 	objects := array(ref("ManagerObject"))
 	catalogName := obj{"type": "string", "minLength": 1, "maxLength": 128}
-	options := obj{"type": "array", "maxItems": 1000, "items": obj{"oneOf": []obj{text, {"type": "object", "required": []string{"key", "label"}}}}}
-	s["OptionCatalog"] = object(obj{"name": catalogName, "options": options}, "name", "options")
-	s["CatalogChange"] = object(obj{"revision": text, "id": ref("RecordId"), "name": catalogName, "options": options}, "revision", "id", "name", "options")
+	catalogKey := obj{"type": "string", "pattern": "^[a-z][a-zA-Z0-9_]{0,127}$"}
+	catalogNames := obj{"type": "object", "properties": obj{"ru": catalogName, "en": catalogName}, "additionalProperties": false}
+	options := obj{"type": "array", "maxItems": 1000, "items": ref("RecordOption"), "description": "Option labels are limited to 120 characters."}
+	catalog := obj{"key": catalogKey, "name": catalogName, "names": catalogNames, "options": options}
+	s["OptionCatalog"] = object(catalog, "name", "options")
+	view := maps.Clone(catalog)
+	view["multiUse"] = obj{"type": "boolean", "readOnly": true, "description": "More than one field uses this catalog, including hidden fields."}
+	view["readOnly"] = obj{"type": "boolean", "readOnly": true, "description": "A factory catalog whose options are fixed by the installation."}
+	view["factoryObject"] = obj{"type": "string", "readOnly": true}
+	view["factoryField"] = obj{"type": "string", "readOnly": true}
+	s["OptionCatalogView"] = object(view, "name", "options")
+	change := maps.Clone(catalog)
+	change["revision"], change["id"] = text, ref("RecordId")
+	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
+	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
+	settings := s["RecordFieldDescription"]["properties"].(obj)["settings"].(obj)["properties"].(obj)
+	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{
-		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalog")},
+		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
 		"revision":       text, "objects": objects, "relationTargets": array(text),
 		"fieldTypes": array(object(obj{
 			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},

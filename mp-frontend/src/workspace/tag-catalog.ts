@@ -6,7 +6,8 @@ import { quiet, useSubject } from './runtime'
 export const tagCatalog = z.object({
   version: z.int().nonnegative(),
   items: z.array(z.object({
-    key: z.string().min(1), label: z.string().min(1), color: z.string().regex(/^#[0-9a-f]{6}$/i),
+    key: z.string().min(1), label: z.string().min(1), color: z.string(),
+    icon: z.string().optional(), labels: z.object({ ru: z.string().optional(), en: z.string().optional() }).optional(),
     active: z.boolean(), description: z.string().optional(),
   })).max(1000),
 })

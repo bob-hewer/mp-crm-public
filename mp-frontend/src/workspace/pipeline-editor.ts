@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { relation, type Definition, type Manager } from './builder-model'
+import { objectValue, relation, type Definition, type Manager, type Settings } from './builder-model'
 import { options } from './schema'
 
 export const kinds = ['start', 'normal', 'success', 'failure'] as const
@@ -49,36 +49,59 @@ export function writeGraph(source: Definition, next: Graph): Definition {
   return { ...source, settings: { ...source.settings, pipeline } }
 }
 
-export function addPipeline(source: Definition, key: string, label: string, primary: string, selectorLabel: string) {
+export function addPipeline(source: Definition, key: string, label: string, primary: string, selectorLabel: string, catalogs?: Catalogs) {
   const root = readGraph(source)
-  if (!root) return source
+  if (!root || root.key === key || root.alternatives?.some(item => item.key === key)) return source
   let selector = root.selector ?? 'pipeline'
   if (!root.selector) {
     for (let i = 2; source.fields?.[selector]; i++) selector = 'pipeline' + i
   }
   const first = root.key ?? 'main'
   const field = source.fields?.[selector]
-  const current = field?.settings?.options
-  const options = Array.isArray(current) ? current : [{ key: first, label: primary }]
-  const settings = { ...field?.settings, label: field?.settings?.label ?? selectorLabel,
-    defaultValue: first, options: [...options, { key, label }] }
+  const { values, canAppend } = pipelineOptions(source, selector, catalogs)
+  const choice = stageOptions(source, selector, catalogs).find(item => item.key === key)
+  if (root.selector && (choice ? !choice.active : !canAppend)) return source
+  let fields = source.fields
+  if (!choice) {
+    const options = root.selector ? values : [{ key: first, label: primary }]
+    const settings = { ...field?.settings, label: field?.settings?.label ?? selectorLabel,
+      defaultValue: first, options: [...options, { key, label }] }
+    fields = { ...fields, [selector]: { ...field, type: 'enum', settings } }
+  }
   // Start with a simple graph using shared statuses, with no inherited
   // business effects, process launches, guards or capacity constraints.
   const stages = root.stages.filter(stage => stage.kind !== 'normal').map(({ key, kind }) => ({ key, kind }))
   const start = stages.find(stage => stage.kind === 'start')
   if (!start) return source
   const transitions = stages.filter(terminal).map(stage => ({ from: start.key, to: stage.key }))
-  return writeGraph({ ...source, fields: { ...source.fields, [selector]: { ...field, type: 'enum', settings } } }, {
+  return writeGraph({ ...source, fields }, {
     ...root, selector, key: first, alternatives: [...(root.alternatives ?? []), { key, stages, transitions }],
   })
 }
 
 export type Catalogs = Manager['optionCatalogs']
 
+function choiceKey(value: Settings[string]) {
+  return typeof value === 'string' ? value : objectValue(value).key
+}
+
+// A draft may append to a private list before publication. Keep the original
+// reference and every published value intact, including compact string entries.
+export function pipelineOptions(source: Definition, key: string, catalogs?: Catalogs) {
+  const settings = source.fields?.[key]?.settings
+  const { catalogId } = objectValue(settings?.optionSource)
+  const linked = typeof catalogId === 'string'
+  const list = linked ? catalogs?.[catalogId] : undefined
+  const values = Array.isArray(settings?.options) ? settings.options : list?.options ?? []
+  const editable = linked ? !!list && !list.multiUse && !list.readOnly : Array.isArray(settings?.options)
+  return {
+    values, linked, canAppend: editable && values.length < 1000,
+    locked: (id: string) => !editable || !!list?.options.some(value => choiceKey(value) === id),
+  }
+}
+
 export function stageOptions(source: Definition, key: string, available?: Catalogs) {
-  const settings = { ...source.fields?.[key]?.settings }
-  const catalog = z.object({ kind: z.literal('catalog'), catalogId: z.string() }).safeParse(settings.optionSource).data
-  if (catalog) settings.options = available?.[catalog.catalogId]?.options ?? []
+  const settings = { options: pipelineOptions(source, key, available).values }
   return options({ type: 'enum', settings, create: false, update: false, multiple: false, attributes: [] })
 }
 
@@ -123,7 +146,7 @@ export function activatePipeline(source: Definition, field: string | undefined, 
   return writeGraph(source, { field, stages, transitions })
 }
 
-export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number) {
+export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number, catalogs?: Catalogs) {
   const current = pipeline.stages.find(item => item.key === stage.key)
   const stages = pipeline.stages.filter(item => item !== current).map(item =>
     stage.kind !== 'normal' && item.kind === stage.kind ? { ...item, kind: current?.kind ?? 'normal' } : item)
@@ -131,17 +154,19 @@ export function saveStage(source: Definition, pipeline: Graph, stage: Stage, lab
   const field = source.fields?.[pipeline.field]
   if (!field || field.type !== 'enum') return source
   const settings = { ...field?.settings }
-  if (Array.isArray(settings.options)) {
-    const index = settings.options.findIndex(item =>
-      typeof item === 'string' ? item === stage.key : item && !Array.isArray(item) && typeof item === 'object' && item.key === stage.key)
-    const previous = settings.options[index]
-    const before = stageOptions(source, pipeline.field).find(option => option.key === stage.key)
+  const { values, canAppend, locked } = pipelineOptions(source, pipeline.field, catalogs)
+  const index = values.findIndex(value => choiceKey(value) === stage.key)
+  const before = stageOptions(source, pipeline.field, catalogs).find(option => option.key === stage.key)
+  if (!current && (before ? !before.active : !canAppend)) return source
+  if (!locked(stage.key)) {
+    const previous = values[index]
     if (!before || before.label !== label || (before.color ?? '') !== color) {
       const updated = { ...(previous && !Array.isArray(previous) && typeof previous === 'object' ? previous : {}),
         key: stage.key, label }
       if ('color' in updated) delete updated.color
-      settings.options = [...settings.options]
-      settings.options[index < 0 ? settings.options.length : index] = { ...updated, ...(color && { color }) }
+      const options = [...values]
+      options[index < 0 ? options.length : index] = { ...updated, ...(color && { color }) }
+      settings.options = options
     }
   }
   const first = stages.find(item => item.kind === 'start')

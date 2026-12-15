@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -59,6 +60,12 @@ func TestRecordManagerCreationFromFactory(t *testing.T) {
 	schema, err := f.repo.RecordSchema(ctx, f.actor, "Deal")
 	if err != nil || schema.TitleField != "name" || schema.Fields["phase"].Update {
 		t.Fatal("unexpected record schema", schema.TitleField, err)
+	}
+	var source struct{ Kind, CatalogID string }
+	settings := schema.Fields["phase"].Settings
+	if json.Unmarshal(settings["optionSource"], &source) != nil || source.Kind != "catalog" ||
+		source.CatalogID != metadata.FieldCatalogID("Deal", "phase") || settings["options"] == nil {
+		t.Fatal("pipeline choices were not published with their shared source", settings)
 	}
 	if got := schema.Fields["approved"].Settings; string(got["translations"]) != `{"ru":"Одобрено"}` || string(got["displayMode"]) != `"switch"` || string(got["presentation"]) != `{"list":false}` {
 		t.Fatalf("display settings not projected: %s", got)

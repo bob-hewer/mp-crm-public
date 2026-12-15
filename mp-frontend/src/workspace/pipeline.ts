@@ -1,3 +1,4 @@
+import { colorAccent } from '../ui/catalog-colors'
 import { z } from 'zod'
 import { recordRow, request, type RecordValues } from '../records'
 
@@ -40,9 +41,11 @@ export function elapsed(seconds: number) {
     .map(value => value.toString().padStart(2, '0')).join(':')
 }
 
-// Options carry user-defined sRGB hex colours, independent of the UI palette.
+// Theme roles follow the current palette. For explicit sRGB colors compute the readable foreground.
 export function paint(value: string | undefined) {
-  if (!value || !/^#[a-f0-9]{6}$/i.test(value)) return
+  const accent = colorAccent(value)
+  if (!value || !accent) return
+  if (!value.startsWith('#')) return { backgroundColor: accent, color: 'var(--color-content)' }
   const [r, g, b] = [1, 3, 5].map(i => {
     const s = Number.parseInt(value.slice(i, i + 2), 16) / 255
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4

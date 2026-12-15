@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Definition } from './builder-model'
 import {
-  activatePipeline, canLink, graphIssue, readGraph, removeStage, saveStage, stageOptions, writeGraph,
+  activatePipeline, addPipeline, canLink, graphIssue, readGraph, removeStage, saveStage, stageOptions, writeGraph,
 } from './pipeline-editor'
 
 const labels = { stage: 'Stage', start: 'New', normal: 'Working', success: 'Won', failure: 'Lost' }
@@ -97,7 +97,41 @@ it('preserves the shared catalog binding without writing labels back to the enum
   expect(stageOptions(source, 'phase', catalogs)).toHaveLength(3)
   const draft = activatePipeline(source, 'phase', labels, false, catalogs)
   const graph = readGraph(draft)!
-  const next = saveStage(draft, graph, { ...graph.stages[0], wip: 3 }, 'unchanged', '', 0)
+  const next = saveStage(draft, graph, { ...graph.stages[0], wip: 3 }, 'unchanged', '', 0, catalogs)
   expect(next.fields).toEqual(source.fields)
   expect(next.settings).not.toHaveProperty('optionCatalogs')
+})
+
+it('appends new stages to the published catalog without modifying existing entries or losing earlier draft changes', () => {
+  const optionSource = { kind: 'catalog', catalogId: '44efaf33-b883-48ca-8007-f7a791c6a9c5' }
+  const original = ['open', { key: 'done', label: 'Done', id: 'terminal', color: 'green', labels: { ru: 'Готово' } }, 'cancelled']
+  const catalogs = { [optionSource.catalogId]: { name: 'Statuses', options: original } }
+  const draft = activatePipeline({ fields: { stage: { type: 'enum', settings: { optionSource } } } }, 'stage', labels, false, catalogs)
+  const add = (source: Definition, key: string, label: string, flags = {}) =>
+    saveStage(source, readGraph(source)!, { key, kind: 'normal' }, label, '', 1,
+      { [optionSource.catalogId]: { ...catalogs[optionSource.catalogId], ...flags } })
+  expect(add(draft, 'review', 'Review', { multiUse: true })).toBe(draft)
+  expect(add(draft, 'review', 'Review', { readOnly: true })).toBe(draft)
+  const next = add(add(draft, 'review', 'Review'), 'queue', 'Queue')
+  expect(next.fields?.stage.settings).toEqual({ optionSource,
+    options: [...original, { key: 'review', label: 'Review' }, { key: 'queue', label: 'Queue' }] })
+  expect(stageOptions(next, 'stage', catalogs).map(item => item.key)).toEqual(['open', 'done', 'cancelled', 'review', 'queue'])
+})
+
+it('adds another graph after publishing the selector, reusing free options even on a shared catalog', () => {
+  const first = activatePipeline({}, undefined, labels)
+  const second = addPipeline(first, 'support', 'Support', 'Main', 'Pipeline')
+  const optionSource = { kind: 'catalog', catalogId: 'cd154423-9338-40e6-b2b9-699b44bdd092' }
+  const settings = { label: 'Pipeline', optionSource, defaultValue: 'main' }
+  const source = { ...second, fields: { ...second.fields, pipeline: { type: 'enum', settings } } }
+  const options = ['main', 'support', 'orders', { key: 'old', label: 'Old', active: false }]
+  const list = { name: 'Pipelines', options }
+  const shared = { [optionSource.catalogId]: { ...list, multiUse: true } }
+  const reuse = addPipeline(source, 'orders', '', '', '', shared)
+  expect(readGraph(reuse, 'orders')?.key).toBe('orders')
+  expect(reuse.fields).toEqual(source.fields)
+  expect(addPipeline(source, 'old', '', '', '', shared)).toBe(source)
+  expect(addPipeline(source, 'quotes', 'Quotes', '', '', shared)).toBe(source)
+  const next = addPipeline(source, 'quotes', 'Quotes', '', '', { [optionSource.catalogId]: list })
+  expect(next.fields?.pipeline.settings).toEqual({ ...settings, options: [...options, { key: 'quotes', label: 'Quotes' }] })
 })

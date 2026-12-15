@@ -188,7 +188,7 @@ it('allows activating stages from a shared list without copying it locally', asy
   function Editor() {
     const [definition, set] = useState<Definition>(source)
     return <PipelineSettings dark={false} object="Order" definition={definition} csrfToken="session" allowNewField={false}
-      catalogs={{ [id]: { name: 'Stages', options: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] } }}
+      catalogs={{ [id]: { name: 'Stages', multiUse: true, options: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] } }}
       onChange={next => { set(next); change(next) }} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -199,6 +199,7 @@ it('allows activating stages from a shared list without copying it locally', asy
   expect(next.fields).toEqual(source.fields)
   expect(next.settings).not.toHaveProperty('optionCatalogs')
   expect(readGraph(next)?.field).toBe('phase')
+  expect(screen.getByRole('button', { name: 'Add stage' })).toBeDisabled()
   fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
   fireEvent.click(screen.getByRole('button', { name: 'Received' }))
   expect(screen.getByRole('textbox', { name: 'Stage name' })).toBeDisabled()

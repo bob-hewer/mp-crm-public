@@ -34,8 +34,16 @@ func (e tagEdit) issue(i int, code string) error {
 	}
 }
 
+func activeTags(catalog records.TagCatalog) map[string]bool {
+	active := make(map[string]bool, len(catalog.Items))
+	for _, item := range catalog.Items {
+		active[item.Key] = item.Active
+	}
+	return active
+}
+
 // The field codec and record permissions are checked before this step.
-// Only edits retaining inactive tags need a trusted database baseline.
+// Edits retaining inactive or deleted tags need a trusted database baseline.
 func (t *recordTx) validateTags(edits tagEdits) error {
 	if len(edits) == 0 {
 		return nil
@@ -44,10 +52,7 @@ func (t *recordTx) validateTags(edits tagEdits) error {
 	if err != nil {
 		return err
 	}
-	active := make(map[string]bool, len(catalog.Items))
-	for _, item := range catalog.Items {
-		active[item.Key] = item.Active
-	}
+	active := activeTags(catalog)
 	pending := map[string]tagEdits{}
 	for _, edit := range edits {
 		seen := make(map[string]bool, len(edit.values))
@@ -56,7 +61,7 @@ func (t *recordTx) validateTags(edits tagEdits) error {
 			key, _ := raw.(string)
 			enabled, exists := active[key]
 			switch {
-			case !exists:
+			case !exists && edit.create:
 				return edit.issue(i, "unknown_option")
 			case seen[key]:
 				return edit.issue(i, "duplicate_option")
@@ -79,7 +84,7 @@ func (t *recordTx) validateTags(edits tagEdits) error {
 }
 
 func (t *recordTx) checkInactiveTags(object string, edits tagEdits, active map[string]bool) error {
-	// A successful assignment would reveal that an inactive key was present.
+	// A successful assignment would reveal that an unavailable key was present.
 	// Require read access to that value as well as the usual update grant.
 	if err := t.allow(object, "read"); err != nil {
 		return err
@@ -131,6 +136,9 @@ func (t *recordTx) checkInactiveTags(object string, edits tagEdits, active map[s
 		}
 		for i, raw := range edit.values {
 			if key, _ := raw.(string); !active[key] && !keys[key] {
+				if _, exists := active[key]; !exists {
+					return edit.issue(i, "unknown_option")
+				}
 				return edit.issue(i, "option_unavailable")
 			}
 		}

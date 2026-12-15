@@ -268,7 +268,7 @@ func TestIndependentCatalogSave(t *testing.T) {
 		return call(h, "PUT", adminPath+"/catalogs", body, "Origin", origin, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "X-CSRF-Token", token, "Content-Type", "application/json").Code
 	}
 	const token = "session-csrf"
-	input := fmt.Sprintf(`{"revision":%q,"id":%q,"name":"Region","options":[]}`, previousRevision, id)
+	input := fmt.Sprintf(`{"revision":%q,"id":%q,"key":"regions","name":"Region","options":[]}`, previousRevision, id)
 	if save("", input) != 403 || save(token, strings.Replace(input, id, metadata.TagCatalogID, 1)) != 400 || save(token, strings.Replace(input, `"id":`, `"owner":"Deal","id":`, 1)) != 400 {
 		t.Fatal("invalid catalog request accepted")
 	}
@@ -277,8 +277,13 @@ func TestIndependentCatalogSave(t *testing.T) {
 		t.Fatal("missing metadata.update grant")
 	}
 	allowed = true
-	if save(token, input) != 200 || service.expected != previousRevision || service.id != id || string(service.data) != `{"name":"Region","options":[]}` || service.submits != 0 {
+	if save(token, input) != 200 || service.expected != previousRevision || service.id != id || string(service.data) != `{"key":"regions","name":"Region","options":[]}` || service.submits != 0 {
 		t.Fatal(service)
+	}
+	for _, invalid := range []string{`"key":"Region",`, `"key":false,`, `"multiUse":true,`} {
+		if save(token, strings.Replace(input, `"key":"regions",`, invalid, 1)) != 400 {
+			t.Fatal("invalid catalog key or read-only property accepted", invalid)
+		}
 	}
 	service.err = metadata.ErrRevisionConflict
 	if save(token, input) != 409 {

@@ -21,7 +21,8 @@ import { UrlControl } from '../ui/UrlControl'
 import { CheckboxControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
-import { options } from './schema'
+import { catalogOnly, options } from './schema'
+import { CatalogIcon } from '../ui/CatalogIcon'
 
 export const scalarTypes = new Set([
   'short_text', 'long_text', 'phone', 'url', 'email', 'boolean', 'integer', 'decimal',
@@ -97,12 +98,29 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     onInvalid?.(name, result.issue)
     onChange?.(result.values)
   } } : undefined })
-  const { value, unit } = draft
+  const { unit } = draft
+  // Keep the unfiltered snapshot in useFieldDraft. Changing a neighbouring
+  // field must never submit a replacement for a currently hidden selection.
+  const visible = (key: string) => !catalogOnly(field) || Object.hasOwn(itemLabels, key)
+  const value = kind === 'multi_enum' && Array.isArray(draft.value) ? draft.value.filter(visible) :
+    kind === 'enum' && typeof draft.value === 'string' && !visible(draft.value) ? '' : draft.value
   const text = String(value ?? '')
   const update = (value: Value) => change({ value, unit })
   const clearLabel = editing ? t('clear') : undefined
   const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
   const input = { ...control, value: text, onValueChange: update }
+  const byKey = new Map(choices.map(item => [item.key, item]))
+  function leading(key: string) {
+    const name = byKey.get(key)?.icon
+    return name ? <CatalogIcon name={name} /> : undefined
+  }
+  const renderChoice = choices.some(item => item.icon) ? (key: string) => {
+    const icon = leading(key)
+    return <span className="flex min-w-0 items-center gap-1">
+      {icon && <span className="size-icon-sm shrink-0 [&_svg]:size-full">{icon}</span>}
+      <span className="truncate">{itemLabels[key] ?? key}</span>
+    </span>
+  } : undefined
   const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
   const view = !editing && text && (kind === 'datetime' || kind === 'date') && (field.settings?.displayFormat || field.settings?.relativeDisplay)
     ? display(field, row.values, name) : undefined
@@ -122,8 +140,8 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
         value={value === null ? null : value ? 'yes' : 'no'}
         onValueChange={choice => update(choice === null ? null : choice === 'yes')} />
       return field.settings?.displayMode === 'checkbox' ? <CheckboxControl {...boolean} /> : <SwitchControl {...boolean} />
-    case 'enum': return <SelectControl {...select} value={text || null} onValueChange={update} />
-    case 'multi_enum': return <MultiChoiceControl {...select} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
+    case 'enum': return <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
+    case 'multi_enum': return <MultiChoiceControl {...select} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
     case 'currency': return <CurrencyControl {...control} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
       value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}

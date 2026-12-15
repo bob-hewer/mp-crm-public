@@ -2,10 +2,12 @@ package records
 
 import (
 	"encoding/json"
-	"regexp"
+	"maps"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"mpcrm/internal/core/fieldtypes"
 )
 
 const (
@@ -16,11 +18,13 @@ const (
 )
 
 type TagOption struct {
-	Key         string `json:"key"`
-	Label       string `json:"label"`
-	Color       string `json:"color"`
-	Active      bool   `json:"active"`
-	Description string `json:"description,omitempty"`
+	Key         string            `json:"key"`
+	Label       string            `json:"label"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Icon        string            `json:"icon,omitempty"`
+	Color       string            `json:"color"`
+	Active      bool              `json:"active"`
+	Description string            `json:"description,omitempty"`
 }
 
 type TagCatalog struct {
@@ -28,8 +32,6 @@ type TagCatalog struct {
 	Items   []TagOption `json:"items"`
 	Key     string      `json:"key,omitempty"` // The option selected by a card, never persisted.
 }
-
-var tagColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
 
 func tagKey(label string, taken map[string]bool) string {
 	// Generate only on creation. A later translation or rename must not
@@ -79,8 +81,11 @@ func tagKey(label string, taken map[string]bool) string {
 
 func (c TagCatalog) WithTag(label string) (TagCatalog, error) {
 	label = strings.TrimSpace(label)
+	if label == "" {
+		return TagCatalog{}, ErrInvalid
+	}
 	for _, item := range c.Items {
-		if strings.EqualFold(item.Label, label) {
+		if strings.EqualFold(item.Label, label) || strings.EqualFold(item.Labels["ru"], label) || strings.EqualFold(item.Labels["en"], label) {
 			if !item.Active {
 				return TagCatalog{}, ErrInvalid
 			}
@@ -95,8 +100,8 @@ func (c TagCatalog) WithTag(label string) (TagCatalog, error) {
 	return next, err
 }
 
-// Require all existing keys, including inactive ones. Without this invariant
-// changing the catalog could silently detach or repurpose selections.
+// Reserve explicit and previously published keys before generating any new
+// ones. Reordering the input must never give a new item a removed item's key.
 func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 	if input.Version != c.Version {
 		return TagCatalog{}, ErrVersionConflict
@@ -105,40 +110,60 @@ func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 		return TagCatalog{}, ErrInvalid
 	}
 	taken := map[string]bool{}
-	remaining := map[string]bool{}
+	previous := map[string]string{}
 	for _, item := range c.Items {
 		taken[item.Key] = true
-		remaining[item.Key] = true
+		previous[strings.ToLower(item.Label)] = item.Key
 	}
-	names := map[string]bool{}
+	supplied := map[string]bool{}
+	for _, item := range input.Items {
+		if item.Key != "" {
+			if !fieldtypes.ValidOption(item.Key) || supplied[item.Key] {
+				return TagCatalog{}, ErrInvalid
+			}
+			taken[item.Key] = true
+			supplied[item.Key] = true
+		}
+	}
+	names := map[string]string{}
 	result := TagCatalog{Version: c.Version + 1, Items: make([]TagOption, 0, len(input.Items))}
 	for _, item := range input.Items {
 		item.Label = strings.TrimSpace(item.Label)
 		item.Description = strings.TrimSpace(item.Description)
-		name := strings.ToLower(item.Label)
-		if name == "" || names[name] || utf8.RuneCountInString(item.Label) > MaxTagLabel || utf8.RuneCountInString(item.Description) > MaxTagDescription ||
+		item.Labels = maps.Clone(item.Labels)
+		for lang, label := range item.Labels {
+			item.Labels[lang] = strings.TrimSpace(label)
+		}
+		if item.Label == "" || utf8.RuneCountInString(item.Label) > MaxTagLabel || utf8.RuneCountInString(item.Description) > MaxTagDescription ||
 			strings.ContainsRune(item.Label, 0) || strings.ContainsRune(item.Description, 0) {
 			return TagCatalog{}, ErrInvalid
 		}
-		names[name] = true
 		if item.Color == "" {
-			item.Color = "#64748b"
+			item.Color = "neutral"
 		}
-		if !tagColor.MatchString(item.Color) {
+		if !fieldtypes.ValidOptionColor(item.Color) || !fieldtypes.ValidOptionIcon(item.Icon) || !fieldtypes.ValidOptionLabels(item.Labels) {
+			return TagCatalog{}, ErrInvalid
+		}
+		if old := previous[strings.ToLower(item.Label)]; old != "" && item.Key != old && !supplied[old] {
 			return TagCatalog{}, ErrInvalid
 		}
 		if item.Key == "" {
 			item.Key = tagKey(item.Label, taken)
 			taken[item.Key] = true
-		} else if remaining[item.Key] {
-			delete(remaining, item.Key)
-		} else {
-			return TagCatalog{}, ErrInvalid
+		}
+		// POST accepts the displayed name in either language. Each nonempty
+		// spelling must identify a single key.
+		for _, label := range []string{item.Label, item.Labels["ru"], item.Labels["en"]} {
+			if label == "" {
+				continue
+			}
+			name := strings.ToLower(label)
+			if key := names[name]; key != "" && key != item.Key {
+				return TagCatalog{}, ErrInvalid
+			}
+			names[name] = item.Key
 		}
 		result.Items = append(result.Items, item)
-	}
-	if len(remaining) != 0 {
-		return TagCatalog{}, ErrInvalid
 	}
 	// Keep the entire list editable through the same bounded settings request.
 	if raw, err := json.Marshal(result); err != nil || len(raw) > MaxTagCatalogBytes {

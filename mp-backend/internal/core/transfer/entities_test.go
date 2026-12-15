@@ -39,6 +39,9 @@ func publishEntities(t *testing.T, current *metadata.Catalog, files fstest.MapFS
 
 func publishDefinitions(t *testing.T, current *metadata.Catalog, files fstest.MapFS, changes ImportDefinitions) *metadata.Catalog {
 	t.Helper()
+	if err := changes.splitCatalogs(current); err != nil {
+		t.Fatal(err)
+	}
 	accepted, err := current.ManagerOverrides(resources.Factory(), files, changes.Objects)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +145,9 @@ func TestConvertEntitiesNormalizesCatalogAndLocalOptions(t *testing.T) {
 			{"id":"` + unusedID + `","key":"unused","label":"Unused","items":[]}]`),
 	}
 	c := publishEntities(t, entityCatalog(t, files), files, sections)
+	if c.OptionSource("Ticket", "severity") != metadata.FieldCatalogID("Ticket", "severity") {
+		t.Fatal("inline choices did not acquire a stable catalog")
+	}
 	if catalogs := c.Definitions().OptionCatalogs; catalogs[statusID].Name != "Status" || catalogs[unusedID].Name != "" {
 		t.Fatal("only referenced catalogs belong to the selected definitions", catalogs)
 	}
@@ -175,6 +181,35 @@ func TestConvertEntitiesNormalizesCatalogAndLocalOptions(t *testing.T) {
 	sections["catalogs"] = []byte(strings.Replace(string(sections["catalogs"]), "Accepted", "Changed", 1))
 	if changes, err := ConvertEntities(next, sections); !errors.Is(err, metadata.ErrInvalidChange) || !changes.empty() {
 		t.Fatal("conflicting shared options accepted", err, changes)
+	}
+}
+
+func TestImportedFieldCatalogNames(t *testing.T) {
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	sections := map[string][]byte{
+		"entity:Order": []byte(`{"formatVersion":2,"key":"Order","titleField":"name","fields":{"name":{"type":"short_text"},"status":{"type":"enum","config":{"options":["open","done"]}}}}`),
+		"translations": []byte(`{"ru":{"entities":{"Order":{"singular":"Заказ","plural":"Заказы","fields":{"status":"Статус"}}}}}`),
+	}
+	changes, err := ConvertEntities(current, sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = translateObjects(current, changes.Objects, sections, true); err != nil {
+		t.Fatal(err)
+	}
+	inline := map[string]json.RawMessage{"Order": changes.Objects["Order"]}
+	next := publishDefinitions(t, current, files, changes)
+	list := next.Definitions().OptionCatalogs[metadata.FieldCatalogID("Order", "status")]
+	if list.Key != "orderStatus" || list.Names["ru"] != "Заказ · Статус" {
+		t.Fatal("field catalog needs singular translated captions", list)
+	}
+	const path = "definition/objects/Order.json"
+	next = next.WithSourceFiles(map[string][]byte{path: files[path].Data})
+	review := NativeReview{Dependencies: map[string][]string{}}
+	repeated, err := review.mergeObjects(next, inline, nil, nil)
+	if err != nil || len(review.Conflicts) != 0 || !repeated.empty() {
+		t.Fatal("same inline options in older native packages must be idempotent", review, err)
 	}
 }
 

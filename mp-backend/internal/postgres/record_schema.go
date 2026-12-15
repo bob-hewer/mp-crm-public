@@ -255,6 +255,8 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		settings = []string{"label", "description"}
 	} else if f.Type == "image" {
 		settings = append(settings, "mode")
+	} else if id := t.cat.OptionSource(object, key); id != "" && id != metadata.TagCatalogID && t.actor.KeyID == "" {
+		settings = append(settings, "optionSource")
 	}
 	for _, name := range settings {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {

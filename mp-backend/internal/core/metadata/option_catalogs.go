@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"mpcrm/internal/utils/jsonutil"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records/identity"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Unlike authored choice lists, the shared tag catalog lives in the record
@@ -45,14 +47,32 @@ const CatalogDirectory = "definition/catalogs"
 
 func ValidCatalogID(id string) bool { return id != TagCatalogID && identity.Valid(id) }
 
+var catalogKey = regexp.MustCompile(`^[a-z][a-zA-Z0-9_]{0,127}$`)
+
+func ValidCatalogKey(key string) bool { return catalogKey.MatchString(key) }
+
 type OptionCatalog struct {
-	Name    string          `json:"name"`
-	Options json.RawMessage `json:"options"`
+	Key     string            `json:"key,omitempty"`
+	Name    string            `json:"name"`
+	Names   map[string]string `json:"names,omitempty"`
+	Options json.RawMessage   `json:"options"`
+}
+
+type optionBinding struct {
+	id      string
+	options json.RawMessage
+}
+
+// OptionSource returns the UUID bound by the compiler, including archived
+// consumers whose stored values are still available on restoration.
+func (c *Catalog) OptionSource(object, field string) string {
+	return c.sharedOptions[relationKey{object, field}].id
 }
 
 func cloneCatalogs(source map[string]OptionCatalog) map[string]OptionCatalog {
 	result := maps.Clone(source)
 	for id, catalog := range result {
+		catalog.Names = maps.Clone(catalog.Names)
 		catalog.Options = slices.Clone(catalog.Options)
 		result[id] = catalog
 	}
@@ -75,14 +95,69 @@ func decodeCatalog(id string, raw []byte) (OptionCatalog, error) {
 	return catalog, nil
 }
 
+// Imports and earlier installations may lack a catalog key or use icon and
+// color spellings predating the palette. A manager can preserve such values
+// on the same option, but cannot introduce them on a new one.
+func (c *Catalog) ValidateCatalogEdit(id string, raw json.RawMessage) error {
+	if c.IsFactoryCatalog(id) {
+		return ErrChangeForbidden
+	}
+	list, err := decodeCatalog(id, raw)
+	prior, exists := c.definitions.OptionCatalogs[id]
+	if err != nil || list.Key == "" && (!exists || prior.Key != "") {
+		return ErrInvalidChange
+	}
+	type appearance struct{ Key, Color, Icon string }
+	var items []json.RawMessage
+	previous := map[string]appearance{}
+	if exists {
+		if json.Unmarshal(prior.Options, &items) != nil {
+			return ErrInvalidChange
+		}
+		for _, raw := range items {
+			var item appearance
+			if json.Unmarshal(raw, &item) == nil {
+				previous[item.Key] = item
+			}
+		}
+	}
+	if json.Unmarshal(list.Options, &items) != nil {
+		return ErrInvalidChange
+	}
+	for _, raw := range items {
+		var item appearance
+		if json.Unmarshal(raw, &item) != nil {
+			continue // String options have no appearance. The compiler checks the complete shape.
+		}
+		old := previous[item.Key]
+		if item.Color != old.Color && !fieldtypes.ValidOptionColor(item.Color) ||
+			item.Icon != old.Icon && !fieldtypes.ValidOptionIcon(item.Icon) {
+			return ErrInvalidChange
+		}
+	}
+	return nil
+}
+
 // Resolve each field against the installation-wide directory. Object
 // definitions hold only the UUID, so changing a consumer cannot edit its list.
 func (c *Catalog) bindOptionCatalogs() error {
 	lists := map[string]json.RawMessage{TagCatalogID: json.RawMessage("[]")}
+	keys := map[string]bool{"tags": true}
 	for _, id := range slices.Sorted(maps.Keys(c.definitions.OptionCatalogs)) {
 		list := c.definitions.OptionCatalogs[id]
 		if !ValidCatalogID(id) || strings.TrimSpace(list.Name) == "" || utf8.RuneCountInString(list.Name) > 128 || strings.ContainsRune(list.Name, 0) {
 			return fmt.Errorf("invalid catalog identifier or name for %s", id)
+		}
+		if list.Key != "" {
+			if !ValidCatalogKey(list.Key) || keys[list.Key] {
+				return fmt.Errorf("invalid or duplicate catalog key for %s", id)
+			}
+			keys[list.Key] = true
+		}
+		for lang, name := range list.Names {
+			if lang != "ru" && lang != "en" || strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 128 || strings.ContainsRune(name, 0) {
+				return fmt.Errorf("invalid localized catalog name for %s", id)
+			}
 		}
 		options, err := jsonutil.ParseValue(list.Options)
 		if err == nil {
@@ -115,9 +190,9 @@ func (c *Catalog) bindOptionCatalogs() error {
 				return AtObjectSource(object, AtSourcePath(SourcePointer("fields", key, "settings", "optionSource"), InvalidSetting("invalid_option_source", nil, fmt.Errorf("expected one resolvable option catalog without inline options"))))
 			}
 			if c.sharedOptions == nil {
-				c.sharedOptions = map[relationKey]json.RawMessage{}
+				c.sharedOptions = map[relationKey]optionBinding{}
 			}
-			c.sharedOptions[relationKey{object, key}] = lists[source.CatalogID]
+			c.sharedOptions[relationKey{object, key}] = optionBinding{source.CatalogID, lists[source.CatalogID]}
 		}
 	}
 	return nil

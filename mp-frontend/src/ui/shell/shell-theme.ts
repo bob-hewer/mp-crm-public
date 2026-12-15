@@ -187,6 +187,9 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const { page, surface, text, muted, divider, ...bindings } = colors
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
+  for (const role of colorRoles) {
+    tokens['--color-role-' + role] = color({ palette: settings.roles[colorScheme][role], shade: '500' })
+  }
   for (const [key, tone] of Object.entries(bindings)) {
     const navigation = /^(rail|menu|search|header|tab|logo|crumb|avatar|updateDot)/.test(key)
     tokens[tokenName(key, navigation ? 'shell' : 'color')] = color(tone)

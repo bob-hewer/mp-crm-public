@@ -13,11 +13,18 @@ import (
 // ManagerView is the public read model of the configuration manager. It
 // contains metadata and no record values. Caller authorization is separate.
 type ManagerView struct {
-	OptionCatalogs  map[string]OptionCatalog `json:"optionCatalogs,omitempty"`
-	Revision        string                   `json:"revision"`
-	Objects         []ManagerObjectView      `json:"objects"`
-	FieldTypes      []ManagerTypeView        `json:"fieldTypes"`
-	RelationTargets []string                 `json:"relationTargets"`
+	OptionCatalogs  map[string]ManagerOptionCatalog `json:"optionCatalogs,omitempty"`
+	Revision        string                          `json:"revision"`
+	Objects         []ManagerObjectView             `json:"objects"`
+	FieldTypes      []ManagerTypeView               `json:"fieldTypes"`
+	RelationTargets []string                        `json:"relationTargets"`
+}
+type ManagerOptionCatalog struct {
+	OptionCatalog
+	MultiUse      bool   `json:"multiUse,omitempty"`
+	ReadOnly      bool   `json:"readOnly,omitempty"`
+	FactoryObject string `json:"factoryObject,omitempty"`
+	FactoryField  string `json:"factoryField,omitempty"`
 }
 type ManagerObjectView struct {
 	Key          string             `json:"key"`
@@ -69,7 +76,21 @@ type ManagerProperty struct {
 func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
 
 func (c *Catalog) ManagerView() ManagerView {
-	v := ManagerView{OptionCatalogs: cloneCatalogs(c.definitions.OptionCatalogs), Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	if len(c.definitions.OptionCatalogs) != 0 {
+		// Warn about shared edits without exposing any hidden references.
+		uses := c.catalogUsage()
+		v.OptionCatalogs = map[string]ManagerOptionCatalog{}
+		for id, list := range c.definitions.OptionCatalogs {
+			source, fixed := c.factoryCatalogs[id]
+			if fixed && !c.FieldAccess(source.object, source.field).Visible {
+				continue
+			}
+			list.Names = maps.Clone(list.Names)
+			list.Options = slices.Clone(list.Options)
+			v.OptionCatalogs[id] = ManagerOptionCatalog{OptionCatalog: list, MultiUse: uses[id] > 1, ReadOnly: fixed, FactoryObject: source.object, FactoryField: source.field}
+		}
+	}
 	if v.RelationTargets == nil {
 		v.RelationTargets = []string{}
 	}

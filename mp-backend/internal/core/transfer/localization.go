@@ -132,6 +132,10 @@ func legacyTranslations(sections map[string][]byte, warn func(string)) (map[stri
 // TranslateObjects runs before manager validation so that labels and fields
 // introduced by the same archive have a single metadata revision.
 func TranslateObjects(current *metadata.Catalog, changes map[string]json.RawMessage, sections map[string][]byte) error {
+	return translateObjects(current, changes, sections, false)
+}
+
+func translateObjects(current *metadata.Catalog, changes map[string]json.RawMessage, sections map[string][]byte, selectedOnly bool) error {
 	locales, err := legacyTranslations(sections, func(string) {})
 	if err != nil || current == nil {
 		return SectionError("legacy_translation")
@@ -150,7 +154,7 @@ func TranslateObjects(current *metadata.Catalog, changes map[string]json.RawMess
 					return SectionError("legacy_translation")
 				}
 			} else {
-				if !current.HasRecordObject(key) || !current.InstanceObject(key) {
+				if selectedOnly || !current.HasRecordObject(key) || !current.InstanceObject(key) {
 					continue
 				}
 				obj = defs.Objects[key]

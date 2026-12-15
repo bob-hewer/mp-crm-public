@@ -96,6 +96,19 @@ func TestWebContract(t *testing.T) {
 			schemas["RecordSchema"]["properties"].(obj)["tagField"] == nil {
 			t.Fatal("inconsistent tag creation or catalog schema")
 		}
+		for _, name := range []string{"TagOption", "TagOptionInput"} {
+			fields := schemas[name]["properties"].(obj)
+			if fields["icon"] == nil || dump(fields["labels"]) != dump(ref("OptionLabels")) || !strings.Contains(dump(fields["color"]), "neutral") {
+				t.Fatal("missing tag presentation settings", name, fields)
+			}
+		}
+		for _, name := range []string{"OptionCatalog", "OptionCatalogView", "CatalogChange"} {
+			props := schemas[name]["properties"].(obj)
+			if !strings.Contains(dump(props["key"]), "[a-zA-Z0-9_]{0,127}") || props["names"] == nil ||
+				(props["multiUse"] != nil) != (name == "OptionCatalogView") || (props["readOnly"] != nil) != (name == "OptionCatalogView") {
+				t.Fatal("invalid catalog key or usage projection", name, props)
+			}
+		}
 	})
 	t.Run("legacy restore conflicts", func(t *testing.T) {
 		for _, action := range []string{"preview", "apply"} {

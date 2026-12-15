@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -33,7 +34,7 @@ func (s *webTagStore) SaveTagCatalog(_ context.Context, p iam.Principal, input r
 
 func (s *webTagStore) CreateTag(_ context.Context, p iam.Principal, source records.QuerySource, label string) (records.TagCatalog, error) {
 	s.actor, s.source, s.label = p, source, label
-	item := records.TagOption{Key: "pechat", Label: label, Color: "#64748b", Active: true}
+	item := records.TagOption{Key: "pechat", Label: label, Color: "neutral", Active: true}
 	return records.TagCatalog{Version: 1, Key: item.Key, Items: []records.TagOption{item}}, s.failure
 }
 
@@ -84,6 +85,10 @@ func TestBrowserTagCatalog(t *testing.T) {
 		`{"version":0,"items":[{"key":"","label":"New","color":""}]}`,
 		`{"version":0,"items":[{"key":"","label":"New","color":"","active":null}]}`,
 		`{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"extra":false}]}`,
+		`{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"icon":null}]}`,
+		`{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"labels":null}]}`,
+		`{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"labels":{"en":null}}]}`,
+		`{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"labels":{"fr":"Nom"}}]}`,
 	} {
 		if w := call(rt, "PUT", "/tags", body, headers...); w.Code != 400 {
 			t.Fatal(body, w.Code, w.Body.String())
@@ -98,10 +103,10 @@ func TestBrowserTagCatalog(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Items == nil || len(view.Items) != 0 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	const input = `{"version":0,"items":[{"key":"","label":"New","color":"","active":true,"description":"Example"}]}`
+	const input = `{"version":0,"items":[{"key":"custom","label":"New","color":"primary","active":true,"description":"Example","icon":"bookmark-filled","labels":{"ru":"Новый","en":"New"}}]}`
 	w = call(rt, "PUT", "/tags", input, headers...)
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil || view.Version != 1 || len(store.saved.Items) != 1 ||
-		store.saved.Items[0] != (records.TagOption{Label: "New", Active: true, Description: "Example"}) {
+		!reflect.DeepEqual(store.saved.Items[0], records.TagOption{Key: "custom", Label: "New", Color: "primary", Active: true, Description: "Example", Icon: "bookmark-filled", Labels: map[string]string{"ru": "Новый", "en": "New"}}) {
 		t.Fatal(w.Code, w.Body.String(), store.saved)
 	}
 	store.failure = records.ErrVersionConflict

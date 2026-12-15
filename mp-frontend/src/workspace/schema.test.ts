@@ -213,3 +213,21 @@ it('keeps table settings on multiple relations and projects only readable list c
   table.columns = ['price', 'price']
   expect(parseLayout(layout, ['items', 'price'], source)).toBeUndefined()
 })
+
+it('hides missing shared choices without changing stored keys and restores the current translation', () => {
+  const values = { stage: 'review', multiple: ['draft', 'review'] }
+  const snapshot = structuredClone(values)
+  const source = { kind: 'catalog', catalogId: '6cfddd1b-6406-44dc-bef9-8ee2a3ce06c8' }
+  const single = { ...field, type: 'enum', attributes: [{ key: 'stage', role: 'value', kind: 'text', sortable: true }],
+    settings: { optionSource: source, options: ['draft'] } }
+  const multi = { ...single, type: 'multi_enum', multiple: true }
+  expect(display(single, values)).toBe('')
+  expect(display(multi, values, 'multiple')).toBe('draft')
+  const options = ['draft', { key: 'review', label: 'Review', labels: { ru: 'Новая проверка' }, icon: 'eye', color: 'rose' }]
+  const restored = translateSchema({ revision: 'r', maxHops: 2, object: 'Order', fields: {
+    stage: { ...single, settings: { ...single.settings, options } },
+  } }, 'ru').fields.stage
+  expect(display(restored, values)).toBe('Новая проверка')
+  expect(display({ ...restored, multiple: true }, values, 'multiple')).toBe('draft, Новая проверка')
+  expect(values).toEqual(snapshot)
+})

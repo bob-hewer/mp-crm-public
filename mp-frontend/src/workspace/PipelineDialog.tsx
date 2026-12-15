@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
+import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
@@ -15,7 +16,7 @@ import { Conditions } from './BuilderConditions'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
-  canLink, kinds, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
+  canLink, kinds, pipelineOptions, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, useSubject } from './runtime'
@@ -130,7 +131,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const { dark, definition, graph, onChange, close } = props
   const { t, action } = usePipelineLabels(dark)
   const choices = stageOptions(definition, graph.field, props.catalogs)
-  const shared = !Array.isArray(definition.fields?.[graph.field]?.settings?.options)
+  const { canAppend, locked } = pipelineOptions(definition, graph.field, props.catalogs)
   const available = choices.filter(option => option.active && !graph.stages.some(item => item.key === option.key))
   const existing = graph.stages.find(item => item.key === stageKey)
   const before = choices.find(option => option.key === stageKey)
@@ -139,13 +140,15 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const [name, rename] = useState(before?.label ?? stageKey ?? '')
   const [color, recolor] = useState(before?.color ?? '')
   const [position, move] = useState(existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2))
+  const fixed = !existing && chosen === '$new' ? !canAppend : locked(existing?.key ?? chosen)
   const { controls, values, valid } = useLimits(dark, stage, graph.assignee)
   const key = stage.key.trim()
   const unique = !!existing || !graph.stages.some(item => item.key === key) &&
     (chosen !== '$new' || !choices.some(option => option.key === key))
-  const ok = valid && key && unique && [...key].length <= 128 && name.trim() && [...name.trim()].length <= 120
+  const validKey = !!existing || chosen !== '$new' || optionKey.test(key)
+  const ok = valid && key && unique && validKey && name.trim() && [...name.trim()].length <= 120
   const apply = () => {
-    onChange(saveStage(definition, graph, { ...stage, key, ...values }, name.trim(), color, position))
+    onChange(saveStage(definition, graph, { ...stage, key, ...values }, name.trim(), color, position, props.catalogs))
     close()
   }
   const remove = () => {
@@ -154,8 +157,8 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   }
   return <Editor {...props} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
     remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
-    {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={shared && chosen === '$new' ? '' : chosen}
-      items={[...(shared ? [] : ['$new']), ...available.map(option => option.key)]}
+    {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={!canAppend && chosen === '$new' ? '' : chosen}
+      items={[...(canAppend ? ['$new'] : []), ...available.map(option => option.key)]}
       display={key => available.find(option => option.key === key)?.label ?? t('newOption')}
       change={key => {
         const item = available.find(option => option.key === key)
@@ -165,9 +168,9 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
         recolor(item?.color ?? '')
       }} />}
     <div className="grid gap-3 sm:grid-cols-2">
-      <TextEntry dark={dark} label={t('name')} value={name} change={rename} disabled={shared} />
-      <TextEntry dark={dark} label={t('key')} value={stage.key} disabled={shared || !!existing || chosen !== '$new'}
-        change={key => update({ ...stage, key })} issue={!unique ? t('invalidStage') : undefined} />
+      <TextEntry dark={dark} label={t('name')} value={name} change={rename} disabled={fixed} />
+      <TextEntry dark={dark} label={t('key')} value={stage.key} disabled={!canAppend || !!existing || chosen !== '$new'}
+        change={key => update({ ...stage, key })} issue={!unique ? t('invalidStage') : key && !validKey ? t('invalidPipelineKey') : undefined} />
       <Choice dark={dark} label={t('kind')} items={kinds.filter(kind => kind !== 'normal' || !existing || existing.kind === 'normal')}
         display={kind => t(kind as Stage['kind'])} value={stage.kind}
         change={kind => update({ ...stage, kind: z.enum(kinds).parse(kind) })} />
@@ -175,7 +178,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
         value={String(position + 1)} change={key => move(Number(key) - 1)} />
     </div>
     {stage.kind !== 'normal' && stage.kind !== existing?.kind && <p className="text-sm text-muted">{t('roleHint')}</p>}
-    {!shared && <div className="flex items-end gap-3">
+    {!fixed && <div className="flex items-end gap-3">
       <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={t('color')}>
         {control => <InputControl {...control} type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b'} onValueChange={recolor} />}
       </CrmField>

@@ -543,7 +543,8 @@ func (e *legacyEntity) merge(current *metadata.Catalog, prior metadata.Object, e
 	}
 	for name, f := range obj.Fields {
 		if old, ok := prior.Fields[name]; ok {
-			if !bytes.Equal(entityJSON(old), entityJSON(f)) || !bytes.Equal(entityJSON(prior.Relations[name]), entityJSON(obj.Relations[name])) {
+			sameField := bytes.Equal(entityJSON(old), entityJSON(f)) || sameGeneratedField(current, e.name, name, old, f)
+			if !sameField || !bytes.Equal(entityJSON(prior.Relations[name]), entityJSON(obj.Relations[name])) {
 				return obj, false, badEntity
 			}
 			continue

@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config'
+import { tablerIcons } from './src/tabler-icons.js'
 
 export default defineConfig({
+  plugins: [tablerIcons()],
   test: {
     environment: 'happy-dom',
     // Resolve rrule's named exports through Vite as in the browser. Node loads its UMD build.

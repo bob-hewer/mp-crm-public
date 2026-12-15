@@ -1,6 +1,7 @@
 package metadata_test
 
 import (
+	"encoding/json"
 	"testing"
 	"testing/fstest"
 
@@ -35,6 +36,42 @@ func TestSettingDiscoveryPreservesLegacyGroupsWithoutRunningThem(t *testing.T) {
 	}
 	if _, ok := c.AvailableTypeSettings("absent"); ok {
 		t.Fatal("unknown type")
+	}
+}
+
+func TestPipelineCatalogAppendPreservesPublishedChoices(t *testing.T) {
+	const id = "39b524ce-cd0e-4075-ac9e-081efc51cfd9"
+	const source = `"optionSource":{"kind":"catalog","catalogId":"` + id + `"}`
+	const field = `{"type":"enum","settings":{` + source + `}}`
+	const original = `"new",{"key":"won","label":"Won"},"lost"`
+	for _, shared := range []bool{false, true} {
+		fields := `"step":` + field
+		if shared {
+			fields += `,"copy":` + field
+		}
+		c, err := metadata.Load(resources.Factory(), fstest.MapFS{
+			"definition/catalogs/" + id + ".json": {Data: []byte(`{"name":"Steps","options":[` + original + `]}`)},
+			"definition/objects/Proposal.json":    {Data: []byte(`{"fields":{` + fields + `}}`)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			pipeline, options string
+			allowed           bool
+		}{
+			{`{"field":"step"}`, original + `,"later"`, !shared},
+			{`{"field":"stage","selector":"step"}`, original + `,"later"`, !shared},
+			{`{"field":"other"}`, original + `,"later"`, false},
+			{`{"field":"step"}`, `"new","won","lost","later"`, false},
+			{`{"field":"step"}`, `"new","lost"`, false},
+		} {
+			objects := map[string]json.RawMessage{"Proposal": json.RawMessage(`{"settings":{"pipeline":` + tc.pipeline + `},"fields":{"step":{"type":"enum","settings":{` + source + `,"options":[` + tc.options + `]}}}}`)}
+			lists := map[string]json.RawMessage{}
+			if err := c.SplitInlineCatalogs(objects, lists); (err == nil) != tc.allowed || (lists[id] != nil) != tc.allowed {
+				t.Fatal(shared, tc, err)
+			}
+		}
 	}
 }
 

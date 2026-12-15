@@ -244,17 +244,21 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	due := now.Add(-25 * time.Hour)
 	catalog, err := f.SaveTagCatalog(ctx, f.admin, records.TagCatalog{Items: []records.TagOption{
-		{Label: "Sales", Active: true}, {Label: "Urgent", Active: true},
+		{Label: "Sales", Active: true}, {Label: "Urgent", Active: true}, {Label: "Temporary", Active: true},
 	}})
-	if err != nil || len(catalog.Items) != 2 {
-		t.Fatal("expected two system tags", err)
+	if err != nil || len(catalog.Items) != 3 {
+		t.Fatal("expected three system tags", err)
 	}
 	tagField := f.snapshot().TagField("Task")
-	selected := []any{catalog.Items[1].Key, catalog.Items[0].Key}
+	selected := []any{catalog.Items[1].Key, catalog.Items[0].Key, catalog.Items[2].Key}
 	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
 	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
 		"priority": "high", "allDay": true,
 		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
+	catalog.Items = catalog.Items[:2]
+	if _, err := f.SaveTagCatalog(ctx, f.admin, catalog); err != nil {
+		t.Fatal(err)
+	}
 	err = f.RecordRepository.run(ctx, f.admin, func(tx *recordTx) error {
 		projection, err := tx.read(records.Ref{Object: "Task", ID: base.ID})
 		if err != nil {
@@ -307,7 +311,11 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	}
 	for _, item := range page.Items {
 		tags, _ := item.Values[tagField].([]any)
-		if !slices.Equal(tags, selected) {
+		expected := selected
+		if item.ID != base.ID {
+			expected = selected[:2]
+		}
+		if !slices.Equal(tags, expected) {
 			t.Fatal("did not preserve the selected tag keys in order", item.ID)
 		}
 	}

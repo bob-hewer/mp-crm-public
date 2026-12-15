@@ -375,7 +375,22 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 			column := attr(key)
 			empty = append(empty, "("+column+" IS NULL OR "+column+"='[]'::jsonb)")
 		} else if len(selected) != 0 {
-			values[key] = selected
+			// A successor is a new record. Only active keys may be assigned,
+			// even when the previous task still retains a deleted tag.
+			list, err := t.tagCatalog()
+			if err != nil {
+				return nil, err
+			}
+			active := activeTags(list)
+			var carried []any
+			for _, value := range selected {
+				if tag, ok := value.(string); ok && active[tag] {
+					carried = append(carried, tag)
+				}
+			}
+			if len(carried) > 0 {
+				values[key] = carried
+			}
 		}
 	}
 	if len(empty) > 0 {

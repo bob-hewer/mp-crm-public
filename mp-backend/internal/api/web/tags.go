@@ -32,9 +32,29 @@ func (c *tagCatalogRequest) UnmarshalJSON(raw []byte) error {
 	// Empty strings for key and color request the server defaults.
 	for _, item := range items {
 		fields, ok := item.(map[string]any)
-		if !ok || len(fields) != 4 && (len(fields) != 5 || fields["description"] == nil) ||
-			fields["key"] == nil || fields["label"] == nil || fields["color"] == nil || fields["active"] == nil {
+		if !ok || fields["key"] == nil || fields["label"] == nil || fields["color"] == nil || fields["active"] == nil {
 			return records.ErrInvalid
+		}
+		for key, value := range fields {
+			switch key {
+			case "key", "label", "color", "active":
+			case "icon", "description":
+				if value == nil {
+					return records.ErrInvalid
+				}
+			case "labels":
+				labels, ok := value.(map[string]any)
+				if !ok {
+					return records.ErrInvalid
+				}
+				for lang, label := range labels {
+					if (lang != "ru" && lang != "en") || label == nil {
+						return records.ErrInvalid
+					}
+				}
+			default:
+				return records.ErrInvalid
+			}
 		}
 	}
 	if err := json.Unmarshal(raw, (*records.TagCatalog)(c)); err != nil || c.Version < 0 || c.Version > records.MaxSafeInteger {

@@ -83,7 +83,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 				value := members[name]
 				path := "/" + group + "/" + name
 				if group == "fields" {
-					if old, exists := prior[name]; exists && keep[key] && compatibleMember(group, old, value) {
+					if old, exists := prior[name]; exists && (keep[key] && compatibleMember(group, old, value) || sameGeneratedField(current, key, name, old, value)) {
 						continue
 					}
 					if id := fieldCatalogID(value); id != "" {
@@ -158,6 +158,46 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		}
 	}
 	return changes, nil
+}
+
+// On retry the original field may still contain inline options. Accept it
+// only if the generated UUID, the whole option list and every setting match.
+func sameGeneratedField(c *metadata.Catalog, object, field string, previous, incoming any) bool {
+	id := c.OptionSource(object, field)
+	if id == "" || id != metadata.FieldCatalogID(object, field) || c.IsFactoryCatalog(id) {
+		return false
+	}
+	candidate, err := jsonutil.ParseObject(entityJSON(incoming))
+	if err != nil {
+		return false
+	}
+	settings := property(candidate, "settings")
+	if settings == nil {
+		if _, present := candidate["settings"]; present {
+			return false
+		}
+		settings = map[string]any{}
+		candidate["settings"] = settings
+	}
+	if source, present := settings["optionSource"]; present && !reflect.DeepEqual(source, map[string]any{"kind": "local"}) {
+		return false
+	}
+	choices, defined := settings["options"]
+	if !defined {
+		choices = []any{}
+	}
+	f, _, ok := c.RecordField(object, field)
+	if !ok {
+		return false
+	}
+	installed, err := jsonutil.ParseValue(f.Settings["options"])
+	if err != nil || !reflect.DeepEqual(installed, choices) {
+		return false
+	}
+	delete(settings, "options")
+	settings["optionSource"] = map[string]any{"kind": "catalog", "catalogId": id}
+	prior, err := jsonutil.ParseObject(entityJSON(previous))
+	return err == nil && reflect.DeepEqual(prior, candidate)
 }
 
 func (d ImportDefinitions) includeCatalog(id string, installed map[string]metadata.OptionCatalog, packaged map[string]json.RawMessage) (string, error) {

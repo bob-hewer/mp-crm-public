@@ -47,15 +47,24 @@ export function label(name: string, field: FieldInfo) {
   return typeof field.settings?.label === 'string' && field.settings.label || name
 }
 
-export function options(field: FieldInfo): { key: string; label: string; active: boolean; color?: string }[] {
+export function options(field: FieldInfo): { key: string; label: string; active: boolean; color?: string; icon?: string }[] {
   const values = field.settings?.options
   if (!Array.isArray(values)) return []
   return values.flatMap<ReturnType<typeof options>[number]>(item => {
     if (typeof item === 'string') return [{ key: item, label: item, active: true }]
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.key !== 'string') return []
     return [{ key: item.key, label: typeof item.label === 'string' ? item.label : item.key, active: item.active !== false,
+      icon: typeof item.icon === 'string' ? item.icon : undefined,
       color: typeof item.color === 'string' ? item.color : undefined }]
   })
+}
+
+// A removed catalog choice stays in the record. Only a new selection replaces
+// the stored value. A later list revision can therefore reveal the same key.
+export function catalogOnly(field: FieldInfo) {
+  const source = field.settings?.optionSource
+  return !!source && typeof source === 'object' && !Array.isArray(source) && source.kind === 'catalog' &&
+    field.settings?.allowCustomOptions !== true
 }
 
 function text(value: RecordValues[string]): string {
@@ -74,9 +83,10 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
     return raw === undefined ? '' : field.booleanLabels[raw === null ? 'unset' : raw ? 'yes' : 'no']
   }
   const names = options(field)
+  const strict = catalogOnly(field)
   const show = (value: RecordValues[string]): string => {
     if (Array.isArray(value)) return value.map(show).filter(Boolean).join(', ')
-    return names.find(option => option.key === value)?.label ?? text(value)
+    return names.find(option => option.key === value)?.label ?? (strict ? '' : text(value))
   }
   if (name && field.multiple && Array.isArray(values[name])) return show(values[name])
   const attrs = field.relation ? field.attributes.filter(a => a.role === 'name') : field.attributes
@@ -332,10 +342,16 @@ export function translateSchema(data: Schema, locale: string): Schema {
     const priority = data.object === 'Task' && key === 'priority'
     const task = data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
     const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
-    if ((task || resourceKind) && Array.isArray(field.settings?.options)) {
+    if (Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
+        if (option && typeof option === 'object' && !Array.isArray(option)) {
+          const labels = option.labels
+          const name = labels && typeof labels === 'object' && !Array.isArray(labels) && labels[locale]
+          if (typeof name === 'string' && name) return { ...option, label: name }
+        }
+        if (!task && !resourceKind) return option
         const key = typeof option === 'string' ? option :
           option && typeof option === 'object' && !Array.isArray(option) &&
           (!option.label || priority && option.label === option.key) ? option.key : undefined

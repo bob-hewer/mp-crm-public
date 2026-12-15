@@ -103,6 +103,9 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if src.accepted == "" {
 		return fmt.Errorf("%w: first installation", ErrMigrationRequired)
 	}
+	if len(c.InlineChoiceObjects()) != 0 || len(c.UnnamedFieldCatalogs()) != 0 {
+		return fmt.Errorf("%w: choice catalog upgrade", ErrMigrationRequired)
+	}
 	c = c.WithSourceFiles(src.prior)
 	// Verify the exact candidate, including the semantic transition if a
 	// different definition has been prepared since the last publication.

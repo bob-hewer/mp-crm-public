@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import { request, RecordRequestError, type RecordProjection } from '../records'
 import type { FieldControl } from '../ui/CrmField'
+import { optionLabel } from '../ui/catalog-model'
 import { CardTags } from '../ui/card/CardTags'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
@@ -63,16 +64,21 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
   function add(label: string) {
     create.mutate(label, { onSuccess(key) {
       // Rebase on the most recent selection if the record changed during POST.
-      change(previous => previous.includes(key) ? previous : [...previous, key])
+      const available = new Set(current()?.map(item => item.key))
+      change(previous => {
+        const kept = previous.filter(value => available.has(value))
+        return kept.includes(key) ? kept : [...kept, key]
+      })
       session?.finish(true)
     } })
   }
   const choices = catalog.data?.items ?? options(field)
+  const available = new Set(choices.map(item => item.key))
   const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
     (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
   return <>
-    <CardTags control={control} locale={locale} dark={dark} value={value}
-      options={choices.map(item => ({ id: item.key, name: item.label, color: item.color,
+    <CardTags control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
+      options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
         active: item.active && (!allowed || allowed.includes(item.key)) }))}
       readOnly={!editable || !catalog.isSuccess || create.isPending} onCreate={canCreate ? add : undefined}
       onChange={next => { create.reset(); change(next) }} />

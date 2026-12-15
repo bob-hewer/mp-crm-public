@@ -21,6 +21,15 @@ type ImportDefinitions struct {
 
 func (d ImportDefinitions) empty() bool { return len(d.Objects)+len(d.Catalogs) == 0 }
 
+// Include generated lists in the review and keep the preview identical to
+// publication. Resolve names only after the imported captions are available.
+func (d *ImportDefinitions) splitCatalogs(current *metadata.Catalog) error {
+	if d.Catalogs == nil {
+		d.Catalogs = map[string]json.RawMessage{}
+	}
+	return current.SplitInlineCatalogs(d.Objects, d.Catalogs)
+}
+
 // These ports handle current definitions and ordinary create commands.
 // Only the reader of v1 knows about archive members or physical row names.
 type Publisher interface {
@@ -59,6 +68,15 @@ func (a *Archive) Process(ctx context.Context, p access.Principal, choice Select
 			return Review{}, err
 		}
 		if !changes.empty() {
+			if raw := a.sections["translations"]; raw != nil {
+				definitions["translations"] = raw
+				if err = translateObjects(current, changes.Objects, definitions, true); err != nil {
+					return Review{}, err
+				}
+			}
+			if err = changes.splitCatalogs(current); err != nil {
+				return Review{}, err
+			}
 			candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
 			if err != nil {
 				return Review{}, err

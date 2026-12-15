@@ -91,7 +91,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   const canCascade = editable && draft.relations?.[key] && field.properties?.some(p => p.path === relationPath && p.editable)
   const title = draft.settings?.titleField ?? setting(item, 'titleField')?.value
   const pipeline = draft.settings?.pipeline
-  const stage = pipeline && typeof pipeline === 'object' && !Array.isArray(pipeline) && pipeline.field === key
+  const stage = pipeline && typeof pipeline === 'object' && !Array.isArray(pipeline) && (pipeline.field === key || pipeline.selector === key)
   const flags = ['required', 'hidden', 'showInFeed', 'allowCustomOptions']
     .filter(name => allows(name) && !(name === 'required' && objectValue(settings.formula).enabled === true) && !(stage && (name === 'required' || name === 'allowCustomOptions')))
   const numbers = ['minLength', 'maxLength', 'minItems', 'maxItems'].filter(allows)
@@ -108,7 +108,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   const label = typeof settings.label === 'string' ? settings.label : caption(field)
   const descriptor = fieldTypes.find(item => item.key === type)
   const catalogId = objectValue(settings.optionSource).catalogId
-  const optionValues = typeof catalogId === 'string' ? catalogs[catalogId]?.options : undefined
+  const optionValues = typeof catalogId === 'string' ?
+    Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
   const modes = setting(field, 'editability')?.declaration?.choices
   function configured() {

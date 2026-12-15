@@ -7,11 +7,12 @@ import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { RelationCollection, type RelationRecord } from '../RelationControl'
+import { CatalogIcon } from '../CatalogIcon'
 import { Tag } from '../Tag'
 import { defaultAppearance } from '../control-appearance'
 import { useCardChoiceLabels } from './card-choice-messages'
 
-export type CardTag = { id: string; name: string; color?: string; active?: boolean }
+export type CardTag = { id: string; name: string; color?: string; icon?: string; active?: boolean }
 type Choice = RelationRecord | { id: null; label: string }
 
 function record({ id, name }: CardTag): RelationRecord {
@@ -34,6 +35,10 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   // Keep historical keys when changing other tags, even while the catalog reloads.
   const values = [...new Set(value)].map(id => record(byId.get(id) ?? { id, name: id }))
   const accent = (id: string) => byId.get(id)?.color
+  function leading(id: string) {
+    const name = byId.get(id)?.icon
+    return name ? <CatalogIcon name={name} /> : undefined
+  }
   const [input, setInput] = useState<string | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const editor = useRef<HTMLInputElement>(null)
@@ -107,7 +112,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
               {(item: Choice) => (
                 <Combobox.Item key={item.id ?? ''} value={item} className={itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' })}>
                   {item.id === null ? <span className="truncate">{t('createTag', { name: item.label })}</span>
-                    : <Tag shape="pill" label={item.label} accent={accent(item.id)} appearance={pill} />}
+                    : <Tag shape="pill" label={item.label} accent={accent(item.id)} leading={leading(item.id)} appearance={pill} />}
                 </Combobox.Item>
               )}
             </Combobox.List>
@@ -128,7 +133,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
       </div>
     ),
   }
-  return <RelationCollection {...pills} {...control} records={records} values={values} memberAccent={accent} readOnly={readOnly}
+  return <RelationCollection {...pills} {...control} records={records} values={values} memberAccent={accent} memberIcon={leading} readOnly={readOnly}
     onValuesChange={next => {
       onChange(next.flatMap(tag => tag.id ?? []))
       addButton.current?.focus()

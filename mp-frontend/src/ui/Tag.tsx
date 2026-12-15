@@ -2,6 +2,7 @@ import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { useControlDisabled } from './ControlGroup'
+import { colorAccent } from './catalog-colors'
 import { Hint } from './Hint'
 import { colorTransition, variants, type State } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
@@ -49,7 +50,8 @@ export function Tag({
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
-  if (accent && /^#[a-f0-9]{6}$/i.test(accent)) frame.style['--color-control-accent'] = accent
+  const selected = colorAccent(accent)
+  if (selected) frame.style['--color-control-accent'] = selected
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
 
   function action(item: Action) {

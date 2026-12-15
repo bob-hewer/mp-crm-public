@@ -156,6 +156,9 @@ func (a *Archive) prepareRestore(current *metadata.Catalog, admin string) (*Rest
 	if err = TranslateObjects(current, plan.Objects, plan.Sections); err != nil {
 		return nil, err
 	}
+	if err = plan.splitCatalogs(current); err != nil {
+		return nil, err
+	}
 	if err = plan.permissions(); err != nil {
 		return nil, err
 	}

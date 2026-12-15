@@ -11,6 +11,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/schema"
 	testmetadata "mpcrm/internal/testutil/metadata"
 	"mpcrm/resources"
 )
@@ -101,8 +102,10 @@ func TestPublishMovesEmbeddedCatalogWithItsConsumers(t *testing.T) {
 	const owner = "definition/objects/Lead.json"
 	const list = "definition/catalogs/" + id + ".json"
 	const choices = `[{"key":"two","label":"Second","active":false,"color":"#334455"},"one"]`
-	const field = `"fields":{"choice":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}`
-	before := []byte(`{"FormatVersion":1,"RevisionVersion":4,"settings":{"label":"Lead","optionCatalogs":{"` + id + `":` + choices + `}},` + field + `}`)
+	const field = `"fields":{"choice":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}`
+	const extra = `,"extra":{"type":"multi_enum","settings":{"label":"Extra","allowCustomOptions":true,`
+	inline := metadata.FieldCatalogID("Lead", "extra")
+	before := []byte(`{"FormatVersion":1,"RevisionVersion":4,"settings":{"label":"Lead","optionCatalogs":{"` + id + `":` + choices + `}},` + field + extra + `"options":` + choices + `}}}}`)
 	files := f.service.Snapshot().SourceFiles()
 	files[owner] = before
 	path := filepath.Join(f.files.directory, owner)
@@ -115,6 +118,34 @@ func TestPublishMovesEmbeddedCatalogWithItsConsumers(t *testing.T) {
 	f.db.Apply = func(_ context.Context, c *metadata.Catalog, install bool, expected string) error {
 		if install || expected != f.accepted {
 			t.Fatal("lost migration precondition")
+		}
+		// The receipt can predate both factory and installation catalogs.
+		// Reconstruct the prior layout from the same authorized fields.
+		old := c.Definitions()
+		lead := old.Objects["Lead"]
+		lead.Settings["optionCatalogs"] = json.RawMessage(`{"` + id + `":` + choices + `}`)
+		delete(old.OptionCatalogs, id)
+		for object, obj := range old.Objects {
+			for key, field := range obj.Fields {
+				catalog := c.OptionSource(object, key)
+				if catalog != inline && !c.IsFactoryCatalog(catalog) {
+					continue
+				}
+				delete(field.Settings, "optionSource")
+				field.Settings["options"] = old.OptionCatalogs[catalog].Options
+				delete(old.OptionCatalogs, catalog)
+			}
+		}
+		prior, err := json.Marshal(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposed, err := json.Marshal(c.Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = schema.CheckTransition(prior, proposed); err != nil {
+			t.Fatal("incompatible catalog source migration", err)
 		}
 		if reject {
 			return metadata.ErrInvalidChange
@@ -139,8 +170,9 @@ func TestPublishMovesEmbeddedCatalogWithItsConsumers(t *testing.T) {
 	if err := start().Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	testmetadata.AssertSource(t, files[owner], 5, []byte(`{"settings":{"label":"Lead"},`+field+`}`))
-	testmetadata.AssertSource(t, files[list], 1, []byte(`{"name":"3b28cd81","options":`+choices+`}`))
+	testmetadata.AssertSource(t, files[owner], 5, []byte(`{"settings":{"label":"Lead"},`+field+extra+`"optionSource":{"kind":"catalog","catalogId":"`+inline+`"}}}}}`))
+	testmetadata.AssertSource(t, files[list], 1, []byte(`{"key":"leadChoice","name":"Lead · choice","options":`+choices+`}`))
+	testmetadata.AssertSource(t, files[metadata.CatalogDirectory+"/"+inline+".json"], 1, []byte(`{"key":"leadExtra","name":"Lead · Extra","options":`+choices+`}`))
 	restarted := start()
 	if err := restarted.LoadAccepted(ctx); err != nil {
 		t.Fatal(err)

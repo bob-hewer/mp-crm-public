@@ -83,10 +83,9 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
   })
   const data = result.data
   const tagList = catalog === 'tags'
-  const directory = selected === 'catalogs' && !catalog
-  const tags = useTagCatalog(!!data && (directory || tagList))
+  const directory = selected === 'catalogs'
+  const tags = useTagCatalog(!!data && directory)
   const current = data?.objects.find(item => item.key === (languageObject ?? selected))
-  const listName = catalog && (tagList ? b('tagCatalog') : data?.optionCatalogs[catalog]?.name ?? b('addCatalog'))
   function closeCatalog() {
     setDirty(false)
     pick(undefined)
@@ -97,11 +96,11 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
     <section className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
       <div className="mx-auto grid max-w-5xl gap-4">
         <header className="flex flex-wrap items-center gap-3">
-          {selected && !directory && <ButtonControl label={b(catalog ? 'optionCatalogs' : languageObject ? 'translations' : 'catalog')} appearance={action} leading={<IconArrowLeft />}
-            onClick={() => leave(() => catalog ? closeCatalog() : languageObject ? translate(undefined) : select(undefined))} />}
-          <h1 className="text-xl font-semibold">{listName || (selected === 'catalogs' ? b('optionCatalogs') : current ? caption(current) :
+          {selected && !directory && <ButtonControl label={b(languageObject ? 'translations' : 'catalog')} appearance={action} leading={<IconArrowLeft />}
+            onClick={() => leave(() => languageObject ? translate(undefined) : select(undefined))} />}
+          <h1 className="text-xl font-semibold">{selected === 'catalogs' ? b('optionCatalogs') : current ? caption(current) :
             selected === 'metadata' ? b('metadata') : selected === 'localization' ? b('translations') :
-            selected === 'transfer' ? b('transfer') : data && creating ? b('newObject') : t('builder'))}</h1>
+            selected === 'transfer' ? b('transfer') : data && creating ? b('newObject') : t('builder')}</h1>
           {data && !selected && canTransfer && <div className="ms-auto">
             <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished}
               onRestored={props.onRestored} />
@@ -115,17 +114,17 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
           selected === 'metadata' ? <BuilderMetadata dark={dark} data={data} open={select} reload={reload} /> :
           selected === 'localization' && !languageObject ? <TranslationDirectory readOnly={!canTransfer} dark={dark} objects={data.objects} open={translate} /> :
           selected === 'transfer' ? <TransferDialog {...props} data={data} standalone close={() => select(undefined)} /> :
-          directory || tagList ? <>
-            {directory && <CatalogDirectory dark={dark} data={data} tags={tags.data} open={pick} canManage={canManage} />}
+          directory ? <>
+            <CatalogDirectory dark={dark} data={data} tags={tags.data} open={pick} canManage={canManage} />
             {tags.isError && <Failure error={tags.error} dark={dark} reload={() => void tags.refetch()} />}
             {tags.isPending && <p role="status">{t('loading')}</p>}
             {tagList && tags.data && <TagOptions dark={dark} csrfToken={props.csrfToken} data={tags.data} editable={canTransfer}
               onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
               reload={() => leave(() => { closeCatalog(); void tags.refetch() })} />}
+            {catalog && !tagList && <SharedOptions key={catalog} dark={dark} csrfToken={props.csrfToken} data={data} editable={canManage}
+              selected={catalog} onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
+              reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
           </> :
-          catalog ? <SharedOptions key={catalog} dark={dark} csrfToken={props.csrfToken} data={data} editable={canManage}
-            selected={catalog} onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
-            reload={() => leave(() => { closeCatalog(); void result.refetch() })} /> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
             <Existing {...props} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} reload={reload} />}
         {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
