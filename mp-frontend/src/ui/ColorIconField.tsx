@@ -19,7 +19,7 @@ export { CatalogIcon, colorAccent }
 export type ColorIconValue = { color?: string; icon?: string }
 export type ColorIconFieldProps = ColorIconValue & {
   dark: boolean; label: string; wide?: boolean; disabled?: boolean
-  marker?: 'icon' | 'dot' | 'square'
+  marker?: 'icon' | 'dot' | 'square' | 'tinted'
   onChange: (value: ColorIconValue) => void
 }
 
@@ -144,13 +144,12 @@ function IconPicker({ dark, value, select, t }: Picker) {
   </>
 }
 
-function Segment({ kind, dark, disabled, value, select, t, content }: Picker & {
-  kind: 'color' | 'icon'; disabled: boolean; content: ReactNode
+function Segment({ kind, dark, disabled, value, select, t, content, accent }: Picker & {
+  kind: 'color' | 'icon'; disabled: boolean; content: ReactNode; accent?: string
 }) {
   const portal = useContext(ControlPortalContext)
   const [open, show] = useState(false)
   const swatch = kind === 'color'
-  const accent = swatch ? colorAccent(value) : undefined
   const label = t(kind)
   const PickerBody = swatch ? Palette : IconPicker
   const size = swatch ? 'w-52 max-w-(--available-width) max-h-(--available-height) overflow-auto overscroll-contain p-1' :
@@ -185,11 +184,19 @@ export function ColorIconField({ dark, label, color = 'neutral', icon, wide, dis
   const t = useMemo(() => colorIconLabels(locale), [locale])
   const props = { dark, disabled: useControlDisabled(disabled), t }
   const glyph = icon ? <CatalogIcon name={icon} /> : <IconPlus />
-  const swatch = marker === 'square' ? <ColorSquare /> :
-    marker === 'dot' ? <span aria-hidden className="size-3.5 rounded-full bg-current" /> : glyph
+  const accent = colorAccent(color)
+  const swatch = {
+    square: <ColorSquare />,
+    dot: <span aria-hidden className="size-3.5 rounded-full bg-current" />,
+    icon: glyph,
+    // ButtonControl would substitute its default plus for a missing slot.
+    tinted: <span aria-hidden />,
+  }[marker]
   return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
     segmentClasses={[wide ? 'w-[calc(2*var(--spacing-control-md))]' : 'w-control-md', 'w-control-md']}>
-    <Segment {...props} kind="color" content={swatch} value={color} select={color => onChange({ color, icon })} />
-    <Segment {...props} kind="icon" content={glyph} value={icon} select={icon => onChange({ color, icon })} />
+    <Segment {...props} kind="color" content={swatch} accent={accent} value={color}
+      select={color => onChange({ color, icon })} />
+    <Segment {...props} kind="icon" content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}
+      select={icon => onChange({ color, icon })} />
   </ControlGroup>
 }

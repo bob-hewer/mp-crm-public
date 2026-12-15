@@ -12,7 +12,7 @@ function Examples() {
       const t = colorIconLabels(locale)
       return <FieldSet usage="admin" locale={locale}>
         <div className="grid gap-5 rounded-xl bg-surface p-5">
-          {(['icon', 'dot', 'square'] as const).map(marker => (
+          {(['icon', 'dot', 'square', 'tinted'] as const).map(marker => (
             <section key={marker} className="grid gap-3 border-divider not-first:border-t not-first:pt-5">
               <h2 className="font-semibold">{t(`${marker}Preview`)}</h2>
               <div className="grid gap-5 sm:grid-cols-3">

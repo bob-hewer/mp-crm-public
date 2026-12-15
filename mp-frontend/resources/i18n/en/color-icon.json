@@ -3,6 +3,7 @@
   "iconPreview": "With the selected icon",
   "dotPreview": "With a color swatch",
   "squarePreview": "With a square swatch",
+  "tintedPreview": "With a tinted icon button",
   "standard": "Standard",
   "wide": "Wide color",
   "disabled": "Disabled",

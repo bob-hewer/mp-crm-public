@@ -51,3 +51,20 @@ it('keeps color and icon independent, searches every Tabler icon and limits the 
   expect(icon.querySelector('.tabler-icon-plus')).toBeInTheDocument()
   expect(change).toHaveBeenLastCalledWith({ color: 'rose', icon: undefined })
 })
+
+it('leaves the first segment blank and tints both segments only in the fourth example', () => {
+  const view = (tinted: boolean) => <I18nProvider i18n={createI18n(['en'])}>
+    <ColorIconField label="Status" dark color="amber" marker={tinted ? 'tinted' : undefined} onChange={() => {}} />
+  </I18nProvider>
+  const { rerender } = render(view(true))
+  const left = screen.getByRole('button', { name: 'Choose color' })
+  const right = screen.getByRole('button', { name: 'Choose icon' })
+  expect(left.querySelector('svg, .bg-current')).toBeNull()
+  expect(right.querySelector('.tabler-icon-plus')).toBeInTheDocument()
+  for (const segment of [left, right]) {
+    expect(segment.style.getPropertyValue('--color-control-accent')).toBe('var(--color-amber-500)')
+  }
+  rerender(view(false))
+  expect(left.querySelector('.rounded-sm.bg-current')).toBeInTheDocument()
+  expect(right.style.getPropertyValue('--color-control-accent')).toBe('')
+})
