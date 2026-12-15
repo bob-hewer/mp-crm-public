@@ -12,7 +12,7 @@ import { usePipelineLabels } from './pipeline-labels'
 import { quiet, type Screen, useSubject } from './runtime'
 import { options } from './schema'
 
-type Props = Screen & { field: string; stage?: string; close: () => void; refresh: () => void }
+type Props = Screen & { field: string; pipeline?: string; stage?: string; close: () => void; refresh: () => void }
 const path = 'admin/metadata'
 
 export function BoardWip(props: Props) {
@@ -21,7 +21,7 @@ export function BoardWip(props: Props) {
   const { t, i18n, problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const source = useQuery({
-    ...quiet, staleTime: Infinity, queryKey: ['crm', 'board-limits', subject, object, field, stage, revision],
+    ...quiet, staleTime: Infinity, queryKey: ['crm', 'board-limits', subject, object, field, props.pipeline, stage, revision],
     queryFn: async ({ signal }) => {
       const current = manager.parse(await request(path, { method: 'GET' }, signal))
       if (current.revision !== revision) throw new RecordRequestError(409)
@@ -30,7 +30,7 @@ export function BoardWip(props: Props) {
       // Only a full authored definition can safely replace the object. The
       // manager's public properties can omit settings or nested conditions.
       const definition = await sourceFor(object, csrfToken, signal)
-      const graph = readGraph(definition)
+      const graph = readGraph(definition, props.pipeline)
       if (!graph || graph.field !== field || stage !== undefined && !graph.stages.some(item => item.key === stage)) {
         throw new RecordRequestError(400, 'no_pipeline')
       }
@@ -85,7 +85,8 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
   const busy = preview.isPending || publish.isPending
   const error = publish.error ?? preview.error
   const stale = error instanceof RecordRequestError && error.status === 409
-  const title = active ? t('laneLimit') + ' · ' + option(active.key) : t('boardLimit')
+  const selected = schema.pipelines?.find(item => item.key === graph.key)
+  const title = [active ? t('laneLimit') : t('boardLimit'), selected?.label, active && option(active.key)].filter(Boolean).join(' · ')
   const unlimited = t('noLimit')
   return <Modal open onClose={() => { if (!busy) close() }} title={title}>
     <FieldSet usage="admin" locale={i18n.locale}>

@@ -387,6 +387,7 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	manualBoard        bool
 	liveWindow         *records.LiveWindow
 	cursorProjection   *records.Query
 	cursorScope        []byte

@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name",
     "indexes": {
@@ -63,6 +63,32 @@
       "settings": {
         "required": false
       }
+    },
+    "allBookingUsers": {
+      "type": "boolean",
+      "settings": {
+        "protected": true,
+        "nullable": false
+      }
+    },
+    "bookingUsers": {
+      "type": "relation_many",
+      "settings": {
+        "protected": true
+      }
+    },
+    "allManagers": {
+      "type": "boolean",
+      "settings": {
+        "protected": true,
+        "nullable": false
+      }
+    },
+    "managers": {
+      "type": "relation_many",
+      "settings": {
+        "protected": true
+      }
     }
   },
   "relations": {
@@ -72,6 +98,16 @@
       ]
     },
     "contact": {
+      "targets": [
+        "User"
+      ]
+    },
+    "bookingUsers": {
+      "targets": [
+        "User"
+      ]
+    },
+    "managers": {
       "targets": [
         "User"
       ]

@@ -88,26 +88,26 @@ export function useMeasureFormat(schema: Schema, dark: boolean) {
   }
 }
 
-export function SummaryTable({ schema, dark, title, summary, groups, select }: {
-  schema: Schema; dark: boolean; title: string; summary: Summary; groups: Group[]
-  select: (group: Group, title: string) => void
+export function SummaryTable<T extends Pick<Group, 'keys' | 'values'>>({ schema, dark, title, summary, groups, select }: {
+  schema: Schema; dark: boolean; title: string; summary: Summary; groups: T[]
+  select?: (group: T, title: string) => void
 }) {
   const { i18n, t } = useLabels(dark)
   const display = useFieldDisplay()
   const format = useMeasureFormat(schema, dark)
   const keys = summary.groupBy.map((key, index) => ({
     id: 'key-' + index, header: label(key, schema.fields[key]), enableSorting: false,
-    accessorFn: (row: Group) => row.keys[index] === null ? i18n._('board.emptyValue') :
+    accessorFn: (row: T) => row.keys[index] === null ? i18n._('board.emptyValue') :
       display(schema.fields[key], { [key]: row.keys[index] }, key),
   }))
   const measures = summary.measures.map((item, index) => {
     const column = format(item)
     return {
       id: 'measure-' + index, header: column.title, enableSorting: false,
-      accessorFn: (row: Group) => column.value(row.values[index]),
+      accessorFn: (row: T) => column.value(row.values[index]),
     }
   })
-  return <RecordTable<Group> label={title} emptyLabel={t('empty')} data={groups} rowId={row => JSON.stringify(row.keys)}
+  return <RecordTable<T> label={title} emptyLabel={t('empty')} data={groups} rowId={row => JSON.stringify(row.keys)}
     columns={[...keys, ...measures]} alignEnd={measures.map(item => item.id)}
-    onRowOpen={row => select(row, keys.map(key => key.accessorFn(row)).join(' · ') || title)} />
+    onRowOpen={select && (row => select(row, keys.map(key => key.accessorFn(row)).join(' · ') || title))} />
 }

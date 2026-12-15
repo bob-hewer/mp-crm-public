@@ -99,6 +99,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 		}
 	}
+	t.describePipelines(&view)
 	t.describeIndexes(&view)
 	if err := t.describeLocalRules(view); err != nil {
 		return records.RecordSchema{}, err
@@ -108,6 +109,43 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		view.TitleField = title
 	}
 	return view, nil
+}
+
+// Expose the public stage choices, never private transition guards or effects.
+func (t *recordTx) describePipelines(view *records.RecordSchema) {
+	m := t.pipelines[view.Object]
+	if m == nil || !t.cat.ObjectSetting(view.Object, "/settings/pipeline").Visible {
+		return
+	}
+	labels := map[string]string{}
+	for _, key := range []string{m.Field, m.Selector} {
+		if key == "" {
+			continue
+		}
+		field, ok := view.Fields[key]
+		if !ok || !t.cat.FieldSetting(view.Object, key, "/settings/options").Visible {
+			return
+		}
+		if key == m.Selector {
+			var options []json.RawMessage
+			if json.Unmarshal(field.Settings["options"], &options) != nil {
+				return
+			}
+			for _, option := range options {
+				var item struct{ Key, Label string }
+				if json.Unmarshal(option, &item) == nil {
+					labels[item.Key] = item.Label
+				}
+			}
+		}
+	}
+	for _, graph := range m.Variants() {
+		label := labels[graph.Key]
+		if label == "" {
+			label = graph.Key
+		}
+		view.Pipelines = append(view.Pipelines, records.PipelineDescription{Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder, Start: graph.Start})
+	}
 }
 
 // A partial key would misrepresent a constraint and could reveal hidden
@@ -235,7 +273,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
-	if m := t.pipelines[object]; m != nil && key == m.Field {
+	if m := t.pipelines[object]; m != nil && (key == m.Field || key == m.Selector) {
 		out.Update = false
 	}
 	for _, a := range attrs {

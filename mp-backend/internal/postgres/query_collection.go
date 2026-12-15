@@ -32,24 +32,8 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 			}
 			return "FALSE", true, nil
 		}
-		a, err := expressions.LinkAttribute(c.tx.cat, c.object, n.Field)
-		if err != nil {
-			return "", true, err
-		}
-		guard, err := c.tx.queryVisibility(c.object, a, c.args)
-		if err != nil {
-			return "", true, err
-		}
-		id, err := c.tx.environment().Literal("has", "relation", n.Value)
-		if err != nil {
-			return "", true, err
-		}
-		_, target, _ := strings.Cut(n.Field, ":")
-		pred, err := c.memberOfLink(queryList{object: c.object, field: a.Field, alias: "o", target: target}, addArg(c.args, id)+"::text::uuid")
-		if err != nil {
-			return "", true, err
-		}
-		return guarded(guard, pred), true, nil
+		pred, err := c.has(n.Field, []any{n.Value})
+		return pred, true, err
 	case "oneOf", "notOneOf", "contains", "notContains":
 	default:
 		return "", false, nil
@@ -126,6 +110,39 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 		pred = "NOT (" + pred + ")"
 	}
 	return guarded(combineGuards(list.guard, item.guard), pred), true, nil
+}
+
+// Alternatives for a single authorized link share the target subquery.
+// Validate every literal before binding the array, including actor values.
+func (c *filterCompiler) has(field string, values []any) (string, error) {
+	a, err := expressions.LinkAttribute(c.tx.cat, c.object, field)
+	if err != nil {
+		return "", err
+	}
+	guard, err := c.tx.queryVisibility(c.object, a, c.args)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(values))
+	for i, value := range values {
+		id, err := c.tx.environment().Literal("has", "relation", value)
+		if err != nil {
+			return "", err
+		}
+		ids[i] = id.(string)
+	}
+	var needle string
+	if len(ids) == 1 {
+		needle = addArg(c.args, ids[0]) + "::text::uuid"
+	} else {
+		needle = "ANY(" + addArg(c.args, ids) + "::text[]::uuid[])"
+	}
+	_, target, _ := strings.Cut(field, ":")
+	pred, err := c.memberOfLink(queryList{object: c.object, field: a.Field, alias: "o", target: target}, needle)
+	if err != nil {
+		return "", err
+	}
+	return guarded(guard, pred), nil
 }
 
 type queryList struct {

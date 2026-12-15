@@ -26,6 +26,46 @@ const schema = { ...shared, object: 'Task', fields: {
   outcome: field('outcome', 'long_text'), predecessors: relation('predecessors', 'Task', true),
 } }
 
+test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
+  const sort = [{ field: 'name', desc: true }]
+  const values = { 'recordViews.Task': { tabs: { board: { boardOrder: 'manual', sort } } } }
+  const state = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const body = route.request().postDataJSON()
+    expect(body.values['recordViews.Task'].tabs.board).toEqual({ boardOrder: 'automatic' })
+    state.personal = { revision: 2, values: body.values }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [{ object: 'Task', navigation: true, actions }] } }))
+  const status = { ...schema.fields.status, attributes: [{ ...field('status').attributes[0], operators: ['isNull', 'eq'] }] }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: { ...schema.fields, status } } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  let order = ''
+  await page.route('**/api/web/presentation/kanban', route => {
+    const body = route.request().postDataJSON()
+    expect(body.groupBy).toBe('status')
+    if (body.manual) expect(body.query.sort).toBeUndefined()
+    else expect(body.query.sort).toEqual(sort)
+    order = body.manual ? 'manual' : 'automatic'
+    const columns = body.columns.map(({ value }: { value: string | null }) =>
+      value === 'open' ? { items: [record], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, columns, ...body.manual && { boardVersion: 5 } } })
+  })
+  await page.goto('/crm/tasks/all')
+  const board = page.getByRole('tab', { name: 'Kanban' })
+  await board.click()
+  await expect(page.getByRole('button', { name: 'Send designs' })).toBeVisible()
+  expect(order).toBe('manual')
+  await board.hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: /Automatic/ }).click()
+  await expect.poll(() => state.personal.revision).toBe(2)
+  await expect.poll(() => order).toBe('automatic')
+})
+
 test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'

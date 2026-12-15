@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -17,6 +17,28 @@
         "min": 0,
         "max": 2147483647
       }
+    },
+    "owner": {
+      "type": "relation",
+      "settings": {
+        "editability": "read_only"
+      }
+    },
+    "lists": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "owner": {
+      "targets": [
+        "User"
+      ]
+    },
+    "lists": {
+      "targets": [
+        "TaskList"
+      ],
+      "inverseOf": "folder"
     }
   }
 }

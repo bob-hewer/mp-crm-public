@@ -101,6 +101,8 @@
   "tasks.field.predecessors": "Предшественники",
   "tasks.field.folder": "Папка",
   "tasks.field.private": "Приватный список",
+  "tasks.field.owner": "Владелец",
+  "tasks.field.lists": "Списки",
   "tasks.field.members": "Участники",
   "tasks.field.wipLimit": "Лимит задач в работе",
   "tasks.field.requireOutcome": "Требовать результат",

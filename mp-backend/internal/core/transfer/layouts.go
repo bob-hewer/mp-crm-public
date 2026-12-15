@@ -112,6 +112,7 @@ func layoutGroup(widget, title string) cardGroup {
 }
 
 type cardBuilder struct {
+	source string
 	*presentationBuilder
 	object     string
 	variant    string
@@ -276,7 +277,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 		return SectionError("legacy_layout")
 	}
 	if doc.FormatVersion < 4 {
-		return b.storeLayout(doc, doc.Kind, nil)
+		return b.storeLayout(source, doc, doc.Kind, nil)
 	}
 	if doc.Kind != "detail" {
 		return SectionError("legacy_layout")
@@ -289,7 +290,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 		}
 	}
 	if sections["layout:"+source+":compact"] == nil {
-		if err := b.storeLayout(doc, "compact", &doc.oldVariant); err != nil {
+		if err := b.storeLayout(source, doc, "compact", &doc.oldVariant); err != nil {
 			return err
 		}
 	}
@@ -297,7 +298,7 @@ func (b *presentationBuilder) cardLayout(doc oldLayout, sections map[string][]by
 	if variant == nil {
 		variant = &doc.oldVariant
 	}
-	return b.storeLayout(doc, "detail", variant)
+	return b.storeLayout(source, doc, "detail", variant)
 }
 
 // Mobile v1 forms were ordered field lists. Compare the actual rows, since
@@ -327,9 +328,9 @@ func (b *presentationBuilder) matchesMobile(doc oldLayout, layout records.Layout
 	return slices.Equal(desktop, mobile)
 }
 
-func (b *presentationBuilder) storeLayout(doc oldLayout, kind string, variant *oldVariant) error {
+func (b *presentationBuilder) storeLayout(source string, doc oldLayout, kind string, variant *oldVariant) error {
 	c := cardBuilder{
-		presentationBuilder: b, object: doc.Entity, titleField: b.cat.TitleField(doc.Entity),
+		presentationBuilder: b, source: source, object: doc.Entity, titleField: b.cat.TitleField(doc.Entity),
 		fields: []string{}, declared: map[string]bool{},
 	}
 	c.variant = "standard"
@@ -508,7 +509,7 @@ func (c *cardBuilder) taskTemplates(source *oldVariant, version int, scopes map[
 	project := func(group oldWidget) []cardGroup {
 		preview := *c.presentationBuilder
 		preview.Presentation = Presentation{Views: c.Views}
-		card := cardBuilder{presentationBuilder: &preview, object: c.object, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
+		card := cardBuilder{presentationBuilder: &preview, source: c.source, object: c.object, titleField: c.titleField, variant: c.variant, declared: map[string]bool{}}
 		return card.section().widgets([]oldWidget{group})
 	}
 	base := project(main)
@@ -606,7 +607,22 @@ func (c *cardBuilder) widgetTabs(source oldVariant, version int, scopes map[stri
 				c.section().fieldRows(&group, []string{"predecessors"}, 1)
 			case "files", "history", "comments":
 				group = layoutGroup(service, "")
-			case "resources", "resourceLoad", "bookingAccess":
+			case "bookingAccess":
+				if c.object != "PlanningResource" {
+					continue
+				}
+				group = layoutGroup("fields", "")
+				var fields []string
+				for _, field := range []string{"allBookingUsers", "bookingUsers", "allManagers", "managers"} {
+					if !c.declared[field] {
+						fields = append(fields, field)
+					}
+				}
+				c.section().fieldRows(&group, fields, 1)
+				if len(group.Rows) == 0 {
+					continue
+				}
+			case "resources", "resourceLoad":
 				if service == "resources" && c.object == "Task" || service != "resources" && c.object == "PlanningResource" {
 					c.warn("legacy_layout_resources")
 				}

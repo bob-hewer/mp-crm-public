@@ -3,14 +3,28 @@ import type { Layout } from 'react-grid-layout'
 import { attributes } from './filter-model'
 import { columnTotal, dimensions } from './board-model'
 import { label, type Schema } from './schema'
-import { widgetSource, summary, dashboardTitle, type Summary } from './dashboard-source'
+import { widgetSource, summary, dashboardTitle, pipelineMetric, type PipelineMetric, type Summary } from './dashboard-source'
 export { isChart, maxDimensions, widgetKinds, reductions, summary, type Measure, type Summary } from './dashboard-source'
 
 const key = z.string().min(1)
 
 export function cardLinks(source: Schema, object: string) {
   return [...attributes(source).values()].filter(attribute =>
-    attribute.target === object && attribute.ops.includes('has'))
+    attribute.target === object && attribute.ops.includes('has')).map(({ key, title }) => ({ key, title }))
+}
+
+// A widget saved before a second pipeline existed has no selector key.
+// Its history remains attached to the primary graph when that graph is named.
+export function qualifyPipeline(schema: Schema | undefined, metric: PipelineMetric) {
+  const primary = schema?.pipelines?.[0]
+  return metric.pipeline === undefined && primary?.key && primary.field === metric.field
+    ? { ...metric, pipeline: primary.key } : metric
+}
+
+export function metricPipeline(schema: Schema, metric: PipelineMetric) {
+  if (!pipelineMetric.safeParse(metric).success || !Object.hasOwn(schema.fields, metric.field)) return
+  return schema.pipelines?.find(item => item.field === metric.field && item.key === (metric.pipeline ?? '') &&
+    (!metric.stage || item.stages.includes(metric.stage)))
 }
 
 // Date extrema can be shown as calendar values in a metric or summary,

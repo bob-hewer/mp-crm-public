@@ -257,25 +257,14 @@ func (s *archiveSchedule) calendar(id string, row any) error {
 	}
 	delete(values, "showInCalendar")
 	delete(values, "workingHours")
-	// Per-resource allowlists have no counterpart in the record ACL. Do
-	// not convert a single resource grant to a global permission.
+	// v1 evaluated each flag as IS TRUE. Preserve that even when the source
+	// stored NULL, so an empty restricted list never becomes unrestricted.
+	// The ordinary relation importer validates and remaps both User lists.
 	for _, name := range []string{"allBookingUsers", "allManagers"} {
-		if values[name] != nil {
-			s.plan.Warn("legacy_permission")
-		}
-		delete(values, name)
-	}
-	for _, name := range []string{"bookingUsers", "managers"} {
-		links := property(row, "relations")
-		if raw, exists := links[name]; exists {
-			list, ok := raw.([]any)
-			if !ok {
-				return bad
-			}
-			if len(list) > 0 {
-				s.plan.Warn("legacy_permission")
-			}
-			delete(links, name)
+		if values[name] == nil {
+			values[name] = false
+		} else if _, ok := values[name].(bool); !ok {
+			return bad
 		}
 	}
 	seen := map[planning.WorkingHours]bool{}

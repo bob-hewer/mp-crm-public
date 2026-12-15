@@ -1,6 +1,6 @@
 # Record pipelines in Go
 
-A pipeline controls the values of one fixed-option enum on a record object. The enum remains available for ordinary [queries](QUERY_API_GO.md), filters and [board grouping](GO_PRESENTATION.md#kanban). Use a transition for a drag between stages, an action button or an integration command. All three use the same [record transaction](RECORDS.md).
+A record follows one pipeline. An object can offer several graphs that share a fixed-option stage enum. The enum remains available for ordinary [queries](QUERY_API_GO.md), filters and [board grouping](GO_PRESENTATION.md#kanban). Use a transition for a drag between stages, an action button or an integration command. All three use the same [record transaction](RECORDS.md).
 
 ## Define the graph
 
@@ -39,6 +39,27 @@ Moving into success completes a card. Moving into failure cancels it. Only an ex
 The target stage and the chosen edge can each require fields. The writer checks their union on arrival. It evaluates the source's `exit` and target's `entry` predicates against the same proposed record, including edits, effects, links and calculations. Predicates use the [field rule language](FIELD_VALUES_GO.md#dynamic-rules). Use ordinary field rules for conditions that must hold on subsequent edits within the same stage.
 
 Effects target distinct writable fields. A `set` effect supplies a non-null `value` in the [field format](FIELD_VALUES_GO.md), using a map of attribute roles for compound fields. A `clear` resets the field. A `now` writes the transaction's UTC evaluation time into a datetime. An `actor` assigns the caller's subject to a single User relation. Only `set` accepts a value. The graph owns the stage assignment.
+
+## Offer several pipelines
+
+The original single graph remains the primary one. To add alternatives, set the primary `key`, name a second fixed-option enum in `selector` and supply up to 29 `alternatives` in the same `settings.pipeline`. Each alternative has its own key, stages, transitions and optional assignee and limits. It inherits only the stage field and selector. The following setting uses `flow` with options `sales` (the default) and `support`, and the four stage options in the preceding example.
+
+```json
+{
+  "field": "stage", "selector": "flow", "key": "sales",
+  "stages": [{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+  "transitions": [{"from":"new","to":"won"},{"from":"new","to":"lost"}],
+  "alternatives": [{
+    "key":"support", "wip":10,
+    "stages":[{"key":"work","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+    "transitions":[{"from":"work","to":"won"},{"from":"work","to":"lost"},{"from":"lost","to":"work"}]
+  }]
+}
+```
+
+In the builder, **Add pipeline** creates the selector when needed. The new graph starts with the primary start and two terminal options and direct edges to each outcome. It has no inherited workflow calls or effects. Use the pipeline picker to edit its rules before publishing. Changing a shared stage label or color affects all graphs that use the same option. Keys identify the graphs, independently of display names.
+
+The [record schema](../../mp-backend/internal/postgres/record_schema.go) lists visible choices in `pipelines` with the primary graph first. Each choice includes `key`, `label`, `field`, `start`, ordered `stages` and, on multi-pipeline objects, `selector`. A single graph has an empty key. A create form offers the selector even when its layout predates the new field. API clients pass the selected key in the selector field at creation and omit the stage to let the writer assign the matching start. Existing records without a selection follow the primary graph. Include both that key and a null selector when filtering its records. A pipeline cannot be reassigned by editing a saved record. This keeps the applicable rules and visit history unambiguous. Publication checks every stored stage against the selected graph, including archived records.
 
 ## Edit a published object's pipeline
 
@@ -84,4 +105,30 @@ Kanban offers [board and column limits](../../mp-frontend/src/workspace/BoardWip
 
 Activation starts visits for existing live cards. A transition closes the current visit and starts another. Archiving closes a visit, restoration starts a fresh one and permanent deletion removes the visits. Deactivating the pipeline or changing its field closes open visits. The pipeline response includes visits for the current field under the same permissions as [record history](GO_HISTORY.md). Each visit has `stage`, `enteredAt`, optional `exitedAt` and whole `durationSeconds` through exit or the current read. The newest 50 come first. Use `?before=<nextBefore>` for earlier visits.
 
+For multiple pipelines the response includes `pipeline`, the selector key. History is scoped to the current graph and field. The reader needs access to the selector and stage in both the current record and its history. Work limits apply independently to each graph, even if the same stage key occurs in both.
+
 An edge can list unique process keys in `hooks`. Publish each for the same object with the pipeline trigger enabled. A transition enqueues the pinned workflow run and first step with the record ID, source and destination stages inside the same transaction. An unavailable binding or a failed enqueue rolls back the transition. Workers execute the steps after commit, keeping network operations outside the write transaction.
+
+## Measure visits across records
+
+Use the [analytics endpoint](GO_PRESENTATION.md) with `pipelineMetric` in place of `measures` and `groupBy`. This example groups by the destination stage for visits that started in March in UTC. Use `kind: "metric"` for one aggregate. Omit `pipeline` for a single graph and supply its selector key on a multi-pipeline object. An optional `stage` limits the result to that stage.
+
+```json
+{
+  "object": "Deal", "kind": "chart",
+  "query": {"filterText":"amount > 0"},
+  "pipelineMetric": {
+    "operation":"stage_duration_avg", "field":"stage", "pipeline":"support",
+    "from":"2026-03-01T00:00:00Z", "to":"2026-04-01T00:00:00Z"
+  }
+}
+```
+
+The [reader](../../mp-backend/internal/postgres/presentation_pipeline.go) first intersects the current live record selection, optional `recordId` and filters with the actor's record, field and history grants. It computes coverage and the aggregates in one snapshot over all eligible visits. Optional RFC 3339 bounds with an explicit zone apply to the entry instant, including `from` and excluding `to`. A qualifying visit contributes its entire duration, through exit or the snapshot instant. Every repeat visit contributes separately.
+
+* `transition_count` counts actual transitions as integers. Creation, activation, restoration and reopening do not increment the count.
+* `stage_duration_avg` and `stage_duration_total` return seconds as decimal strings. They exclude activation snapshots and visits of unknown origin because the true entry time cannot be established.
+
+The result includes `groups`, `historyAvailable` and `historyComplete`. Each group has one value and either an empty key list or a single stage key. Charts follow the configured stage order and retain previously visited retired stages. These groups have no ordinary record drilldown since a record's current stage can differ from a historical visit. Missing evidence can produce a null value, including a zero transition count in a group with unknown visits. Coverage reports whether there is any recorded history for the selected records and whether all of them are tracked without an unknown baseline in the requested period.
+
+The visit store keeps the graph identity and entry origin with the interval. Upgrading an earlier Go installation through the standard migration marks historical visits of undetermined origin as unknown and keeps them available in the card log. [Legacy restoration](GO_LEGACY_IMPORT.md) uses the archived event source and transition identity when present. It binds old stage and pipeline UUIDs to the destination keys before converting widgets. A chart groups by stage and a scalar widget returns the ungrouped result, matching the original widget behavior.

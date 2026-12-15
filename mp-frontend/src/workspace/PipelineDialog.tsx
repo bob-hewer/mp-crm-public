@@ -83,10 +83,10 @@ export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: n
   }
 }
 
-function fieldNames({ definition }: Props) {
+function fieldNames({ definition, graph }: Props) {
   const names: Record<string, string> = {}
   for (const [key, { settings, type }] of Object.entries(definition.fields ?? {})) {
-    if (settings?.archived || settings?.deleted || type === 'result') continue
+    if (key === graph.selector || settings?.archived || settings?.deleted || type === 'result') continue
     names[key] = typeof settings?.label === 'string' ? settings.label : key
   }
   return names

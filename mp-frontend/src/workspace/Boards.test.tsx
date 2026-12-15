@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board, canBoard } from './Boards'
-import { moveCard } from './board-model'
+import { automaticSlot, boardTerms, dropPosition, moveCard } from './board-model'
 import { colorPlan } from './record-colors'
 import { shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
@@ -140,6 +140,75 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   expect(move[1].body).toBe(preview[1].body)
   expect(move[1].headers).toHaveProperty('Idempotency-Key')
   expect(preview[1].headers).not.toHaveProperty('Idempotency-Key')
+})
+
+it('projects sort inputs for optimistic drops without adding them to card details', async () => {
+  const fee = { ...common, type: 'currency', attributes: [{ ...attribute, key: 'feeValue', kind: 'decimal' }] }
+  const model = { ...schema, fields: { ...schema.fields, fee } }
+  const order = [{ field: 'feeValue', desc: true }, { field: 'name' }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [{ ...row, values: { ...row.values, feeValue: '5.005' } }], total: 1 }] }),
+    { schema: model, order, item: { object: 'Deal', actions: ['read', 'update'], navigation: true }, options: { groupBy: 'phase', hidden: ['done', null] } })
+  expect(await screen.findByRole('article')).not.toHaveTextContent('5.005')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'fee'])
+  const terms = boardTerms(model, order)
+  const card = (feeValue: string | null, name = 'Acme') => ({ ...row, values: { feeValue, name } })
+  const tied = { ...card('87.000'), id: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  const records = [card('87.000000000000000001'), card('87', 'Ab'), tied, card(null)]
+  expect(automaticSlot(terms, card('87.0'), records)).toBe(2)
+  expect(automaticSlot(terms, card('-100'), records)).toBe(3)
+  expect(automaticSlot(terms, { ...row, values: { name: 'Zoo' } }, records)).toBe(4)
+  expect(automaticSlot(terms, { ...card('100', 'Zoo'), ruleStates: { fee: { visible: false } } }, records)).toBe(4)
+  expect(automaticSlot([], row, [tied])).toBe(0)
+})
+
+it('keeps sort rules on automatic boards and anchors manual drops to the loaded slice', async () => {
+  const sort = [{ field: 'name', desc: true }]
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }),
+    { order: sort, options: { groupBy: 'phase', hidden: ['done', null], boardOrder: 'automatic' } })
+  await screen.findByText('Acme')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.sort).toEqual(sort)
+  const second = { ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  expect(dropPosition(5, row, [row, second], 1)).toEqual({ boardVersion: 5, after: second.id })
+  expect(dropPosition(5, second, [row, second], 0)).toEqual({ boardVersion: 5, before: id })
+  expect(dropPosition(5, second, [], 0)).toEqual({ boardVersion: 5 })
+})
+
+it('scopes a manual board to the default pipeline, including older records without a selector', async () => {
+  const model = { ...schema, fields: { ...schema.fields, route: { ...schema.fields.phase, attributes: [{ ...attribute, key: 'route' }] } },
+    pipelines: ['retail', 'trade'].map(key => ({ key, label: key, selector: 'route', field: 'phase', stages: ['new'], start: 'new' })) }
+  const { fetcher } = mount(Board, () => ({ scope, boardVersion: 7, columns: [{ items: [row], total: 1 }] }),
+    { schema: model, order: [{ field: 'name' }], options: { groupBy: 'phase', boardOrder: 'manual', boardPipeline: 'retail' } })
+  await screen.findByText('Acme')
+  const body = JSON.parse(String(fetcher.mock.calls[0][1].body))
+  expect(body.manual).toBe(true)
+  expect(body.query.sort).toBeUndefined()
+  expect(body.columns).toEqual([{ value: 'new' }])
+  expect(body.query.filter).toEqual({ op: 'and', args: [criteria.filter, { op: 'or', args: [
+    { field: 'route', op: 'eq', value: 'retail' }, { field: 'route', op: 'isNull' },
+  ] }] })
+})
+
+it('loads required transition values from the full record, previews and commits the transition with its position', async () => {
+  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name'] }
+  const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start', transitions: [edge], history: [] }
+  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  vi.stubGlobal('fetch', calls)
+  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
+  const position = { boardVersion: 2 }
+  const partial = { ...row, values: { phase: 'new' } }
+  const pending = await moveCard(screen, partial, 'phase', 'done', position)
+  expect(pending).toMatchObject({ edge, detail: { ...row, object: 'Deal' } })
+  expect(calls.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
+  const values = { name: 'Final' }
+  await moveCard(screen, partial, 'phase', 'done', position, values)
+  const [preview, commit] = calls.mock.calls.slice(-2)
+  expect(preview[0]).toMatch(/\/transition-preview$/)
+  expect(JSON.parse(String(preview[1].body))).toEqual({ modelRevision: 'v1', version: 3, to: 'done', values })
+  expect(commit[0]).toMatch(/\/kanban\/move$/)
+  expect(JSON.parse(String(commit[1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase', value: 'done',
+    position: { boardVersion: 2, modelRevision: 'v1', values } })
+  await moveCard(screen, partial, 'phase', 'new', position)
+  expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1].body)).position).toEqual(position)
 })
 
 it('groups on the server and uses its exact drilldown instead of sampling loaded rows', async () => {

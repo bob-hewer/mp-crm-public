@@ -25,7 +25,7 @@ type Props = PipelineProps & {
 export function PipelineEffects({ dark, object, csrfToken, definition, graph, schema, names, effects, change }: Props) {
   const { t, action } = usePipelineLabels(dark)
   const users = userFields(definition)
-  const fields = Object.keys(names).filter(key => key !== graph.field && schema?.fields[key]?.update !== false &&
+  const fields = Object.keys(names).filter(key => key !== graph.field && key !== graph.selector && schema?.fields[key]?.update !== false &&
     definition.fields?.[key]?.settings?.editability !== 'read_only')
   const available = fields.filter(key => effects.every(draft => draft.effect.field !== key))
   return <section className="grid gap-2">

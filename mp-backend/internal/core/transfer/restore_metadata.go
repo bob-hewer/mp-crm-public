@@ -47,23 +47,16 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 		if existing, ok := current.ObjectACL(DestinationObject(name)); ok {
 			policy.OwnerField, policy.GroupField = existing.OwnerField, existing.GroupField
 		}
-		if name == "TaskListFolder" {
-			// Keep the source key until named and wildcard grants have been
-			// combined. The target has no relation to the old folder owner.
-			p.Policies[name] = policy
-		} else if acl := property(doc, "access"); acl != nil {
+		if acl := property(doc, "access"); acl != nil {
 			if owner := stringValue(acl, "ownerField"); owner != "" {
 				policy.OwnerField = owner
 			}
 			policy.GroupField = stringValue(acl, "groupField")
 			delete(doc, "access")
 		}
-		if name == "TaskList" && policy.OwnerField == "owner" {
-			// The destination derives ownership from authorship and stores list members separately.
-			policy.OwnerField = "createdBy"
-			p.Warn("legacy_permission")
-		}
-		if name == DestinationObject(name) {
+		// Expand wildcard grants before renaming the folder. Performer
+		// shares a destination with resources and has no separate policy.
+		if name == DestinationObject(name) || name == "TaskListFolder" {
 			p.Policies[name] = policy
 		}
 		if factoryObject(name) {
@@ -159,6 +152,39 @@ func (p *RestorePlan) adaptDefinitions(current *metadata.Catalog, sections map[s
 	return nil
 }
 
+// Go always includes the author in "own". V1 task folders and lists used
+// only the owner. Check remapped identities once per restricted object and
+// fail closed when granting "own" could also admit another user.
+func (p *RestorePlan) taskOwnersMatchAuthors(object string) (bool, error) {
+	rows, err := sectionRows(p.Sections, "records:"+object)
+	if err != nil {
+		return false, SectionError("legacy_record")
+	}
+	def, err := sectionRows(p.Sections, "entity:"+object)
+	if err != nil {
+		return false, SectionError("legacy_definition")
+	}
+	field := "owner"
+	for key, raw := range property(def, "relations") {
+		rel, _ := raw.(map[string]any)
+		if stringValue(rel, "sourceField") == "owner" {
+			field = key
+		}
+	}
+	for _, row := range rows {
+		edges, _ := property(row, "relations")[field].([]any)
+		if len(edges) != 1 {
+			return false, nil
+		}
+		edge, _ := edges[0].(map[string]any)
+		owner := stringValue(edge, "target_id")
+		if owner == "" || owner != stringValue(property(row, "identity"), "created_by_user_id") {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // Construct full policies rather than applying a delta to the destination's
 // broad factory grants. In particular a denied grant must stay absent.
 func (p *RestorePlan) permissions() error {
@@ -208,7 +234,7 @@ func (p *RestorePlan) permissions() error {
 		}
 		if _, ok := p.Policies[r.Object]; !ok && r.Object != "*" {
 			if scope != "denied" {
-				p.Warn("legacy_permission")
+				p.Warn("legacy_permission_object")
 			}
 			continue
 		}
@@ -221,12 +247,6 @@ func (p *RestorePlan) permissions() error {
 		}
 		if r.Action != "read" && r.Action != "update" || scope != "all" && scope != "denied" {
 			return bad
-		}
-		if r.Object == "TaskListFolder" && (field == "owner" || field == "lists") {
-			// Neither field exists on TaskFolder. The forward TaskList.folder
-			// relation has a different policy and must not inherit this mask.
-			p.Warn("legacy_permission_folder")
-			continue
 		}
 		field = DestinationField(r.Object, field)
 		if fields[r] == nil {
@@ -266,16 +286,29 @@ func (p *RestorePlan) permissions() error {
 			}
 		}
 	}
+	ownerMatch := map[string]bool{}
 	for r, scope := range effective {
 		policy := p.Policies[r.Object]
-		if r.Object == "TaskListFolder" && scope != "all" {
-			// Creator and owner can differ. The destination also has no
-			// group relation, so neither restricted scope is equivalent.
-			p.Warn("legacy_permission_folder")
-			continue
+		if (r.Object == "TaskListFolder" || r.Object == "TaskList") && policy.OwnerField == "owner" && scope != "all" {
+			match, known := ownerMatch[r.Object]
+			if !known {
+				match, err = p.taskOwnersMatchAuthors(r.Object)
+				if err != nil {
+					return err
+				}
+				ownerMatch[r.Object] = match
+			}
+			if !match {
+				p.Warn("legacy_permission_folder")
+				continue
+			}
+			// V1 group scope on these two objects had no group relation.
+			if scope == "group" && policy.GroupField == "" {
+				scope = "own"
+			}
 		}
 		if scope == "group" && policy.GroupField == "" || scope == "own" && policy.OwnerField == "" {
-			p.Warn("legacy_permission")
+			p.Warn("legacy_permission_scope")
 			continue
 		}
 		restrictions := fields[r]
@@ -317,7 +350,7 @@ func (p *RestorePlan) grantAdministration(role, resource, action string) {
 	}
 	if action == "*" || !slices.Contains(supported, action) {
 		// The old action set also includes operations without a native match.
-		p.Warn("legacy_permission")
+		p.Warn("legacy_permission_admin")
 	}
 	for _, op := range supported {
 		if action != "*" && action != op {

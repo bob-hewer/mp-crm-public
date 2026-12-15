@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Filter, FilterTags } from './Filter'
 import { PreferencesContext, resolvePreferences } from './preferences'
-import { attributes, combineFilter, encode, filterPresets, parseFilterTime, restore } from './filter-model'
+import { attributes, combineFilter, encode, filterPresets, fits, parseFilterTime, restore } from './filter-model'
 
 function field(key: string, type: string, operators = ['eq', 'gte', 'oneOf', 'notOneOf', 'isNull']) {
   return { type, create: true, update: true, multiple: false,
@@ -243,7 +243,7 @@ it('chooses the actor, calendar date and instant as live values without resolvin
       <Filter schema={model} dark={false} csrfToken="test" value={value} onClose={vi.fn()} onApply={apply} />
     </PreferencesContext>
   </I18nProvider></QueryClientProvider>)
-  for (const [index, title] of ['Current user', 'Today · Europe/Moscow', 'Current time'].entries()) {
+  for (const [index, title] of ['Current user', 'Today · UTC', 'Current time'].entries()) {
     await userEvent.click(screen.getAllByRole('button', { name: 'Insert field or dynamic value' })[index])
     await userEvent.click(await screen.findByRole('menuitem', { name: title }))
     expect(await screen.findByDisplayValue(title)).toBeVisible()
@@ -251,11 +251,29 @@ it('chooses the actor, calendar date and instant as live values without resolvin
   await userEvent.click(button('Apply'))
   expect(apply).toHaveBeenLastCalledWith({ op: 'and', args: [
     { field: 'owner', op: 'has', value: { context: 'actor' } },
-    { field: 'day', op: 'eq', value: { context: 'today', timeZone: 'Europe/Moscow' } },
+    { field: 'day', op: 'eq', value: { context: 'today' } },
     { field: 'scheduled', op: 'gte', value: { context: 'now' } },
   ] })
   await userEvent.clear(screen.getByDisplayValue('Current user'))
   expect(await screen.findByDisplayValue(original)).toBeVisible()
+})
+
+it('offers UTC calendar periods for date equality while preserving saved time zones on every round trip', async () => {
+  const saved = { field: 'scheduled', op: 'eq', value: { context: 'currentYear', timeZone: 'Europe/Moscow' } }
+  const preset = { ...closed, filter: saved }
+  expect(filterPresets(schema, [preset])).toEqual([preset])
+  const apply = mount(saved)
+  expect(screen.getByDisplayValue('Current year · Europe/Moscow')).toBeVisible()
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith(saved)
+  await userEvent.click(button('Insert field or dynamic value'))
+  await userEvent.click(await screen.findByRole('option', { name: 'Previous quarter · UTC' }))
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenLastCalledWith({ ...saved, value: { context: 'previousQuarter' } })
+  expect(restore({ ...saved, op: 'gte' }, attributes(schema)).kind).toBe('saved')
+  expect(restore({ ...saved, field: 'quantity' }, attributes(schema)).kind).toBe('saved')
+  expect(fits({ op: 'and', args: Array(21).fill(saved) })).toBe(true)
+  expect(fits({ op: 'and', args: Array(22).fill(saved) })).toBe(false)
 })
 
 it('only offers the actor for a relation targeting User, including an explicit polymorphic target', () => {

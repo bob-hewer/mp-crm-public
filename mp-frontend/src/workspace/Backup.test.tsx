@@ -261,13 +261,18 @@ it('rejects overlapping section lists and explains when full transfer is unavail
 it('explains which relation setting was lost and distinguishes layout sizes from duplicates', async () => {
   await mount(Response.json(entire), Response.json({ ...restored, warnings: [
     'legacy_relation_filter', 'legacy_relation_sort', 'legacy_placement_size', 'legacy_ui_palette', 'legacy_board_position',
+    'legacy_permission_folder', 'legacy_permission_admin', 'legacy_permission_scope', 'legacy_permission_object',
   ] }))
   await click('Preview import')
   expect(await screen.findByText(/more rows/)).toBeVisible()
   expect(screen.getByText(/related table sort order/)).toBeVisible()
   expect(screen.getByText(/field or column size/)).toBeVisible()
   expect(screen.getByText(/accent palette/)).toBeVisible()
-  expect(screen.getByText(/Manual card order/)).toBeVisible()
+  expect(screen.getByText(/card positions were duplicated/)).toBeVisible()
+  expect(screen.getByText(/owner other than its author/)).toBeVisible()
+  expect(screen.getByText(/administrative actions/)).toBeVisible()
+  expect(screen.getByText(/owner or group field/)).toBeVisible()
+  expect(screen.getByText(/without their own destination table/)).toBeVisible()
   expect(screen.queryByText(/same section or list/)).toBeNull()
 })
 

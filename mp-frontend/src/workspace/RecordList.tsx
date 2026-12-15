@@ -24,7 +24,7 @@ import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
 import { useListActions } from './Actions'
 import { Board, canBoard, Analytics } from './Boards'
-import { boardFields, dimensions } from './board-model'
+import { boardFields, boardSort, dimensions } from './board-model'
 import { calendarFields, canCalendar } from './calendar-model'
 import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type RowMode } from './RecordListRows'
@@ -194,7 +194,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     }
   }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
-  const { search, quick = [], order, fields, styles, checked } = current
+  const { search, quick = [], fields, styles, checked } = current
+  const builtInBoard = active === 'board' && !selected
+  const order = builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
   const presets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
   const filter = combineFilter(current.filter, quick)
   const missingPreset = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
@@ -436,14 +438,21 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
             void personal.publish(active, publishable ? options : undefined)
           } }} />}
       {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <BoardWip {...props} {...limit} close={() => setLimit(undefined)} />
+        <BoardWip {...props} {...limit} pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
       </Suspense>}
       {rows && exchange?.dialog}
       {rows && bulk?.dialog}
       {dialog === 'filter' && <Filter {...props} value={current.filter} presets={presets} active={quick}
         onApply={(filter, quick) => change({ filter, quick, checked: undefined })} onClose={close} />}
       {dialog === 'sort' && <SortDialog {...props} available={available} order={order} close={close}
-        apply={order => { change({ order }); restart(n => n + 1) }} />}
+        apply={order => {
+          if (presentation === 'board') {
+            updateSettings({ boardOrder: 'automatic', ...builtInBoard && { sort: [...order ?? []] } })
+          }
+          if (builtInBoard) close()
+          else change({ order })
+          restart(n => n + 1)
+        }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
       {dialog === 'search' && <SearchDialog dark={dark} value={search} close={close} apply={search => change({ search, checked: undefined })} />}

@@ -174,8 +174,22 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("%s must exclude relatedFields on each embedded query", name)
 		}
 	}
+	if dump(schemas["DatasetQuery"]["not"]) != `{"required":["membersOf","recordId"]}` {
+		t.Fatal("recordId and membersOf must be mutually exclusive")
+	}
+	foundPipeline := false
 	for _, branch := range schemas["DatasetQuery"]["oneOf"].([]any) {
 		props := branch.(obj)["properties"].(obj)
+		if props["recordId"] == nil {
+			t.Fatal("card dataset requires a recordId option", props)
+		}
+		if metric, ok := props["pipelineMetric"].(obj); ok {
+			foundPipeline = true
+			if props["measures"] != nil || props["groupBy"] != nil || !slices.Contains(metric["required"].([]string), "operation") ||
+				!slices.Contains(metric["required"].([]string), "field") {
+				t.Fatal("invalid pipeline metric", props)
+			}
+		}
 		source, ok := props["membersOf"].(obj)
 		kind := props["kind"].(obj)["const"]
 		if ok != (kind == "metric" || kind == "records") {
@@ -189,22 +203,40 @@ func TestWebContract(t *testing.T) {
 			}
 		}
 	}
-	foundTotal := false
+	foundTotal, foundChart, foundVisits := false, false, false
 	for _, branch := range schemas["DatasetPage"]["oneOf"].([]any) {
 		groups, ok := branch.(obj)["properties"].(obj)["groups"].(obj)
 		if !ok {
 			continue
 		}
 		group := groups["items"].(obj)["properties"].(obj)
-		if group["drilldown"] == nil {
-			foundTotal = true
-			if groups["minItems"] != 1 || groups["maxItems"] != 1 || group["keys"].(obj)["maxItems"] != 0 {
-				t.Fatal("a relation total has one group without keys", groups)
+		if group["drilldown"] != nil {
+			continue
+		}
+		keys := group["keys"].(obj)
+		if branch.(obj)["properties"].(obj)["historyAvailable"] != nil {
+			foundVisits = true
+			required := branch.(obj)["required"].([]string)
+			if !slices.Contains(required, "historyAvailable") || !slices.Contains(required, "historyComplete") ||
+				keys["maxItems"] != 1 || group["values"].(obj)["maxItems"] != 1 {
+				t.Fatal("history aggregates must report coverage and one measure per stage", branch)
 			}
+			continue
+		}
+		if groups["minItems"] != 1 || groups["maxItems"] != 1 {
+			t.Fatal("nonempty card and membership totals have just one group", groups)
+		}
+		switch {
+		case keys["maxItems"] == 0:
+			foundTotal = true
+		case keys["minItems"] == 1 && keys["maxItems"] == 4:
+			foundChart = true
+		default:
+			t.Fatal("invalid scoped group", group)
 		}
 	}
-	if !foundTotal {
-		t.Fatal("missing relation total response")
+	if !foundTotal || !foundChart || !foundVisits || !foundPipeline {
+		t.Fatal("missing relation, record or history dataset contract")
 	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
 		props := schemas[name]["properties"].(obj)

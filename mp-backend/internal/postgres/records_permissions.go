@@ -114,6 +114,16 @@ func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) 
 	return t.checkAccessWith(nil, ref, action, fields)
 }
 
+// An everyone flag also writes the policy for its matching user list. Its
+// relation grant can have a narrower scope than the record's update grant.
+func fieldScopes(object string, d metadata.RecordAccess, action string) metadata.RowScopes {
+	scopes := d.RequiredScopes(action)
+	if object == "PlanningResource" && (action == "create" || action == "update") {
+		scopes |= d.RequiredScopes("relate")
+	}
+	return scopes
+}
+
 func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
 	if err := t.allow(ref.Object, action); err != nil {
 		return err
@@ -125,7 +135,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	matched := metadata.ScopeAll
 	needed := d.Scopes(action)
 	if len(fields) != 0 {
-		needed = d.RequiredScopes(action)
+		needed = fieldScopes(ref.Object, d, action)
 	}
 	if mask, ok := batch[ref]; ok {
 		matched = mask
@@ -151,6 +161,9 @@ func (t *recordTx) checkFields(object string, d metadata.RecordAccess, action st
 		}
 		if action == "read" {
 			continue
+		}
+		if object == "PlanningResource" && !t.canSetBookingGrant(d, action, matched, f) {
+			return records.ErrForbidden
 		}
 		// Compound writes replace every stored role, including identities of relation items.
 		_, ft, exists := t.cat.RecordField(object, f)

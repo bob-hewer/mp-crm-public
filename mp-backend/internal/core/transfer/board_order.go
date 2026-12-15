@@ -1,0 +1,71 @@
+package transfer
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"mpcrm/internal/core/records"
+)
+
+// Board positions belong to the record store. Workspace preferences are
+// readable by people who may not be allowed to see any of these UUIDs.
+type BoardPosition struct {
+	Object, Field, Column, Record string
+	Rank                          int64
+}
+
+func (b *presentationBuilder) boardPosition(owner string, values, rows map[string]any, rank int64) (BoardPosition, bool) {
+	key, ok := strings.CutPrefix(stringValue(values, "status_field_id"), owner+".")
+	object := DestinationObject(owner)
+	field := viewFieldKey(object, key)
+	id, column := stringValue(values, "record_id"), stringValue(values, "column_key")
+	row, exists := rows[id]
+	if !ok || !exists || !records.ValidID(id) || owner == "" || key == "" {
+		return BoardPosition{}, false
+	}
+	choices, valid := b.boardOptions(object, field)
+	value := property(row, "values")[key]
+	if !valid {
+		return BoardPosition{}, false
+	}
+	if value == nil {
+		if column != "u" {
+			return BoardPosition{}, false
+		}
+	} else {
+		status, ok := value.(string)
+		if checked, boolean := value.(bool); boolean {
+			kind, _, known := b.cat.RecordField(object, field)
+			status, ok = strconv.FormatBool(checked), known && kind.Type == "boolean"
+		}
+		if !ok || !slices.Contains(choices, status) || column != "v:"+status {
+			return BoardPosition{}, false
+		}
+	}
+	return BoardPosition{object, field, column, id, rank}, true
+}
+
+// V1 ordered a board by manual rank. A configured record sort is the
+// automatic fallback only where there is no position to preserve.
+func (b *presentationBuilder) boardMode(d *display, object string) {
+	tabs := d.tabs[object]
+	field, _ := tabs["board"]["groupBy"].(string)
+	hasSort := tabs["table"]["sort"] != nil
+	if d.base != nil {
+		if field == "" {
+			field, _ = d.base.tabs[object]["board"]["groupBy"].(string)
+		}
+		if !hasSort {
+			return
+		}
+	}
+	if field == "" {
+		return
+	}
+	mode := "manual"
+	if hasSort && !b.rankedBoards[[2]string{object, field}] {
+		mode = "automatic"
+	}
+	d.tab(object, "board")["boardOrder"] = mode
+}

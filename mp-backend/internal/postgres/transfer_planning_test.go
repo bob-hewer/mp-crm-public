@@ -29,7 +29,7 @@ func TestTransferCollaborationArchiveWizard(t *testing.T) {
 	sections := obj{
 		"records:User":            obj{user: row(user, obj{"accountType": "human", "isSystemAdministrator": true}, map[string]string{"contact": contact})},
 		"records:ResourceSection": obj{section: row(section, obj{"kind": "person", "name": "People"}, nil)},
-		"records:Performer":       obj{performer: row(performer, obj{"name": "Sample", "timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}}, map[string]string{"contact": contact, "section": section})},
+		"records:Performer":       obj{performer: row(performer, obj{"name": "Sample", "timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}}, map[string]string{"contact": contact, "section": section, "managers": user})},
 		"access":                  obj{},
 		"collaboration": obj{"mp_record_comment/1": obj{
 			"id": comment, "record_id": performer, "author_id": user, "object_id": "Performer", "created_at": "2026-03-01T22:00:00Z",
@@ -70,6 +70,10 @@ func TestTransferCollaborationArchiveWizard(t *testing.T) {
 	resource, err := f.repo.Get(ctx, f.actor, "PlanningResource", performer)
 	if err != nil || resource.Values["contactId"] != f.actor.SubjectID || resource.Values["kind"] != "person" {
 		t.Fatal(resource, err)
+	}
+	managers, _ := resource.Values["managers"].([]any)
+	if len(managers) != 1 || managers[0].(obj)["id"] != f.actor.SubjectID || resource.Values["allManagers"] != false || resource.Values["allBookingUsers"] != false {
+		t.Fatal("missing or widened resource permissions", resource)
 	}
 	start := time.Date(2026, 3, 1, 22, 0, 0, 0, time.UTC)
 	available, err := f.repo.Availability(ctx, f.actor, planning.Availability{Interval: planning.Interval{Start: start, End: start.Add(4 * time.Hour)}, DurationSeconds: 60, Requirements: []planning.Requirement{{ResourceID: performer, Quantity: 1}}})

@@ -10,12 +10,13 @@ import (
 	"time"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
 
 // V1 stores a graph by UUID separately from the entity. The current model
-// owns one graph per object, with stable enum keys as stage identities.
+// uses stable enum keys for stage and pipeline identities.
 type pipelineOwner struct {
 	Object string `json:"objectKey"`
 	Config struct {
@@ -78,7 +79,7 @@ func readPipeline(name string, raw []byte) (*pipelineOwner, error) {
 	var p pipelineOwner
 	c := &p.Config
 	c.Status, c.Model, c.Entered, c.Duration = "status", "pipeline", "stageEnteredAt", "stageDuration"
-	if !metadata.ValidObjectKey(name) || jsonv2.Unmarshal(raw, &p, jsonv2.RejectUnknownMembers(true)) != nil || p.Object != name || len(c.Models) != 1 {
+	if !metadata.ValidObjectKey(name) || jsonv2.Unmarshal(raw, &p, jsonv2.RejectUnknownMembers(true)) != nil || p.Object != name || len(c.Models) == 0 || len(c.Models) > 30 {
 		return nil, SectionError("legacy_pipeline")
 	}
 	seen := map[string]bool{}
@@ -88,15 +89,65 @@ func readPipeline(name string, raw []byte) (*pipelineOwner, error) {
 		}
 		seen[key] = true
 	}
-	m := &c.Models[0]
-	if !records.ValidID(m.ID) || !m.Default || m.Active != nil && !*m.Active || m.Individual != nil || len(m.Stages) < 3 || len(m.Stages) > 100 {
+	primary := -1
+	ids, keys := map[string]bool{}, map[string]bool{}
+	for i, m := range c.Models {
+		if !records.ValidID(m.ID) || ids[m.ID] || keys[m.Key] || m.Active != nil && !*m.Active || m.Individual != nil ||
+			len(m.Stages) < 3 || len(m.Stages) > 100 || m.Default && primary != -1 {
+			return nil, SectionError("legacy_pipeline")
+		}
+		if m.Default {
+			primary = i
+		}
+		ids[m.ID], keys[m.Key] = true, true
+		for _, s := range m.Stages {
+			if ids[s.ID] {
+				return nil, SectionError("legacy_pipeline")
+			}
+			ids[s.ID] = true
+		}
+	}
+	if primary < 0 {
 		return nil, SectionError("legacy_pipeline")
 	}
+	// Keep the default first even if the archive orders the options differently.
+	c.Models[0], c.Models[primary] = c.Models[primary], c.Models[0]
 	return &p, nil
 }
 
+func (p *pipelineOwner) model(id string) *oldPipeline {
+	for i := range p.Config.Models {
+		if p.Config.Models[i].ID == id {
+			return &p.Config.Models[i]
+		}
+	}
+	return nil
+}
+
 func (p *pipelineOwner) graph() (json.RawMessage, error) {
-	m := &p.Config.Models[0]
+	c := p.Config
+	graph, err := c.Models[0].graph()
+	if err != nil {
+		return nil, err
+	}
+	graph["field"] = c.Status
+	if len(c.Models) > 1 {
+		graph["selector"], graph["key"] = c.Model, c.Models[0].Key
+		var alternatives []map[string]any
+		for i := 1; i < len(c.Models); i++ {
+			other, err := c.Models[i].graph()
+			if err != nil {
+				return nil, err
+			}
+			other["key"] = c.Models[i].Key
+			alternatives = append(alternatives, other)
+		}
+		graph["alternatives"] = alternatives
+	}
+	return json.Marshal(graph)
+}
+
+func (m *oldPipeline) graph() (map[string]any, error) {
 	slices.SortStableFunc(m.Stages, func(a, b oldStage) int { return cmp.Compare(a.Order, b.Order) })
 	byID := map[string]oldStage{}
 	ids := map[string]bool{m.ID: true}
@@ -191,11 +242,11 @@ func (p *pipelineOwner) graph() (json.RawMessage, error) {
 			return nil, err
 		}
 	}
-	graph := map[string]any{"field": p.Config.Status, "stages": stages, "transitions": edges}
+	graph := map[string]any{"stages": stages, "transitions": edges}
 	if m.WIP != nil {
 		graph["wip"] = *m.WIP
 	}
-	return json.Marshal(graph)
+	return graph, nil
 }
 
 // Only a full restore owns the pipeline section and its generated columns.
@@ -238,6 +289,14 @@ func preparePipelines(sections map[string][]byte) error {
 			case "model":
 				if f["type"] != "short_text" || f["defaultValue"] != c.Models[0].ID {
 					return SectionError("legacy_pipeline")
+				}
+				if len(c.Models) > 1 {
+					var options []map[string]any
+					for _, m := range c.Models {
+						options = append(options, map[string]any{"key": m.Key, "label": m.Name})
+					}
+					fields[field] = map[string]any{"type": "enum", "defaultValue": c.Models[0].Key, "config": map[string]any{"options": options}}
+					continue
 				}
 			case "enteredAt":
 				if f["type"] != "datetime" {
@@ -290,14 +349,20 @@ func (p *pipelineOwner) checkOptions(config map[string]any, sections map[string]
 			active[option["key"].(string)] = option
 		}
 	}
-	if len(active) != len(p.Config.Models[0].Stages) {
-		return SectionError("legacy_pipeline")
-	}
-	for _, stage := range p.Config.Models[0].Stages {
-		o := active[stage.Key]
-		if o["label"] != strings.TrimSpace(stage.Label) || stage.Color != "" && o["color"] != stage.Color {
-			return SectionError("legacy_pipeline")
+	// V1 permits the same status in different pipelines only when its label
+	// and colour agree. It occurs just once in the shared option catalogue.
+	used := map[string]bool{}
+	for _, model := range p.Config.Models {
+		for _, stage := range model.Stages {
+			o := active[stage.Key]
+			if o["label"] != strings.TrimSpace(stage.Label) || stage.Color != "" && o["color"] != stage.Color {
+				return SectionError("legacy_pipeline")
+			}
+			used[stage.Key] = true
 		}
+	}
+	if len(used) != len(active) {
+		return SectionError("legacy_pipeline")
 	}
 	return nil
 }
@@ -324,10 +389,15 @@ func (owner *pipelineOwner) convertValues(values map[string]any) error {
 	if owner == nil {
 		return nil
 	}
-	if _, err := owner.current(values); err != nil {
+	v, err := owner.current(values)
+	if err != nil {
 		return err
 	}
-	delete(values, owner.Config.Model)
+	if len(owner.Config.Models) > 1 {
+		values[owner.Config.Model] = v.model.Key
+	} else {
+		delete(values, owner.Config.Model)
+	}
 	delete(values, owner.Config.Entered)
 	delete(values, owner.Config.Duration)
 	return nil
@@ -336,6 +406,8 @@ func (owner *pipelineOwner) convertValues(values map[string]any) error {
 // PipelineVisit follows the native interval model. A v1 change is the
 // beginning of the destination stage, not the end of its duration.
 type PipelineVisit struct {
+	model                    *oldPipeline
+	Pipeline, Origin         string
 	Object, Field, Stage, ID string
 	Entered                  time.Time
 	Exited                   *time.Time
@@ -345,11 +417,16 @@ func (p *pipelineOwner) current(values map[string]any) (PipelineVisit, error) {
 	c := &p.Config
 	current := stringValue(values, c.Status)
 	entered, err := time.Parse(time.RFC3339Nano, stringValue(values, c.Entered))
-	if err != nil || values[c.Model] != c.Models[0].ID || values[c.Duration] != nil ||
-		!slices.ContainsFunc(c.Models[0].Stages, func(s oldStage) bool { return s.Key == current }) {
+	m := p.model(stringValue(values, c.Model))
+	if err != nil || m == nil || values[c.Duration] != nil ||
+		!slices.ContainsFunc(m.Stages, func(s oldStage) bool { return s.Key == current }) {
 		return PipelineVisit{}, SectionError("legacy_pipeline")
 	}
-	return PipelineVisit{Object: p.Object, Field: c.Status, Stage: current, ID: stringValue(values, "record_id"), Entered: entered}, nil
+	key := ""
+	if !m.Default {
+		key = m.Key
+	}
+	return PipelineVisit{model: m, Pipeline: key, Origin: "unknown", Object: p.Object, Field: c.Status, Stage: current, ID: stringValue(values, "record_id"), Entered: entered}, nil
 }
 
 func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
@@ -391,8 +468,8 @@ func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
 		return nil, bad
 	}
 	type entry struct {
-		from, stage string
-		entered     time.Time
+		from, stage, origin string
+		entered             time.Time
 	}
 	changes := map[string][]entry{}
 	for token, raw := range rows {
@@ -404,15 +481,27 @@ func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
 		id := stringValue(row, "record_id")
 		v := current[id]
 		owner := owners[v.Object]
-		if owner == nil || !matchesRow(table, token, row) || row["object_key"] != v.Object || row["pipeline_id"] != owner.Config.Models[0].ID {
+		if owner == nil || !matchesRow(table, token, row) || row["object_key"] != v.Object || row["pipeline_id"] != v.model.ID {
 			return nil, bad
 		}
 		entered, err := time.Parse(time.RFC3339Nano, stringValue(row, "entered_at"))
 		if err != nil || entered.After(v.Entered) {
 			return nil, bad
 		}
-		e := entry{entered: entered}
-		for _, stage := range owner.Config.Models[0].Stages {
+		e := entry{entered: entered, origin: "unknown"}
+		switch row["source"] {
+		case "create", "activation":
+			e.origin = row["source"].(string)
+		case "transition":
+			e.origin = "reopen"
+		}
+		if row["transition_id"] != nil {
+			if !records.ValidID(stringValue(row, "transition_id")) {
+				return nil, bad
+			}
+			e.origin = "transition"
+		}
+		for _, stage := range v.model.Stages {
 			if stage.ID == row["to_stage_id"] {
 				e.stage = stage.Key
 			}
@@ -432,6 +521,7 @@ func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
 		slices.SortFunc(history, func(a, b entry) int { return a.entered.Compare(b.entered) })
 		for i, e := range history {
 			if i == len(history)-1 {
+				v.Origin = e.origin
 				if e.stage != v.Stage || !e.entered.Equal(v.Entered) {
 					return nil, bad
 				}
@@ -441,7 +531,7 @@ func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
 			if next.from != e.stage || !next.entered.After(e.entered) {
 				return nil, bad
 			}
-			visits = append(visits, PipelineVisit{Object: v.Object, Field: v.Field, ID: id, Stage: e.stage, Entered: e.entered, Exited: &next.entered})
+			visits = append(visits, PipelineVisit{model: v.model, Pipeline: v.Pipeline, Origin: e.origin, Object: v.Object, Field: v.Field, ID: id, Stage: e.stage, Entered: e.entered, Exited: &next.entered})
 		}
 		// Existing records may predate history collection. Always restore the
 		// authoritative current interval, including the time of soft deletion.
@@ -453,4 +543,41 @@ func PipelineVisits(sections map[string][]byte) ([]PipelineVisit, error) {
 func matchesRow(table, token string, row map[string]any) bool {
 	id := stringValue(row, "id")
 	return records.ValidID(id) && token == table+"/"+string(entityJSON([]string{id}))
+}
+
+// The v1 widget stores UUIDs. Bind them before dropping the v1 model;
+// stale references must never widen a metric to every pipeline or stage.
+func (b *presentationBuilder) pipelineMetric(object string, raw json.RawMessage) (*presentation.PipelineMetric, bool) {
+	var spec struct {
+		Operation    string `json:"operation"`
+		Pipeline     string `json:"pipelineId"`
+		Stage        string `json:"stageId"`
+		From         string `json:"from"`
+		To           string `json:"to"`
+		GroupByStage bool   `json:"groupByStage"`
+	}
+	p := b.pipelines[object]
+	if p == nil || jsonv2.Unmarshal(raw, &spec, jsonv2.RejectUnknownMembers(true)) != nil {
+		return nil, false
+	}
+	m := p.model(spec.Pipeline)
+	if m == nil {
+		return nil, false
+	}
+	metric := &presentation.PipelineMetric{Operation: spec.Operation, Field: p.Config.Status, From: spec.From, To: spec.To}
+	if len(p.Config.Models) > 1 {
+		metric.Pipeline = m.Key
+	}
+	if spec.Stage != "" {
+		for _, s := range m.Stages {
+			if s.ID == spec.Stage {
+				metric.Stage = s.Key
+				break
+			}
+		}
+		if metric.Stage == "" {
+			return nil, false
+		}
+	}
+	return metric, metric.Valid()
 }

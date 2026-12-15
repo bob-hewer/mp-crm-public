@@ -22,21 +22,24 @@ type BoardProps<T> = {
   columns: readonly BoardColumn<T>[]
   columnWidth?: number
   readOnly?: boolean
+  automaticIndex?: (record: T, column: BoardColumn<T>) => number
+  pending?: boolean
   rowId: (record: T) => string
   moveLabel: (record: T) => string
   onMove: (record: T, column: BoardColumn<T>, index: number) => void
   children: (record: T) => ReactNode
 }
 
-function SortableCard({ id, label, index, group, children, readOnly }: {
+function SortableCard({ id, label, index, group, children, readOnly, pending }: {
   id: string
   label: string
   index: number
   group: string
   children: ReactNode
   readOnly?: boolean
+  pending?: boolean
 }) {
-  const drag = useSortable({ id, index, group, type: 'record', accept: 'record', transition: { duration: 150 }, disabled: readOnly })
+  const drag = useSortable({ id, index, group, type: 'record', accept: 'record', transition: { duration: 150 }, disabled: readOnly || pending })
   return (
     <div ref={drag.ref} data-record={id} tabIndex={readOnly ? undefined : 0} role="group" aria-label={readOnly ? undefined : label}
       className={`rounded-lg focus-visible:outline-accent ${drag.isDragSource ? 'opacity-25' : ''}`}>
@@ -78,15 +81,15 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width }: {
   )
 }
 
-export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children, columnWidth, readOnly }: BoardProps<T>) {
+export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children, columnWidth, readOnly, pending, automaticIndex }: BoardProps<T>) {
   return (
-    <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} rowId={rowId}
+    <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} rowId={rowId} automaticIndex={automaticIndex}
       className="flex w-full min-w-0 gap-3 overflow-x-auto"
       preview={record => <div className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active) => (
         <Lane key={column.id} column={column} emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active} width={columnWidth}>
           {records.map((record, index) => (
-            <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index} readOnly={readOnly}>
+            <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index} readOnly={readOnly} pending={pending}>
               {children(record)}
             </SortableCard>
           ))}

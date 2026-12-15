@@ -323,7 +323,7 @@ export default function Workspace({ session, appearance }: Props) {
         object === 'tasks' && tasks ? <>
           {lists.isError && <><Alert dark={dark} tone="error" title={problem(lists.error)} />
             <ButtonControl label={t('retry')} appearance={action} onClick={() => void lists.refetch()} /></>}
-          <Tasks key={taskScope} {...screen} scope={taskScope} open={id => open('Task', id)} catalog={items} />
+          <Tasks key={taskScope} {...screen} scope={taskScope} open={id => open('Task', id)} catalog={items} preferences={preferences} />
         </> : calendar ? <>
           {!!sourceErrors.length && <><Alert dark={dark} tone="error" title={problem(sourceErrors[0].error)} />
             <ButtonControl label={t('retry')} appearance={action} onClick={() => sourceErrors.forEach(item => void item.refetch())} /></>}

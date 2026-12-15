@@ -78,6 +78,7 @@ type expressionParser struct {
 	tokens     []string
 	fields     map[string]any
 	reference  func(string) (string, bool)
+	division   func(left, right string) string
 	depth      int
 	strictText bool
 	present    []string
@@ -322,6 +323,8 @@ func (p *expressionParser) expr(vars map[string]localExpression, minimum int) (e
 			return empty, false
 		}
 		switch {
+		case op == "/" && p.division != nil:
+			left = expressionTerm{code: p.division(left.code, right.code)}
 		case op == "??":
 			left = firstPresent(left, right)
 		case op == "&&":

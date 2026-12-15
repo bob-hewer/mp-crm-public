@@ -199,9 +199,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				}
 				roles := map[string]bool{}
 				for _, pipeline := range prior.pipelines {
-					for _, transition := range pipeline.Transitions {
-						for _, role := range transition.Roles {
-							roles[role] = true
+					for _, graph := range pipeline.Variants() {
+						for _, transition := range graph.Transitions {
+							for _, role := range transition.Roles {
+								roles[role] = true
+							}
 						}
 					}
 				}

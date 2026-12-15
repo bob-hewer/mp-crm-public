@@ -51,10 +51,16 @@ func TestRestoreArchivePermissionRules(t *testing.T) {
 			"access_role_permission/2": rule("Note", "*", "", "own"),
 			"access_role_permission/3": rule("Note", "update", "internal", "denied"),
 			"access_role_permission/4": rule("$admin.jobs", "*", "", "all"),
+			"access_role_permission/5": rule("Removed", "read", "", "all"),
+			"access_role_permission/6": rule("Book", "delete", "", "group"),
 		})},
 	}
 	if err := plan.permissions(); err != nil {
 		t.Fatal(err)
+	}
+	slices.Sort(plan.Warnings)
+	if !slices.Equal(plan.Warnings, []string{"legacy_permission_admin", "legacy_permission_object", "legacy_permission_scope"}) {
+		t.Fatal(plan.Warnings)
 	}
 	seen := map[string]bool{}
 	for _, g := range plan.Policies["Note"].Grants {

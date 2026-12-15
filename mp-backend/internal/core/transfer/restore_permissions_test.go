@@ -40,7 +40,7 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		t.Fatal(err, plan.Warnings, plan.Policies)
 	}
 	policy := plan.Policies["TaskFolder"]
-	if len(policy.Grants) != 3 {
+	if policy.OwnerField != "owner" || len(policy.Grants) != 3 {
 		t.Fatal(policy)
 	}
 	want := map[string]string{"read": "position", "update": "name", "create": "name"}
@@ -72,9 +72,9 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		seen[g.Action] = true
 	}
 
-	// A folder's v1 owner and the author of the record can be different.
-	// Neither the owner rule nor an exception for a removed field should
-	// be redirected to a different field or to another object's policy.
+	// Only the explicit owner had access in v1. A distinct author must
+	// not acquire the same rights during import.
+	sections["records:TaskListFolder"] = []byte(`{"folder":{"identity":{"created_by_user_id":"creator"},"relations":{"owner":[{"target_id":"other"}]}}}`)
 	sections["access"] = entityJSON(map[string]any{
 		"access_role_permission/1": rule(editor, "TaskListFolder", "*", "", "own"),
 		"access_role_permission/2": rule(reader, "TaskListFolder", "read", "", "all"),
@@ -89,11 +89,16 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	}
 	grant := policy.Grants[0]
 	if grant.RoleID != reader || grant.Action != "read" || grant.Scope != "all" ||
-		!maps.Equal(grant.FieldAccess, map[string]metadata.AccessLevel{"name": metadata.AccessNone}) {
+		!maps.Equal(grant.FieldAccess, map[string]metadata.AccessLevel{"name": metadata.AccessNone, "owner": metadata.AccessNone, "lists": metadata.AccessAll}) {
 		t.Fatal(grant)
 	}
 	if _, err := catalog.ACLOverride("TaskFolder", policy); err != nil {
 		t.Fatal(err)
+	}
+	sections["records:TaskListFolder"] = []byte(`{"folder":{"identity":{"created_by_user_id":"creator"},"relations":{"owner":[{"target_id":"creator"}]}}}`)
+	plan, err = restore()
+	if err != nil || len(plan.Warnings) != 0 || len(plan.Policies["TaskFolder"].Grants) != len(legacyActions)+1 {
+		t.Fatal(err, plan.Warnings, plan.Policies)
 	}
 	// A second source object with the destination name would make both
 	// wildcard expansion and the assignment of named grants ambiguous.

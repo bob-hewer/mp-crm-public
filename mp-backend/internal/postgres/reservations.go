@@ -19,6 +19,8 @@ type reservationPlan struct {
 	id, task, performer string
 	prior               map[string]savedAllocation
 	resources           map[string]*resourceState
+	createdByActor      bool
+	requireOwner        bool
 }
 
 // The booking version fences the complete allocation set. Children are
@@ -36,7 +38,9 @@ func (t *recordTx) planReservation(id string, version int64, allocations []plann
 		if err := t.checkVersion(records.Ref{Object: "Booking", ID: id}, version); err != nil {
 			return nil, err
 		}
-		if err := t.QueryRow(t.ctx, "SELECT coalesce("+attr("taskId")+"::text,''),coalesce("+attr("performerId")+"::text,'') FROM "+objectTable("Booking")+" WHERE id=$1", id).Scan(&plan.task, &plan.performer); err != nil {
+		if err := t.QueryRow(t.ctx, "SELECT coalesce("+attr("taskId")+"::text,''),coalesce("+attr("performerId")+"::text,''),"+
+			attr("createdById")+" IS NOT DISTINCT FROM $2::uuid FROM "+objectTable("Booking")+" WHERE id=$1", id, t.actor.SubjectID).
+			Scan(&plan.task, &plan.performer, &plan.createdByActor); err != nil {
 			return nil, err
 		}
 		rows, err := t.Query(t.ctx, "SELECT o.id::text,l.version,o."+attr("resourceId")+"::text FROM "+objectTable("Occupancy")+" o JOIN "+lifecycle+" l ON l.id=o.id WHERE l.deleted_at IS NULL AND o."+attr("bookingId")+"=$1 ORDER BY o.id", id)
@@ -78,6 +82,9 @@ func (t *recordTx) planReservation(id string, version int64, allocations []plann
 	if len(states) != len(ids) {
 		return nil, records.ErrNotFound
 	}
+	if err := t.checkReservationGrants(plan, ids); err != nil {
+		return nil, err
+	}
 	for _, a := range allocations {
 		if states[a.ResourceID].version != a.ResourceVersion {
 			return nil, records.ErrVersionConflict
@@ -96,6 +103,9 @@ func (t *recordTx) scheduleReservation(plan *reservationPlan, cmd planning.Reser
 		return records.ErrConflict
 	}
 	if cmd.TaskID == "" {
+		if plan.requireOwner && !plan.createdByActor {
+			return records.ErrForbidden
+		}
 		if cmd.TaskVersion != 0 {
 			return records.ErrInvalid
 		}
@@ -108,8 +118,13 @@ func (t *recordTx) scheduleReservation(plan *reservationPlan, cmd planning.Reser
 		return err
 	}
 	var status string
-	if err := t.QueryRow(t.ctx, "SELECT "+attr("status")+" FROM "+objectTable("Task")+" WHERE id=$1", cmd.TaskID).Scan(&status); err != nil {
+	var responsible bool
+	if err := t.QueryRow(t.ctx, "SELECT "+attr("status")+",coalesce($2::uuid IN ("+attr("createdById")+","+attr("assigneeId")+"), false) FROM "+
+		objectTable("Task")+" WHERE id=$1", cmd.TaskID, t.actor.SubjectID).Scan(&status, &responsible); err != nil {
 		return err
+	}
+	if plan.requireOwner && !responsible {
+		return records.ErrForbidden
 	}
 	if status == "completed" || status == "cancelled" {
 		if !release {

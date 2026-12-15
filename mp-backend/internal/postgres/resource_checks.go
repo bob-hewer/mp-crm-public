@@ -4,8 +4,28 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
+
+// Granting everyone must require the same rights as editing the user list.
+func (t *recordTx) canSetBookingGrant(d metadata.RecordAccess, action string, matched metadata.RowScopes, field string) bool {
+	if action != "create" && action != "update" {
+		return true
+	}
+	var list string
+	switch field {
+	case "allBookingUsers":
+		list = "bookingUsers"
+	case "allManagers":
+		list = "managers"
+	default:
+		return true
+	}
+	return records.WritableField(t.cat, t.actor, "PlanningResource", list, action == "create") &&
+		d.PermitsValue(action, matched, list, list+"Ids") &&
+		d.PermitsValue("relate", matched, list, list+"Ids")
+}
 
 // Check the final graph, including generic record, trash, bulk and task
 // planner writes. Purging already inactive rows cannot change availability.

@@ -122,7 +122,7 @@ func TestLegacyCardAnalyticsRejectsChangedSelection(t *testing.T) {
 		}),
 	}
 	for _, test := range []struct{ config, warning string }{
-		{`"objectKey":"Client"`, "legacy_layout_analytics_scope"},
+		{`"objectKey":"Client","relationField":"missing"`, "legacy_layout_analytics_scope"},
 		{`"objectKey":"Order","relationField":"orders"`, "legacy_layout_analytics_scope"},
 		{`"objectKey":"Order","relationField":"manager"`, "legacy_layout_analytics_scope"},
 		{`"objectKey":"Order","relationField":"hidden"`, "legacy_layout_analytics_scope"},
@@ -150,13 +150,28 @@ func TestLegacyCardAnalyticsRejectsChangedSelection(t *testing.T) {
 	}
 }
 
+func TestLegacyCardAnalyticsPlanningResourceScope(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	card := cardBuilder{object: "ResourceSection", source: "ResourceSection", presentationBuilder: &presentationBuilder{cat: cat}}
+	for object, op := range map[string]string{"Performer": "eq", "PlanningResource": "ne"} {
+		raw := json.RawMessage(`{"objectKey":"` + object + `","relationField":"section","type":"metric","filters":[{"field":"name","op":"eq","value":"Team"}]}`)
+		group, warning := card.analyticsGroup(oldWidget{ID: "resources", Analytics: raw})
+		filter, _ := group.Analytics["filter"].(json.RawMessage)
+		if warning != "" || group.Analytics["relationField"] != "section" || !strings.Contains(string(filter), `"field":"kind","op":"`+op+`","value":"person"`) || !strings.Contains(string(filter), `"value":"Team"`) {
+			t.Fatal(object, warning, group, string(filter))
+		}
+	}
+}
+
 func TestLegacyCardAnalyticsAmbiguousLinks(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
-	card := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+	card := cardBuilder{object: "User", source: "User", presentationBuilder: &presentationBuilder{cat: cat}}
+	group, warning := card.analyticsGroup(oldWidget{ID: "lists", Analytics: json.RawMessage(`{"objectKey":"TaskList","relationField":"owner","type":"metric"}`)})
+	if warning != "" || group.Analytics["relationField"] != "owner" {
+		t.Fatal(group, warning)
+	}
 	for _, test := range []struct{ source, config string }{
-		{"ResourceSection", `{"objectKey":"PlanningResource","relationField":"section","type":"metric"}`},
-		{"ResourceSection", `{"objectKey":"Performer","relationField":"section","type":"metric"}`},
-		{"User", `{"objectKey":"TaskList","relationField":"owner","type":"metric"}`},
+		{"ResourceSection", `{"objectKey":"Performer","relationField":"contact","type":"metric"}`},
 		{"User", `{"objectKey":"User","relationField":"createdBy","type":"activity"}`},
 	} {
 		card.object = test.source
@@ -180,6 +195,17 @@ func TestLegacyDashboardIsIndependentOfCardScope(t *testing.T) {
 		t.Fatal(err, result.Warnings)
 	}
 	withCard := string(result.Preferences[0].Values["dashboard"])
+	source["layout:Client:detail"] = []byte(strings.ReplaceAll(string(source["layout:Client:detail"]), `"objectKey":"Order"`, `"objectKey":"Client","filters":[{"field":"name","op":"eq","value":"Selected"}]`))
+	result, err = ConvertPresentation(cat, source)
+	if err != nil || len(result.Warnings) != 0 || len(result.Layouts) == 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	for _, l := range result.Layouts {
+		content := string(l.Layout.Content)
+		if !strings.Contains(content, `"currentRecord":true`) || !strings.Contains(content, `"value":"Selected"`) || strings.Contains(content, `"recordId"`) {
+			t.Fatal(content)
+		}
+	}
 	delete(source, "layout:Client:detail")
 	result, err = ConvertPresentation(cat, source)
 	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 1 || string(result.Preferences[0].Values["dashboard"]) != withCard ||

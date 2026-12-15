@@ -213,3 +213,50 @@ test('dashboard keeps the draft on conflict and only reapplies it over fresh set
   await page.reload()
   await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
 })
+
+test('dashboard selects a pipeline and stage for a historic duration and restores the selection', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
+  }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
+  } }))
+  const options = [{ key: 'new', label: 'New' }, { key: 'sent', label: 'Sent' }, { key: 'done', label: 'Closed' }]
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object, revision, maxHops: 2, pipelines: [
+      { key: 'sales', label: 'Sales', field: 'phase', selector: 'route', stages: ['new', 'done'], start: 'new' },
+      { key: 'delivery', label: 'Delivery', field: 'phase', selector: 'route', stages: ['sent', 'done'], start: 'sent' },
+    ], fields: { phase: { type: 'enum', create: false, update: false, multiple: false, settings: { options, label: 'Phase' },
+      attributes: [{ key: 'phase', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] } },
+  } }))
+  await page.route('**/api/web/presentation/analytics', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ object, kind: 'metric', pipelineMetric: {
+      field: 'phase', pipeline: 'delivery', operation: 'stage_duration_avg', stage: 'sent',
+    } })
+    expect(body.measures).toBeUndefined()
+    return route.fulfill({ json: { scope, groups: [{ keys: [], values: ['125.75'] }], historyAvailable: true, historyComplete: false } })
+  })
+  await page.goto('/crm/dashboard')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  for (const name of ['Customize for me', 'Add widget']) {
+    await page.getByRole('tab', { selected: true }).hover()
+    await button('View options').click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  const dialog = page.getByRole('dialog', { name: 'Add widget' })
+  await dialog.getByRole('textbox', { name: /Widget title/ }).fill('Transit')
+  await dialog.getByRole('switch', { name: 'Pipeline history' }).click()
+  for (const [name, value] of [['Pipeline', 'Delivery'], ['Measure', 'Average time in stage'], ['Destination stage', 'Sent']]) {
+    await dialog.getByRole('combobox', { name, exact: true }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await button('Apply').click()
+  await expect(page.getByText('125.75 s')).toBeVisible()
+  await button('Save').click()
+  await expect(button('Save')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('125.75 s')).toBeVisible()
+  await expect(page.getByText(/history is incomplete/i)).toBeVisible()
+})

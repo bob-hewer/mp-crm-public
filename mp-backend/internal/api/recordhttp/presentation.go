@@ -90,6 +90,14 @@ func viewSelection(m map[string]any, object *string, q *records.Query) bool {
 
 func decodeBoard(m map[string]any) (presentation.Board, error) {
 	var b presentation.Board
+	if raw, present := m["manual"]; present {
+		manual, ok := raw.(bool)
+		if !ok {
+			return b, records.ErrInvalid
+		}
+		b.Manual = manual
+		delete(m, "manual")
+	}
 	cols, _ := m["columns"].([]any)
 	if !viewSelection(m, &b.Object, &b.Query) || !viewText(m, "groupBy", &b.GroupBy) ||
 		len(m) != 1 || len(cols) == 0 || len(cols) > presentation.MaxColumns {
@@ -129,11 +137,20 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 
 func decodeDataset(m map[string]any) (presentation.Dataset, error) {
 	var d presentation.Dataset
-	if !viewSelection(m, &d.Object, &d.Query) || !viewText(m, "kind", &d.Kind) {
+	if !viewSelection(m, &d.Object, &d.Query) || !viewText(m, "kind", &d.Kind) || !optionalText(m, "recordId", &d.RecordID) {
 		return d, records.ErrInvalid
 	}
 	for key, value := range m {
 		switch key {
+		case "pipelineMetric":
+			source, _ := value.(map[string]any)
+			var metric presentation.PipelineMetric
+			if !viewText(source, "operation", &metric.Operation) || !viewText(source, "field", &metric.Field) ||
+				!optionalText(source, "pipeline", &metric.Pipeline) || !optionalText(source, "stage", &metric.Stage) ||
+				!optionalText(source, "from", &metric.From) || !optionalText(source, "to", &metric.To) || len(source) != 0 {
+				return d, records.ErrInvalid
+			}
+			d.PipelineMetric = &metric
 		case "membersOf":
 			source, _ := value.(map[string]any)
 			var members presentation.Membership
@@ -201,12 +218,35 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 		return Result{}, records.ErrInvalid
 	}
 	var build func(*metadata.Catalog) (records.Change, error)
+	var manual *presentation.BoardMove
 	switch op {
 	case "kanban/move":
 		move := presentation.BoardMove{Target: target}
 		value, present := m["value"]
 		delete(m, "value")
 		move.Value = value
+		if raw, present := m["position"]; present {
+			pos, _ := raw.(map[string]any)
+			v, ok := parseVersion(pos["boardVersion"])
+			delete(pos, "boardVersion")
+			where := &presentation.BoardPosition{BoardVersion: v}
+			if !ok || !optionalText(pos, "before", &where.Before) || !optionalText(pos, "after", &where.After) {
+				return Result{}, records.ErrInvalid
+			}
+			if _, present := pos["modelRevision"]; present {
+				where.Values, _ = pos["values"].(map[string]any)
+				delete(pos, "values")
+				if where.Values == nil || !viewText(pos, "modelRevision", &where.ModelRevision) {
+					return Result{}, records.ErrInvalid
+				}
+			}
+			if len(pos) != 0 {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "position")
+			move.Position = where
+			manual = &move
+		}
 		if order, exists := m["order"]; exists {
 			if order == nil || !viewText(m, "orderField", &move.OrderField) {
 				return Result{}, records.ErrInvalid
@@ -230,6 +270,14 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 	}
 	replay := records.ReplayCommand{Key: keys[0], Object: target.Object, Action: "update", ReadRequired: true, Fingerprint: sha256.Sum256(raw)}
 	return h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
+		if manual != nil {
+			writer, ok := pinned.Repository.(presentation.BoardWriter)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			row, err := writer.MoveBoard(r.Context(), p, *manual)
+			return Result{200, row}, err
+		}
 		cmd, err := build(pinned.Snapshot())
 		if err != nil {
 			return Result{}, err

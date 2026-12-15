@@ -1,8 +1,10 @@
 package presentation
 
 import (
+	"context"
 	"time"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -55,13 +57,40 @@ func (m CalendarMove) Change(cat *metadata.Catalog) (records.Change, error) {
 
 type BoardMove struct {
 	Target
-	GroupBy    string `json:"groupBy"`
-	Value      any    `json:"value"`
-	OrderField string `json:"orderField,omitempty"`
-	Order      any    `json:"order,omitempty"`
+	Position   *BoardPosition `json:"position,omitempty"`
+	GroupBy    string         `json:"groupBy"`
+	Value      any            `json:"value"`
+	OrderField string         `json:"orderField,omitempty"`
+	Order      any            `json:"order,omitempty"`
+}
+
+// A manual move uses an authorized neighbor, never an offset into a page.
+// With no neighbor the card goes to the end of the destination column.
+type BoardPosition struct {
+	BoardVersion  int64          `json:"boardVersion"`
+	Before        string         `json:"before,omitempty"`
+	After         string         `json:"after,omitempty"`
+	ModelRevision string         `json:"modelRevision,omitempty"`
+	Values        map[string]any `json:"values,omitempty"`
+}
+
+type BoardWriter interface {
+	MoveBoard(context.Context, access.Principal, BoardMove) (records.Row, error)
+}
+
+func BoardField(cat *metadata.Catalog, object, group string) bool {
+	f, _, ok := cat.RecordField(object, group)
+	return ok && metadata.QueryEnabled(f, "filter") && (f.Type == "boolean" || f.Type == "enum" && string(f.Settings["allowCustomOptions"]) != "true")
 }
 
 func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
+	if p := m.Position; p != nil {
+		if !BoardField(cat, m.Object, m.GroupBy) || m.OrderField != "" || p.BoardVersion < 1 || p.BoardVersion >= records.MaxSafeInteger ||
+			p.Before != "" && p.After != "" || p.Before != "" && (!records.ValidID(p.Before) || p.Before == m.ID) ||
+			p.After != "" && (!records.ValidID(p.After) || p.After == m.ID) || (p.Values == nil) != (p.ModelRevision == "") {
+			return records.Change{}, records.ErrInvalid
+		}
+	}
 	if m.GroupBy == m.OrderField || (m.Order == nil) != (m.OrderField == "") {
 		return records.Change{}, records.ErrInvalid
 	}

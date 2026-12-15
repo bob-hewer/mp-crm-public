@@ -1459,8 +1459,10 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
 test('dynamic filter combines the current user with a saved comparison to a related field', async ({ page }) => {
   const owner = { type: 'relation', relation: 'one', targets: ['User'], multiple: false, create: true, update: true,
     settings: { label: 'Owner' }, attributes: [{ key: 'ownerId', role: 'id', kind: 'uuid', sortable: false, operators: ['has'] }] }
+  const due = { ...fields.name, type: 'date', settings: { label: 'Due' },
+    attributes: [{ ...fields.name.attributes[0], key: 'due', kind: 'date' }] }
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
-    ...schema, fields: { owner, ...fields },
+    ...schema, fields: { owner, due, ...fields },
   } }))
   const linked = { field: 'name', op: 'eq', value: { field: 'owner.login' } }
   const favorite = '95e42062-6aa6-4f4b-88be-bb32837def93'
@@ -1487,8 +1489,16 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   await modal.getByRole('button', { name: 'Insert field or dynamic value' }).click()
   await page.getByRole('menuitem', { name: 'Current user' }).click()
   await expect(modal.getByRole('combobox', { name: 'Value' })).toHaveValue('Current user')
+  await modal.getByRole('button', { name: 'Add condition' }).click()
+  await modal.getByRole('combobox', { name: 'Field', exact: true }).last().click()
+  await page.getByRole('option', { name: 'Due', exact: true }).click()
+  await modal.getByRole('button', { name: 'Insert field or dynamic value' }).last().click()
+  await page.getByRole('menuitem', { name: 'Current year · UTC' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
-  const mine = { field: 'owner', op: 'has', value: { context: 'actor' } }
+  const mine = { op: 'and', args: [
+    { field: 'owner', op: 'has', value: { context: 'actor' } },
+    { field: 'due', op: 'eq', value: { context: 'currentYear' } },
+  ] }
   await expect.poll(() => filter).toEqual(mine)
   await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Owner login' }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [mine, linked] })
@@ -2097,7 +2107,7 @@ test('editing a reopened related node replaces a required link and preserves uns
   await expect(card.getByRole('button', { name: 'Save draft' })).toBeEnabled()
 })
 
-test('publishes a related card metric and scopes its drilldown to the open record after reload', async ({ page }) => {
+for (const current of [true, false]) test('publishes a ' + (current ? 'current' : 'related') + ' card metric scoped to the open record after reload', async ({ page }) => {
   const parent = await useHeadline(page)
   const link = { type: 'relation', multiple: false, create: true, update: true,
     relation: 'one', targets: ['Order'], settings: { label: 'Order' },
@@ -2119,14 +2129,19 @@ test('publishes a related card metric and scopes its drilldown to the open recor
     compact = { ...req.postDataJSON(), version: 1 }
     expect(JSON.stringify(compact)).not.toContain(id)
     expect(req.postDataJSON().content[0].groups[1]).toMatchObject({
-      widget: 'analytics', analytics: { object: 'Line', relationField: 'order', kind: 'metric', op: 'count' },
+      widget: 'analytics', analytics: { kind: 'metric', op: 'count', ...(current
+        ? { object: 'Order', currentRecord: true } : { object: 'Line', relationField: 'order' }) },
     })
     return route.fulfill({ json: compact })
   })
-  const scope = { revision: 'r', cursor: 1, acl: 1, objects: ['Line'] }
+  const scope = { revision: 'r', cursor: 1, acl: 1, objects: [current ? 'Order' : 'Line'] }
   const filter = { field: 'order', op: 'has', value: id }
   await page.route('**/api/web/presentation/analytics', route => {
     const body = route.request().postDataJSON()
+    if (current) {
+      expect(body).toMatchObject({ object: 'Order', kind: 'metric', recordId: id })
+      return route.fulfill({ json: { scope, groups: [{ keys: [], values: [1] }] } })
+    }
     expect(body.object).toBe('Line')
     expect(body.query.filter).toEqual(filter)
     if (body.kind === 'records') return route.fulfill({ json: { scope, records: { items: [
@@ -2144,15 +2159,49 @@ test('publishes a related card metric and scopes its drilldown to the open recor
   await layout.getByRole('button', { name: 'Add widget' }).click()
   const editor = page.getByRole('dialog', { name: 'Add widget' })
   await editor.getByRole('textbox', { name: 'Widget title' }).fill('Order lines')
-  await expect(editor.getByRole('button', { name: 'Apply' })).toBeDisabled()
-  await editor.getByRole('combobox', { name: 'Data source' }).click()
-  await page.getByRole('option', { name: 'Lines', exact: true }).click()
-  await expect(editor.getByRole('combobox', { name: 'Link to this record' })).toContainText('Order')
+  await expect(editor.getByRole('combobox', { name: 'Link to this record' })).toContainText('Current record')
+  await expect(editor.getByRole('button', { name: 'Apply' })).toBeEnabled()
+  if (!current) {
+    await editor.getByRole('combobox', { name: 'Data source' }).click()
+    await page.getByRole('option', { name: 'Lines', exact: true }).click()
+    await expect(editor.getByRole('combobox', { name: 'Link to this record' })).toContainText('Order')
+  }
   await editor.getByRole('button', { name: 'Apply' }).click()
   await layout.getByRole('button', { name: 'Publish layout' }).click()
   const widget = page.locator('[data-widget=analytics]')
   await expect(widget).toContainText('Order lines')
   await page.reload()
+  if (current) {
+    await expect(widget.locator('strong')).toHaveText('1')
+    await expect(widget.getByRole('button', { name: /Record count/ })).toHaveCount(0)
+    return
+  }
   await widget.getByRole('button', { name: /Record count/ }).click()
   await expect(page.getByRole('dialog').getByText('Selected line')).toBeVisible()
+})
+
+test('chooses a pipeline on creation and keeps the selected graph across draft reloads', async ({ page }) => {
+  const pipelines = [
+    { field: 'stage', key: 'main', label: 'Sales', selector: 'flow', stages: ['new', 'won', 'lost'], start: 'new' },
+    { field: 'stage', key: 'support', label: 'Support', selector: 'flow', stages: ['work', 'won', 'lost'], start: 'work' },
+  ]
+  const flow = { ...fields.stage, settings: { options: ['main', 'support'] },
+    attributes: [{ key: 'flow', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, pipelines, fields: { ...fields, flow },
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  const choose = card.getByRole('combobox', { name: 'Pipeline', exact: true })
+  await expect(choose).toContainText('Sales')
+  await expect(card.getByRole('combobox', { name: 'Stage' })).toHaveCount(0)
+  await choose.click()
+  await page.getByRole('option', { name: 'Support' }).click()
+  await card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
+  const saved = page.waitForResponse(response => response.url().endsWith('/drafts/' + id) && response.request().method() === 'PATCH')
+  await card.getByRole('button', { name: 'Save draft', exact: true }).click()
+  expect((await saved).request().postDataJSON().values).toEqual({ name: 'Second', flow: 'support' })
+  await page.reload()
+  await expect(choose).toContainText('Support')
 })

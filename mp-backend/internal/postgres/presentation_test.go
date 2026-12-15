@@ -47,6 +47,28 @@ func TestPresentationBoardAndAnalytics(t *testing.T) {
 	}
 
 	query := records.Query{Search: "Deal", FilterText: "rank > 0"}
+	// A current-card widget includes only the named row and still respects
+	// search, filters and the lifecycle. Its scope is not a table filter.
+	card := presentation.Dataset{Object: "Deal", RecordID: early.ID, Query: query, Kind: "metric",
+		Measures: []presentation.Measure{{Op: "count"}, {Op: "sum", Field: "price"}}}
+	checkCard := func(want string) {
+		t.Helper()
+		data, err := r.Analytics(ctx, p, card)
+		raw, _ := json.Marshal(data.Groups)
+		if err != nil || len(data.Groups) != 1 || data.Groups[0].Drilldown != nil || !strings.Contains(string(raw), want) {
+			t.Fatal(string(raw), err)
+		}
+	}
+	checkCard(`"values":[1,"1.001"]`)
+	card.Query.FilterText = "rank > 1"
+	checkCard(`"values":[0,"0"]`)
+	card.Query, card.RecordID = query, deleted.ID
+	checkCard(`"values":[0,"0"]`)
+	card.Kind, card.RecordID, card.Query.Fields, card.Measures = "records", late.ID, []string{"name"}, nil
+	rows, err := r.Analytics(ctx, p, card)
+	if err != nil || rows.Records == nil || len(rows.Records.Items) != 1 || rows.Records.Items[0].ID != late.ID {
+		t.Fatal(rows, err)
+	}
 	board := presentation.Board{Object: "Deal", GroupBy: "phase", Query: query, Columns: []presentation.Column{{Value: "new"}, {Value: "done"}, {Value: nil}}}
 	board.Query.Fields = []string{"name"}
 	board.Query.Sort = []records.QuerySort{{Field: "rank"}}

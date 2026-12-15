@@ -215,7 +215,7 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
 })
 
-it('creates a quick task in its list and board, filtering private assignees and keeping draft save revision based', async () => {
+it.each(['member', 'owner'])('creates a private task for the list %s with a versioned draft', async mode => {
   const paths: string[] = []
   loadTasks((path, body, init) => {
     paths.push(path)
@@ -224,7 +224,8 @@ it('creates a quick task in its list and board, filtering private assignees and 
       return Response.json({ id: second, revision: 1, values: {} })
     }
     if (path === 'GET records/TaskList/' + list) return Response.json({ id: list, version: 2, values: {
-      name: 'Team', private: true, boardId: first, boardName: 'Production', members: [{ id: member }],
+      name: 'Team', private: true, boardId: first, boardName: 'Production',
+      ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
     } })
     if (path === 'POST records/User/query') {
       expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })

@@ -125,6 +125,12 @@ func (t *recordTx) pageFromSelection(object string, q records.Query, plan select
 	if err != nil {
 		return page, err
 	}
+	if plan.manualBoard && pos.ID != "" {
+		pos.Values, err = t.boardAnchor(plan, pos.ID)
+		if err != nil {
+			return page, err
+		}
+	}
 	// Count the whole selection before seeking, even on an empty final page.
 	if q.IncludeTotal || q.CountOnly {
 		var total int64

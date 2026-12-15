@@ -15,6 +15,94 @@ type resourceState struct {
 	loads   []planning.Load
 }
 
+// Only pre-upgrade resources may keep an unconfigured policy. Omission on
+// create means open booking unless a booking list (even empty) was submitted.
+// On a pre-upgrade row, the first list edit opts into restrictions. Persist
+// this decision so removing the last member never reopens the resource.
+func (g *recordGraph) initializeBookingGrants(touched map[endpoint]bool) error {
+	t := g.t
+	if _, ok := t.defs.Objects["PlanningResource"].Fields["allBookingUsers"]; !ok {
+		return nil
+	}
+	var ids []string
+	open := []string{}
+	for ref := range g.changed {
+		if ref.Object != "PlanningResource" {
+			continue
+		}
+		bookingList := touched[endpoint{ref, "bookingUsers"}]
+		if !g.isNew(ref) && !bookingList && !touched[endpoint{ref, "managers"}] {
+			continue
+		}
+		if _, supplied := t.history[ref.ID].After.Columns["allBookingUsers"]; supplied {
+			continue
+		}
+		ids = append(ids, ref.ID)
+		if g.isNew(ref) && !bookingList {
+			open = append(open, ref.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// This is an initial system value, independent of the creator's right to
+	// edit protected fields. Never overwrite an explicit grant or denial.
+	flag := attr("allBookingUsers")
+	rows, err := t.Query(t.ctx, "UPDATE "+objectTable("PlanningResource")+" SET "+flag+"=(id=ANY($2::text[]::uuid[])) "+
+		"WHERE id=ANY($1::text[]::uuid[]) AND "+flag+" IS NULL RETURNING id::text", ids, open)
+	if err != nil {
+		return err
+	}
+	var id string
+	_, err = pgx.ForEachRow(rows, []any{&id}, func() error {
+		t.history[id].After.Columns["allBookingUsers"] = nil
+		return nil
+	})
+	return err
+}
+
+// Resource-specific limits are additional to the graph ACL. Inspect the
+// actor's membership on the locked union, including allocations being removed.
+// No identities or individual permission lists enter the calendar response.
+func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string) error {
+	if t.decisions["PlanningResource"].Admin {
+		return nil
+	}
+	// With no configuration at all, existing installations retain ordinary
+	// record permissions. The v1 adapter always sets both flags explicitly.
+	stmt := fmt.Sprintf(`SELECT r.id::text,
+ r.%[1]s IS TRUE OR EXISTS(SELECT FROM %[3]s WHERE source_id=r.id AND target_id=$2),
+ r.%[2]s IS TRUE OR r.%[5]s IS NOT DISTINCT FROM $2::uuid
+ OR EXISTS(SELECT FROM %[4]s WHERE source_id=r.id AND target_id=$2)
+ OR (r.%[1]s IS NULL AND r.%[2]s IS NULL
+     AND NOT EXISTS(SELECT FROM %[3]s WHERE source_id=r.id)
+     AND NOT EXISTS(SELECT FROM %[4]s WHERE source_id=r.id))
+ FROM %[6]s r WHERE r.id=ANY($1::text[]::uuid[])`,
+		attr("allBookingUsers"), attr("allManagers"), edgeTable("PlanningResource", "bookingUsers"),
+		edgeTable("PlanningResource", "managers"), attr("createdById"), objectTable("PlanningResource"))
+	rows, err := t.Query(t.ctx, stmt, ids, t.actor.SubjectID)
+	if err != nil {
+		return err
+	}
+	var id string
+	var book, manage bool
+	tag, err := pgx.ForEachRow(rows, []any{&id, &book, &manage}, func() error {
+		if !manage {
+			if !book {
+				return records.ErrForbidden
+			}
+			if _, existing := plan.prior[id]; existing {
+				plan.requireOwner = true
+			}
+		}
+		return nil
+	})
+	if err == nil && int(tag.RowsAffected()) != len(ids) {
+		return records.ErrNotFound
+	}
+	return err
+}
+
 // The sorted row lock covers the union of the old and new allocations.
 // Capacity reads include hidden slots and run under the same serializable
 // snapshot as the graph write. A stale snapshot retries the whole command.

@@ -15,8 +15,11 @@ const effect = z.strictObject({
 const transition = z.strictObject({
   from: z.string(), to: z.string(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
 })
-const graph = z.strictObject({
-  field: z.string(), assignee: z.string().optional(), ...limits, stages: stage.array(), transitions: transition.array(),
+const alternative = z.strictObject({
+  key: z.string(), assignee: z.string().optional(), ...limits, stages: stage.array(), transitions: transition.array(),
+})
+const graph = alternative.extend({
+  field: z.string(), key: z.string().optional(), selector: z.string().optional(), alternatives: alternative.array().optional(),
 })
 export type Graph = z.infer<typeof graph>
 export type Stage = z.infer<typeof stage>
@@ -24,15 +27,50 @@ export type Effect = z.infer<typeof effect>
 export type Transition = z.infer<typeof transition>
 type Labels = Record<typeof kinds[number] | 'stage', string>
 
-export function readGraph(source: Definition) {
-  return graph.safeParse(source.settings?.pipeline).data
+export function readGraph(source: Definition, key?: string): Graph | undefined {
+  const root = graph.safeParse(source.settings?.pipeline).data
+  if (!root || !key || root.key === key) return root
+  const selected = root.alternatives?.find(other => other.key === key)
+  return selected && { ...selected, field: root.field, selector: root.selector }
 }
 
 export function writeGraph(source: Definition, next: Graph): Definition {
   // Clear optional properties completely. Nulls and empty lists have a
   // different meaning (or are invalid) in the published settings schema.
+  const root = readGraph(source)
+  if (root?.alternatives && next.key && next.key !== root.key) {
+    // Replace just the selected graph. The shared fields and primary
+    // graph stay at the root of the authored pipeline setting.
+    const { field, selector, alternatives, ...body } = next
+    next = { ...root, alternatives: root.alternatives.map(other =>
+      other.key === body.key ? { ...body, key: other.key } : other) }
+  }
   const pipeline = z.json().parse(JSON.parse(JSON.stringify(next)))
   return { ...source, settings: { ...source.settings, pipeline } }
+}
+
+export function addPipeline(source: Definition, key: string, label: string, primary: string, selectorLabel: string) {
+  const root = readGraph(source)
+  if (!root) return source
+  let selector = root.selector ?? 'pipeline'
+  if (!root.selector) {
+    for (let i = 2; source.fields?.[selector]; i++) selector = 'pipeline' + i
+  }
+  const first = root.key ?? 'main'
+  const field = source.fields?.[selector]
+  const current = field?.settings?.options
+  const options = Array.isArray(current) ? current : [{ key: first, label: primary }]
+  const settings = { ...field?.settings, label: field?.settings?.label ?? selectorLabel,
+    defaultValue: first, options: [...options, { key, label }] }
+  // Start with a simple graph using shared statuses, with no inherited
+  // business effects, process launches, guards or capacity constraints.
+  const stages = root.stages.filter(stage => stage.kind !== 'normal').map(({ key, kind }) => ({ key, kind }))
+  const start = stages.find(stage => stage.kind === 'start')
+  if (!start) return source
+  const transitions = stages.filter(terminal).map(stage => ({ from: start.key, to: stage.key }))
+  return writeGraph({ ...source, fields: { ...source.fields, [selector]: { ...field, type: 'enum', settings } } }, {
+    ...root, selector, key: first, alternatives: [...(root.alternatives ?? []), { key, stages, transitions }],
+  })
 }
 
 export type Catalogs = Record<string, NonNullable<Definition['settings']>[string][]>
@@ -111,7 +149,7 @@ export function saveStage(source: Definition, pipeline: Graph, stage: Stage, lab
     }
   }
   const first = stages.find(item => item.kind === 'start')
-  if (first && settings.defaultValue != null) settings.defaultValue = first.key
+  if (first && settings.defaultValue != null && pipeline.key === readGraph(source)?.key) settings.defaultValue = first.key
   const fields = settings.options === field.settings?.options && settings.defaultValue === field.settings?.defaultValue
     ? source.fields : { ...source.fields, [pipeline.field]: { ...field, settings } }
   return writeGraph({ ...source, fields }, { ...pipeline, stages })

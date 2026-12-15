@@ -79,6 +79,31 @@ it('restricts a card metric to its current record and never queries a removed re
   } }])
 })
 
+it('binds a same-object widget to only the open record, even when it also has a filter', async () => {
+  const filter = { field: 'title', op: 'eq', value: 'Blue' }
+  const widget = { id: 'self', title: 'This album', object: 'Album', kind: 'metric', op: 'count', currentRecord: true, filter } as const
+  const layout: Layout = [{ title: '', groups: [
+    { ...blank(0, 'analytics'), analytics: widget, title: widget.title },
+    { ...blank(0, 'analytics'), analytics: { ...widget, id: 'wrong', object: 'Track' }, title: 'Wrong' },
+  ] }]
+  const reads: unknown[] = []
+  vi.stubGlobal('WebSocket', class { close() {} })
+  mount((url, init) => {
+    if (url === compact) return response(layout)
+    if (url === '/api/web/records/Album/schema') return Response.json(schema)
+    if (url === '/api/web/records/Track/schema') return Response.json({ ...schema, object: 'Track' })
+    if (url === '/api/web/presentation/analytics') {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ scope: { revision: 'r1', acl: 1, cursor: 1, objects: ['Album'] },
+        groups: [{ keys: [], values: [1] }] })
+    }
+    throw new Error(url)
+  })
+  await screen.findByText('1')
+  await screen.findByText(/source has changed/)
+  expect(reads).toEqual([{ object: 'Album', recordId: row.id, kind: 'metric', measures: [{ op: 'count' }], query: { filter } }])
+})
+
 it('drops an unlinked new node only after the last reference in the draft disappears', () => {
   const child = { object: 'Artist', id: '8570cdd4-ec3b-41fd-92b5-48a685fd58a7', values: {} }
   const relation = { ...field('artists'), multiple: true, relation: 'many' }

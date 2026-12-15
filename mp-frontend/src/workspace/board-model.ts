@@ -1,9 +1,10 @@
 import { z } from 'zod'
-import { RecordRequestError, page, recordRow, request, type RecordRow } from '../records'
-import { pipeline, transitionRecord } from './pipeline'
+import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { compareDecimal } from '../ui/feedback/validation'
+import { pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, label, options, totalOperation as operation, type display as renderField, type FieldInfo, type Schema } from './schema'
+import { fieldVisible, label, listFields, options, totalOperation as operation, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
@@ -75,11 +76,76 @@ export function titleKey(schema: Schema) {
   return Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list') ? key : undefined
 }
 
-const boardPage = z.object({ scope, columns: page.extend({ total: z.int().nonnegative() }).array() })
+export function boardSelection(schema: Schema, criteria: Criteria, key?: string) {
+  if (!key) return criteria
+  const selected = schema.pipelines?.find(item => item.key === key)
+  const field = selected?.selector
+  if (!field || !Object.hasOwn(schema.fields, field)) return
+  const match = { field, op: 'eq', value: key }
+  // Records created before the selector was introduced belong to the default graph.
+  const graph = selected === schema.pipelines?.[0] ? { op: 'or', args: [match, { field, op: 'isNull' }] } : match
+  return { ...criteria, filter: criteria.filter ? { op: 'and', args: [criteria.filter, graph] } : graph }
+}
+
+export function boardSort(schema: Schema, saved: LiveQuery['sort'], fallback: LiveQuery['sort']) {
+  if (!saved) return fallback
+  const available = listFields(schema)
+  const sort = saved.filter(term => available.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field)))
+  return sort.length ? sort : undefined
+}
+
+type BoardTerm = { key: string; attr: string; kind: string; desc?: boolean }
+
+export function boardTerms(schema: Schema, sort: LiveQuery['sort']): BoardTerm[] {
+  const available = listFields(schema)
+  return (sort ?? []).flatMap(({ field, desc }) => {
+    for (const key of available) {
+      const attr = schema.fields[key].attributes.find(item => item.key === field && item.sortable)
+      if (attr) return [{ key, attr: field, kind: attr.kind, desc }]
+    }
+    return []
+  })
+}
+
+function sortValue(row: RecordRow, term: BoardTerm) {
+  if (row.ruleStates?.[term.key]?.visible === false) return null
+  const value = row.values[term.attr]
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : null
+}
+
+function compareCards(a: RecordRow, b: RecordRow, terms: BoardTerm[]) {
+  for (const term of terms) {
+    const left = sortValue(a, term)
+    const right = sortValue(b, term)
+    if (left === right) continue
+    // Both sort directions place missing and withheld attributes last.
+    if (left === null || right === null) return left === null ? 1 : -1
+    let order = left < right ? -1 : 1
+    if (typeof left === 'string' && typeof right === 'string') {
+      if (term.kind === 'decimal') order = compareDecimal(left, right)
+      if (term.kind === 'datetime') {
+        const micros = (value: string) => Number((value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0'))
+        order = Date.parse(left) - Date.parse(right) || micros(left) - micros(right)
+      }
+    }
+    if (order) return term.desc ? -order : order
+  }
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1
+}
+
+// Keep the authorized server order of the loaded prefix. Only the provisional
+// card needs an insertion point, including when a later page is still unloaded.
+export function automaticSlot(terms: BoardTerm[], row: RecordRow, records: readonly RecordRow[]) {
+  const index = records.findIndex(item => compareCards(row, item, terms) < 0)
+  return index < 0 ? records.length : index
+}
+
+const boardPage = z.object({ scope, boardVersion: z.int().positive().optional(), columns: page.extend({ total: z.int().nonnegative() }).array() })
 export type BoardPage = z.infer<typeof boardPage>
 export type BoardRequest = {
   object: string
   groupBy: string
+  manual?: boolean
   query: Criteria & { fields: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
 }
 
@@ -87,31 +153,54 @@ export async function readBoard(screen: Screen, base: BoardRequest, columns: { v
   const response = boardPage.parse(await request('presentation/kanban', {
     method: 'POST', csrfToken: screen.csrfToken, body: { ...base, columns },
   }, signal))
-  if (response.scope.revision !== screen.schema.revision || response.columns.length !== columns.length) {
+  if (response.scope.revision !== screen.schema.revision || response.columns.length !== columns.length ||
+    (base.manual === true) !== (response.boardVersion !== undefined)) {
     throw new RecordRequestError(409)
   }
   return response
 }
 
-export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value) {
+export type Position = { boardVersion: number; before?: string; after?: string }
+
+export function dropPosition(boardVersion: number, row: RecordRow, column: readonly RecordRow[], index: number): Position {
+  const others = column.filter(item => item.id !== row.id)
+  if (others[index]) return { boardVersion, before: others[index].id }
+  // A loaded page may end before the actual end of the lane.
+  const previous = others.at(-1)
+  return previous ? { boardVersion, after: previous.id } : { boardVersion }
+}
+
+export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
+  position?: Position, values?: RecordValues) {
   const { object } = schema
   const { id, version } = row
   const method = 'POST'
   const idempotencyKey = crypto.randomUUID()
   // The server excludes every pipeline field from ordinary updates. A
   // read-only enum alone does not imply a pipeline or a permitted edge.
-  if (schema.fields[groupBy].update) {
-    const body = { object, id, version, groupBy, value }
-    return recordRow.parse(await request('presentation/kanban/move', { method, csrfToken, body, idempotencyKey }))
+  function commit(target?: Position & { modelRevision?: string; values?: RecordValues }) {
+    const body = { object, id, version, groupBy, value, position: target }
+    return request('presentation/kanban/move', { method, csrfToken, body, idempotencyKey }).then(result => recordRow.parse(result))
+  }
+  if (schema.fields[groupBy].update || position && row.values[groupBy] === value) {
+    return commit(position)
   }
   if (typeof value !== 'string') throw new RecordRequestError(403)
   const path = 'records/' + object + '/' + id
   const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
   if (state.modelRevision !== schema.revision || state.version !== version) throw new RecordRequestError(409)
-  if (state.field !== groupBy || !state.transitions.some(edge => edge.from === state.stage && edge.to === value)) {
-    throw new RecordRequestError(403)
+  const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
+  if (state.field !== groupBy || !edge || edge.required?.some(key => !Object.hasOwn(schema.fields, key))) throw new RecordRequestError(403)
+  if (edge.required?.length && values === undefined) {
+    const detail = await getRecord(object, id, { includeAvatar: false, includeCover: false })
+    if (detail.version !== version) throw new RecordRequestError(409)
+    return { edge, detail }
   }
-  const body = { modelRevision: state.modelRevision, version, to: value, values: {} }
+  const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
+  if (position) {
+    await previewTransition(path, csrfToken, body)
+    return commit({ ...position, modelRevision: state.modelRevision, values: body.values })
+  }
   return transitionRecord(path, csrfToken, body, idempotencyKey)
 }
 
@@ -143,6 +232,8 @@ export function formatMeasure(raw: Group['values'][number], unit: string | undef
 }
 
 export const chart = z.object({ scope, groups: group.array() })
+export const scopedGroups = z.object({ scope, groups: group.omit({ drilldown: true }).array() })
+export const pipelineGroups = scopedGroups.extend({ historyAvailable: z.boolean(), historyComplete: z.boolean() })
 // A membership metric has no valid drilldown through the ordinary list query.
 export const memberMetric = z.object({ scope, groups: group.omit({ drilldown: true }).extend({ keys: z.tuple([]) }).array().length(1) })
 export const details = z.object({ scope, records: page })

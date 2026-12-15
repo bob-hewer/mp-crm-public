@@ -34,6 +34,10 @@ func TestLegacyPresentationDynamicFilters(t *testing.T) {
 		t.Fatal(string(prefs["dashboard"]), string(prefs["recordViews.Batch"]))
 	}
 	c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}
+	year, ok := c.tableFilter("Batch", []byte(`[{"field":"ends","op":"eq","value":{"$context":"current_year","timeZone":"Europe/Moscow"}}]`))
+	if !ok || !strings.Contains(string(year), `"value":{"context":"currentYear","timeZone":"Europe/Moscow"}`) {
+		t.Fatal("lost year or zone", string(year))
+	}
 	raw, ok := c.tableFilter("Batch", []byte(`[{"field":"starts","op":"ne","value":{"$context":"current_date"}}]`))
 	n, err := expressions.Parse(raw, "")
 	if !ok || err != nil || !n.UsesClock() {
@@ -54,19 +58,13 @@ func TestLegacyPresentationFilterJoins(t *testing.T) {
 	for range 9 {
 		users = append(users, map[string]any{"objectKey": "User", "recordId": records.NewID()})
 	}
-	// Each generated membership check costs a join. Both references to
+	// The OR over one membership field costs one join. Both references to
 	// manager.login below share a single additional path.
 	ref := map[string]any{"field": "name", "op": "eq", "value": map[string]any{"$field": "manager.username"}}
-	for _, test := range []struct {
-		count      int
-		path, want bool
-	}{{8, false, true}, {9, false, false}, {7, true, true}, {8, true, false}} {
-		filter := []any{map[string]any{"field": "manager", "op": "in", "value": users[:test.count]}}
-		if test.path {
-			filter = append(filter, ref, ref)
-		}
-		if raw, ok := f.convert(filter); ok != test.want {
-			t.Errorf("users=%d path=%v accepted=%v filter=%s", test.count, test.path, ok, raw)
+	for _, op := range []string{"in", "not_in"} {
+		filter := []any{map[string]any{"field": "manager", "op": op, "value": users}, ref, ref}
+		if raw, ok := f.convert(filter); !ok || strings.Count(string(raw), `"op":"has"`) != len(users) {
+			t.Errorf("%s accepted=%v filter=%s", op, ok, raw)
 		}
 	}
 	var members []any
@@ -103,6 +101,50 @@ func TestLegacyPresentationViewWarnings(t *testing.T) {
 	result, err = ConvertPresentation(cat, sections)
 	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_aggregate", "legacy_board_create", "legacy_board_position", "legacy_view_color", "legacy_view_sort"}) {
 		t.Fatal(err, result.Warnings)
+	}
+}
+
+func TestLegacyPresentationBoardPositions(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"stage":{"type":"enum","settings":{"options":["a","b"]}}}}`)}})
+	id := records.NewID()
+	sections := map[string][]byte{
+		"entity:Batch":        []byte(`{"key":"Batch","ui":{"recordViews":{"kanban":{"enabled":true,"statusField":"stage"}}}}`),
+		"records:Batch":       []byte(`{"` + id + `":{"values":{"stage":"a"}}}`),
+		"instancePreferences": []byte(`{"records":{"Batch":{"sort":{"field":"name","direction":"desc"}}}}`),
+	}
+	result, err := ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) > 0 || !strings.Contains(string(result.Preferences[0].Values["recordViews.Batch"]), `"boardOrder":"automatic"`) {
+		t.Fatal(err, result)
+	}
+	sections["settings"] = []byte(`{"mp_kanban_position/1":{"object_id":"Batch","status_field_id":"Batch.stage","rank_value":100,"record_id":"` + id + `","column_key":"v:a"}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) > 0 || len(result.BoardPositions) != 1 || result.BoardPositions[0] != (BoardPosition{"Batch", "stage", "v:a", id, 100}) {
+		t.Fatal(err, result)
+	}
+	doc := string(result.Preferences[0].Values["recordViews.Batch"])
+	if strings.Contains(doc, id) || !strings.Contains(doc, `"boardOrder":"manual"`) {
+		t.Fatal(doc)
+	}
+	sections["records:Batch"] = []byte(`{"` + id + `":{"values":{"stage":"b"}}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_board_position"}) || len(result.BoardPositions) != 0 {
+		t.Fatal(err, result)
+	}
+}
+
+func TestLegacyBooleanBoardPosition(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"sent":{"type":"boolean"}}}`)}})
+	b := presentationBuilder{cat: cat}
+	id := records.NewID()
+	data := map[string]any{"status_field_id": "Batch.sent", "column_key": "v:false", "record_id": id}
+	rows := map[string]any{id: map[string]any{"values": map[string]any{"sent": false}}}
+	got, ok := b.boardPosition("Batch", data, rows, 100)
+	if !ok || got.Column != "v:false" {
+		t.Fatal(got)
+	}
+	data["column_key"] = "u"
+	if _, ok := b.boardPosition("Batch", data, rows, 100); ok {
+		t.Fatal("false treated as unassigned")
 	}
 }
 
@@ -254,6 +296,14 @@ func TestLegacyPresentationArithmetic(t *testing.T) {
 		{"precedence", "eq", `"ref(\"currentRecord.values.other\") * 2 + 1"`, "other", 7, 3, false, expressions.True},
 		{"grouping", "eq", `"(currentRecord.values.other + 1) * 2"`, "other", 7, 3, false, expressions.False},
 		{"exact decimal", "gt", `"currentRecord.values.other * 1.5"`, "other", 5, 3, false, expressions.True},
+		{"division", "eq", `"currentRecord.values.other / 3"`, "other", 2, 6, false, expressions.True},
+		{"division rounded", "gt", `"currentRecord.values.other / 3 * 3"`, "other", 1, 1, false, expressions.True},
+		{"division zero", "ne", `"5 / currentRecord.values.other"`, "other", 2, 0, false, expressions.False},
+		{"division null", "eq", `"currentRecord.values.other / 2"`, "other", 0, nil, false, expressions.False},
+		{"division null divisor", "ne", `"1 / currentRecord.values.other"`, "other", 1, nil, false, expressions.False},
+		{"division nested", "eq", `"8 / (currentRecord.values.other / 2)"`, "other", 4, 4, false, expressions.True},
+		{"division compound zero", "eq", `"1 + 8 / (currentRecord.values.other - 4)"`, "other", 1, 4, false, expressions.False},
+		{"division constant zero", "ne", `"1 / 0"`, "", 2, nil, false, expressions.False},
 		{"single quoted linked", "gte", `"abs(ref('currentRecord.values.parentBatch.other')) + 1"`, "parentBatch.other", 4, -3, false, expressions.True},
 		{"legacy missing input", "ne", `"currentRecord.values.other * 2 + 1"`, "other", 9, nil, false, expressions.False},
 		{"legacy null is not zero", "eq", `"currentRecord.values.other * 2 + 1"`, "other", 1, nil, false, expressions.False},
@@ -295,7 +345,7 @@ func TestLegacyPresentationArithmetic(t *testing.T) {
 	}
 	for _, rhs := range []string{
 		`"currentRecord.values.name + 1"`, `"currentRecord.values.missing * 2"`,
-		`"currentRecord.values.blocked + 2"`, `"currentRecord.values.other / 3"`,
+		`"currentRecord.values.blocked + 2"`, `{"version":2,"source":"currentRecord.values.other / 3"}`,
 		`"ref('trigger.values.other') + 1"`, `"2; return currentRecord.values.other"`,
 		`"ref('1') + currentRecord.values.other"`,
 		`"currentRecord.values.amount - currentRecord.values.price"`,

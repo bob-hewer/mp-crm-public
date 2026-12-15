@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -29,6 +29,12 @@
     },
     "board": {
       "type": "relation"
+    },
+    "owner": {
+      "type": "relation",
+      "settings": {
+        "editability": "read_only"
+      }
     }
   },
   "relations": {
@@ -45,6 +51,11 @@
     "board": {
       "targets": [
         "TaskBoard"
+      ]
+    },
+    "owner": {
+      "targets": [
+        "User"
       ]
     }
   }

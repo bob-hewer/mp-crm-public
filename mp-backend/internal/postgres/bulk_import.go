@@ -80,9 +80,10 @@ func importDataError(err error) bool {
 }
 
 // Rules may edit other records. A relation can depend on previous rows,
-// and Role creates a publication checkpoint. Keep those pages sequential.
+// Role creates a publication checkpoint and PlanningResource initializes
+// its booking policy in the graph writer. Keep those pages sequential.
 func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*plannedRecord, error) {
-	if len(rows) < 2 || t.pipelines[object] != nil || len(t.dynamic[object]) > 0 || len(t.generators[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" {
+	if len(rows) < 2 || t.pipelines[object] != nil || len(t.dynamic[object]) > 0 || len(t.generators[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" || object == "PlanningResource" {
 		return nil, nil
 	}
 	def := t.defs.Objects[object]

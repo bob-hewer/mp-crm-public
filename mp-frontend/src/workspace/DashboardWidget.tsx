@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Component, useContext, useState, type ReactNode } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -7,19 +7,19 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
-import { activity, dataset, titleKey, type Criteria, type Group } from './board-model'
+import { activity, dataset, pipelineGroups, quantity, scopedGroups, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
 import { SummaryTable, useMeasureFormat } from './DashboardSummary'
 import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
-import { isChart, summaryRequest, validSummary, type Summary } from './dashboard-model'
+import { isChart, metricPipeline, qualifyPipeline, summaryRequest, validSummary, type Summary } from './dashboard-model'
 import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 import { fieldVisible, label } from './schema'
 
-type Props = Screen & { widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
+type Props = Screen & { recordId?: string; widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
 
 class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -32,7 +32,9 @@ class WidgetBoundary extends Component<{ dark: boolean; children: ReactNode }, {
 }
 
 export function DashboardWidget(props: Props) {
-  const { widget, criteria, schema, dark } = props
+  const { criteria, schema, dark } = props
+  const widget = props.widget.pipelineMetric
+    ? { ...props.widget, pipelineMetric: qualifyPipeline(schema, props.widget.pipelineMetric) } : props.widget
   const { b } = useBoardLabels(dark)
   const { id, kind, object, group, op, field, fields, unit } = widget
   const rows = kind === 'table' || kind === 'list'
@@ -42,14 +44,66 @@ export function DashboardWidget(props: Props) {
     measures: [{ op, field: op === 'count' ? undefined : field, unit }],
   } : undefined
   // A removed source must never silently become an unfiltered count.
-  if (object !== schema.object || (!rows && kind !== 'activity' && (!summary || !validSummary(schema, summary, chart))) ||
+  if (object !== schema.object || (!rows && kind !== 'activity' && (widget.pipelineMetric
+    ? !metricPipeline(schema, widget.pipelineMetric)
+    : !summary || !validSummary(schema, summary, chart))) ||
     rows && fields?.some(name => !Object.hasOwn(schema.fields, name) || !fieldVisible(schema.fields[name], 'list'))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
-  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria])}>
+  return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria, widget.pipelineMetric, props.recordId])}>
     {rows ? <Rows {...props} /> : kind === 'activity' ? <Activity {...props} /> :
+      widget.pipelineMetric || props.recordId ? <ScopedAggregate {...props} widget={widget} summary={summary} /> :
       summary && <Aggregate {...props} summary={summary} />}
   </WidgetBoundary>
+}
+
+// A chart of historic events has no equivalent current-state filter. The
+// record being inspected is already open for a single-record widget.
+function ScopedAggregate(props: Props & { summary?: Summary }) {
+  const { widget, criteria, dark, schema, csrfToken, recordId, summary } = props
+  const { i18n, t, b } = useBoardLabels(dark)
+  const { pipelineMetric: metric, kind, title } = widget
+  const format = useMeasureFormat(schema, dark)
+  const dimensions = summary?.groupBy ?? []
+  const by = metric ? isChart(kind) ? metric.field : undefined : dimensions[0]
+  const body = {
+    kind: by ? 'chart' : 'metric', query: criteria, recordId,
+    ...(metric ? { pipelineMetric: metric } : {
+      groupBy: dimensions.length ? dimensions : undefined, measures: summary && summaryRequest(summary),
+    }),
+  }
+  const result = useQuery({
+    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, body],
+    queryFn: ({ signal }) => metric ? dataset(props, pipelineGroups, body, signal) : dataset(props, scopedGroups, body, signal),
+  })
+  const reload = () => void result.refetch({ cancelRefetch: false })
+  useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
+  if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
+  if (!result.data) return <p role="status">{t('loading')}</p>
+  const data = result.data
+  const { groups } = data
+  if (groups.some(group => group.keys.length !== (metric ? Number(!!by) : dimensions.length) ||
+    group.values.length !== (summary?.measures.length ?? 1))) {
+    return <LoadError dark={dark} error={undefined} reload={reload} />
+  }
+  if ('historyAvailable' in data && !data.historyAvailable) return <p role="status">{i18n._('dashboard.noHistory')}</p>
+  const warning = 'historyComplete' in data && !data.historyComplete &&
+    <Alert dark={dark} tone="warning" title={i18n._('dashboard.partialHistory')} />
+  if (!groups.length) return <>{warning}<p role="status">{t('empty')}</p></>
+  const unit = metric && metric.operation !== 'transition_count' ? i18n._('dashboard.seconds') : undefined
+  const measure = summary && format(summary.measures[0])
+  const caption = metric ? i18n._('dashboard.' + metric.operation) : measure?.title ?? ''
+  const raw = groups[0].values[0]
+  return <>
+    {warning}
+    {kind === 'summary' && summary ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} /> :
+      by ? <DashboardChart widget={metric ? { ...widget, unit } : widget} field={schema.fields[by]}
+        groups={groups} dark={dark} measure={caption} /> :
+      <div className="flex h-full flex-col items-center justify-center gap-1 p-2 text-center wrap-anywhere">
+        <strong className="text-3xl tabular-nums">{measure ? measure.value(raw) : quantity(raw, unit, i18n.locale, b('emptyValue'))}</strong>
+        <span className="text-sm text-muted">{caption}</span>
+      </div>}
+  </>
 }
 
 function Aggregate(props: Props & { summary: Summary }) {
@@ -95,7 +149,7 @@ function Rows(props: Props) {
   const display = useFieldDisplay()
   const fallback = titleKey(schema)
   const fields = widget.fields?.length ? Array.from(new Set(widget.fields)) : fallback ? [fallback] : []
-  const result = useDatasetRecords(props, criteria, fields)
+  const result = useDatasetRecords(props, criteria, fields, props.recordId)
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
@@ -128,8 +182,8 @@ function Activity(props: Props) {
   const { timeZone } = useContext(PreferencesContext)
   const query = { ...criteria, limit: 50 }
   const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, 'activity', query], initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => dataset(props, activity, { kind: 'activity', query, before: pageParam || undefined }, signal),
+    ...quiet, queryKey: ['crm', 'analytics', schema.object, schema.revision, 'activity', query, props.recordId], initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => dataset(props, activity, { kind: 'activity', recordId: props.recordId, query, before: pageParam || undefined }, signal),
     getNextPageParam: page => page.activity.nextBefore,
   })
   const { reload, error } = useDatasetPages(result, csrfToken)

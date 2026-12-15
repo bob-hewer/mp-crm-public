@@ -5,9 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
-
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
 )
 
 func TestResourceSetup(t *testing.T) {
@@ -33,6 +36,212 @@ func TestResourceSetup(t *testing.T) {
 func reservationFixture(resource records.Row) planning.Reservation {
 	start := time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)
 	return planning.Reservation{Name: "Visit", Interval: planning.Interval{Start: start, End: start.Add(time.Hour)}, Allocations: []planning.Allocation{{ResourceID: resource.ID, Quantity: 1, ResourceVersion: resource.Version}}}
+}
+
+func TestResourceReservationPermissions(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	booker := discussionMember(t, r, admin, "booker@example.com")
+	manager := discussionMember(t, r, admin, "manager@example.com")
+	other := discussionMember(t, r, admin, "visitor@example.com")
+	links := func(ids ...string) []any {
+		var refs []any
+		for _, id := range ids {
+			refs = append(refs, map[string]any{"id": id})
+		}
+		return refs
+	}
+	fCreate(t, r, admin, "Group", map[string]any{"name": "Readers", "roles": links(metadata.GeneralRoleID), "users": links(booker.SubjectID, manager.SubjectID, other.SubjectID)})
+	room := fCreate(t, r, admin, "PlanningResource", map[string]any{
+		"name": "Room", "capacity": 4, "kind": "place", "timeZone": "UTC",
+		"allBookingUsers": false, "allManagers": false, "bookingUsers": links(booker.SubjectID), "managers": links(manager.SubjectID),
+	})
+	visible, err := r.Get(ctx, other, "PlanningResource", room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor, err := r.RecordSchema(ctx, other, "PlanningResource")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"allBookingUsers", "allManagers", "bookingUsers", "managers"} {
+		if _, ok := editor.Fields[field]; ok {
+			t.Fatal("protected editor field visible", field)
+		}
+		if _, ok := visible.Values[field]; ok {
+			t.Fatal("protected value visible", field)
+		}
+	}
+	input := records.Layout{Revision: editor.Revision, Fields: []string{"name", "managers"}, Content: []byte(`[{"groups":[{"widget":"fields","rows":[["name"],["managers"]]}]}]`)}
+	if _, err := r.PutLayout(ctx, admin, "PlanningResource", "detail", input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.EditorPage(ctx, other, "PlanningResource", "detail", nil, ""); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("protected shared layout visible", err)
+	}
+	if _, err := r.Update(ctx, other, "PlanningResource", room.ID, records.Change{Version: room.Version, Values: map[string]any{"allManagers": true}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("self-grant", err)
+	}
+	if _, err := r.Update(ctx, other, "PlanningResource", room.ID, records.Change{Version: room.Version, Values: map[string]any{"managers": links(other.SubjectID)}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("self-assignment", err)
+	}
+	cmd := reservationFixture(room)
+	if _, err := r.Reserve(ctx, other, cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unlisted", err)
+	}
+	row, err := r.Reserve(ctx, booker, cmd)
+	if err != nil {
+		t.Fatal("create own", err)
+	}
+	cmd.ID, cmd.Version, cmd.Name = row.ID, row.Version, "Own"
+	if row, err = r.Reserve(ctx, booker, cmd); err != nil {
+		t.Fatal("change own", err)
+	}
+	cmd.Version, cmd.Name = row.Version, "Managed"
+	if row, err = r.Reserve(ctx, manager, cmd); err != nil {
+		t.Fatal("change another", err)
+	}
+	// Management cannot confer delete access on somebody else's booking.
+	if err := r.Release(ctx, manager, planning.Release{ID: row.ID, Version: row.Version}); !errors.Is(err, records.ErrNotFound) && !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("manager exceeded graph permissions", err)
+	}
+	if err := r.Release(ctx, booker, planning.Release{ID: row.ID, Version: row.Version}); err != nil {
+		t.Fatal("release own", err)
+	}
+	cmd = reservationFixture(room)
+	row, err = r.Reserve(ctx, manager, cmd)
+	if err != nil {
+		t.Fatal("manager create", err)
+	}
+	cmd.ID, cmd.Version, cmd.Name = row.ID, row.Version, "Foreign"
+	if _, err := r.Reserve(ctx, booker, cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("change another", err)
+	}
+	open := fCreate(t, r, admin, "PlanningResource", map[string]any{
+		"name": "Public", "capacity": 2, "kind": "place", "timeZone": "UTC",
+	})
+	if open.Values["allBookingUsers"] != true || open.Values["allManagers"] == true {
+		t.Fatal("new resource must allow booking but not management", open.Values)
+	}
+	private := fCreate(t, r, admin, "PlanningResource", map[string]any{
+		"name": "Private", "capacity": 2, "kind": "place", "timeZone": "UTC", "bookingUsers": links(booker.SubjectID),
+	})
+	if private.Values["allBookingUsers"] != false {
+		t.Fatal("explicit list must remain restrictive", private.Values)
+	}
+	if _, err := r.Reserve(ctx, other, reservationFixture(private)); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("explicit list ignored", err)
+	}
+	cmd.Allocations = reservationFixture(open).Allocations
+	if _, err := r.Reserve(ctx, booker, cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("drop a restricted allocation", err)
+	}
+	if _, err := r.Reserve(ctx, other, reservationFixture(open)); err != nil {
+		t.Fatal("public booking", err)
+	}
+	// A task's current assignee may reschedule its booking. A booker
+	// outside that task cannot take it over, even on a public resource.
+	task := fCreate(t, r, admin, "Task", map[string]any{"name": "Follow-up", "assigneeId": booker.SubjectID})
+	cmd = reservationFixture(open)
+	cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+	row, err = r.Reserve(ctx, admin, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := r.Get(ctx, admin, "Task", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.ID, cmd.Version, cmd.TaskVersion, cmd.Name = row.ID, row.Version, current.Version, "Assigned"
+	if _, err := r.Reserve(ctx, other, cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unassigned booker", err)
+	}
+	if _, err := r.Reserve(ctx, booker, cmd); err != nil {
+		t.Fatal("assigned booker", err)
+	}
+	policy := records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{
+		{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"},
+		{RoleID: metadata.GeneralRoleID, Action: "protected_fields", Scope: "all"},
+		{RoleID: metadata.GeneralRoleID, Action: "update", Scope: "all", Fields: []string{"allManagers"}},
+		{RoleID: metadata.GeneralRoleID, Action: "relate", Scope: "all"},
+	}}
+	if err := r.publishACL(ctx, admin, "PlanningResource", policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Update(ctx, other, "PlanningResource", room.ID, records.Change{Version: room.Version, Values: map[string]any{"allManagers": true}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("blanket flag without list write access", err)
+	}
+	policy.Grants[2].Fields = nil
+	policy.Grants[3].Scope = "own"
+	policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: metadata.GeneralRoleID, Action: "create", Scope: "all"})
+	if err := r.publishACL(ctx, admin, "PlanningResource", policy); err != nil {
+		t.Fatal(err)
+	}
+	created := fCreate(t, r, other, "PlanningResource", map[string]any{
+		"name": "Own", "capacity": 4, "kind": "place", "timeZone": "UTC", "allManagers": false,
+	})
+	if _, err := r.Update(ctx, other, "PlanningResource", created.ID, records.Change{Version: created.Version, Values: map[string]any{"allManagers": true}}); err != nil {
+		t.Fatal("own list grant with a global update scope", err)
+	}
+	if _, err := r.Update(ctx, other, "PlanningResource", room.ID, records.Change{Version: room.Version, Values: map[string]any{"allManagers": true}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("own list grant used on a different resource", err)
+	}
+}
+
+func TestResourcePermissionsUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db := &Service{sessionPool: testmetadata.Database(t)}
+	next, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := next.Definitions()
+	for _, field := range []string{"allBookingUsers", "bookingUsers", "allManagers", "managers"} {
+		delete(defs.Objects["PlanningResource"].Fields, field)
+		delete(defs.Objects["PlanningResource"].Relations, field)
+		delete(defs.Protection["objects/PlanningResource"].Fields, field)
+	}
+	old, err := metadata.Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	accounts := db.Accounts()
+	if err := iam.NewRegistration(accounts).Register(ctx, "resourceadmin", "test resource upgrade", nil); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := accounts.Credential(ctx, "resourceadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := iam.Principal{SubjectID: user}
+	room := fCreate(t, newACLFixture(db, old, nil), admin, "PlanningResource", map[string]any{
+		"name": "Room", "capacity": 4, "kind": "place", "timeZone": "UTC",
+	})
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	r := newACLFixture(db, next, nil)
+	other := discussionMember(t, r, admin, "guest@example.com")
+	fCreate(t, r, admin, "Group", map[string]any{"name": "Visitors", "roles": []any{map[string]any{"id": metadata.GeneralRoleID}}, "users": []any{map[string]any{"id": other.SubjectID}}})
+	if _, err := r.Reserve(ctx, other, reservationFixture(room)); err != nil {
+		t.Fatal("existing resource must retain ordinary ACLs", err)
+	}
+	target := records.Ref{Object: "User", ID: other.SubjectID}
+	updated, err := r.ChangeLink(ctx, admin, "PlanningResource", room.ID, "bookingUsers", target, true, room.Version)
+	if err != nil || updated.Values["allBookingUsers"] != false {
+		t.Fatal("adding the first entry must initialize the restriction", err, updated.Values)
+	}
+	updated, err = r.ChangeLink(ctx, admin, "PlanningResource", room.ID, "bookingUsers", target, false, updated.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reserve(ctx, other, reservationFixture(updated)); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("removing the final entry must not grant everyone access", err)
+	}
 }
 
 func TestResourceLastSlotAndRelease(t *testing.T) {

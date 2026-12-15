@@ -5020,6 +5020,23 @@
           "titleField": {
             "type": "string"
           },
+          "pipelines": {
+            "type": "array",
+            "description": "Visible stage choices in configuration order. The first entry is the default. Use selector only at creation.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "key": { "type": "string" },
+                "field": { "type": "string" },
+                "label": { "type": "string" },
+                "selector": { "type": "string" },
+                "start": { "type": "string" },
+                "stages": { "type": "array", "items": { "type": "string" } }
+              },
+              "required": ["key", "field", "label", "start", "stages"]
+            }
+          },
           "maxHops": {
             "type": "integer"
           },
@@ -6570,6 +6587,10 @@
           "field": {
             "type": "string",
             "minLength": 1
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "Immutable selector key for an object with multiple pipelines."
           },
           "stage": {
             "type": "string",

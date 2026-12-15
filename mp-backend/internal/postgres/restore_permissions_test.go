@@ -19,10 +19,18 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		values["record_id"] = id
 		return obj{"identity": obj{"id": id, "created_by_user_id": admin}, "values": values, "relations": obj{}}
 	}
+	folder, list := records.NewID(), records.NewID()
+	folderRow, listRow := row(folder, obj{"name": "Team"}), row(list, obj{"name": "Private", "isPrivate": true})
+	edge := func(from, to string) []any { return []any{obj{"source_id": from, "target_id": to}} }
+	folderRow["relations"] = obj{"owner": edge(folder, admin)}
+	listRow["relations"] = obj{"owner": edge(list, admin), "folder": edge(list, folder)}
 	archive := migrationArchive(t, obj{
-		"records:User":          obj{admin: row(admin, obj{"displayName": "Owner", "isSystemAdministrator": true})},
-		"records:Role":          obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), editor: row(editor, obj{"name": "Editor"})},
-		"entity:TaskListFolder": obj{"key": "TaskListFolder", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
+		"records:TaskListFolder": obj{folder: folderRow},
+		"records:TaskList":       obj{list: listRow},
+		"entity:TaskList":        obj{"key": "TaskList", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
+		"records:User":           obj{admin: row(admin, obj{"displayName": "Owner", "isSystemAdministrator": true})},
+		"records:Role":           obj{common: row(common, obj{"name": "Everyone", "systemKey": "common"}), editor: row(editor, obj{"name": "Editor"})},
+		"entity:TaskListFolder":  obj{"key": "TaskListFolder", "formatVersion": 2, "serviceManaged": true, "access": obj{"ownerField": "owner"}},
 		"access": obj{
 			"access_role_permission/1": obj{"role_id": common, "object_key": "$admin.crm", "action": "read", "scope": "all"},
 			"access_role_permission/2": obj{"role_id": common, "object_key": "*", "action": "read", "scope": "all"},
@@ -35,7 +43,7 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		return archive.Process(ctx, f.actor, transfer.Selection{Restore: true}, digest, f.catalog, f.repo)
 	}
 	preview, err := process("")
-	if err != nil || !slices.Equal(preview.Warnings, []string{"legacy_permission_folder", "legacy_permission_module"}) || f.catalog.Snapshot().Digest() != f.base {
+	if err != nil || !slices.Equal(preview.Warnings, []string{"legacy_permission_module"}) || f.catalog.Snapshot().Digest() != f.base {
 		t.Fatal(err, preview.Warnings)
 	}
 	done, err := process(preview.Digest)
@@ -51,7 +59,18 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 		t.Fatal(read)
 	}
 	write, ok := cat.RecordACL("TaskFolder", map[string]bool{editor: true})
-	if !ok || len(write.Grants) != 1 || write.Grants[0].Action != "update" || write.Grants[0].Scope != "all" {
+	if !ok || len(write.Grants) != 2 || write.OwnerField != "owner" {
 		t.Fatal(write)
+	}
+	for _, g := range write.Grants {
+		if map[string]string{"delete": "own", "update": "all"}[g.Action] != g.Scope {
+			t.Fatal(g)
+		}
+	}
+	for key, id := range map[string]string{"TaskFolder": folder, "TaskList": list} {
+		got, err := f.repo.Get(ctx, f.actor, key, id)
+		if err != nil || got.Values["ownerId"] != f.actor.SubjectID {
+			t.Fatal(key, err, got.Values)
+		}
 	}
 }

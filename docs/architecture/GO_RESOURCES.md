@@ -11,6 +11,23 @@ Use the [record API](RECORDS.md#go-record-api) for resource discovery, configura
 
 All request intervals use RFC 3339 instants with explicit offsets and at most microsecond precision, with a maximum span of 366 days. The start is included and the end excluded. Adjacent reservations can share an endpoint. The calendar converts local windows separately for each UTC offset in effect. Skipped local minutes supply no capacity. A repeated minute can be booked at either of its actual instants.
 
+### Per-resource booking permissions
+
+The standard `PlanningResource` card supports two independent lists of users. Both apply **in addition to** the [record ACL](ACL.md) for all objects involved.
+
+| Resource setting | Effect |
+| --- | --- |
+| `bookingUsers` or `allBookingUsers: true` | Allow the listed users or everyone to reserve the resource. To change or release an existing standalone reservation, the booker must have created it. For a linked task, the task creator or its current assignee qualifies. |
+| `managers` or `allManagers: true` | Allow the listed users or everyone to book and manage other people's reservations on this resource. The resource creator and administrator also qualify. |
+
+Set both flags to `false` to limit booking to the explicit lists, the resource creator and administrators. An empty list grants no access. On creation the graph writer initializes an omitted `allBookingUsers` to true only when the caller supplied no `bookingUsers` list. Even an explicit empty list starts restricted. An omitted `allManagers` grants no additional management permission. The initial booking flag is a system value so the same policy applies to creators who cannot edit protected fields. Resource imports use the graph writer for this reason.
+
+Pre-upgrade Go resources with neither flag set and no list entries retain their original record permissions. The first list edit on an unconfigured resource initializes `allBookingUsers` to false unless explicitly supplied. Removing the last member cannot revert it to the pre-upgrade state. The [v1 restore adapter](GO_LEGACY_IMPORT.md) always writes both flags, treating missing or null values as false. It remaps list entries using the same account mapping as other User relations. A converted `bookingAccess` section uses these four card fields.
+
+All four fields use [protected field access](ACL.md#protected-field-values). Setting an everyone flag also requires permission to write and relate its matching list. Being a booker or manager grants no right to change these settings. Readers without field access receive no list identities or flags. As for any protected field, a shared layout requiring inaccessible fields is unavailable to that reader.
+
+The reservation command checks all original and requested resources together after acquiring their locks. Replacing an allocation must pass the check on the resource being released as well. If a single check fails the entire command fails without changing the task or reservation. Reading the calendar and checking free intervals remain separate operations, so an available interval does not establish a right to reserve it.
+
 ## Browser operations
 
 Send JSON with the session cookie and CSRF header to `POST /api/web/planning/` followed by the operation. Read requests do not take an idempotency key. Calendar and backlog accept optional `limit` and `cursor` using ordinary record query pagination. The generated browser OpenAPI contains the complete schemas.

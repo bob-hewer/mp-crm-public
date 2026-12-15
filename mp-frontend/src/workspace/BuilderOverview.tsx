@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { CrmValue } from '../ui/CrmField'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
-import { useBuilderLabels } from './BuilderFields'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import { indexes } from './BuilderIndexes'
 import { optionRecord, sharedCatalogs } from './BuilderOptions'
 import { caption, objectValue, setting, type FieldSummary, type ObjectSummary } from './builder-model'
@@ -101,7 +102,9 @@ function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' 
   const { t, i18n } = useBuilderLabels(dark)
   const { t: p } = usePipelineLabels(dark)
   const pipeline = setting(item, 'pipeline')?.value
-  const graph = pipeline && readGraph({ settings: { pipeline } })
+  const [selected, select] = useState<string>()
+  const root = pipeline ? readGraph({ settings: { pipeline } }) : undefined
+  const graph = pipeline && (readGraph({ settings: { pipeline } }, selected) ?? root)
   if (!graph) return <Alert dark={dark} tone="info" title={p('unsupported')} />
   const field = item.fields?.find(f => f.key === graph.field)
   const { catalogId } = objectValue(setting(field, 'optionSource')?.value)
@@ -112,8 +115,20 @@ function PublishedPipeline({ dark, item, objects }: Pick<Props, 'dark' | 'item' 
     if (row) names.set(row.key, row.label)
   }
   const label = (key: string) => names.get(key) ?? key
+  const pipelines = new Map<string, string>()
+  if (root?.key && root.selector) {
+    const selector = item.fields?.find(f => f.key === root.selector)
+    const labels = setting(selector, 'options')?.value
+    for (const entry of [root, ...(root.alternatives ?? [])]) {
+      if (!entry.key) continue
+      const choice = Array.isArray(labels) && labels.map(optionRecord).find(o => o?.key === entry.key)
+      pipelines.set(entry.key, choice && choice.label || entry.key)
+    }
+  }
   const list = (values?: readonly unknown[]) => values?.map(v => projectedText(v, i18n)).join(', ') || '—'
   return <>
+    {graph.key && <Choice dark={dark} label={p('title')} items={[...pipelines.keys()]} value={graph.key}
+      display={key => pipelines.get(key) ?? key} change={select} />}
     <CrmValue fieldType="text" widthUnits="full" label={p('field')} value={field ? caption(field) : graph.field} framed />
     <RecordTable data={graph.stages} rowId={row => row.key} label={p('stages')} emptyLabel={t('empty')} columns={[
       { id: 'stage', header: p('stage'), accessorFn: row => label(row.key) },

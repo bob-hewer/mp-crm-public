@@ -33,6 +33,12 @@ func (s *presentationStore) Calendar(_ context.Context, p iam.Principal, c prese
 
 func (s *presentationStore) Analytics(_ context.Context, p iam.Principal, d presentation.Dataset) (presentation.DatasetPage, error) {
 	s.calls++
+	if m := d.PipelineMetric; m != nil {
+		if p.SubjectID != "account" || d.Kind != "chart" || d.RecordID != "f30bf683-20ab-407a-b45d-b220cd9852b7" || m.Operation != "transition_count" || m.Field != "phase" || m.Pipeline != "sales" || m.Stage != "won" || m.From != "2026-03-01T00:00:00Z" {
+			return presentation.DatasetPage{}, records.ErrInvalid
+		}
+		return presentation.DatasetPage{}, nil
+	}
 	if p.SubjectID != "account" || d.Kind != "chart" || len(d.GroupBy) != 1 || d.GroupBy[0] != "phase" || len(d.Measures) != 1 || d.Measures[0].Op != "count" {
 		return presentation.DatasetPage{}, records.ErrInvalid
 	}
@@ -80,7 +86,15 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 		request(op, "{}", "bad", 403)
 		request(op, "{}", "session-csrf", 400)
 	}
-	if store.calls != 3 {
+	request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"recordId":"f30bf683-20ab-407a-b45d-b220cd9852b7","measures":[{"op":"count"}]}`, "session-csrf", 200)
+	for _, invalid := range []string{`null`, `""`, `"bad"`, `0`} {
+		request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"recordId":`+invalid+`,"measures":[{"op":"count"}]}`, "session-csrf", 400)
+	}
+	request("analytics", `{"object":"Deal","kind":"chart","recordId":"f30bf683-20ab-407a-b45d-b220cd9852b7","pipelineMetric":{"field":"phase","pipeline":"sales","stage":"won","operation":"transition_count","from":"2026-03-01T00:00:00Z"}}`, "session-csrf", 200)
+	for _, invalid := range []string{`null`, `{}`, `{"field":"phase","operation":"count"}`, `{"field":"phase","operation":"transition_count","stage":null}`, `{"field":"phase","operation":"transition_count","groupByStage":true}`} {
+		request("analytics", `{"object":"Deal","kind":"chart","pipelineMetric":`+invalid+`}`, "session-csrf", 400)
+	}
+	if store.calls != 5 {
 		t.Fatal("unexpected repository calls", store.calls)
 	}
 }

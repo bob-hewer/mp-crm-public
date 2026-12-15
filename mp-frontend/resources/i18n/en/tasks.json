@@ -101,6 +101,8 @@
   "tasks.field.predecessors": "Predecessors",
   "tasks.field.folder": "Folder",
   "tasks.field.private": "Private list",
+  "tasks.field.owner": "Owner",
+  "tasks.field.lists": "Lists",
   "tasks.field.members": "Members",
   "tasks.field.wipLimit": "Work in progress limit",
   "tasks.field.requireOutcome": "Require a result",

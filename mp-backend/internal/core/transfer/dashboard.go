@@ -88,7 +88,7 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 	object := DestinationObject(src.ObjectKey)
 	// Dashboard widgets have no card scope in v1. A leftover relationField
 	// only affected card widgets, and pipeline measures only affected charts and metrics.
-	if !b.cat.HasRecordObject(object) || (src.Type == "chart" || src.Type == "metric") && configured(src.PipelineMetric) {
+	if !b.cat.HasRecordObject(object) {
 		return nil, "legacy_dashboard_widget"
 	}
 	title := strings.TrimSpace(w.Title)
@@ -100,12 +100,26 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 	}
 	result := map[string]any{"id": w.ID, "title": title, "object": object, "x": w.X, "y": int(w.Y * 2), "w": w.Width, "h": int(w.Height * 2)}
 	kind := src.Type
+	history := (kind == "chart" || kind == "metric") && configured(src.PipelineMetric)
+	if history {
+		metric, ok := b.pipelineMetric(object, src.PipelineMetric)
+		if !ok {
+			return nil, "legacy_dashboard_widget"
+		}
+		result["pipelineMetric"] = metric
+	}
 	switch kind {
 	case "chart":
 		kind = map[string]string{"": "horizontal", "column": "bar", "bar": "horizontal", "donut": "donut", "line": "line"}[src.Chart]
+		if kind == "" {
+			return nil, "legacy_dashboard_widget"
+		}
+		if history {
+			break // Destination stages are the only history chart dimension.
+		}
 		group := b.tableAttribute(object, src.GroupBy, false)
 		_, field, ok := b.listField(object, group)
-		if kind == "" || !ok || field.Collection || len(field.Attributes) != 1 ||
+		if !ok || field.Collection || len(field.Attributes) != 1 ||
 			!slices.Contains([]string{"boolean", "text", "integer", "decimal", "date", "datetime"}, field.Attributes[0].Kind) {
 			return nil, "legacy_dashboard_widget"
 		}
@@ -130,7 +144,7 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 		return nil, "legacy_dashboard_widget"
 	}
 	op := src.Aggregate
-	if op == "" || src.Type == "records" || src.Type == "activity" {
+	if history || op == "" || src.Type == "records" || src.Type == "activity" {
 		op = "count"
 	}
 	if !slices.Contains([]string{"count", "sum", "avg", "min", "max"}, op) {
@@ -152,7 +166,17 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 	}
 	// Do not broaden an aggregate by dropping one of its filters.
 	conditions := viewFilter{presentationBuilder: b, object: object}
-	filter, valid := conditions.group("and", slices.Concat(global, src.Filters))
+	filters := slices.Concat(global, src.Filters)
+	// The planning adapter merges two v1 objects. Keep the source
+	// population in both dashboard and card queries, including drilldown.
+	if object == "PlanningResource" {
+		op := "ne"
+		if src.ObjectKey == "Performer" {
+			op = "eq"
+		}
+		filters = append(filters, map[string]any{"field": "kind", "op": op, "value": "person"})
+	}
+	filter, valid := conditions.group("and", filters)
 	if !valid || b.viewLinks[src.PresetID] {
 		return nil, "legacy_dashboard_filter"
 	}
@@ -180,7 +204,9 @@ func (b *presentationBuilder) dashboardWidget(user string, w dashboardPlacement,
 		}
 		result["filter"] = filter
 	}
-	if temporal && src.Type == "chart" {
+	if history {
+		result["kind"] = kind
+	} else if temporal && src.Type == "chart" {
 		// Calendar values are not numeric heights or slice sizes. Retain the
 		// grouped query and its drilldown as a summary with one measure.
 		result["kind"] = "summary"

@@ -314,9 +314,156 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   const won = page.getByRole('region', { name: 'Won', exact: true })
   await page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+  await expect.poll(() => row.version).toBe(2)
   await page.getByRole('tab', { name: 'Analytics', exact: true }).click()
   await page.getByRole('button', { name: /Won.*1/ }).click()
   await expect(page.getByRole('dialog').getByText('Acme')).toBeVisible()
+})
+
+test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
+  const sort = [{ field: 'fee', desc: true }]
+  const values = { 'recordViews.Deal': { tabs: { board: { sort } } } }
+  const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
+  const fee = { type: 'decimal', multiple: false, create: true, update: true,
+    attributes: [{ key: 'fee', role: 'value', kind: 'decimal', sortable: true, operators: ['eq', 'isNull'] }] }
+  const card = (id: string, name: string, phase: string, fee: string | null) => ({ id, version: 1, values: { name, phase, fee } })
+  const moving = card(id, 'Middle', 'new', '90.1')
+  const destination = [card('98f585b1-f172-4d4a-8678-5aae34108f96', 'Top', 'won', '100'),
+    card('c234d60e-0b96-48de-8892-52968fd918fa', 'Low', 'won', '90'),
+    card('55c35832-646d-445e-a43c-4c08a320bfed', 'Empty', 'won', null)]
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  let writing = false
+  let refreshed = false
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, fee, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const body = route.request().postDataJSON()
+    expect(body.query.sort).toEqual(sort)
+    expect(body.query.fields).toContain('fee')
+    const columns = body.columns.map(({ value }: { value: string | null }) => {
+      const items = value === 'won' ? destination : value === 'new' && moving.version === 1 ? [moving] : []
+      return { items, total: items.length }
+    })
+    if (moving.version === 2) refreshed = true
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', async route => {
+    expect(route.request().postDataJSON()).toEqual({ object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won' })
+    writing = true
+    await wait
+    moving.values.phase = 'won'
+    moving.version++
+    destination.splice(1, 0, moving)
+    return route.fulfill({ json: moving })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const won = page.getByRole('region', { name: 'Won', exact: true })
+  await page.getByRole('button', { name: 'Middle' }).dragTo(won.getByRole('button', { name: 'Top' }),
+    { steps: 12, targetPosition: { x: 8, y: 1 } })
+  await expect.poll(() => writing).toBe(true)
+  const cards = won.getByRole('article')
+  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+  expect(refreshed).toBe(false)
+  release()
+  await expect.poll(() => refreshed).toBe(true)
+  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+})
+
+test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {
+  const first = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const second = { id: '98f585b1-f172-4d4a-8678-5aae34108f96', version: 1, values: { name: 'Other', phase: 'new' } }
+  let rows = [first, second]
+  let version = 1
+  let attempts = 0
+  let previewed = false
+  let reject!: () => void
+  const wait = new Promise<void>(resolve => { reject = resolve })
+  const state = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 2, values: {} } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const body = route.request().postDataJSON()
+    expect(body.values['recordViews.Deal'].tabs.board.boardOrder).toBe('manual')
+    state.personal = { revision: state.personal.revision + 1, values: body.values }
+    return route.fulfill({ json: state })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: first }))
+  await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ json: {
+    modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
+    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name'] }],
+  } }))
+  await page.route('**/api/web/records/Deal/' + id + '/transition-preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { name: 'Final' } })
+    previewed = true
+    return route.fulfill({ json: { id, version: 2, values: { name: 'Final', phase: 'won' } } })
+  })
+  await page.route('**/api/web/presentation/kanban', route => {
+    const body = route.request().postDataJSON()
+    if (body.manual) expect(body.query.sort).toBeUndefined()
+    const columns = body.columns.map(({ value }: { value: string | null }) => {
+      const items = rows.filter(row => row.values.phase === value)
+      return { items, total: items.length }
+    })
+    return route.fulfill({ json: { scope, columns, ...body.manual && { boardVersion: version } } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', async route => {
+    const body = route.request().postDataJSON()
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    if (body.id === second.id) {
+      expect(body.position).toEqual({ boardVersion: 1, before: id })
+      if (++attempts === 1) {
+        await wait
+        return route.fulfill({ status: 403, json: { error: 'FORBIDDEN' } })
+      }
+      rows = [second, first]
+      version++
+      return route.fulfill({ json: second })
+    }
+    expect(previewed).toBe(true)
+    expect(body).toEqual({ object: 'Deal', groupBy: 'phase', id, version: 1, value: 'won',
+      position: { boardVersion: 2, modelRevision: candidate, values: { name: 'Final' } } })
+    first.values = { name: 'Final', phase: 'won' }
+    first.version++
+    version++
+    return route.fulfill({ json: first })
+  })
+  await page.goto('/crm/Deal')
+  const board = page.getByRole('tab', { name: 'Kanban', exact: true })
+  await board.click()
+  await board.hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await settings.getByRole('combobox', { name: 'Card order' }).click()
+  await page.getByRole('option', { name: /Manual/ }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect.poll(() => state.personal.revision).toBe(3)
+  const lane = page.getByRole('region', { name: 'New', exact: true })
+  const firstCard = lane.getByRole('article').first()
+  const acme = lane.getByRole('button', { name: 'Acme' })
+  const reorder = () => lane.getByRole('button', { name: 'Other' }).dragTo(acme, { steps: 12, targetPosition: { x: 8, y: 1 } })
+  await reorder()
+  await expect.poll(() => attempts).toBe(1)
+  await expect(firstCard).toContainText('Other')
+  reject()
+  await expect(firstCard).toContainText('Acme')
+  await reorder()
+  await expect.poll(() => version).toBe(2)
+  await expect(firstCard).toContainText('Other')
+  const won = page.getByRole('region', { name: 'Won', exact: true })
+  await acme.dragTo(won.locator('[data-items]'), { steps: 12 })
+  const prompt = page.getByRole('dialog', { name: 'Won' })
+  const input = prompt.locator('[data-field-usage=admin] input')
+  await expect(input).toHaveValue('Acme')
+  await input.fill('Final')
+  await prompt.getByRole('button', { name: 'Move' }).click()
+  await expect(won.getByRole('button', { name: 'Final' })).toBeVisible()
+  await expect.poll(() => version).toBe(3)
 })
 
 test('colors live table rows and pinned cells from an explicitly projected off-screen enum', async ({ page }) => {

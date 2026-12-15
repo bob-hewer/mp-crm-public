@@ -31,7 +31,7 @@ func (c *cardBuilder) analyticsGroup(item oldWidget) (cardGroup, string) {
 	if src.Type == "activity" {
 		// In a card the old activity widget rendered RecordFeed for the
 		// current record, independently of dashboard activity queries.
-		if object != c.object || src.RelationField != "" {
+		if object != c.object || src.ObjectKey != c.source || src.RelationField != "" {
 			return cardGroup{}, "legacy_layout_analytics_scope"
 		}
 		if len(src.Filters) != 0 || src.PresetID != "" {
@@ -40,20 +40,25 @@ func (c *cardBuilder) analyticsGroup(item oldWidget) (cardGroup, string) {
 		group.Widget = "history"
 		return group, ""
 	}
-	relation := c.analyticsLink(object, src.RelationField)
-	if relation == "" {
-		// V1 without a relation selected just the open record. An
-		// unscoped query would incorrectly include every matching row.
+	// Only the same object permits an omitted link. An explicitly broken
+	// self-reference must never fall back to the current record.
+	relation := ""
+	if src.RelationField != "" {
+		relation = c.analyticsLink(object, src.RelationField)
+		if relation == "" {
+			return cardGroup{}, "legacy_layout_analytics_scope"
+		}
+	} else if object != c.object || src.ObjectKey != c.source {
 		return cardGroup{}, "legacy_layout_analytics_scope"
 	}
-	widget, warning := c.dashboardWidget("", w, nil, true)
+	widget, warning := c.dashboardWidget("", w, nil, relation != "")
 	if warning == "legacy_dashboard_filter" {
 		return cardGroup{}, "legacy_layout_analytics_filter"
 	}
 	if widget == nil {
 		return cardGroup{}, "legacy_layout_analytics"
 	}
-	if filter, ok := widget["filter"].(json.RawMessage); ok {
+	if filter, ok := widget["filter"].(json.RawMessage); ok && relation != "" {
 		// The filter already binds on its own. Check the extra depth,
 		// node and byte budgets for the final conjunction. The nil UUID only
 		// reserves the width of the browser's operand and is never published.
@@ -69,17 +74,16 @@ func (c *cardBuilder) analyticsGroup(item oldWidget) (cardGroup, string) {
 	for _, key := range []string{"x", "y", "w", "h"} {
 		delete(widget, key)
 	}
-	widget["relationField"] = relation
+	if relation == "" {
+		widget["currentRecord"] = true
+	} else {
+		widget["relationField"] = relation
+	}
 	group.Analytics = widget
 	return group, warning
 }
 
 func (c *cardBuilder) analyticsLink(object, raw string) string {
-	// List members are not necessarily owners. Performer and resource rows
-	// share a destination object, so the link alone cannot separate them.
-	if object == "TaskList" && raw == "owner" || object == "PlanningResource" {
-		return ""
-	}
 	conditions := viewFilter{presentationBuilder: c.presentationBuilder, object: object}
 	link := conditions.link(viewFieldKey(object, raw), c.object)
 	id, err := c.cat.QueryLink(object, link)

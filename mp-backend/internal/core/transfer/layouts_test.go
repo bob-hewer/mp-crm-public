@@ -63,6 +63,24 @@ func TestLegacyTaskTemplates(t *testing.T) {
 	}
 }
 
+func TestLegacyLayoutBookingAccess(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{})
+	for _, object := range []string{"Performer", "PlanningResource"} {
+		doc := []byte(`{"entity":"` + object + `","kind":"detail","formatVersion":5,
+			"tabs":[{"id":"summary","widgets":[{"kind":"field","field":"name"}]}],
+			"cardTabs":[{"id":"first","sectionIds":["summary"],"services":["bookingAccess"]}]}`)
+		result, err := ConvertPresentation(cat, map[string][]byte{"layout:" + object + ":detail": doc})
+		if err != nil || len(result.Warnings) != 0 || len(result.Layouts) != 2 {
+			t.Fatal(object, err, result.Warnings)
+		}
+		for _, layout := range result.Layouts {
+			if layout.Object != "PlanningResource" || !slices.Equal(layout.Layout.Fields, []string{"allBookingUsers", "bookingUsers", "allManagers", "managers"}) {
+				t.Fatal(object, layout.Layout.Fields)
+			}
+		}
+	}
+}
+
 func TestLegacyLayoutWidgetWarnings(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{})
 	doc := []byte(`{"entity":"Task","kind":"detail","formatVersion":5,

@@ -10,6 +10,8 @@ import (
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
+	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
 )
 
 func TestTaskGraphChecksAllMutations(t *testing.T) {
@@ -143,6 +145,58 @@ func TestTaskCompletionTriggersWorkflowOnce(t *testing.T) {
 	var count int
 	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM "+workflowRuns+" WHERE key='finish' AND status='completed'").Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
+	}
+}
+
+func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db := &Service{sessionPool: testmetadata.Database(t)}
+	next, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := next.Definitions()
+	for object, fields := range map[string][]string{"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}} {
+		for _, field := range fields {
+			delete(defs.Objects[object].Fields, field)
+			delete(defs.Objects[object].Relations, field)
+			delete(defs.Protection["objects/"+object].Fields, field)
+		}
+	}
+	old, err := metadata.Compile(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishCatalog(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	accounts := db.Accounts()
+	if err := iam.NewRegistration(accounts).Register(ctx, "taskadmin", "test tasks upgrade", nil); err != nil {
+		t.Fatal(err)
+	}
+	user, _, err := accounts.Credential(ctx, "taskadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := iam.Principal{SubjectID: user}
+	r := newACLFixture(db, old, nil)
+	folder := fCreate(t, r.RecordRepository, admin, "TaskFolder", map[string]any{"name": "Team"})
+	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{"name": "Private", "private": true, "folderId": folder.ID})
+	task := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Check", "listId": list.ID, "assigneeId": user})
+	if err = db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	r = newACLFixture(db, next, nil)
+	got, err := r.Get(ctx, admin, "TaskList", list.ID)
+	if err != nil || got.Values["folderId"] != folder.ID || got.Values["ownerId"] != nil {
+		t.Fatal(err, got.Values)
+	}
+	if _, err := r.Get(ctx, admin, "Task", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Update(ctx, admin, "TaskList", list.ID, records.Change{Version: got.Version, Values: map[string]any{"ownerId": user}}); err == nil {
+		t.Fatal("an ordinary write replaced a restored owner")
 	}
 }
 

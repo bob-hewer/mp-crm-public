@@ -50,3 +50,30 @@ func TestPresentationRootBudget(t *testing.T) {
 		t.Fatal("ambient timezone", err)
 	}
 }
+
+func TestPipelineMetricContract(t *testing.T) {
+	metric := PipelineMetric{Field: "stage", Operation: "transition_count", From: "2026-03-02T03:00:00+03:00", To: "2026-03-02T00:00:01Z"}
+	d := Dataset{Object: "Deal", Kind: "chart", PipelineMetric: &metric}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Dataset){
+		func(d *Dataset) { d.Kind = "activity" },
+		func(d *Dataset) { d.Measures = []Measure{{Op: "count"}} },
+		func(d *Dataset) { d.GroupBy = []string{"stage"} },
+		func(d *Dataset) { d.Query.Limit = 1 },
+		func(d *Dataset) { d.PipelineMetric.From = "2026-03-01" },
+		func(d *Dataset) { d.PipelineMetric.To = "2026-03-02T00:00:00Z" },
+		func(d *Dataset) { d.PipelineMetric.To = "2026-03-02T00:00:00" },
+		func(d *Dataset) { d.PipelineMetric.Operation = "count" },
+		func(d *Dataset) { d.PipelineMetric.Field = "" },
+	} {
+		m := metric
+		bad := d
+		bad.PipelineMetric = &m
+		change(&bad)
+		if !errors.Is(bad.Validate(), records.ErrInvalid) {
+			t.Fatalf("accepted %+v %+v", bad, m)
+		}
+	}
+}

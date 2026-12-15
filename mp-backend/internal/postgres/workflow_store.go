@@ -247,10 +247,13 @@ func (r *RecordRepository) PublishWorkflow(ctx context.Context, p access.Princip
 			}
 			for _, cmd := range n.Commands {
 				model := t.pipelines[cmd.Object]
-				if cmd.Op == "transition" && (model == nil || model.Stages[cmd.To].Kind == "") {
+				if cmd.Op == "transition" && (model == nil || !model.HasStage(cmd.To)) {
 					return &workflows.Issue{Node: id, Input: "to"}
 				}
 				if model != nil && (cmd.Op == "update" || cmd.Op == "transition") {
+					if _, ok := cmd.Values[model.Selector]; ok && model.Selector != "" {
+						return &workflows.Issue{Node: id, Input: "values." + model.Selector}
+					}
 					if _, ok := cmd.Values[model.Field]; ok {
 						return &workflows.Issue{Node: id, Input: "values." + model.Field}
 					}

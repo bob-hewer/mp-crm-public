@@ -19,15 +19,16 @@ import (
 // Presentation contains only the data accepted by current owners. The archive
 // itself and unrecognized settings never enter an opaque preference document.
 type Presentation struct {
-	Layouts       []ImportedLayout
-	Preferences   []ImportedPreferences
-	Favorites     []ImportedFavorite
-	Notifications []ImportedNotice
-	Views         []ImportedView
-	ViewFavorites []ImportedStar
-	Seen          []ImportedAssignment
-	TaskOrder     map[string]int64
-	Warnings      []string
+	BoardPositions []BoardPosition
+	Layouts        []ImportedLayout
+	Preferences    []ImportedPreferences
+	Favorites      []ImportedFavorite
+	Notifications  []ImportedNotice
+	Views          []ImportedView
+	ViewFavorites  []ImportedStar
+	Seen           []ImportedAssignment
+	TaskOrder      map[string]int64
+	Warnings       []string
 }
 type ImportedLayout struct {
 	Object, Kind string
@@ -53,6 +54,8 @@ type ImportedStar struct{ User, View string }
 type ImportedAssignment struct{ User, Task string }
 
 type presentationBuilder struct {
+	rankedBoards map[[2]string]bool
+	pipelines    map[string]*pipelineOwner
 	Presentation
 	cat             *metadata.Catalog
 	identities      map[string]string
@@ -85,6 +88,16 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 	}
 	sections := plan.Sections
 	b := presentationBuilder{cat: candidate, identities: plan.Identities, viewLinks: map[string]bool{}}
+	b.pipelines = map[string]*pipelineOwner{}
+	for section, raw := range sections {
+		if object, ok := strings.CutPrefix(section, "pipeline:"); ok {
+			owner, err := readPipeline(object, raw)
+			if err != nil {
+				return Presentation{}, err
+			}
+			b.pipelines[object] = owner
+		}
+	}
 	shared := newDisplay("")
 	if err := b.objectViews(sections, shared); err != nil {
 		return Presentation{}, err
@@ -118,7 +131,7 @@ func (plan *RestorePlan) ConvertPresentation(candidate *metadata.Catalog) (Prese
 		case key == "navigation":
 			err = b.menu(data, shared, sections)
 		case key == "settings":
-			err = b.boardSettings(data, shared)
+			err = b.boardSettings(data, shared, sections)
 		case key == "translations":
 			err = b.checkTranslations(sections)
 		}

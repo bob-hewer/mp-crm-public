@@ -39,6 +39,7 @@ func (d *display) tab(object, kind string) map[string]any {
 }
 func (b *presentationBuilder) addDisplay(d *display) error {
 	for object, tabs := range d.tabs {
+		b.boardMode(d, object)
 		d.workspace["recordViews."+object] = entityJSON(map[string]any{"tabs": tabs})
 	}
 	for _, entry := range []ImportedPreferences{{preferences.Theme, d.user, d.theme}, {preferences.Workspace, d.user, d.workspace}} {
@@ -712,7 +713,7 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 	return nil
 }
 
-func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
+func (b *presentationBuilder) boardSettings(data []byte, d *display, sections map[string][]byte) error {
 	settings, err := jsonutil.ParseObject(data)
 	if err != nil {
 		return SectionError("legacy_setting")
@@ -720,6 +721,9 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
 	// Revision rows can survive a change of the active status field. Only
 	// use one as a fallback when it identifies a single unambiguous board.
 	fallback := map[string]string{}
+	rows := map[string]map[string]any{}
+	seen := map[[3]string]bool{}
+	b.rankedBoards = map[[2]string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(settings)) {
 		row := settings[key]
 		table, _, _ := strings.Cut(key, "/")
@@ -747,12 +751,25 @@ func (b *presentationBuilder) boardSettings(data []byte, d *display) error {
 			}
 			fallback[object] = field
 		case "mp_kanban_position":
-			// A shared workspace document is visible even to readers denied
-			// access to the records. Never publish record UUIDs there.
 			values, _ := row.(map[string]any)
 			rank, _ := values["rank_value"].(json.Number)
 			if value, err := rank.Int64(); err == nil && value > 0 {
-				b.warn("legacy_board_position")
+				owner := stringValue(values, "object_id")
+				if _, ok := rows[owner]; !ok {
+					rows[owner], err = sectionRows(sections, "records:"+owner)
+					if err != nil {
+						return SectionError("legacy_record")
+					}
+				}
+				pos, ok := b.boardPosition(owner, values, rows[owner], value)
+				id := [3]string{pos.Object, pos.Field, pos.Record}
+				if !ok || seen[id] {
+					b.warn("legacy_board_position")
+					continue
+				}
+				seen[id] = true
+				b.BoardPositions = append(b.BoardPositions, pos)
+				b.rankedBoards[[2]string{pos.Object, pos.Field}] = true
 			}
 		}
 	}

@@ -28,8 +28,8 @@ func (f *viewFilter) convert(list []any) (json.RawMessage, bool) {
 }
 
 // V1 operands can cross one singular link. The query compiler shares that
-// prefix, but emits a separate membership check for each alternative in a
-// relation filter. The current card adds one more membership at read time.
+// prefix and each list of alternatives on one link. The current card adds
+// one more membership at read time.
 func (f *viewFilter) valid(raw json.RawMessage, cardScope bool) bool {
 	p, err := expressions.BindPredicate(f.cat, f.object, "", []json.RawMessage{raw})
 	if err != nil {
@@ -50,6 +50,9 @@ func (f *viewFilter) valid(raw json.RawMessage, cardScope bool) bool {
 }
 
 func membershipChecks(n *expressions.Node, inputs map[string]expressions.Path) int {
+	if field, _ := n.MembershipList(); field != "" {
+		return 1
+	}
 	// Binding rewrites has on a to-many link into contains on the ID list.
 	if n.Op == "has" || n.Op == "contains" && inputs[n.Field].Attribute.Role == "id" {
 		return 1
@@ -178,8 +181,11 @@ func contextOperand(source map[string]any) any {
 		return map[string]string{"context": "actor"}
 	case "current_datetime":
 		return map[string]string{"context": "now"}
-	case "current_date":
+	case "current_date", "current_year":
 		result := map[string]any{"context": "today"}
+		if source["$context"] == "current_year" {
+			result["context"] = "currentYear"
+		}
 		if zone, present := source["timeZone"]; present {
 			result["timeZone"] = zone
 		}

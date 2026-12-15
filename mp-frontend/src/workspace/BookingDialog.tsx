@@ -92,7 +92,8 @@ function Existing(props: Props & { bookingId: string }) {
       {data?.task && <p>{t('releaseTask')}</p>}
       {canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || allocations.isFetching}
         onClick={() => { setEdit(true); if (allocations.isError) void allocations.refetch() }} />}
-      {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
+      {!!error && <Alert dark={dark} tone="error" title={write.error instanceof RecordRequestError && write.error.status === 403
+        ? t('bookingDenied') : problem(error)} />}
       <ButtonControl label={t('release')} appearance={primary} disabled={!data || write.isPending}
         onClick={() => data && write.mutate({ operation: 'release',
           body: { id: data.row.id, version: data.row.version, taskVersion: data.task?.version } })} />
@@ -170,6 +171,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const write = useBookingWrite(props)
   const error = write.error ?? available.error ?? backlog.error
   const conflict = write.error instanceof RecordRequestError && write.error.status === 409
+  const denied = write.error instanceof RecordRequestError && write.error.status === 403
   const refresh = () => {
     if (existing) {
       props.refresh?.()
@@ -254,7 +256,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             onValueChange={id => setStatus(id === 'open' || id === 'in_progress' ? id : undefined)} />}
         </CrmField>
       </div>}
-      {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(error)} />}
+      {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : denied ? t('bookingDenied') : problem(error)} />}
       {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} onClick={refresh} />}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
       {checked && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}

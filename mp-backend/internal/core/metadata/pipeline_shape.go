@@ -19,9 +19,15 @@ func pipelineShape() SettingShape {
 		"from": key, "to": key, "roles": arrayShape(key, 1, 100), "required": fields,
 		"effects": keyedArrayShape(effect, 1, 30, "field"), "hooks": arrayShape(key, 1, 30),
 	}, "from", "to")
-	return objectShape(members{
-		"field": key, "assignee": key, "wip": limit, "perAssignee": limit,
+	graph := members{
+		"key": key, "assignee": key, "wip": limit, "perAssignee": limit,
 		"stages":      keyedArrayShape(stage, 3, 200, "key"),
 		"transitions": arrayShape(transition, 2, 2000),
+	}
+	alternative := objectShape(graph, "key", "stages", "transitions")
+	return objectShape(members{
+		"field": key, "key": key, "selector": key, "alternatives": keyedArrayShape(alternative, 1, 29, "key"),
+		"assignee": key, "wip": limit, "perAssignee": limit,
+		"stages": graph["stages"], "transitions": graph["transitions"],
 	}, "field", "stages", "transitions")
 }

@@ -3,11 +3,13 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
@@ -97,12 +99,25 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 			t.Errorf("%s: got %+v, %v, want %s", tc.expr, page, err, tc.want)
 		}
 	}
-	// Exercise both NULL and a stored number with a field grant restricted to
-	// owned rows. No predicate polarity may distinguish those hidden values.
 	err = repo.run(ctx, p, func(tx *recordTx) error {
 		if err := tx.allow("Note", "read"); err != nil {
 			return err
 		}
+		tx.evaluationTime = time.Date(2025, 1, 31, 22, 30, 0, 0, time.UTC)
+		// In Moscow February has started. The same calendar field still
+		// belongs to January for both readers, regardless of client locale.
+		for _, raw := range []string{
+			`{"field":"day","op":"eq","value":{"context":"currentMonth"}}`,
+			`{"field":"day","op":"eq","value":{"context":"previousMonth","timeZone":"Europe/Moscow"}}`,
+			`{"field":"day","op":"ne","value":{"context":"previousYear"}}`,
+		} {
+			page, err := tx.queryPage("Note", records.Query{Filter: json.RawMessage(raw), Limit: records.DefaultPageSize})
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != b.ID {
+				t.Errorf("%s: %+v %v", raw, page, err)
+			}
+		}
+		// Exercise both NULL and a stored number with a field grant restricted to
+		// owned rows. No predicate polarity may distinguish those hidden values.
 		tx.actor.SubjectID = records.NewID()
 		tx.decisions["Note"] = metadata.RecordAccess{ObjectACL: metadata.ObjectACL{Grants: []metadata.RoleGrant{
 			{Action: "read", Scope: "all", Fields: []string{"name"}},
@@ -133,6 +148,58 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestQueryMembershipAlternatives(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
+		"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)}})
+	var options []string
+	for i := range 9 {
+		member := discussionMember(t, repo, admin, fmt.Sprintf("owner_%02d", i))
+		options = append(options, `{"field":"owner","op":"has","value":"`+member.SubjectID+`"}`)
+		if i == 8 {
+			fCreate(t, repo, admin, "Deal", map[string]any{"name": "Included", "ownerId": member.SubjectID})
+		}
+	}
+	fCreate(t, repo, admin, "Deal", map[string]any{"name": "Other", "ownerId": admin.SubjectID})
+	filter := json.RawMessage(`{"op":"or","args":[` + strings.Join(options, ",") + `]}`)
+	spec := records.ViewSpec{Name: "Owners", Scope: records.PersonalView, Filter: filter}
+	if _, err := repo.CreateView(ctx, admin, "Deal", spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.run(ctx, admin, func(tx *recordTx) error {
+		if err := tx.allow("Deal", "read"); err != nil {
+			return err
+		}
+		plan := tx.baseSelection("Deal")
+		stmt, err := tx.queryFilter("Deal", filter, "", &plan)
+		if err != nil || strings.Count(stmt, "members WHERE") != 1 {
+			t.Errorf("expected a single authorized membership check: %s (%v)", stmt, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		raw  json.RawMessage
+		want string
+	}{
+		{filter, "Included"},
+		{json.RawMessage(`{"op":"not","args":[` + string(filter) + `]}`), "Other"},
+	} {
+		page, err := repo.Query(ctx, admin, "Deal", records.Query{Filter: test.raw, Fields: []string{"name"}})
+		if err != nil || len(page.Items) != 1 || page.Items[0].Values["name"] != test.want {
+			t.Errorf("%s: %+v %v", test.want, page, err)
+		}
+	}
+	// A missing last identity must still prevent sharing the whole view.
+	options[8] = `{"field":"owner","op":"has","value":"` + records.NewID() + `"}`
+	spec.Name = "Unavailable"
+	spec.Filter = json.RawMessage(`{"op":"or","args":[` + strings.Join(options, ",") + `]}`)
+	if _, err := repo.CreateView(ctx, admin, "Deal", spec); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted unavailable identity", err)
 	}
 }
 

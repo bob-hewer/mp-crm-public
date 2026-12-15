@@ -25,6 +25,8 @@ import {
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
 import { useMemberCreation, type MemberPatch } from './useMemberCreation'
+import { Choice } from './BuilderFields'
+import { usePipelineLabels } from './pipeline-labels'
 import { LayoutDialog } from './LayoutDialog'
 import { LayoutLayer } from './LayoutLayer'
 import { Activity } from './Activity'
@@ -48,6 +50,7 @@ export function CardLayout(props: Props) {
   const { expanded, dark, schema, csrfToken, admin, editing, configure, row, version, writable, issues } = props
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
+  const { t: pipeline } = usePipelineLabels(dark)
   const display = useFieldDisplay()
   const creation = useMemberCreation(props)
   const [active, chooseTab] = useState<{ index: number; comment?: string }>()
@@ -129,7 +132,15 @@ export function CardLayout(props: Props) {
     select(target)
     inspect(target)
   }
+  // The selector is create-only. Imported layouts can predate this
+  // field and the chosen graph, not a free stage choice, supplies its start.
+  const primary = !version ? schema.pipelines?.[0] : undefined
+  const selector = primary?.selector
+  const canChoose = selector && schema.fields[selector]?.create && fieldVisible(schema.fields[selector], 'create') &&
+    row.ruleStates?.[selector]?.visible !== false
+  const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
+    if (selector && (name === selector || name === primary?.field)) return false
     const field = schema.fields[name]
     return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
   }
@@ -262,7 +273,12 @@ export function CardLayout(props: Props) {
       {title && <CardTitleFrame layout={metrics} heading={heading}>
         {renderField(title)}
       </CardTitleFrame>}
-      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={props.stages} tags={tags} editor={editor}
+      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={canChoose && chosenPipeline && schema.pipelines
+        ? <div className="p-3" inert={editing || props.disabled}>
+          <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
+            display={key => schema.pipelines?.find(item => item.key === key)?.label ?? key}
+            change={key => props.onChange?.({ [selector]: key })} />
+        </div> : props.stages} tags={tags} editor={editor}
         active={String(index)} select={id => switchTab(Number(id))} commentsLabel={card('comments')}
         comments={dock >= 0 && !!version && <>
           {editing && <MoreButton className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"

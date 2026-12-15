@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/r
 import { IconArrowDown, IconArrowUp } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
-import { RecordRequestError, type RecordRow } from '../records'
+import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -25,10 +25,11 @@ import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
-  boardFields, chart, columnTotal, dataset, details, dimensions, formatMeasure, lanes, measuresFor, moveCard, readBoard, titleKey,
-  type BoardRequest, type Criteria, type Group, type Lane,
+  automaticSlot, boardFields, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure, lanes,
+  measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
-import { paint } from './pipeline'
+import { paint, type Edge } from './pipeline'
+import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -67,6 +68,7 @@ function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings,
   const { i18n, b, t, input, action } = useBoardLabels(dark)
   const [draft, setDraft] = useState<ViewSettings>({})
   const settings = { ...options, ...draft }
+  const pipelines = schema.pipelines?.filter(graph => graph.selector && graph.key) ?? []
   const groupBy = draft.groupBy ?? initialGroup
   const groups = lanes(schema.fields[groupBy], b, draft.laneOrder ?? (options?.groupBy === groupBy ? options.laneOrder : undefined))
   const hidden = hiddenLanes(groups, groupBy, settings)
@@ -89,6 +91,12 @@ function BoardSettings({ schema, dark, options, updateSettings, onCloseSettings,
     <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
       <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
         value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [] })} />
+      <Choice dark={dark} label={b('order')} items={['automatic', 'manual']} display={b}
+        value={settings.boardOrder ?? 'automatic'} change={value => setDraft({ ...draft, boardOrder: value === 'manual' ? 'manual' : 'automatic' })} />
+      {(pipelines.length > 1 || settings.boardPipeline) && <Choice dark={dark} label={b('pipeline')}
+        items={['$all', ...pipelines.map(graph => graph.key)]} value={settings.boardPipeline || '$all'}
+        display={key => key === '$all' ? b('allPipelines') : pipelines.find(graph => graph.key === key)?.label ?? key}
+        change={value => setDraft({ ...draft, boardPipeline: value === '$all' ? '' : value })} />}
       {!!items.length && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={t('fields')}>
         {control => <MultiChoiceControl {...control} items={items} value={shown} onValueChange={extra => setDraft({ ...draft, extra })}
           itemLabels={Object.fromEntries(items.map(key => [key, label(key, schema.fields[key])]))}
@@ -149,17 +157,21 @@ export function Board(props: Props) {
   const fields = boardFields(schema)
   const groupBy = options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0]
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
+  const criteria = boardSelection(schema, props.criteria, options?.boardPipeline)
+  const graph = options?.boardPipeline ? schema.pipelines?.find(item => item.key === options.boardPipeline) : undefined
   const all = lanes(schema.fields[groupBy], b, options?.groupBy === groupBy ? options.laneOrder : undefined)
+    .filter(group => graph?.field !== groupBy || typeof group.value === 'string' && graph.stages.includes(group.value))
   const hidden = hiddenLanes(all, groupBy, options)
   const groups = all.filter(group => !hidden.has(group.value))
   const extra = (options?.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema)
     && Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
-  const identity = [schema.object, schema.revision, groupBy, props.criteria, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
+  const identity = [schema.object, schema.revision, groupBy, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
-    <DatasetSubscriptions csrfToken={props.csrfToken} mode="periodic">
-      <Columns {...props} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
-    </DatasetSubscriptions>
+    {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
+      <DatasetSubscriptions csrfToken={props.csrfToken} mode="periodic">
+        <Columns {...props} criteria={criteria} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
+      </DatasetSubscriptions>}
   </FieldSet>
 }
 
@@ -170,6 +182,8 @@ export function LoadError({ error, dark, reload }: { error: unknown; dark: boole
     <ButtonControl label={t('reload')} appearance={action} onClick={reload} />
   </div>
 }
+
+type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
 
 function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string[] }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
@@ -183,12 +197,14 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const width = Math.min(480, Math.max(240, Math.round((props.kanbanWidth ?? 300) / 20) * 20))
   const canMove = !!props.item?.actions.includes('update')
   const title = titleKey(schema)
-  const included = [title, groupBy, ...props.extra].filter((key): key is string => !!key && !!schema.fields[key])
+  const manual = props.options?.boardOrder === 'manual'
+  const terms = manual || !canMove ? [] : boardTerms(schema, props.order)
+  const included = [title, groupBy, ...props.extra, ...terms.map(term => term.key)].filter((key): key is string => !!key && !!schema.fields[key])
   const projection = [...new Set([...included, ...(props.decoration?.fields ?? [])])]
   const fits = projection.length <= 1000
   const base: BoardRequest = {
-    object: schema.object, groupBy,
-    query: { ...criteria, sort: props.order, fields: fits ? projection : [...new Set(included)],
+    object: schema.object, groupBy, manual: manual || undefined,
+    query: { ...criteria, sort: manual ? undefined : props.order, fields: fits ? projection : [...new Set(included)],
       includeAvatar: false, limit: Math.min(20, Math.floor(200 / groups.length)) },
   }
   const queryKey = ['crm', 'kanban', schema.revision, base, groups.map(group => group.value)]
@@ -197,33 +213,50 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     queryFn: ({ signal }) => readBoard(props, base, groups.map(({ value }) => ({ value })), signal),
   })
   const current = result.data
-  const [more, append] = useState<{ index: number; cursor: string }[]>([])
+  const [more, append] = useState<{ index: number; cursor: string; boardVersion?: number }[]>([])
   // A continuation is valid for one column and its exact original selection.
   // Never join through a missing cursor or across policy revisions.
-  const pages = useQueries({ queries: more.map(({ index, cursor }) => ({
-    ...quiet, enabled: !!current, queryKey: [...queryKey, current?.scope, index, cursor],
+  const pages = useQueries({ queries: more.map(({ index, cursor, boardVersion }) => ({
+    ...quiet, enabled: !!current && boardVersion === current.boardVersion, queryKey: [...queryKey, current?.scope, boardVersion, index, cursor],
     queryFn: ({ signal }: { signal: AbortSignal }) => readBoard(props, base, [{ value: groups[index].value, cursor }], signal),
   })) })
   const reload = () => {
     void result.refetch()
-    for (const page of pages) void page.refetch()
+    for (const [i, page] of pages.entries()) if (more[i].boardVersion === current?.boardVersion) void page.refetch()
   }
   const refreshTotals = () => { if (total) void totals.refetch() }
   useDatasetUpdates(current?.scope, csrfToken, reload)
   useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
+  const [prompt, ask] = useState<{ edge: Edge; detail: RecordProjection; drop: Drop }>()
   const move = useMutation({
     ...quiet,
-    mutationFn: ({ row, index }: { row: RecordRow; index: number }) => {
+    mutationFn: ({ row, index, position, values }: Drop) => {
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value)
+      return moveCard(props, row, groupBy, groups[index].value, position, values)
     },
-    onSettled: () => { reload(); refreshTotals() },
+    async onSuccess(resultRow, drop) {
+      if ('edge' in resultRow) { ask({ ...resultRow, drop }); return }
+      ask(undefined)
+      append([])
+      refreshTotals()
+      await result.refetch()
+    },
+    onError(reason) {
+      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') {
+        ask(undefined)
+        append([])
+        void result.refetch()
+        refreshTotals()
+      }
+    },
   })
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
   if (!current) return <ShellLoading>{t('loading')}</ShellLoading>
   const totalError = total && (totals.isError || totals.data && (totals.data.scope.acl !== current.scope.acl ||
     totals.data.groups.some(group => group.keys.length !== 1 || group.values.length !== 1)))
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
+  const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
+    ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
@@ -231,14 +264,24 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     let error: unknown
     let pending = false
     for (const [position, request] of more.entries()) {
-      if (request.index !== index || request.cursor !== cursor) continue
+      if (request.index !== index || request.cursor !== cursor || request.boardVersion !== current.boardVersion) continue
       const next = pages[position]
       if (next.isError) { error = next.error; break }
       if (!next.data) { pending = true; break }
-      if (next.data.scope.acl !== current.scope.acl) { error = new RecordRequestError(409); break }
+      if (next.data.scope.acl !== current.scope.acl || next.data.boardVersion !== current.boardVersion) { error = new RecordRequestError(409); break }
       const column = next.data.columns[0]
       records.push(...column.items)
       cursor = column.nextCursor
+    }
+    // Keep the cache authoritative. A failed operation simply drops this overlay.
+    const optimistic = move.isPending && move.variables
+    if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
+      const source = records.findIndex(item => item.id === optimistic.row.id)
+      if (source !== -1) records.splice(source, 1)
+      if (index === optimistic.index) {
+        const card = previewCard(optimistic.row, group, optimistic.values)
+        records.splice(manual ? optimistic.slot : automaticSlot(terms, card, records), 0, card)
+      }
     }
     const next = cursor
     const stage = group.value
@@ -269,16 +312,19 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
           items={[{ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) }]} />}
       </span>,
       footer: error ? <LoadError error={error} dark={dark} reload={() => { append([]); reload() }} /> :
-        next ? <ButtonControl appearance={action} className="mt-2 w-full" label={b('more')} disabled={pending}
-          onClick={() => append([...more, { index, cursor: next }])} /> : null,
+        next ? <ButtonControl appearance={action} className="mt-2 w-full" label={b('more')} disabled={pending || move.isPending}
+          onClick={() => append([...more.filter(item => item.boardVersion === current.boardVersion), { index, cursor: next, boardVersion: current.boardVersion }])} /> : null,
     }
   })
   const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' : display(schema.fields[key], row.values, key)
   const name = (row: RecordRow) => title && value(row, title) || row.id
   return <>
+    {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
+      pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
+      submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
-    {move.isError && <div className="flex flex-wrap items-center gap-2 px-3">
+    {move.isError && !prompt && <div className="flex flex-wrap items-center gap-2 px-3">
       <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
         ? t('capacity') : b('moveFailed')} />
       {move.variables && <ButtonControl appearance={action} label={b('open')} onClick={() => open(move.variables.row.id)} />}
@@ -286,9 +332,15 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     <div className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} columnWidth={width} readOnly={!canMove}
         moveLabel={row => t('move') + ' · ' + name(row)} rowId={row => row.id}
-        onMove={(row, column) => {
-          if (move.isPending || column.records.some(item => item.id === row.id)) return
-          move.mutate({ row, index: columns.findIndex(item => item.id === column.id) })
+        pending={move.isPending || prompt?.drop.acl === current.scope.acl}
+        automaticIndex={manual ? undefined : (row, column) => {
+          const group = groups[columns.findIndex(item => item.id === column.id)]
+          return automaticSlot(terms, previewCard(row, group), column.records)
+        }}
+        onMove={(row, column, slot) => {
+          if (move.isPending || prompt?.drop.acl === current.scope.acl || !manual && column.records.some(item => item.id === row.id)) return
+          const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
+          move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
         }}>
         {row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
           reference={row.id.slice(0, 8)} subtitle={props.extra[0] && value(row, props.extra[0])}
@@ -403,12 +455,12 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
   </div>
 }
 
-export function useDatasetRecords(screen: Screen, criteria: object, fields: string[]) {
+export function useDatasetRecords(screen: Screen, criteria: object, fields: string[], recordId?: string) {
   const query = { ...criteria, fields, includeAvatar: false, limit: 50 }
   return useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, 'records', query], initialPageParam: '',
+    ...quiet, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, 'records', query, recordId], initialPageParam: '',
     queryFn: ({ signal, pageParam }) => dataset(screen, details,
-      { kind: 'records', query: { ...query, cursor: pageParam || undefined } }, signal),
+      { kind: 'records', recordId, query: { ...query, cursor: pageParam || undefined } }, signal),
     getNextPageParam: page => page.records.nextCursor || undefined,
   })
 }

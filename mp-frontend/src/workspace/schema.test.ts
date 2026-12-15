@@ -93,6 +93,20 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema(source, 'en').fields.deadline.settings?.label).toBe('Deadline')
 })
 
+it('labels resource booking and management limits only on the resource card', () => {
+  const field = schema.fields.title
+  const source = { ...schema, object: 'PlanningResource', fields: {
+    allBookingUsers: field, bookingUsers: field, allManagers: field, managers: field,
+  } }
+  const ru = translateSchema(source, 'ru').fields
+  expect(ru.allBookingUsers.settings?.label).toBe('Бронировать могут все')
+  expect(ru.bookingUsers.settings?.label).toBe('Кто может бронировать')
+  expect(ru.allManagers.settings?.label).toBe('Управлять бронированиями могут все')
+  expect(ru.managers.settings?.label).toBe('Кто может управлять бронированиями')
+  expect(translateSchema(source, 'en').fields.managers.settings?.label).toBe('Booking managers')
+  expect(translateSchema({ ...source, object: 'Booking' }, 'ru').fields.managers.settings).toBeUndefined()
+})
+
 it('keeps table settings on multiple relations and projects only readable list columns', () => {
   const source = recordSchema.parse(schema)
   source.fields.items = { ...source.fields.title }

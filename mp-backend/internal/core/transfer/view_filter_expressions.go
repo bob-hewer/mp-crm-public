@@ -7,14 +7,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shopspring/decimal"
+
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/expressions/formula"
 )
 
 // The workflow and record-condition languages share the currentRecord.values
-// namespace. Restrict the existing statement parser to the arithmetic subset
-// whose SQL behavior is portable. In particular v1 division did not round to
-// the query engine's fixed scale.
+// namespace. Restrict the existing statement parser to numeric expressions.
+// Nonzero division intentionally adopts the query engine's fixed scale.
 func (f *viewFilter) expressionCondition(field, op string, raw any, negated bool) map[string]any {
 	source, plain := raw.(string)
 	if !plain {
@@ -57,6 +58,20 @@ func (f *viewFilter) expressionCondition(field, op string, raw any, negated bool
 		}
 		return key, true
 	}}
+	var denominators []string
+	parser.division = func(left, right string) string {
+		if constant, err := decimal.NewFromString(right); err == nil && !constant.IsZero() {
+			return "(" + left + " / " + right + ")"
+		}
+		// In v1 a zero divisor excluded the row. PostgreSQL may evaluate
+		// AND operands in any order, so a separate predicate alone cannot
+		// protect the division. IF is lazy in both native executors.
+		zeroTest := "(" + right + " + 0)"
+		if !slices.Contains(denominators, zeroTest) {
+			denominators = append(denominators, zeroTest)
+		}
+		return "IF(" + zeroTest + " = 0, 0, " + left + " / " + right + ")"
+	}
 	term, ok := parser.expr(nil, 0)
 	if !ok || len(parser.tokens) != 0 {
 		return nil
@@ -72,6 +87,13 @@ func (f *viewFilter) expressionCondition(field, op string, raw any, negated bool
 	}
 	if op == "ne" && !slices.Contains(paths, field) {
 		paths = append(paths, field)
+	}
+	if len(denominators) > 0 {
+		var args []map[string]any
+		for _, denominator := range denominators {
+			args = append(args, map[string]any{"op": "ne", "expr": denominator, "value": "0"})
+		}
+		condition = map[string]any{"op": "and", "args": append(args, condition)}
 	}
 	return requireInputs(condition, paths...)
 }
@@ -145,7 +167,10 @@ func filterExpressionTokens(source string, strict bool) ([]string, bool) {
 			}
 		}
 		switch token {
-		case "+", "-", "*":
+		case "+", "-", "*", "/":
+			if strict && token == "/" {
+				return nil, false
+			}
 			arithmetic = true
 			if strict && unary && token == "+" {
 				// The statement parser drops unary +. Two negations retain

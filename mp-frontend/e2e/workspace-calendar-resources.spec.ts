@@ -8,6 +8,7 @@ const task = 'ce9100b6-47f4-4d37-b6ee-000000000005'
 const user = 'ce9100b6-47f4-4d37-b6ee-000000000006'
 const actions = ['read', 'update', 'create', 'relate', 'delete']
 const row = { id: resource, version: 3, values: { name: 'Technician', capacity: 2, timeZone: 'Europe/Moscow',
+  allBookingUsers: false, managers: [{ id: user, name: 'Jordan', canOpen: true }],
   kind: 'person', contactId: user, contactName: 'Alex' }, relationAccess: { contact: { canOpen: true } } }
 const views = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false }
 const descriptor = (object: string, keys: string[]) => ({ object, revision: 'r', maxHops: 2, titleField: 'name',
@@ -32,7 +33,15 @@ test.beforeEach(async ({ page, iam }) => {
       case '': return send({ revision: 'r', items: ['PlanningResource', 'ResourceWorkingHours', 'Booking', 'Occupancy'].map(object =>
         ({ object, actions: object === 'PlanningResource' || object === 'ResourceWorkingHours' ? actions : ['read'],
           navigation: object === 'PlanningResource' })) })
-      case '/PlanningResource/schema': return send(descriptor('PlanningResource', ['name', 'kind', 'timeZone', 'capacity']))
+      case '/PlanningResource/schema': {
+        const schema = descriptor('PlanningResource', ['name', 'kind', 'timeZone', 'capacity'])
+        return send({ ...schema, fields: { ...schema.fields,
+          allBookingUsers: { type: 'boolean', multiple: false, create: true, update: true,
+            settings: { nullable: false, protected: true },
+            attributes: [{ key: 'allBookingUsers', kind: 'boolean', role: 'value', sortable: true, operators: ['eq'] }] },
+          managers: { type: 'relation_many', relation: 'many', multiple: true, targets: ['User'], create: true, update: true, attributes: [] },
+        } })
+      }
       case '/PlanningResource/views': return send(views)
       case '/PlanningResource/query': return send({ items: [row] })
       case '/PlanningResource/' + resource: return send(row)
@@ -75,6 +84,9 @@ test('resource card adds a working interval in local time and reports the loaded
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card).toContainText('Resource type')
   await expect(card).toContainText('Person')
+  await expect(card).toContainText('Everyone can book')
+  await expect(card).toContainText('Booking managers')
+  await expect(card).toContainText('Jordan')
   await card.getByRole('button', { name: 'Availability' }).click()
   const dialog = page.getByRole('dialog', { name: /Availability/ })
   await expect(dialog.getByRole('list', { name: 'Weekly utilization' }).getByText('2 unit h', { exact: true })).toBeVisible()
@@ -89,6 +101,7 @@ test('resource card adds a working interval in local time and reports the loaded
 
 test('resource calendar finds a new interval and assigns the selected performer to a backlog task', async ({ page }) => {
   let start: number | undefined
+  let allowed = false
   let saved = false
   await page.route('**/api/web/planning/**', route => {
     const request = route.request()
@@ -105,6 +118,7 @@ test('resource calendar finds a new interval and assigns the selected performer 
     expect(body).toMatchObject({ name: 'Review', performerId: resource, taskId: task, taskVersion: 5,
       allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
     expect(Date.parse(body.start)).toEqual(start)
+    if (!allowed) return route.fulfill({ status: 403, json: {} })
     saved = true
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
@@ -124,6 +138,10 @@ test('resource calendar finds a new interval and assigns the selected performer 
   await expect(submit).toBeDisabled()
   await form.getByRole('button', { name: /\d{4}/ }).click()
   await check.click()
+  await submit.click()
+  await expect(form).toContainText('You do not have permission for this booking operation.')
+  await expect(form.getByRole('textbox', { name: 'Booking name' })).toHaveValue('Review')
+  allowed = true
   await submit.click()
   await expect(form).toHaveCount(0)
   expect(saved).toBe(true)

@@ -16,6 +16,17 @@ import (
 // The restore transaction already owns the publication lock and authenticated
 // administrator. Do not start another transaction through the HTTP writers.
 func (t *recordTx) restorePresentation(plan transfer.Presentation) error {
+	if len(plan.BoardPositions) > 0 {
+		_, err := t.CopyFrom(t.ctx, pgx.Identifier{recordNamespace, "board_positions"},
+			[]string{"object_key", "field_key", "column_key", "record_id", "rank_value"},
+			pgx.CopyFromSlice(len(plan.BoardPositions), func(i int) ([]any, error) {
+				item := plan.BoardPositions[i]
+				return []any{item.Object, item.Field, item.Column, item.Record, item.Rank}, nil
+			}))
+		if err != nil {
+			return err
+		}
+	}
 	for _, item := range plan.Layouts {
 		if err := t.editLayout(item.Object); err != nil {
 			return err

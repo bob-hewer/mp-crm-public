@@ -5,7 +5,7 @@ import type { useWorkspacePreferences } from './preferences'
 import type { Schema } from './schema'
 import { fieldVisible, totalOperation as operation } from './schema'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
-import { boardFields, columnTotal, lanes, maxTableMeasures } from './board-model'
+import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } from './board-model'
 import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, configuredSource } from './calendar-model'
 
@@ -27,6 +27,8 @@ const tab = z.strictObject({
   parentField: field.nullable().optional(),
   locked: z.boolean().optional(),
   groupBy: field.optional(),
+  boardOrder: z.enum(['manual', 'automatic']).optional(),
+  boardPipeline: z.string().max(128).optional(),
   extra: field.array().optional(),
   hidden: lane.array().optional(),
   laneOrder: lane.array().max(32).optional(),
@@ -95,6 +97,7 @@ export function tableMeasures(schema: Schema, columns: string[], totals: ViewSet
 // Shared documents can be read by every workspace user. Recheck even a
 // restored preference against the current catalog before publishing it.
 export function shareableSettings(schema: Schema, views: ColorView[], options: ViewSettings) {
+  if (!boardSelection(schema, {}, options.boardPipeline)) return false
   if (options.summary && !validSummary(schema, options.summary)) return false
   const total = options.boardTotal
   if (total && (!Object.hasOwn(schema.fields, total.field) || !columnTotal(schema.fields[total.field])?.operations.includes(total.op))) return false

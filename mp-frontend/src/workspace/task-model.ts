@@ -60,13 +60,13 @@ export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGran
   return true
 }
 
-// Only the list creator and explicitly visible members may be offered as
+// Only the list owner and explicitly visible members may be offered as
 // assignees on a private list. The server verifies eligibility on every write.
 export function privateAssignees(list?: RecordRow) {
   if (list?.values.private !== true) return
   const allowed = new Set<string>()
-  const creator = list.values.createdById
-  if (typeof creator === 'string') allowed.add(creator)
+  const owner = list.values.ownerId ?? list.values.createdById
+  if (typeof owner === 'string') allowed.add(owner)
   if (Array.isArray(list.values.members)) {
     for (const item of list.values.members) {
       if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string') allowed.add(item.id)

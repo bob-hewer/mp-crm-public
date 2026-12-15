@@ -41,3 +41,48 @@ func TestLegacyPresentationDashboardDates(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+func TestLegacyPresentationPipelineMetric(t *testing.T) {
+	sections := pipelineSections()
+	files := fstest.MapFS{}
+	data := pipelineSections()
+	if err := preparePipelines(data); err != nil {
+		t.Fatal(err)
+	}
+	cat := publishEntities(t, entityCatalog(t, files), files, data)
+	const spec = `"pipelineMetric":{"operation":"stage_duration_avg","pipelineId":"11111111-1234-4123-a123-123456789013","stageId":"11111111-1234-4123-a123-123456789015","from":"2026-01-01T00:00:00Z"}`
+	sections["instancePreferences"] = []byte(`{"dashboard":{"startTab":"main","tabs":[{"id":"main","title":"Home","widgets":[
+		{"id":"time","kind":"analytics","x":0,"y":0,"width":4,"height":3,"analytics":{"type":"chart","objectKey":"Deal",` + spec + `}}
+	]}]}}`)
+	sections["layout:Deal:detail"] = []byte(`{"entity":"Deal","kind":"detail","formatVersion":5,
+		"tabs":[{"id":"info","widgets":[{"kind":"analytics","id":"measure","analytics":{"type":"metric","objectKey":"Deal",` + spec + `}}]}],
+		"cardTabs":[{"id":"first","sectionIds":["info"]}]}`)
+	got, err := ConvertPresentation(cat, sections)
+	if err != nil || len(got.Warnings) != 0 || len(got.Layouts) == 0 || len(got.Preferences) == 0 {
+		t.Fatal(err, got.Warnings)
+	}
+	check := func(item map[string]any, kind string) {
+		t.Helper()
+		metric, _ := item["pipelineMetric"].(map[string]any)
+		if item["kind"] != kind || item["op"] != nil || item["group"] != nil || metric["operation"] != "stage_duration_avg" ||
+			metric["field"] != "status" || metric["stage"] != "won" || metric["from"] != "2026-01-01T00:00:00Z" {
+			t.Fatal(item)
+		}
+	}
+	var dashboard struct{ Tabs []dashboardTab }
+	if err := json.Unmarshal(got.Preferences[0].Values["dashboard"], &dashboard); err != nil || len(dashboard.Tabs) != 1 || len(dashboard.Tabs[0].Widgets) != 1 {
+		t.Fatal(err, dashboard.Tabs)
+	}
+	check(dashboard.Tabs[0].Widgets[0], "horizontal")
+	for _, layout := range got.Layouts {
+		var tabs []cardTab
+		if err := json.Unmarshal(layout.Layout.Content, &tabs); err != nil || len(tabs) == 0 || len(tabs[0].Groups) == 0 {
+			t.Fatal(err)
+		}
+		card := tabs[0].Groups[0].Analytics
+		if card["currentRecord"] != true {
+			t.Fatal(card)
+		}
+		check(card, "metric")
+	}
+}

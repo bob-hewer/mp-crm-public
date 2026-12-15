@@ -36,6 +36,7 @@ const (
 )
 
 type Board struct {
+	Manual  bool          `json:"manual,omitempty"`
 	Object  string        `json:"object"`
 	Query   records.Query `json:"query"`
 	GroupBy string        `json:"groupBy"`
@@ -48,8 +49,9 @@ type Column struct {
 }
 
 type BoardPage struct {
-	Scope   Scope               `json:"scope"`
-	Columns []records.QueryPage `json:"columns"`
+	BoardVersion int64               `json:"boardVersion,omitempty"`
+	Scope        Scope               `json:"scope"`
+	Columns      []records.QueryPage `json:"columns"`
 }
 
 // Limit shares a single root budget between independent page streams.
@@ -61,7 +63,7 @@ func Limit(n, streams int) int {
 }
 
 func (b Board) Pages() ([]records.Query, error) {
-	if len(b.Columns) == 0 || len(b.Columns) > MaxColumns || b.GroupBy == "" ||
+	if len(b.Columns) == 0 || len(b.Columns) > MaxColumns || b.GroupBy == "" || b.Manual && len(b.Query.Sort) > 0 ||
 		b.Query.Fields == nil || b.Query.Cursor != "" || b.Query.CountOnly ||
 		b.Query.Limit < 0 || b.Query.Limit > records.MaxRequestRecords/len(b.Columns) {
 		return nil, records.ErrInvalid
@@ -83,13 +85,15 @@ func (b Board) Pages() ([]records.Query, error) {
 }
 
 type Dataset struct {
-	Object    string        `json:"object"`
-	Kind      string        `json:"kind"`
-	Query     records.Query `json:"query"`
-	MembersOf *Membership   `json:"membersOf,omitempty"`
-	GroupBy   []string      `json:"groupBy,omitempty"`
-	Measures  []Measure     `json:"measures,omitempty"`
-	Before    int64         `json:"before,omitempty"`
+	RecordID       string          `json:"recordId,omitempty"`
+	PipelineMetric *PipelineMetric `json:"pipelineMetric,omitempty"`
+	Object         string          `json:"object"`
+	Kind           string          `json:"kind"`
+	Query          records.Query   `json:"query"`
+	MembersOf      *Membership     `json:"membersOf,omitempty"`
+	GroupBy        []string        `json:"groupBy,omitempty"`
+	Measures       []Measure       `json:"measures,omitempty"`
+	Before         int64           `json:"before,omitempty"`
 }
 
 // Membership identifies a saved card and a plural relation on it. Dataset.Object
@@ -105,10 +109,12 @@ type Measure struct {
 }
 
 type DatasetPage struct {
-	Scope    Scope              `json:"scope"`
-	Records  *records.QueryPage `json:"records,omitempty"`
-	Activity *ActivityPage      `json:"activity,omitempty"`
-	Groups   []Group            `json:"groups,omitzero"`
+	HistoryAvailable *bool              `json:"historyAvailable,omitempty"`
+	HistoryComplete  *bool              `json:"historyComplete,omitempty"`
+	Scope            Scope              `json:"scope"`
+	Records          *records.QueryPage `json:"records,omitempty"`
+	Activity         *ActivityPage      `json:"activity,omitempty"`
+	Groups           []Group            `json:"groups,omitzero"`
 }
 
 type Activity struct {
@@ -129,12 +135,22 @@ type Group struct {
 
 func (d Dataset) Validate() error {
 	q := d.Query
+	if d.RecordID != "" && (!records.ValidID(d.RecordID) || d.MembersOf != nil) {
+		return records.ErrInvalid
+	}
 	if d.Before != 0 && d.Kind != "activity" || q.CountOnly || q.CandidateField != "" || q.Source != nil {
 		return records.ErrInvalid
 	}
 	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !metadata.ValidObjectKey(m.Object) ||
 		!records.ValidID(m.ID) || m.Version <= 0 || m.Version > records.MaxSafeInteger || m.Field == "") {
 		return records.ErrInvalid
+	}
+	if m := d.PipelineMetric; m != nil {
+		if d.Kind != "metric" && d.Kind != "chart" || d.GroupBy != nil || d.Measures != nil || d.MembersOf != nil ||
+			q.Limit != 0 || q.Cursor != "" || q.IncludeTotal || q.Sort != nil || q.Fields != nil || !m.Valid() {
+			return records.ErrInvalid
+		}
+		return nil
 	}
 	switch d.Kind {
 	case "records":
@@ -179,9 +195,8 @@ func (d Dataset) Validate() error {
 }
 
 func (d Dataset) Drilldown(keys []any) (*records.Query, error) {
-	// The table query has no membership operand. Returning an ordinary
-	// drilldown would silently include unrelated rows.
-	if d.MembersOf != nil {
+	// A table query cannot carry the enclosing card restriction.
+	if d.MembersOf != nil || d.RecordID != "" {
 		return nil, nil
 	}
 	q := d.Query

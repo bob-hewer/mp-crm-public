@@ -30,8 +30,8 @@ func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
 	plan := &RestorePlan{Sections: map[string][]byte{
 		"records:User":             entityJSON(row{source: item(source, "Administrator", row{"accountType": "human"}, map[string]string{"contact": contact})}),
 		"records:ResourceSection":  entityJSON(row{people: item(people, "Artists", row{"kind": "person"}, nil), places: item(places, "Rooms", row{"kind": "place"}, nil)}),
-		"records:Performer":        entityJSON(row{person: item(person, "Singer", row{"timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}, "wipLimit": 2}, map[string]string{"contact": contact, "section": people})}),
-		"records:PlanningResource": entityJSON(row{room: item(room, "Studio", row{"timeZone": "UTC", "capacity": 3, "showInCalendar": false, "allBookingUsers": false}, map[string]string{"section": places})}),
+		"records:Performer":        entityJSON(row{person: item(person, "Singer", row{"timeZone": "UTC", "workingHours": []string{"7 23:00-01:00"}, "wipLimit": 2, "allBookingUsers": true}, map[string]string{"contact": contact, "section": people, "managers": source})}),
+		"records:PlanningResource": entityJSON(row{room: item(room, "Studio", row{"timeZone": "UTC", "capacity": 3, "showInCalendar": false, "allBookingUsers": false}, map[string]string{"section": places, "bookingUsers": source})}),
 		"records:Task":             entityJSON(row{task: item(task, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"assignee": source})}),
 		"records:Booking":          entityJSON(row{booking: item(booking, "Session", row{"startAt": start, "scheduledEndAt": end}, map[string]string{"responsible": source})}),
 		"collaboration":            entityJSON(row{"mp_board_booking_session/1": row{"task_id": task, "booking_id": booking}}),
@@ -68,7 +68,11 @@ func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
 	if byID[room].Data.Columns["kind"] != "place" || byID[person].Data.Columns["kind"] != "person" || byID[room].Data.Columns["capacity"] != int64(3) || byID[person].Data.Columns["wipLimit"] != int64(2) {
 		t.Fatal(byID[person], byID[room])
 	}
-	for _, check := range []struct{ id, key, want string }{{person, "contact", local}, {task, "assignee", local}, {booking, "performer", person}, {booking, "task", task}, {slot, "resource", person}} {
+	if byID[room].Data.Columns["allBookingUsers"] != false || byID[room].Data.Columns["allManagers"] != false ||
+		byID[person].Data.Columns["allBookingUsers"] != true || byID[person].Data.Columns["allManagers"] != false {
+		t.Fatal(byID[person], byID[room])
+	}
+	for _, check := range []struct{ id, key, want string }{{person, "contact", local}, {person, "managers", local}, {room, "bookingUsers", local}, {task, "assignee", local}, {booking, "performer", person}, {booking, "task", task}, {slot, "resource", person}} {
 		links := byID[check.id].Data.Relations[check.key]
 		if len(links) != 1 || links[0].ID != check.want {
 			t.Fatal(check, links)
@@ -78,7 +82,7 @@ func TestPreparePlanningRestoresHoursAndContact(t *testing.T) {
 	if len(generated) != 1 || generated[0].ID == booking || byID[generated[0].ID].Data.Columns["start"] != start {
 		t.Fatal(generated)
 	}
-	if !slices.Contains(plan.Warnings, "legacy_permission") || !slices.Contains(plan.Warnings, "legacy_planning") || !slices.Contains(plan.Warnings, "legacy_resource_calendar") {
+	if slices.Contains(plan.Warnings, "legacy_permission") || !slices.Contains(plan.Warnings, "legacy_planning") || !slices.Contains(plan.Warnings, "legacy_resource_calendar") {
 		t.Fatal(plan.Warnings)
 	}
 }

@@ -86,7 +86,11 @@ The client must be able to discover [readable objects and available actions](arc
 
 [Boards, calendars and dashboard widgets](architecture/GO_PRESENTATION.md) must use the same accessible selection as the record table. Users must be able to page a column or calendar source independently, move a card, reschedule an event and open the records behind a chart. Counts, reductions and activity must respect row and field visibility. All-day events must preserve calendar dates across time zones.
 
-A [pipeline](architecture/GO_PIPELINES.md) must enforce the same transitions, required inputs and capacity limits for board moves, actions and API calls. The user must be able to preview a move, see time spent in a stage and reopen a finished card when permitted. A rejected or conflicting move must leave the record, history and follow-up work unchanged.
+Each board must offer automatic and manual ordering across its columns. In automatic mode the browser must place a moved card immediately using the saved sort, then reconcile with the server. In manual mode users must be able to reorder cards within and between columns and retain that order after reopening the board. A failed move must restore the prior position.
+
+A card widget must be able to show a measure for the open record or for records linked to it. Losing a required link or permission must never turn a scoped query into an unrestricted one. Dynamic calendar filters must have consistent boundaries across viewers. Comparisons with the current instant must be independent of display time zones.
+
+A [pipeline](architecture/GO_PIPELINES.md) must enforce the same transitions, required inputs and capacity limits for board moves, actions and API calls. The user must be able to preview a move, see time spent in a stage and reopen a finished card when permitted. A rejected or conflicting move must leave the record, history and follow-up work unchanged. One object can offer several independent pipelines. Each record follows the pipeline selected at creation. Users with history access must be able to compare transition counts and total and average time per stage by pipeline and period. Missing historical data must be apparent.
 
 ### Editing and selecting records in the Go backend
 

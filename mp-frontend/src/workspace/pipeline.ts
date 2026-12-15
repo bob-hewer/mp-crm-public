@@ -5,7 +5,7 @@ export const transition = z.object({
   kind: z.enum(['move', 'cancel', 'complete', 'reopen']), to: z.string(), from: z.string(), required: z.string().array().optional(),
 })
 export const pipeline = z.object({
-  version: z.int(), modelRevision: z.string(), field: z.string(), stage: z.string(),
+  version: z.int(), pipeline: z.string().optional(), modelRevision: z.string(), field: z.string(), stage: z.string(),
   kind: z.enum(['start', 'normal', 'success', 'failure']), transitions: transition.array(),
   history: z.array(z.object({
     stage: z.string(), enteredAt: z.string(), exitedAt: z.string().optional(), durationSeconds: z.int().nonnegative(),
@@ -13,11 +13,18 @@ export const pipeline = z.object({
 })
 export type Edge = z.infer<typeof transition>
 
-export async function transitionRecord(path: string, csrfToken: string, body: {
+type TransitionRequest = {
   modelRevision: string; version: number; to: string; values: RecordValues
-}, idempotencyKey: string) {
+}
+
+export async function previewTransition(path: string, csrfToken: string, body: TransitionRequest) {
   const command = { method: 'POST', csrfToken, body } as const
   recordRow.parse(await request(path + '/transition-preview', command))
+  return command
+}
+
+export async function transitionRecord(path: string, csrfToken: string, body: TransitionRequest, idempotencyKey: string) {
+  const command = await previewTransition(path, csrfToken, body)
   return recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey }))
 }
 

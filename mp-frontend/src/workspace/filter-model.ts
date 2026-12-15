@@ -13,10 +13,12 @@ type Rule = {
   unselected?: boolean; leftFx?: boolean; leftExpression?: string
   rightField?: Attribute; rightFx?: boolean; rightExpression?: string; context?: ContextValue
 }
+const periods = ['currentWeek', 'currentMonth', 'currentQuarter', 'currentYear',
+  'previousWeek', 'previousMonth', 'previousQuarter', 'previousYear'] as const
 const parameter = z.discriminatedUnion('context', [
   z.strictObject({ context: z.literal('actor') }),
   z.strictObject({ context: z.literal('now') }),
-  z.strictObject({ context: z.literal('today'), timeZone: z.string().min(1).max(96).refine(zone => {
+  z.strictObject({ context: z.enum(['today', ...periods]), timeZone: z.string().min(1).max(96).refine(zone => {
     try {
       return !!new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone
     } catch { return false }
@@ -24,11 +26,15 @@ const parameter = z.discriminatedUnion('context', [
 ])
 export type ContextValue = z.infer<typeof parameter>
 
-export function contextChoice({ attr, op, leftFx }: Rule, timeZone?: string): ContextValue | undefined {
-  if (leftFx || attr.collection || op === 'isNull' || list(op)) return
-  if (op === 'has') return attr.target === 'User' ? { context: 'actor' } : undefined
-  if (attr.kind === 'date') return { context: 'today', timeZone }
-  if (attr.kind === 'datetime') return { context: 'now' }
+export function contextChoices({ attr, op, leftFx }: Rule): ContextValue[] {
+  if (leftFx || attr.collection || op === 'isNull' || list(op)) return []
+  if (op === 'has') return attr.target === 'User' ? [{ context: 'actor' }] : []
+  if (attr.kind !== 'date' && attr.kind !== 'datetime') return []
+  // An omitted zone always means UTC. A viewer's calendar preferences
+  // affect literal editing, never the meaning of a shared predicate.
+  const choices: ContextValue[] = [attr.kind === 'date' ? { context: 'today' } : { context: 'now' }]
+  if (op === 'eq' || op === 'ne') choices.push(...periods.map(context => ({ context })))
+  return choices
 }
 
 export type Draft = { id: string; negated: boolean } & (
@@ -165,7 +171,7 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
     // and clock at evaluation time, including on a later use of this preset.
     if ('context' in value.value && !left && !attr.collection && !list(op)) {
       const { data } = parameter.safeParse(value.value)
-      if (data && contextChoice(draft)?.context === data.context) return { ...draft, context: data }
+      if (data && contextChoices(draft).some(item => item.context === data.context)) return { ...draft, context: data }
       return saved
     }
     if (Object.keys(value.value).length !== 1) return saved
@@ -202,7 +208,7 @@ export function encode(draft: Draft): object | undefined {
       if (!draft.rightExpression?.trim() || !allowFx(attr, op)) return
       condition = { ...condition, value: { expr: draft.rightExpression } }
     } else if (op !== 'isNull' && draft.context) {
-      if (contextChoice(draft)?.context !== draft.context.context) return
+      if (!contextChoices(draft).some(item => item.context === draft.context?.context)) return
       condition = { ...condition, value: draft.context }
     } else if (op !== 'isNull' && draft.rightField) {
       if (!compatible(draft, draft.rightField)) return
@@ -219,6 +225,12 @@ export function encode(draft: Draft): object | undefined {
 export function fits(value: object) {
   let count = 0
   function visit(expr: object, depth: number): boolean {
+    // The server compiles a calendar period to a pair of ordered comparisons.
+    const operand = 'value' in expr && expr.value
+    if (isObject(operand) && periods.some(period => period === operand.context)) {
+      count += 2
+      depth++
+    }
     if (++count > 64 || depth > 10) return false
     return !('args' in expr && Array.isArray(expr.args)) || expr.args.every(arg => !isObject(arg) || visit(arg, depth + 1))
   }

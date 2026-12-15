@@ -87,8 +87,22 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 	out := presentation.BoardPage{}
 	err = r.run(ctx, p, func(t *recordTx) error {
 		remaining := queryPageBytes
-		for _, q := range pages {
-			page, err := t.viewPage(b.Object, q)
+		if b.Manual {
+			version, err := t.boardVersion(b.Object, b.GroupBy)
+			if err != nil {
+				return err
+			}
+			out.BoardVersion = version
+		}
+		for i, q := range pages {
+			plan, err := t.viewPlan(b.Object, q)
+			if err != nil {
+				return err
+			}
+			if b.Manual {
+				orderBoard(&plan, b.GroupBy, b.Columns[i].Value, out.BoardVersion)
+			}
+			page, err := t.pageFromSelection(b.Object, q, plan)
 			if err != nil {
 				return err
 			}
@@ -163,6 +177,12 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 		if err != nil {
 			return err
 		}
+		if d.RecordID != "" {
+			// Intersect the live selection with the saved card before any
+			// grouping. A filtered or inaccessible card contributes no rows.
+			plan.from += " AND o.id=" + addArg(&plan.args, d.RecordID) + "::uuid"
+			plan.cursorScope = []byte(d.RecordID)
+		}
 		if d.MembersOf != nil {
 			if err := t.analyticsMembers(&plan, d.Object, *d.MembersOf); err != nil {
 				return err
@@ -176,7 +196,11 @@ func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d 
 		case "activity":
 			out.Activity, err = t.activityPage(d.Object, plan, d.Before, q.Limit)
 		default:
-			out.Groups, err = t.aggregateGroups(d, plan)
+			if d.PipelineMetric != nil {
+				err = t.pipelineGroups(d, plan, &out)
+			} else {
+				out.Groups, err = t.aggregateGroups(d, plan)
+			}
 		}
 		if err != nil {
 			return err

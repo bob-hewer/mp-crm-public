@@ -16,8 +16,9 @@ import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import type { CatalogItem } from './schema'
-import { boardFields } from './board-model'
+import { listFields, type CatalogItem } from './schema'
+import { boardFields, boardSort } from './board-model'
+import { useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields } from './calendar-model'
 import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
 import { useTaskEditor } from './TaskEditor'
@@ -26,6 +27,7 @@ import { taskOrder } from './task-order'
 import { useTaskPlan } from './task-plan'
 
 const Board = lazy(() => import('./Boards').then(module => ({ default: module.Board })))
+const SortDialog = lazy(() => import('./RecordListDialogs').then(module => ({ default: module.SortDialog })))
 const Calendar = lazy(() => import('./Calendar').then(module => ({ default: module.Calendar })))
 const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
 
@@ -79,10 +81,10 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   return { items, sections, isLoading: result.isLoading, isError: result.isError, error: result.error, refetch: result.refetch }
 }
 
-type Props = { dark: boolean; csrfToken: string; scope: string; open: (id: string) => void; catalog?: CatalogItem[] }
+type Props = { dark: boolean; csrfToken: string; scope: string; open: (id: string) => void; catalog?: CatalogItem[]; preferences?: WorkspacePreferences }
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
+export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
@@ -97,6 +99,8 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
   const [context, link] = useState<RecordRow>()
   const targets = contextTargets(catalog)
   const [view, switchView] = useState('list')
+  const [sortOpen, showSort] = useState(false)
+  const personal = useViewSettings('Task', preferences)
   const editor = useTaskEditor({ dark, csrfToken })
   const [hierarchical, setHierarchical] = useState(true)
   // Gantt and resource planning reuse these pages for their loading progress.
@@ -193,6 +197,10 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     attr.key === 'listId' && attr.operators?.includes('eq'))
   const criteria = byList ? { filter: { field: 'listId', op: 'eq', value: scope } } : {}
   const board = descriptor && allowedView && boardFields(descriptor).length > 0
+  const settings = personal.tabs.board
+  const boardOrder = settings?.boardOrder ?? 'automatic'
+  const sort = board && boardSort(descriptor, settings?.sort ?? personal.tabs.table?.sort, undefined)
+  const boardMenu = t('viewOptions')
   const calendar = descriptor && allowedView && calendarFields(descriptor).length > 0
   const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
     descriptor.fields.end?.type === 'datetime'
@@ -230,7 +238,15 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
               onClick: () => setHierarchical(value => !value) },
             { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
           ]} />} />
-      {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban} />}
+      {board && <ViewTab active={selected === 'board'} value="board" name={text('boardView')} icon={IconLayoutKanban}
+        actions={<ActionMenu label={boardMenu} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={boardMenu} />}
+          items={[
+            ...(['automatic', 'manual'] as const).map(mode => ({
+              id: mode, label: i18n._('board.' + mode), disabled: boardOrder === mode,
+              onClick: () => personal.update('board', { boardOrder: mode }),
+            })),
+            { id: 'sort', label: t('sortOrder'), onClick: () => showSort(true) },
+          ]} />} />}
       {calendar && <ViewTab active={selected === 'calendar'} value="calendar" name={text('calendar')} icon={IconCalendar} />}
       {gantt && <ViewTab active={selected === 'gantt'} value="gantt" name={text('gantt')} icon={IconChartGantt} />}
       {gantt && <ViewTab active={selected === 'planning'} value="planning" name={text('planning')} icon={IconUsers} />}
@@ -256,8 +272,19 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [] }: Props) {
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="flex min-h-0 flex-1 flex-col">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        {selected === 'board' ? <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
-          options={{ groupBy: 'status' }} criteria={criteria} /> :
+        {selected === 'board' ? <>
+          {!!personal.failure && <div className="flex items-center gap-2">
+            <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
+            <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
+          </div>}
+          {sortOpen && <SortDialog dark={dark} csrfToken={csrfToken} schema={descriptor} available={listFields(descriptor)} order={sort || undefined}
+            close={() => showSort(false)} apply={order => {
+              personal.update('board', { boardOrder: 'automatic', sort: [...order ?? []] })
+              showSort(false)
+            }} />}
+          <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
+            options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
+        </> :
           selected === 'calendar' ? <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} criteria={criteria} /> :
           loadState ?? <TaskGantt key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
             catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}

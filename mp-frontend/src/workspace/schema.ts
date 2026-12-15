@@ -30,6 +30,10 @@ const field = z.object({
 export type FieldInfo = z.infer<typeof field>
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(),
+  pipelines: z.object({
+    key: z.string(), field: z.string(), label: z.string(), selector: z.string().optional(),
+    stages: z.string().array(), start: z.string(),
+  }).array().optional(),
   fields: z.record(z.string(), field),
 })
 export type Schema = z.infer<typeof recordSchema>
@@ -208,6 +212,8 @@ export function factoryCaptions(object: string, locale: string) {
       field(key: string) {
         if (key === 'booking') return text.Booking
         if (key === 'quantity') return text.units
+        if (object === 'PlanningResource' && (key === 'allBookingUsers' || key === 'bookingUsers' ||
+          key === 'allManagers' || key === 'managers')) return text[key]
         if (['name', 'kind', 'timeZone', 'capacity', 'wipLimit', 'contact', 'section', 'resource', 'weekday',
           'startMinute', 'endMinute', 'start', 'end', 'performer', 'task'].includes(key)) return text[key as keyof typeof text]
       },

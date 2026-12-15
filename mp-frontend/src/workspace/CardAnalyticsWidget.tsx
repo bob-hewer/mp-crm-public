@@ -21,11 +21,13 @@ export default function CardAnalyticsWidget({ dark, csrfToken, widget, object, i
   // The target may have changed since publication. Never drop the card
   // predicate or substitute another relation when the original disappears.
   const link = cardLinks(source.data, object).find(item => item.key === widget.relationField)
-  if (!link || !id) return <Alert dark={dark} tone="warning" title={i18n._('board.invalidSource')} />
-  const scope = { field: link.key, op: 'has', value: id }
-  const filter = conjunction(widget.filter ? [widget.filter, scope] : [scope])
+  if (!id || (widget.currentRecord ? widget.object !== object || !!widget.relationField : !link)) {
+    return <Alert dark={dark} tone="warning" title={i18n._('board.invalidSource')} />
+  }
+  const scope = link && { field: link.key, op: 'has', value: id }
+  const filter = scope ? conjunction(widget.filter ? [widget.filter, scope] : [scope]) : widget.filter
   return <div className="flex max-h-96 min-h-0 flex-col overflow-auto p-2">
-    <DashboardWidget widget={widget} schema={source.data} csrfToken={csrfToken} dark={dark}
+    <DashboardWidget widget={widget} recordId={widget.currentRecord ? id : undefined} schema={source.data} csrfToken={csrfToken} dark={dark}
       criteria={{ filter, search: widget.search }} open={record => onOpen?.(widget.object, record)} />
   </div>
 }

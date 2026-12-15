@@ -360,8 +360,6 @@ func DestinationField(source, field string) string {
 		return "board"
 	case "Task.stageId":
 		return "status"
-	case "TaskList.owner":
-		return "members"
 	case "TaskList.isPrivate":
 		return "private"
 	case "Booking.responsible":

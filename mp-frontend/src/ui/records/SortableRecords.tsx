@@ -30,6 +30,7 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   columns: readonly Column[]
   rowId: (record: T) => string
   onMove: (record: T, column: Column, index: number) => void
+  automaticIndex?: (record: T, column: Column) => number
   sensors?: ComponentProps<typeof DragDropProvider>['sensors']
   preview: (record: T, keyboard: boolean) => ReactNode
   children: (column: Column, records: T[], active: boolean) => ReactNode
@@ -86,7 +87,7 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number):
 // Each group is a column. Boards and lists share pointer tracking,
 // keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
-  columns, label, className, onMove, rowId, sensors, preview, children,
+  columns, label, className, onMove, rowId, sensors, preview, children, automaticIndex,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
@@ -95,6 +96,9 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   const activeId = drag?.id
   const recordById = (id: string) => columns.flatMap(column => column.records).find(record => rowId(record) === id)
   const dragged = activeId !== undefined ? recordById(activeId) : undefined
+  const slot = drag?.slot
+  const previewSlot = automaticIndex && dragged !== undefined &&
+    columns.some(column => column.id === slot?.column && column.records.includes(dragged)) ? undefined : slot
   const update = useCallback((slot?: Slot) => setDrag(previous => {
     if (!previous || previous.slot?.column === slot?.column && previous.slot?.index === slot?.index) return previous
     return { id: previous.id, slot }
@@ -158,18 +162,20 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
           : drag?.slot
         if (!slot || record === undefined) return
         const destination = columns.find(column => column.id === slot.column)
-        if (!destination || destination.records[slot.index] === record) return
+        if (!destination || destination.records[slot.index] === record || automaticIndex && destination.records.includes(record)) return
         if (activatorEvent instanceof KeyboardEvent && target?.element instanceof HTMLButtonElement && !isSortable(target)) {
           // A collapsed destination hides the row when the drop completes.
           target.element.focus({ preventScroll: true })
         }
-        onMove(record, destination, slot.index)
+        onMove(record, destination, automaticIndex?.(record, destination) ?? slot.index)
       }}>
       <section ref={viewport} aria-label={label} className={className}>
         {columns.map(column => {
-          const records = drag?.slot ? column.records.filter(record => record !== dragged) : [...column.records]
-          const active = drag?.slot?.column === column.id
-          if (drag?.slot && active && dragged !== undefined) records.splice(drag.slot.index, 0, dragged)
+          const records = previewSlot ? column.records.filter(record => record !== dragged) : [...column.records]
+          const active = previewSlot?.column === column.id
+          if (previewSlot && active && dragged !== undefined) {
+            records.splice(automaticIndex?.(dragged, column) ?? previewSlot.index, 0, dragged)
+          }
           return children(column, records, active)
         })}
       </section>

@@ -19,6 +19,7 @@ const base: Widget = {
 const common = { update: true, create: true, multiple: false }
 const attribute = { role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }
 const schema: Schema = {
+  pipelines: [{ field: 'phase', key: 'sales', label: 'Sales', stages: ['new', 'done'], start: 'new' }],
   object: 'Deal', revision: 'v1', maxHops: 2, titleField: 'name',
   fields: {
     name: { ...common, type: 'short_text', attributes: [{ ...attribute, key: 'name' }] },
@@ -36,6 +37,34 @@ const group = { keys: ['new'], values: ['12.57'], drilldown }
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('selects historic visits independently of current stage, flags incomplete totals and blocks removed stages', async () => {
+  const pipelineMetric = { field: 'phase', pipeline: 'sales', stage: 'new', operation: 'stage_duration_avg' as const }
+  const widget = { ...base, op: undefined, pipelineMetric }
+  const { bodies } = mount([widget, { ...widget, id: 'old', pipelineMetric: { ...pipelineMetric, stage: 'removed' } }],
+    () => ({ historyAvailable: true, historyComplete: false, groups: [{ keys: [], values: ['125.75'] }] }))
+  expect(await screen.findByText('125.75 s')).toBeVisible()
+  expect(screen.getByText(/history is incomplete/i)).toBeVisible()
+  expect(screen.getByText(/source has changed/)).toBeVisible()
+  expect(bodies()).toEqual([{ object: 'Deal', kind: 'metric', pipelineMetric, query: criteria }])
+})
+
+it('preserves a formerly single pipeline and never substitutes for an explicitly removed one', async () => {
+  const metric = { field: 'phase', operation: 'transition_count' as const }
+  const { bodies } = mount([{ ...base, op: undefined, pipelineMetric: metric },
+    { ...base, op: undefined, id: 'old', pipelineMetric: { ...metric, pipeline: 'removed' } }],
+    () => ({ historyAvailable: true, historyComplete: true, groups: [{ keys: [], values: [5] }] }))
+  expect(await screen.findByText('5')).toBeVisible()
+  expect(screen.getByText(/source has changed/)).toBeVisible()
+  expect(bodies()).toEqual([{ object: 'Deal', kind: 'metric', pipelineMetric: { ...metric, pipeline: 'sales' }, query: criteria }])
+})
+
+it('keeps the incomplete-history warning on an empty stage chart', async () => {
+  const pipelineMetric = { field: 'phase', pipeline: 'sales', operation: 'transition_count' as const }
+  mount([{ ...base, op: undefined, kind: 'bar', pipelineMetric }],
+    () => ({ historyAvailable: true, historyComplete: false, groups: [] }))
+  expect(await screen.findByText(/history is incomplete/i)).toBeVisible()
 })
 
 type Body = { kind: string; query: { cursor?: string }; before?: number }

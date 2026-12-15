@@ -1,10 +1,74 @@
 package expressions
 
 import (
-	"mpcrm/internal/core/records"
+	"fmt"
 	"testing"
 	"time"
+
+	"mpcrm/internal/core/records"
 )
+
+func TestCalendarPeriods(t *testing.T) {
+	env := Environment{Now: time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)}
+	for _, tc := range []struct{ context, start, end string }{
+		{"currentWeek", "2025-12-29", "2026-01-05"},
+		{"previousWeek", "2025-12-22", "2025-12-29"},
+		{"currentMonth", "2026-01-01", "2026-02-01"},
+		{"previousMonth", "2025-12-01", "2026-01-01"},
+		{"currentQuarter", "2026-01-01", "2026-04-01"},
+		{"previousQuarter", "2025-10-01", "2026-01-01"},
+		{"currentYear", "2026-01-01", "2027-01-01"},
+		{"previousYear", "2025-01-01", "2026-01-01"},
+	} {
+		for _, operator := range []string{"=", "!="} {
+			n, err := Parse(nil, "date "+operator+" $context."+tc.context)
+			if err != nil || !n.UsesClock() {
+				t.Fatal(tc, err)
+			}
+			for _, date := range []any{tc.start, tc.end, nil} {
+				want := date != nil && (date == tc.start) == (operator == "=")
+				got, err := env.Evaluate(n, func(string) (Value, error) { return Value{Kind: "date", Data: date}, nil })
+				if err != nil || got != truth(want) {
+					t.Fatal(tc, operator, date, got, err)
+				}
+			}
+		}
+	}
+	// Use a single parsed predicate across the year boundary. Neither the
+	// caller's local zone nor a client's date may determine the bounds.
+	for _, tc := range []struct {
+		context, zone, now, value string
+		want                      Truth
+	}{
+		{"currentYear", "Europe/Moscow", "2026-12-31T21:00:00Z", "2027-01-01T00:00:00+03:00", True},
+		{"currentYear", "UTC", "2026-12-31T21:00:00Z", "2027-01-01T00:00:00+03:00", True},
+		{"currentYear", "UTC", "2027-01-01T00:00:00Z", "2027-01-01T00:00:00+03:00", False},
+		{"currentWeek", "America/New_York", "2026-03-08T22:00:00Z", "2026-03-09T03:59:59Z", True},
+		{"currentWeek", "America/New_York", "2026-03-08T22:00:00Z", "2026-03-09T04:00:00Z", False},
+	} {
+		n, err := Parse([]byte(fmt.Sprintf(`{"field":"at","op":"eq","value":{"context":%q,"timeZone":%q}}`, tc.context, tc.zone)), "")
+		if err != nil {
+			t.Fatal(tc, err)
+		}
+		env.Now, err = time.Parse(time.RFC3339, tc.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := env.Evaluate(n, func(string) (Value, error) { return Value{Kind: "datetime", Data: tc.value}, nil })
+		if err != nil || got != tc.want {
+			t.Fatal(tc, got, err)
+		}
+	}
+	for _, text := range []string{"at > $context.currentMonth", "at = $context.unknown", "at = $context.currentQuarter"} {
+		n, err := Parse(nil, text)
+		if err == nil {
+			_, err = env.Evaluate(n, func(string) (Value, error) { return Value{Kind: "text", Data: "bad"}, nil })
+		}
+		if err == nil {
+			t.Error("accepted incompatible period", text)
+		}
+	}
+}
 
 func TestEnvironmentInputs(t *testing.T) {
 	id := records.NewID()

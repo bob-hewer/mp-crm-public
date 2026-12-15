@@ -1,3 +1,4 @@
+import { Temporal } from 'temporal-polyfill'
 import { z } from 'zod'
 
 // Dashboards, card widgets and saved analytics tabs share the same query
@@ -24,15 +25,41 @@ export const summary = z.strictObject({
 })
 export type Summary = z.infer<typeof summary>
 
+export const pipelineOperations = ['transition_count', 'stage_duration_total', 'stage_duration_avg'] as const
+const instant = z.iso.datetime({ offset: true }).refine(value => {
+  try {
+    Temporal.Instant.from(value)
+    return true
+  } catch {
+    return false
+  }
+})
+export const pipelineMetric = z.strictObject({
+  operation: z.enum(pipelineOperations), field: key, pipeline: key.optional(), stage: key.optional(),
+  from: instant.optional(), to: instant.optional(),
+}).refine(value => {
+  if (!value.from || !value.to) return true
+  try {
+    return Temporal.Instant.compare(value.from, value.to) < 0
+  } catch {
+    return false
+  }
+})
+export type PipelineMetric = z.infer<typeof pipelineMetric>
+
 export const widgetSource = z.strictObject({
   id: key, title: dashboardTitle, object: key, kind: z.enum(widgetKinds),
   op: totalOperation.optional(), field: key.optional(), group: key.optional(), unit: unit.optional(),
-  summary: summary.optional(),
+  summary: summary.optional(), pipelineMetric: pipelineMetric.optional(),
   fields: key.array().optional(), search: z.string().optional(), filter: z.record(z.string(), z.json()).optional(),
-}).refine(value => value.kind === 'summary'
+}).refine(value => value.pipelineMetric
+  ? (isChart(value.kind) || value.kind === 'metric') && !value.op && !value.field && !value.group &&
+    !value.unit && !value.summary && !value.fields
+  : value.kind === 'summary'
   ? value.summary && !value.op && !value.group && !value.field && !value.unit && !value.fields
   : !value.summary && value.op && (!isChart(value.kind) || value.group) &&
     (value.op === 'count' || value.field) && (value.kind !== 'table' || value.fields?.length))
 export type WidgetSource = z.infer<typeof widgetSource>
-export const cardAnalytics = widgetSource.safeExtend({ relationField: key })
+export const cardAnalytics = widgetSource.safeExtend({ relationField: key.optional(), currentRecord: z.literal(true).optional() })
+  .refine(value => !!value.relationField !== !!value.currentRecord)
 export type CardAnalytics = z.infer<typeof cardAnalytics>

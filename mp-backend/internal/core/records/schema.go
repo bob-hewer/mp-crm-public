@@ -14,6 +14,7 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	Pipelines     []PipelineDescription       `json:"pipelines,omitempty"`
 	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
 	Validation    *ValidationProfile          `json:"validation,omitempty"`
 	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
@@ -23,6 +24,15 @@ type RecordSchema struct {
 	Fields        map[string]FieldDescription `json:"fields"`
 	MaxHops       int                         `json:"maxHops"`
 }
+type PipelineDescription struct {
+	Key      string   `json:"key"`
+	Label    string   `json:"label"`
+	Selector string   `json:"selector,omitempty"`
+	Field    string   `json:"field"`
+	Stages   []string `json:"stages"`
+	Start    string   `json:"start"`
+}
+
 type FieldDescription struct {
 	Document    *document.Schema             `json:"document,omitempty"`
 	Type        string                       `json:"type"`
