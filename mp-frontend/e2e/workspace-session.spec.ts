@@ -247,8 +247,12 @@ test('the inbox opens below the header bell, follows the dark shell and closes w
   await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
   const button = (await bell.boundingBox())!
   const panel = (await popup.boundingBox())!
-  expect(panel.x + panel.width).toBeCloseTo(button.x + button.width, 0)
-  expect(panel.y - button.y - button.height).toBeCloseTo(8, 0)
+  // The bell can sit on a half pixel inside the bordered header. Floating UI
+  // snaps the positioner's origin to device pixels after applying the offset.
+  const ratio = await page.evaluate(() => window.devicePixelRatio)
+  const snap = (value: number) => Math.round(value * ratio) / ratio
+  expect(panel.x).toBeCloseTo(snap(button.x + button.width - panel.width))
+  expect(panel.y).toBeCloseTo(snap(button.y + button.height + 8))
   await expect(popup.getByText('Не прочитано', { exact: true })).toBeVisible()
   await popup.getByRole('button', { name: 'Отметить прочитанным' }).click()
   await expect(popup.getByText('Прочитано', { exact: true })).toBeVisible()
@@ -259,7 +263,9 @@ test('the inbox opens below the header bell, follows the dark shell and closes w
   await page.keyboard.press('Escape')
   await expect(popup).toBeHidden()
   await bell.click()
-  await page.getByTestId('work-area').click()
+  await expect(popup).toBeVisible()
+  // The right-aligned panel can overlap the centre of the work area.
+  await page.getByTestId('work-area').click({ position: { x: 32, y: 180 } })
   await expect(popup).toBeHidden()
 })
 
