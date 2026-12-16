@@ -51,7 +51,7 @@ it('inherits board defaults and creates a draft only from an active allowed colu
   { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
   fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
   expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
-  expect(screen.queryByRole('button', { name: 'New record · Done' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'New record · Done' })).toBeDisabled()
   const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
   expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
 })
@@ -237,33 +237,27 @@ it('projects color dependencies once without exposing them as card details, and 
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'flag'])
 })
 
-it.each([
-  { defaults: undefined, columns: undefined, colored: true },
-  { defaults: false, columns: undefined, colored: false },
-  { defaults: false, columns: true, colored: true },
-  { defaults: true, columns: false, colored: false },
-])('uses catalog colors for visible statuses independently of column settings $defaults/$columns', async ({ defaults, columns, colored }) => {
+it.each([true, false])('keeps the catalog marker on a neutral pipeline with colorColumns=%s', async columns => {
   const phase = { ...schema.fields.phase, settings: {
     optionSource: { kind: 'catalog', catalogId: id },
     options: [{ key: 'new', label: 'New', color: '#FBEAAC' }, { key: 'done', label: 'Done', color: '#19355A' }],
   } }
-  const model = { ...schema, fields: { ...schema.fields, phase }, views: { kanbanColorColumns: defaults },
+  const model = { ...schema, fields: { ...schema.fields, phase },
     pipelines: [{ field: 'phase', key: '', label: 'Sales', stages: ['new', 'done'], start: 'new' }] }
   const hidden = { ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', ruleStates: { phase: { visible: false } } }
   const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row, hidden], total: 2 }, { items: [], total: 0 }] }),
     { schema: model, fixedPipeline: true, options: { groupBy: 'phase', boardPipeline: '', colorColumns: columns } })
   const lane = await screen.findByRole('region', { name: 'New' })
   const [shown, suppressed] = within(lane).getAllByRole('article')
-  const badge = within(shown).getByText('New').closest<HTMLElement>('.tag-frame')
-  expect(badge?.style.getPropertyValue('--color-control-accent')).toBe('#FBEAAC')
-  expect(badge?.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-black)')
+  expect(shown).toHaveTextContent('New')
+  expect(shown).not.toHaveTextContent(id.slice(0, 8))
   expect(shown).not.toHaveAttribute('style')
   expect(suppressed).not.toHaveTextContent('New')
   expect(suppressed.querySelector('.tag-frame')).toBeNull()
-  expect(lane.style.borderTopColor).toBe(colored ? '#FBEAAC' : '')
-  expect(lane.style.getPropertyValue('--color-record-lane')).toContain('#FBEAAC')
+  expect(lane.style.borderTopColor).toBe('#FBEAAC')
+  expect(lane.style.backgroundColor).toBe('')
   const heading = within(lane).getByRole('heading', { name: 'New' })
-  expect(heading.querySelector<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe(colored ? '#FBEAAC' : '')
+  expect(heading.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#FBEAAC')
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
 })
 
@@ -277,9 +271,18 @@ it('leaves non-stage columns neutral when their colors are disabled, even with a
   const lane = await screen.findByRole('region', { name: 'New' })
   expect(lane.style.borderTopColor).toBe('')
   expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
-  const badge = within(lane).getByRole('article').querySelector<HTMLElement>('.tag-frame')
-  expect(badge?.style.getPropertyValue('--color-control-accent')).toBe('#19355A')
-  expect(badge?.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-white)')
+  expect(within(lane).getByRole('article')).toHaveTextContent('New')
+})
+
+it('reorders only visible columns and retains hidden keys when moving a heading', async () => {
+  const updateSettings = vi.fn()
+  const phase = { ...schema.fields.phase, settings: { options: ['First', 'Hidden', 'Last'] } }
+  mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }),
+    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: { groupBy: 'phase', hidden: ['Hidden', null] }, updateSettings })
+  const lane = await screen.findByRole('region', { name: 'First' })
+  const heading = within(lane).getByRole('heading', { name: 'First' })
+  fireEvent.keyDown(heading, { key: 'ArrowRight', shiftKey: true })
+  expect(updateSettings).toHaveBeenCalledWith({ groupBy: 'phase', laneOrder: ['Last', 'Hidden', 'First', null] })
 })
 
 it('previews the inherited option color instead of selecting a palette override until the user chooses one', async () => {

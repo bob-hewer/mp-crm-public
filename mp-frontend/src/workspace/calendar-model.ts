@@ -1,7 +1,7 @@
 import { addHours, parseISO } from 'date-fns'
 import { Temporal } from 'temporal-polyfill'
 import { z } from 'zod'
-import { page, recordRow, RecordRequestError, request } from '../records'
+import { page, recordRow, RecordRequestError, request, taskPage } from '../records'
 import { systemZone } from './preferences'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import { objectKey, options, type RelationTable, type Schema } from './schema'
@@ -29,7 +29,7 @@ function startOfDay(raw: string, zone: string, offset = 0) {
   return new Date(day.toZonedDateTime(zone).epochMilliseconds)
 }
 export type Source = Mapping & {
-  object: string; label?: string; revision?: string
+  object: string; label?: string; revision?: string; taskScope?: string
   membersOf?: Membership; extra?: string[]; order?: ReturnType<typeof boardTerms>
   criteria?: Criteria; colors?: Record<string, string>; color?: string
 }
@@ -46,12 +46,18 @@ export const calendarDisplay = z.strictObject({
 }).refine(value => value.startHour < value.endHour)
 export type Display = z.infer<typeof calendarDisplay>
 export const initialDisplay: Display = { period: 'month', startHour: 0, endHour: 24 }
+const taskScopeKey = z.union([recordRow.shape.id, z.string().refine(value =>
+  value.startsWith('crm-') && objectKey.safeParse(value.slice(4)).success)])
 export const globalCalendar = z.strictObject({
-  hidden: objectKey.array().optional(), objects: z.record(objectKey, calendarMapping).optional(),
+  hidden: z.union([objectKey, taskScopeKey]).array().optional(), objects: z.record(objectKey, calendarMapping).optional(),
   colorByObject: z.boolean().optional(), display: calendarDisplay.optional(),
 })
 export type GlobalCalendar = z.infer<typeof globalCalendar>
-export type CalendarSource = { schema: Schema; label: string; color?: string }
+export type CalendarSource = { schema: Schema; label: string; color?: string; icon?: string; taskScope?: string }
+
+export function calendarSourceKey(item: CalendarSource) {
+  return item.taskScope ?? item.schema.object
+}
 
 // Related calendars use the configured option order. Automatic boards must
 // follow the server's scalar order when inserting a provisional card.
@@ -146,18 +152,37 @@ export function timeFields(schema: Schema, start: string, kind: 'integer' | 'boo
   })
 }
 
+function calendarColors(schema: Schema, colorField?: string) {
+  if (colorField) return Object.fromEntries(options(schema.fields[colorField])
+    .flatMap(item => item.color ? [[item.key, item.color]] : []))
+}
+
 export function configuredSource(schema: Schema, mapping: Mapping): Source | undefined {
   const { startField, endField, titleField, colorField, allDayField, durationField } = mapping
   if (!calendarFields(schema).includes(startField) || endField && !calendarFields(schema, startField).includes(endField) ||
       allDayField && !timeFields(schema, startField, 'boolean').includes(allDayField) ||
       durationField && !timeFields(schema, startField, 'integer').includes(durationField) ||
       titleField && !titleFields(schema).includes(titleField) || colorField && !enumColors(schema).includes(colorField)) return
-  const colors = colorField ? Object.fromEntries(options(schema.fields[colorField])
-    .flatMap(item => item.color ? [[item.key, item.color]] : [])) : undefined
-  return { object: schema.object, revision: schema.revision, ...mapping, colors }
+  return { object: schema.object, revision: schema.revision, ...mapping, colors: calendarColors(schema, colorField) }
 }
 
-type Stream = { index: number; limit: number; cursor?: string }
+// Task selections are filtered by their actual schedule on the server.
+// Never substitute an audit field or a different calendar mapping here.
+export function taskCalendarSource(schema: Schema, taskScope: string, mapping?: Mapping): Source | undefined {
+  if (schema.object !== 'Task' || schema.views?.calendarEnabled === false || !taskScopeKey.safeParse(taskScope).success ||
+    schema.fields.start?.type !== 'datetime' || schema.fields.end?.type !== 'datetime') return
+  const titles = titleFields(schema)
+  const titleField = [mapping?.titleField, schema.titleField, 'name'].find(key => key && titles.includes(key))
+  const colorField = mapping?.colorField && enumColors(schema).includes(mapping.colorField) ? mapping.colorField : undefined
+  return {
+    object: schema.object, revision: schema.revision, taskScope, startField: 'start', endField: 'end', titleField,
+    durationField: schema.fields.duration?.attributes[0]?.kind === 'integer' ? 'duration' : undefined,
+    allDayField: schema.fields.allDay?.attributes[0]?.kind === 'boolean' ? 'allDay' : undefined,
+    colorField, colors: calendarColors(schema, colorField),
+  }
+}
+
+type Stream = { index: number; limit: number; cursor?: string; offset?: number }
 const pageSize = 200
 const batchSize = 16
 
@@ -187,7 +212,28 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   return result
 }
 
-export async function loadCalendar(source: Source, range: Interval, csrfToken: string, cursor?: string, signal?: AbortSignal) {
+async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, range: Interval, csrfToken: string,
+  signal?: AbortSignal) {
+  const value = taskScopeKey.parse(source.taskScope)
+  const selection = value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4) } : { scope: 'list', id: value }
+  const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
+    .filter(field => field !== undefined)
+  const body = { ...selection, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
+  const result = taskPage.parse(await request('tasks/query', { method: 'POST', body, csrfToken }, signal))
+  if (result.nextOffset !== undefined && result.nextOffset <= offset) throw new RecordRequestError(409)
+  const key = source.allDayField
+  const items = result.items.map(row => ({ source: index, row,
+    allDay: !!key && row.ruleStates?.[key]?.visible !== false && row.values[key] === true }))
+  return { items, next: result.nextOffset === undefined ? undefined : { index, limit, offset: result.nextOffset } }
+}
+
+export async function loadCalendar(source: Source, range: Interval, csrfToken: string, cursor?: string | number, signal?: AbortSignal) {
+  if (source.taskScope) {
+    if (typeof cursor === 'string') throw new RecordRequestError(400)
+    const result = await taskWindow(source, { index: 0, limit: pageSize, offset: cursor }, range, csrfToken, signal)
+    return { scope: undefined, items: result.items, nextCursor: result.next?.offset }
+  }
+  if (typeof cursor === 'number') throw new RecordRequestError(400)
   const result = await batch([source], [{ index: 0, cursor, limit: pageSize }], range, csrfToken, signal)
   return { scope: result.scope, items: result.items, ...result.sources[0] }
 }
@@ -196,7 +242,10 @@ export async function loadCalendar(source: Source, range: Interval, csrfToken: s
 // response index is local to the current batch, not the workspace selection.
 export async function loadCalendarStreams(sources: Source[], streams: Stream[], range: Interval, csrfToken: string,
   signal?: AbortSignal, previous?: z.infer<typeof scope>) {
-  const pending = streams.slice(0, pageSize)
+  if (!streams.length) throw new RecordRequestError(400)
+  const selected = streams.slice(0, pageSize)
+  const pending = selected.filter(stream => !sources[stream.index].taskScope)
+  const tasks = selected.filter(stream => sources[stream.index].taskScope)
   const next = streams.slice(pageSize)
   const items: z.infer<typeof event>[] = []
   let current = previous && { ...previous }
@@ -215,8 +264,16 @@ export async function loadCalendarStreams(sources: Source[], streams: Stream[], 
       if (nextCursor) next.push({ ...chunk[index], cursor: nextCursor })
     })
   }
-  if (!current) throw new RecordRequestError(400)
-  return { scope: { ...current, objects: Array.from(objects) }, items, next }
+  // Unlike presentation pages, task pages have an offset and no journal cursor.
+  for (let offset = 0; offset < tasks.length; offset += batchSize) {
+    const results = await Promise.all(tasks.slice(offset, offset + batchSize).map(stream =>
+      taskWindow(sources[stream.index], stream, range, csrfToken, signal)))
+    for (const result of results) {
+      items.push(...result.items)
+      if (result.next) next.push(result.next)
+    }
+  }
+  return { scope: current && { ...current, objects: Array.from(objects) }, items, next }
 }
 
 export function calendarEntry(source: Source, { row, allDay }: z.infer<typeof event>, zone = systemZone) {
@@ -266,7 +323,10 @@ export function workspaceEntries(sources: Source[], pages: EventPage[], zone = s
     const source = sources[item.source]
     const entry = calendarEntry(source, item, zone)
     if (!entry) continue
-    const id = item.source + ':' + source.object + ':' + entry.id
+    // A task can be in a list and also linked to more than one CRM object.
+    const id = source.taskScope ? 'Task:' + entry.id : item.source + ':' + source.object + ':' + entry.id
+    const previous = entries.get(id)
+    if (source.taskScope && previous && previous.entry.version >= entry.version) continue
     entries.set(id, { entry: { ...entry, id }, source, row: item.row })
   }
   // The server pages chronologically. Rank all loaded rows together before

@@ -108,6 +108,8 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
         sidebarFolders?: Record<string, boolean>
         cardSections?: WorkspaceSnapshot['personal']['values'][string]
         dashboard?: WorkspaceSnapshot['personal']['values'][string]
+        taskViews?: WorkspaceSnapshot['personal']['values'][string]
+        taskNavigation?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }

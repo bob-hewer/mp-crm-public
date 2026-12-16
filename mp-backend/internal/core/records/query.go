@@ -60,6 +60,7 @@ type Query struct {
 	// LiveOffset jumps to a window in a virtualized table. Normal HTTP
 	// queries accept only cursors, and the next cursor skips no extra rows.
 	LiveOffset     int             `json:"-"`
+	ID             string          `json:"id,omitempty"`
 	RelatedFields  []string        `json:"relatedFields,omitempty"`
 	CandidateField string          `json:"candidateField,omitempty"`
 	Source         *QuerySource    `json:"source,omitempty"`

@@ -1,6 +1,6 @@
 # Tasks in Go
 
-[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard and TaskType are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. Use [presentation queries](GO_PRESENTATION.md) for the board and calendar. The browser has additional workspace and planning operations below. All examples use the `/api/web` prefix.
+[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard and TaskType are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. The browser uses [workspace queries](#browser-workspace) for scoped task lists, boards and calendars. [Presentation queries](GO_PRESENTATION.md) remain available for record views. All examples use the `/api/web` prefix.
 
 The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
 
@@ -18,7 +18,7 @@ On those earlier installations, the first publication adding the native fields c
 
 ## Visibility and assignments
 
-A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
+A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). Set the list's optional `icon` and `color` using the [catalog icon and color conventions](QUERY_API_GO.md#object-catalog-and-row-actions). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
 
 Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurring tasks use the ordered keys in `tags`. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
 
@@ -42,7 +42,7 @@ The two writes share the record transaction, caller permissions and preview roll
 
 ## Browser workspace
 
-[Quick entry](../../mp-frontend/src/workspace/TaskQuickForm.tsx) opens an inline [creation draft](RECORDS.md#editing-a-server-side-draft) below the view tabs. The title receives focus. The lower row offers the editable schedule, priority, list, tags, type and assignee. Today, tomorrow and next Monday set a whole local day in the user's time zone, including daylight saving transitions. A task supports one reminder offset in minutes. Enter submits from the title and Escape discards the draft. Leaving the form collapses it and retains edits while the scope stays mounted. Invalid input and failed submissions keep the form open. Subtasks use the parent-aware editor.
+[Quick entry](../../mp-frontend/src/workspace/TaskQuickForm.tsx) expands downward on focus in the List tab or in an eligible board column. The first edit or a control requiring candidate permissions opens a [private creation draft](RECORDS.md#editing-a-server-side-draft). Priority sits beside the title. The lower row uses the card schedule editor and shortcuts for today, tomorrow and next Monday in the user’s time zone. List entry adds tags and a popover for further fields. Compact board entry supplies the destination. Enter submits from the title. Escape or leaving the whole control, including its popovers, discards the draft without a confirmation. Subtasks use the parent-aware editor.
 
 Send JSON to `POST /tasks/query`. A response contains `items` in the usual record format, optional `unseen` task IDs for the caller and an optional `nextOffset`. Supply `limit` from 1 to 200 (default 50) and `offset` from zero. The server applies visibility before pagination.
 
@@ -52,12 +52,22 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | --- | --- |
 | `{"scope":"all"}` | Active visible tasks |
 | `{"scope":"inbox"}` | Open and in-progress assignments for the caller |
+| `{"scope":"mine"}` | All visible tasks assigned to the caller, including completed tasks |
+| `{"scope":"today","timeZone":"Europe/Berlin"}` | Tasks scheduled during the local day or due that day |
+| `{"scope":"week","weekStart":"monday","timeZone":"Europe/Berlin"}` | Tasks scheduled during the selected seven local days or due in the period |
+| `{"scope":"overdue"}` | Unfinished tasks with a past deadline, using the scheduled end if the deadline is absent |
 | `{"scope":"digest"}` | Inbox tasks due within 24 hours or overdue |
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
 | `{"scope":"crm","object":"Order"}` | Tasks placed in this CRM source or linked to its readable records without an explicit placement |
 | `{"scope":"context","object":"Order","id":"<order UUID>"}` | Tasks linked to a readable CRM record |
+
+For `today` and `week`, supply an IANA `timeZone` or use the UTC default. A week starts on the current week's Monday by default. Choose `sunday` to start on Sunday or `today` for the next seven days including today. The server computes local midnight boundaries across daylight saving changes.
+
+For other scopes supply `from` and `to` together as RFC 3339 instants to select scheduled tasks overlapping that calendar interval. The start is inclusive and the end exclusive. An event with only a start or a zero-duration milestone belongs to the interval containing its start. Select sources from readable `TaskList` records and [catalog objects](QUERY_API_GO.md#object-catalog-and-row-actions) with `tasksEnabled`. Use a `list` or `crm` query per selected source. The server rechecks the list or CRM permissions on every page.
+
+Pass `boardId` to any scope other than `board` to restrict the result to one readable board, or use `"none"` for tasks without a board. Request just the logical field names needed in `fields`, for example `["name","board","status","assignee"]`. The [repository](../../mp-backend/internal/postgres/task_workspace.go) applies the board and date restrictions before counting and paging. The SQL projection uses the same field permissions and relation labels as a [record query](QUERY_API_GO.md#query-one-object). Include `assignee` to receive unseen assignments. Omit `fields` for the full readable projection. An empty array requests only identities and versions.
 
 Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen`. To attach the task to an ordinary CRM record, send `{"id":"<task UUID>","version":2,"object":"Order","recordId":"<order UUID>","remove":false}` to `POST /tasks/context`. Set `remove` to true to detach an ordinary link. Detaching the owning CRM link of a root task returns 403. Successful commands are idempotent and return 204. A context requires permission to relate both ends and update the task. Linking uses existing record identities. A custom field cannot target a factory task through the metadata manager.
 

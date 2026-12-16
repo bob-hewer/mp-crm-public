@@ -10,5 +10,16 @@
   "board.legend": "Легенда диаграммы",
   "board.negative": "Кольцевая диаграмма не отображает отрицательные значения. Все значения приведены ниже.",
   "board.noSlices": "Нет положительных значений для диаграммы.",
-  "board.invalidSource": "Источник виджета изменился. Проверьте поля и группировку."
+  "board.invalidSource": "Источник виджета изменился. Проверьте поля и группировку.",
+  "board.left": "Переместить влево",
+  "board.right": "Переместить вправо",
+  "board.hideColumn": "Скрыть колонку",
+  "board.taskBoard": "Доска",
+  "board.newBoard": "Новая доска",
+  "board.boardName": "Название доски",
+  "board.boardSettings": "Настройки доски",
+  "board.allBoards": "Все доски",
+  "board.backlog": "Без доски",
+  "board.unplaced": "Без колонки",
+  "board.stageSettings": "Этап и переходы"
 }

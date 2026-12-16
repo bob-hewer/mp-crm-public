@@ -2,6 +2,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ControlDisabledContext, GroupSegment } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
+import { FeedbackLayer } from './feedback/FeedbackLayer'
 
 type ModalProps = {
   open: boolean
@@ -58,7 +59,7 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
         <Dialog.Title className="sr-only">{title}</Dialog.Title>
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>
-            <ControlDisabledContext.Provider value={false}>{children}</ControlDisabledContext.Provider>
+            <ControlDisabledContext.Provider value={false}><FeedbackLayer>{children}</FeedbackLayer></ControlDisabledContext.Provider>
           </GroupSegment.Provider>
         </ControlPortalContext.Provider>
       </Dialog.Popup>

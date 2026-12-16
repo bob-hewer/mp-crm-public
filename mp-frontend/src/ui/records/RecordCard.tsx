@@ -7,11 +7,11 @@ import { textClasses } from '../typography'
 type CardProps = {
   title: string
   color?: string
-  subtitle: ReactNode
-  reference: ReactNode
+  subtitle?: ReactNode
+  reference?: ReactNode
   action?: ReactNode
-  summary: ReactNode
-  footer: ReactNode
+  summary?: ReactNode
+  footer?: ReactNode
   onOpen: () => void
 }
 
@@ -19,22 +19,22 @@ export function RecordCard({ title, color, subtitle, reference, action, summary,
   return (
     <article style={color ? { backgroundColor: 'color-mix(in srgb, ' + color + ' 14%, var(--color-surface))' } : undefined}
       className={`flex h-full min-w-0 flex-col gap-3 rounded-lg border-card border-outline bg-surface p-3 hover:border-control-border ${colorTransition}`}>
-      <header className="flex items-center justify-between gap-2">
+      {(reference || action) && <header className="flex items-center justify-between gap-2">
         <span className={`min-w-0 truncate text-muted ${textClasses('small')}`}>{reference}</span>
         {action}
-      </header>
+      </header>}
       <div className="grow">
         <h3 className={textClasses('h6')}>
           <Button type="button" data-record-title="" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere link-hover-record-link ${colorTransition}`}>
             {title}
           </Button>
         </h3>
-        <div className={`mt-0.5 wrap-anywhere text-muted ${textClasses('body', 'sm')}`}>{subtitle}</div>
+        {subtitle && <div className={`mt-0.5 wrap-anywhere text-muted ${textClasses('body', 'sm')}`}>{subtitle}</div>}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">{summary}</div>
-      <footer className={`flex min-w-0 items-center justify-between gap-2 border-t border-divider pt-2 text-muted ${textClasses('body', 'sm')}`}>
+      {summary && <div className="flex flex-wrap items-center justify-between gap-2">{summary}</div>}
+      {footer && <footer className={`flex min-w-0 items-center justify-between gap-2 border-t border-divider pt-2 text-muted ${textClasses('body', 'sm')}`}>
         {footer}
-      </footer>
+      </footer>}
     </article>
   )
 }

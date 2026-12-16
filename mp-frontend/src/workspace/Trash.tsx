@@ -170,7 +170,13 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
   const refresh = useCallback(() => {
     setOffset(0)
     void client.invalidateQueries({ queryKey: ['crm', 'trash', schema.object, 0] })
-  }, [client, schema.object])
+    void client.invalidateQueries({ queryKey: ['crm', 'trash-overview'] })
+    if (item.serviceOnly) {
+      for (const key of ['task-lists', 'task-workspace', 'task-catalog', 'planning', 'workspace-calendar']) {
+        void client.invalidateQueries({ queryKey: ['crm', key] })
+      }
+    }
+  }, [client, schema.object, item.serviceOnly])
   const purge = useMutation({
     ...quiet,
     mutationFn: async (target: PurgeTarget) => {

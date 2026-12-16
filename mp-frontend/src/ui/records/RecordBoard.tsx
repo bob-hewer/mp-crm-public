@@ -9,7 +9,9 @@ export type BoardColumn<T> = {
   id: string
   label: string
   color?: string
-  tint?: string
+  fixed?: boolean
+  collapsed?: ReactNode
+  quickEntry?: ReactNode
   heading: ReactNode
   summary?: ReactNode
   total?: number
@@ -23,6 +25,8 @@ type BoardProps<T> = {
   columns: readonly BoardColumn<T>[]
   columnWidth?: number
   readOnly?: boolean
+  canMove?: (record: T) => boolean
+  onMoveColumn?: (from: number, to: number) => void
   automaticIndex?: (record: T, column: BoardColumn<T>) => number
   pending?: boolean
   rowId: (record: T) => string
@@ -49,7 +53,9 @@ function SortableCard({ id, label, index, group, children, readOnly, pending }: 
   )
 }
 
-function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width }: {
+function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, index, move }: {
+  index: number
+  move?: (from: number, to: number) => void
   width?: number
   empty: boolean
   isDropTarget: boolean
@@ -57,20 +63,35 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width }: {
   emptyLabel: string
   children: ReactNode
 }) {
-  const { ref } = useDroppable({ id: column.id, accept: 'record', collisionPriority: 0 })
+  const drop = useDroppable({ id: column.id, accept: 'record', collisionPriority: 0 })
+  const drag = useSortable({ id: 'lane:' + column.id, index, group: 'lanes', type: 'lane', accept: 'lane',
+    disabled: !move, transition: { duration: 150 } })
+  if (column.collapsed) return <section aria-label={column.label} className="flex w-10 shrink-0 rounded-lg bg-elevated">
+    {column.collapsed}
+  </section>
   return (
-    <section ref={ref} data-column={column.id} aria-label={column.label}
+    <section ref={drag.ref} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
-        ...column.tint && { '--color-record-lane': 'color-mix(in srgb, ' + column.tint + ' 12%, var(--color-elevated))' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
-      className={`min-h-56 w-72 min-w-72 flex-1 rounded-lg p-2 ${colorTransition} ${isDropTarget
-        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : column.tint ? 'bg-(--color-record-lane)' : 'bg-elevated'}`}>
+      className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition} ${isDropTarget
+        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
       <header className="mb-3 flex flex-wrap items-center gap-1.5 px-1 pt-1">
-        <h2 className="min-w-0 max-w-full">{column.heading}</h2>
-        <span className={`text-muted ${textClasses('small')}`}>{column.total ?? column.records.length}</span>
+        <h2 ref={drag.handleRef} data-board-handle="" role="heading" tabIndex={move ? 0 : -1}
+          aria-keyshortcuts={move ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
+          className={`flex min-w-0 max-w-full items-center gap-2 wrap-anywhere ${textClasses('h6')} ${move ? 'touch-none cursor-grab active:cursor-grabbing' : ''}`}
+          onKeyDown={event => {
+            if (!move || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+            event.preventDefault()
+            move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
+          }}>
+          {column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline" style={{ backgroundColor: column.color }} />}
+          {column.heading}
+        </h2>
+        <span className={`text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>
         <span className={`ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
       </header>
-      <div data-items className="relative grid gap-2">
+      {column.quickEntry}
+      <div ref={drop.ref} data-items className="relative grid grow content-start gap-2">
         {children}
         {empty && (
           <div className="rounded-lg border border-dashed border-control-border px-3 py-8 text-center text-sm text-muted">
@@ -83,15 +104,22 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width }: {
   )
 }
 
-export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children, columnWidth, readOnly, pending, automaticIndex }: BoardProps<T>) {
+export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children, columnWidth, readOnly,
+  canMove, onMoveColumn, pending, automaticIndex }: BoardProps<T>) {
+  const move = !pending && onMoveColumn && columns.filter(column => !column.fixed).length > 1
+    ? (from: number, to: number) => {
+        if (from !== to && columns[from] && columns[to] && !columns[from].fixed && !columns[to].fixed) onMoveColumn(from, to)
+      } : undefined
   return (
-    <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} rowId={rowId} automaticIndex={automaticIndex}
+    <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} onMoveColumn={move} rowId={rowId} automaticIndex={automaticIndex}
       className="flex w-full min-w-0 gap-3 overflow-x-auto"
       preview={record => <div className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active) => (
-        <Lane key={column.id} column={column} emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active} width={columnWidth}>
+        <Lane key={column.id} column={column} index={columns.indexOf(column)} move={column.fixed ? undefined : move}
+          emptyLabel={emptyLabel} empty={!records.length} isDropTarget={active} width={columnWidth}>
           {records.map((record, index) => (
-            <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index} readOnly={readOnly} pending={pending}>
+            <SortableCard key={rowId(record)} id={rowId(record)} label={moveLabel(record)} group={column.id} index={index}
+              readOnly={readOnly || canMove && !canMove(record)} pending={pending}>
               {children(record)}
             </SortableCard>
           ))}

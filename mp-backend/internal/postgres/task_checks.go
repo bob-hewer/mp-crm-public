@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -92,6 +94,12 @@ func (t *recordTx) validateTaskChanges() error {
 			include(&outcome.direct, "board", "taskType", "outcome", "status")
 			include(&wipTasks, "board", "status")
 		case "TaskList":
+			for key, valid := range map[string]func(string) bool{"icon": fieldtypes.ValidOptionIcon, "color": fieldtypes.ValidOptionColor} {
+				var value string
+				if raw := c.After.Columns[key]; len(raw) > 0 && (json.Unmarshal(raw, &value) != nil || !valid(value)) {
+					return &records.FieldError{Object: c.Object, Field: key, Code: "invalid_value"}
+				}
+			}
 			include(&destination.lists, "board")
 			include(&assignment.lists, "private", "members", "createdBy", "owner")
 		case "TaskBoard":

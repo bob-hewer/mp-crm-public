@@ -1604,6 +1604,9 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
     await expect(backdrop).toHaveCSS('background-color', background)
     expect(await backdrop.boundingBox()).toEqual({ ...before, width: surfaceBox!.width, height: paintedHeight })
   }
+  const exchange = bar.locator('[aria-label="Import and export"]')
+  const exchangeBounds = await exchange.boundingBox()
+  expect(exchangeBounds).toBeTruthy()
   const heading = await head.evaluate(element => getComputedStyle(element).backgroundColor)
   try {
     await menu.getByRole('button', { name: 'Clients' }).click()
@@ -1613,6 +1616,8 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
     expect(await bar.boundingBox()).toEqual(bounds)
     const area = page.getByTestId('work-area')
     await expect(area.getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
+    expect(await exchange.boundingBox()).toEqual(exchangeBounds)
+    await expect(exchange.locator('button')).toHaveCount(2)
     // The toolbar and column backdrop stay put even before the schema is available.
     const color = await page.evaluate(({ x, y, height }) =>
       getComputedStyle(document.elementFromPoint(x + 10, y + height / 2)!).backgroundColor, before)
@@ -1629,6 +1634,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   const mounted = await head.elementHandle()
   sendRows!()
   await expect(page.getByRole('row', { name: /New client/ })).toBeVisible()
+  expect(await exchange.boundingBox()).toEqual(exchangeBounds)
   await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(backdrop).toBeHidden()
   await expect(page.getByRole('table')).not.toHaveAttribute('aria-busy', 'true')

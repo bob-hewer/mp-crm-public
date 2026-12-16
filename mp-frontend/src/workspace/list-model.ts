@@ -30,8 +30,7 @@ export function listModel(schema: Schema, settings?: ListFields) {
 export function listProjection(schema: Schema, settings: ViewSettings) {
   const { title, tags, status, top, bottom } = listModel(schema, settings.listFields)
   const second = settings.layout === 'singleLine' ? [] : [tags, ...bottom]
-  const outcome = schema.object === 'Task' && listFields(schema).includes('outcome') ? 'outcome' : undefined
-  const fields = [title, status, ...top, ...second, outcome].filter((key): key is string => !!key)
+  const fields = [title, status, ...top, ...second].filter((key): key is string => !!key)
   // A list can still open records by ID when the title field is unavailable.
   return fields.length ? [...new Set(fields)] : listFields(schema).slice(0, 1)
 }

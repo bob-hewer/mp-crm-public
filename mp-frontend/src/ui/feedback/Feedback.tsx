@@ -2,7 +2,9 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
-import { useContext, type ReactElement, type ReactNode } from 'react'
+import { useContext, useState, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { FeedbackContext } from './FeedbackLayer'
 import { ButtonControl, dialogSecondary } from '../ActionControls'
 import { Modal } from '../Modal'
 import { buttonTone } from '../button-preview'
@@ -28,21 +30,30 @@ function MessageIcon({ tone, dark }: ToneProps) {
   return <Icon aria-hidden className={`mt-0.5 size-icon-md shrink-0 ${dark ? theme.dark : theme.color}`} />
 }
 
-export function Alert({ tone, dark, title, description, dismiss }: ToneProps & Message<string | ReactElement> & {
+export function Alert({ tone, dark, title, description, dismiss, onClick }: ToneProps & Message<string | ReactElement> & {
   dismiss?: { label: string; onClick: () => void }
+  onClick?: () => void
 }) {
-  return (
+  const layer = useContext(FeedbackContext)
+  const [hidden, hide] = useState<string>()
+  const message = tone + title + (typeof description === 'string' ? description : '')
+  if (hidden === message || layer && !layer.host) return null
+  const close = dismiss ?? (layer && { label: layer.close, onClick: () => hide(message) })
+  const content = (
     <div role={tone === 'error' ? 'alert' : 'status'}
       className={`flex items-start gap-2 rounded-lg p-3 ring-1 ring-inset ${themes[tone].fill}`}>
       <MessageIcon tone={tone} dark={dark} />
       <div className="min-w-0 flex-1 wrap-anywhere">
-        <p className={textClasses('h6')}>{title}</p>
+        {onClick ? <button type="button" className={`cursor-pointer text-start hover:underline ${textClasses('h6')}`}
+          onClick={onClick}>{title}</button> : <p className={textClasses('h6')}>{title}</p>}
         {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
       </div>
-      {dismiss && <ButtonControl {...dismiss} iconOnly leading={<IconX />}
+      {close && <ButtonControl {...close} iconOnly leading={<IconX />}
         appearance={{ dark, border, radius, tone: 'content', variant: 'ghost' }} />}
     </div>
   )
+  return layer?.host ? createPortal(<div className="w-fit max-w-2xl shrink-0 rounded-lg bg-surface text-content shadow-md"
+    onClick={event => event.stopPropagation()}>{content}</div>, layer.host) : content
 }
 
 type Notification = Message & { tone: MessageTone; persistent?: boolean }
@@ -64,13 +75,15 @@ const positions = {
 export type NotificationPosition = keyof typeof positions
 type Notifications = { dark: boolean; label: string; closeLabel: string; position?: NotificationPosition }
 
-function NotificationStack({ dark, label, closeLabel, position = 'bottomRight' }: Notifications) {
+function NotificationStack({ dark, label, closeLabel, position = 'topCenter' }: Notifications) {
   const portal = useContext(ControlPortalContext)
+  const layer = useContext(FeedbackContext)
+  const stack = position === 'topCenter' && layer?.host
   const { toasts } = Toast.useToastManager<{ tone: MessageTone }>()
   return (
-    <Toast.Portal container={portal}>
+    <Toast.Portal container={stack || portal}>
       <Toast.Viewport aria-label={label}
-        className={`fixed z-50 flex max-h-[90dvh] w-88 max-w-[calc(100%-1.5rem)] gap-2 overflow-auto p-1 outline-none empty:hidden ${positions[position]}`}>
+        className={`flex max-h-[90dvh] w-88 max-w-[calc(100%-1.5rem)] gap-2 overflow-auto p-1 outline-none empty:hidden ${stack ? 'flex-col' : 'fixed z-50 ' + positions[position]}`}>
         {toasts.map(toast => (
           <Toast.Root key={toast.id} toast={toast} swipeDirection={['right', 'left']}
             className="flex translate-x-(--toast-swipe-movement-x) items-start gap-2 rounded-lg border-card border-outline bg-surface

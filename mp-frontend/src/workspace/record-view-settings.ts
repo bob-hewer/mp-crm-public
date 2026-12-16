@@ -202,7 +202,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   return !options.hidden?.some(key => !allowed.has(key)) && !options.laneColors?.some(item => !allowed.has(item.key))
 }
 
-export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar' | 'cardSections', model: z.ZodType<T>,
+export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar' | 'cardSections' | 'taskNavigation' | 'taskViews', model: z.ZodType<T>,
   preferences?: WorkspacePreferences) {
   const snapshot = preferences?.read.data
   const raw = snapshot?.personal.values[key] ?? (key === 'calendar' ? snapshot?.workspace.values[key] : undefined)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
@@ -76,6 +77,43 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		_, err := h.Execute(httptest.NewRecorder(), req, access.Principal{}, route)
 		if tc.valid && err != nil || !tc.valid && !errors.Is(err, records.ErrInvalid) {
 			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestTaskQueryPeriods(t *testing.T) {
+	now := time.Date(2026, 3, 25, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		start, from, to string
+	}{
+		{"monday", "2026-03-22T23:00:00Z", "2026-03-29T22:00:00Z"},
+		{"sunday", "2026-03-21T23:00:00Z", "2026-03-28T23:00:00Z"},
+		{"today", "2026-03-24T23:00:00Z", "2026-03-31T22:00:00Z"},
+	} {
+		q, err := decodeTaskQuery(map[string]any{"scope": "week", "weekStart": tc.start, "timeZone": "Europe/Berlin", "boardId": "none"})
+		if err != nil || q.BoardID != "none" {
+			t.Fatal(q, err)
+		}
+		from, to, err := q.Window(now)
+		if err != nil || from.UTC().Format(time.RFC3339) != tc.from || to.UTC().Format(time.RFC3339) != tc.to {
+			t.Fatal("wrong week boundaries", tc.start, from, to, err)
+		}
+	}
+	const first, last = "2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"
+	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "from": first, "to": last, "fields": []any{"start", "end"}})
+	if err != nil || q.From != first || q.To != last || len(q.Fields) != 2 || q.Fields[0] != "start" || q.Fields[1] != "end" {
+		t.Fatal(q, err)
+	}
+	for _, body := range []map[string]any{
+		{"scope": "mine", "fields": nil}, {"scope": "mine", "fields": []any{true}},
+		{"scope": "all", "from": first}, {"scope": "all", "from": last, "to": first},
+		{"scope": "board", "id": records.NewID(), "boardId": "none"},
+		{"scope": "today", "timeZone": "Local"}, {"scope": "today", "weekStart": "today"},
+		{"scope": "week", "weekStart": "friday"}, {"scope": "week", "timeZone": "Etc/Unknown"},
+		{"scope": "week", "from": first, "to": last}, {"scope": "mine", "boardId": "invalid"},
+	} {
+		if _, err := decodeTaskQuery(body); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("accepted invalid task scope", err)
 		}
 	}
 }

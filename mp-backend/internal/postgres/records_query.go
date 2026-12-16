@@ -25,7 +25,7 @@ func validSearch(s string) bool {
 }
 
 func validQuery(q records.Query) bool {
-	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
+	return (q.ID == "" || records.ValidID(q.ID)) && q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
 		(!q.CountOnly || q.Cursor == "" && len(q.RelatedFields) == 0) && (q.Search == "" || validSearch(q.Search))
 }
 
@@ -66,6 +66,9 @@ func (t *recordTx) querySelection(object string, q *records.Query) (selection, e
 	plan.includeAvatar = q.IncludeAvatar
 	plan.includeCover = q.IncludeCover
 	plan.source = q.Source
+	if q.ID != "" {
+		plan.from += " AND o.id=" + addArg(&plan.args, q.ID)
+	}
 	if q.CandidateField != "" && q.Fields == nil {
 		var title string
 		q.Fields = []string{}

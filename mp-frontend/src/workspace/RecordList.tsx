@@ -99,7 +99,7 @@ export function RecordList(props: Omit<Props, 'schema'> & { schema?: Screen['sch
   })
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
-  if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList createAction={props.createAction} dark={dark} />
+  if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
   return <RecordViews key={item.object} {...props} schema={schema} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
 }
 
@@ -139,7 +139,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const personal = useViewSettings(item.object, props.preferences, primaryKey)
   const [dialog, show] = useState<Dialog>()
   const [remove, confirmRemove] = useState<Saved>()
-  const [limit, setLimit] = useState<{ field: string; stage?: string }>()
+  const [limit, setLimit] = useState<{ field: string; stage?: string; editStage?: boolean }>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
   const [generation, restart] = useState(0)
   function reloadRows() {
@@ -197,7 +197,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const workspace = props.preferences?.read.data
   const editModel = props.admin || workspace?.adminActions?.metadata?.includes('read') && workspace.adminActions.metadata.includes('update')
   const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
-    ? (stage?: string) => setLimit({ field: group, stage }) : undefined
+    ? (stage?: string, editStage?: boolean) => setLimit({ field: group, stage, editStage }) : undefined
   const gallery = useGalleryImage(schema, presentation === 'gallery')
   const availableImage = gallery.available?.mode
   const appearance: Appearance = { ...initialAppearance, ...options,

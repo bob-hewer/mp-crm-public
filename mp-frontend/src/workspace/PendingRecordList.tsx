@@ -1,6 +1,11 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconTable } from '@tabler/icons-react'
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react'
+import { z } from 'zod'
+import { ExchangeActions } from '../ui/shell/ShellActions'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { useWorkspaceStorage } from './workspace-state'
+import type { CatalogItem, Schema } from './schema'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useLabels } from './runtime'
@@ -49,12 +54,22 @@ export function TableSurface({ children }: { children: ReactNode }) {
 
 // Every record list offers Table. Keep the toolbar inert until this object's
 // schema and saved views determine the selection, columns and available commands.
-export function PendingRecordList({ createAction, dark }: { createAction?: ReactNode; dark: boolean }) {
-  const { t } = useLabels(dark)
+export function PendingRecordList({ createAction, item, schema, admin, dark }: {
+  createAction?: ReactNode; item: CatalogItem; schema?: Schema; admin?: boolean; dark: boolean
+}) {
+  const { t, i18n } = useLabels(dark)
+  const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const view = useWorkspaceStorage().read('records.' + item.object + '.view', z.string()) ?? 'table'
+  const exchange = item.object !== 'User' && !view.startsWith('pipeline:') && !['calendar', 'board', 'analytics'].includes(view)
+  const canImport = item.actions.includes('create') && (!schema || admin || Object.values(schema.fields).some(field => field.create))
+  const actions = (exchange || createAction) && <>
+    {exchange && <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />}
+    {createAction}
+  </>
   const barRef = useViewBarHeight(true)
   return <>
     <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
-      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} endActions={createAction}>
+      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} endActions={actions}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
     </Tabs.Root>

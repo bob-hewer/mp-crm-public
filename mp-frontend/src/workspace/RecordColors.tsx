@@ -9,7 +9,7 @@ import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { Tag } from '../ui/Tag'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice, Toggle } from './BuilderFields'
-import { boardLanes } from './board-model'
+import { boardLanes, type Lane } from './board-model'
 import { paint } from './pipeline'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
@@ -54,6 +54,36 @@ function Swatch({ dark, tone, name, change, inherited }: {
         }} />
     </div>
   </ToneRow>
+}
+
+export function LaneColor({ dark, lane, groupBy, settings, close, apply }: {
+  dark: boolean; lane: Lane; groupBy: string; settings?: ViewSettings; close: () => void; apply: Props['apply']
+}) {
+  const { t, primary } = useLabels(dark)
+  const colors = settings?.groupBy === groupBy ? settings.laneColors ?? [] : []
+  const current = colors.find(item => item.key === lane.value)
+  const [tone, change] = useState(current?.tone)
+  const title = t('laneColors') + ' · ' + lane.label
+  function save() {
+    const laneColors = colors.filter(item => item.key !== lane.value)
+    if (tone) laneColors.push({ key: lane.value, tone })
+    apply({ groupBy, laneColors, ...(tone && { colorColumns: true }) })
+    close()
+  }
+  return <Modal title={title} open onClose={close}>
+    <FieldSet usage="admin">
+      <div className="grid w-[min(28rem,90vw)] gap-3 p-3">
+        <h2 className="font-semibold">{title}</h2>
+        <Swatch name={lane.label} tone={tone ?? defaultTone} change={change} dark={dark}
+          inherited={tone ? undefined : <StageBadge dark={dark} label={lane.label} accent={paint(lane.color)} />} />
+        <footer className="flex flex-wrap justify-end gap-2">
+          <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!tone} onClick={() => change(undefined)} />
+          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+          <ButtonControl label={t('apply')} appearance={primary} onClick={save} />
+        </footer>
+      </div>
+    </FieldSet>
+  </Modal>
 }
 
 export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipeline = false, close, apply }: Props) {

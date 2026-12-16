@@ -37,6 +37,7 @@ func TestQueryStrictBody(t *testing.T) {
 	h := Handler{Repository: store}
 	route, _ := Match("/records/Invoice/query")
 	for _, body := range []string{
+		`{"id":null}`, `{"id":"invalid"}`, `{"id":""}`,
 		`{"relatedFields":null}`, `{"relatedFields":[1]}`, `{"relatedFields":["a"]}`, `{"relatedFields":["a.b","a.b"]}`,
 		`{"relatedFields":["a.b.c.d"]}`, `{"relatedFields":["a.b:C"]}`, `{"relatedFields":["a.b"],"countOnly":true}`,
 		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
@@ -52,6 +53,11 @@ func TestQueryStrictBody(t *testing.T) {
 	}
 	if store.calls != 0 {
 		t.Fatal(store.calls)
+	}
+	id := records.NewID()
+	q, err := DecodeRecordQuery(map[string]any{"id": id, "fields": []any{"name"}})
+	if err != nil || q.ID != id || len(q.Fields) != 1 || q.Fields[0] != "name" {
+		t.Fatal("lost the record ID or projection", q, err)
 	}
 }
 

@@ -85,16 +85,40 @@ it('restores queued calendar filters over a partial save but leaves a different 
   const send = vi.fn(() => new Promise<Response>(() => {}))
   vi.stubGlobal('fetch', send)
   const selected = show([])
-  act(() => selected.result.current.setDraft({ hidden: ['Task'] }))
-  act(() => selected.result.current.setDraft({ hidden: ['Task', 'Order'] }))
+  act(() => selected.result.current.setDraft({ hidden: [taskId] }))
+  act(() => selected.result.current.setDraft({ hidden: [taskId, 'crm-Order', 'Order'] }))
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
   selected.unmount()
-  const partial = show(['Task'])
-  expect(partial.result.current.current).toEqual({ hidden: ['Task', 'Order'], colorByObject: false })
+  const partial = show([taskId])
+  expect(partial.result.current.current).toEqual({ hidden: [taskId, 'crm-Order', 'Order'], colorByObject: false })
   partial.unmount()
   const changed = show(['Contact'])
   expect(changed.result.current.current?.hidden).toEqual(['Contact'])
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('opens CRM tasks in the calendar without expanding the scope to all tasks', async () => {
+  const field = (key: string, type = 'datetime') => ({
+    type, multiple: false, create: true, update: true,
+    attributes: [{ key, kind: type, role: 'value', sortable: true }],
+  })
+  const schema = { object: 'Task', revision: 'v1', maxHops: 2,
+    fields: { start: field('start'), end: field('end'), name: field('name', 'text') } }
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json({ revision: 'v1', items: [{ id, version: 1, actions: ['read'] }] })
+    const { from } = JSON.parse(String(init.body))
+    return Response.json({ items: [{ id, version: 1, values: { name: 'Check order', start: from } }] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} taskScope="crm-Order" open={vi.fn()} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent('Check order'))
+  const [[request, init], [grants, access]] = fetcher.mock.calls
+  expect(request).toBe('/api/web/tasks/query')
+  expect(JSON.parse(String(init.body))).toMatchObject({ scope: 'crm', object: 'Order', offset: 0, limit: 200,
+    fields: ['start', 'end', 'name'], from: expect.stringMatching(/T.*Z$/), to: expect.stringMatching(/T.*Z$/) })
+  expect(grants).toBe('/api/web/records/Task/capabilities')
+  expect(JSON.parse(String(access.body))).toEqual({ ids: [id] })
+  expect(screen.queryByRole('button', { name: 'Planning' })).toBeNull()
 })
 
 it('keeps early hours available when opening the day view for a timed field', async () => {

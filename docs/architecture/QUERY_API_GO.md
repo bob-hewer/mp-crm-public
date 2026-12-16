@@ -155,6 +155,8 @@ Missing or invalid credentials return 401. A valid key without `records:read` re
 
 ## Query one object
 
+To read a specific row with a narrow projection, pass its UUID as `id` alongside `fields` and `limit: 1`. The ID is an additional condition. Normal visibility, field access and filters still apply. Missing and unreadable rows both return an empty page. Editors compare the returned version with the selected row before applying a change.
+
 For an object named Invoice with a text title and an integer rank, send this body to either query route with `Invoice` as the object key.
 
 ```json

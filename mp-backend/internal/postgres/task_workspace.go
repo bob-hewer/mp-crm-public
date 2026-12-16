@@ -25,17 +25,28 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		if err := t.allow("Task", "read"); err != nil {
 			return err
 		}
-		plan := t.baseSelection("Task")
+		plan, err := t.querySelection("Task", &records.Query{Fields: q.Fields})
+		if err != nil {
+			return err
+		}
 		plan.skipHints = true
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest":
-			required = []string{"assigneeId", "status"}
-			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID) + " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
+		case "inbox", "digest", "mine":
+			required = []string{"assigneeId"}
+			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			if q.Scope != "mine" {
+				required = append(required, "status")
+				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
+			}
 			if q.Scope == "digest" {
 				required = append(required, "deadline")
 				plan.from += " AND o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
 			}
+		case "overdue":
+			required = []string{"status", "deadline", "end"}
+			plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed') AND COALESCE(o." +
+				attr("deadline") + ",o." + attr("end") + ")<" + addArg(&plan.args, t.evaluationTime)
 		case "children", "list", "board":
 			field := map[string]string{"list": "listId", "board": "boardId", "children": "parentTaskId"}[q.Scope]
 			obj := map[string]string{"list": "TaskList", "board": "TaskBoard", "children": "Task"}[q.Scope]
@@ -53,6 +64,34 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				return err
 			}
 			plan.from += " AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND tc.context_id=" + addArg(&plan.args, q.ID) + ")"
+		}
+		if q.BoardID != "" {
+			required = append(required, "boardId")
+			if q.BoardID == "none" {
+				plan.from += " AND o." + attr("boardId") + " IS NULL"
+			} else {
+				if err := t.readableTarget(records.Ref{Object: "TaskBoard", ID: q.BoardID}); err != nil {
+					return err
+				}
+				plan.from += " AND o." + attr("boardId") + "=" + addArg(&plan.args, q.BoardID)
+			}
+		}
+		from, to, err := q.Window(t.evaluationTime)
+		if err != nil {
+			return err
+		}
+		if !to.IsZero() {
+			required = append(required, "start", "end")
+			first, last := addArg(&plan.args, from), addArg(&plan.args, to)
+			start, end := "o."+attr("start"), "o."+attr("end")
+			// A point event at the lower bound is visible, an interval
+			// ending at that instant belongs to the preceding period.
+			match := start + "<" + last + " AND (" + end + ">" + first + " OR " + start + ">=" + first + ")"
+			if q.Scope == "today" || q.Scope == "week" {
+				required = append(required, "deadline")
+				match += " OR (o." + attr("deadline") + ">=" + first + " AND o." + attr("deadline") + "<" + last + ")"
+			}
+			plan.from += " AND (" + match + ")"
 		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {

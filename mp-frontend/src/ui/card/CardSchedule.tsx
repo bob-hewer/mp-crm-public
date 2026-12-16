@@ -31,7 +31,7 @@ export type ScheduleProps = {
   compact?: boolean
   columnWidth?: number
   disabled?: boolean
-  available?: { interval: boolean; deadline: boolean }
+  available?: { interval: boolean; deadline: boolean; allDay?: boolean }
 }
 
 type Labels = ReturnType<typeof useScheduleLabels>
@@ -62,13 +62,13 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
   const setDuration = (text: string) => update(changeDuration(draft, text))
   return (
     <>
-      <div className={available ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
+      <div className={available && !available.allDay ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
         <CrmField standalone dark={dark} widthUnits="full" fieldType="dateRange" label={t('scheduleDate')} issue={issue(issues.dates)}>
           {control => <CalendarControl {...control} {...calendar} kind="dateRange" value={draft.range}
             onValueChange={range => update(changeDates(draft, { range }))} />}
         </CrmField>
       </div>
-      {!available && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
+      {(!available || available.allDay) && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
         <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
           onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
       </div>}

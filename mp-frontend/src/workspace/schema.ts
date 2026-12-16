@@ -368,6 +368,8 @@ export function translateCatalog(data: z.infer<typeof catalog>, locale: string) 
   return { ...data, items: data.items.map(item => ({ ...item, ...localizedObjectCaptions(item, locale) })) }
 }
 
+const statusColors: Record<string, string> = { open: 'blue', in_progress: 'amber', completed: 'emerald', cancelled: 'red' }
+
 export function translateSchema(data: Schema, locale: string): Schema {
   const fields: Record<string, FieldInfo> = { ...data.fields }
   for (const [key, field] of Object.entries(fields)) {
@@ -380,6 +382,7 @@ export function translateSchema(data: Schema, locale: string): Schema {
       fields[key] = { ...fields[key], booleanLabels: { yes: text.presenceRequired, no: text.durationOnly, unset: text.bothModes } }
     }
     const priority = data.object === 'Task' && key === 'priority'
+    const taskStatus = data.object === 'Task' && key === 'status'
     const task = data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
     const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
     if (Array.isArray(field.settings?.options)) {
@@ -398,7 +401,8 @@ export function translateSchema(data: Schema, locale: string): Schema {
         const caption = task ? tasks[`tasks.${key}` as keyof typeof tasks]
           : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined
         if (!caption) return option
-        return { ...(option && typeof option === 'object' ? option : {}), key, label: caption }
+        const color = taskStatus ? statusColors[key] : undefined
+        return { ...color && { color }, ...(option && typeof option === 'object' ? option : {}), key, label: caption }
       })
       fields[key] = { ...field, settings: { ...fields[key].settings, options } }
     }

@@ -4,6 +4,7 @@ import { reservation } from './booking-model'
 import {
   calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
+  calendarSourceKey, taskCalendarSource,
 } from './calendar-model'
 
 const field = (key: string, type = 'date') => ({
@@ -81,6 +82,50 @@ it('allows explicit point mappings, and rejects stale fields, invalid hours and 
   expect(globalCalendar.safeParse({ resources: [id] }).success).toBe(false)
 })
 
+it('keeps task lists and CRM scopes independent in filters, paging and moves', async () => {
+  const task = { ...schema, object: 'Task', titleField: 'name', fields: {
+    name: field('name', 'text'), start: field('start', 'datetime'), end: field('end', 'datetime'),
+    duration: field('duration', 'integer'), allDay: field('allDay', 'boolean'),
+  } }
+  const hidden = [{ schema, label: 'Order' }, { schema: task, label: 'List', taskScope: id },
+    { schema: task, label: 'Orders', taskScope: 'crm-Order' }].map(calendarSourceKey)
+  expect(globalCalendar.parse({ hidden }).hidden).toEqual(['Order', id, 'crm-Order'])
+  expect(globalCalendar.safeParse({ hidden: ['crm-'] }).success).toBe(false)
+  expect(taskCalendarSource(task, 'inbox')).toBeUndefined()
+  expect(taskCalendarSource({ ...task, fields: { start: task.fields.start } }, id)).toBeUndefined()
+  const list = { ...taskCalendarSource(task, id)!, label: 'List' }
+  const crm = { ...taskCalendarSource(task, 'crm-Order')!, label: 'Orders' }
+  const sources = [list, source, crm]
+  const calls: object[] = []
+  const values = { name: 'Private', start: '2026-03-08T00:00:00Z', duration: 86400, allDay: true }
+  const item = { ...row, values, ruleStates: { name: { visible: false } } }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('presentation/calendar')) {
+      expect(body.sources.map((s: { object: string }) => s.object)).toEqual(['Order'])
+      return Response.json({ scope: { revision: 'v1', acl: 1, cursor: 9, objects: ['Order'] },
+        items: [{ row, source: 0, allDay: true }], sources: [{}] })
+    }
+    expect(url).toBe('/api/web/tasks/query')
+    calls.push(body)
+    return Response.json({ items: [item], nextOffset: body.scope === 'crm' && !body.offset ? 1 : undefined })
+  }))
+  const first = await loadCalendarStreams(sources, calendarStreams(sources), range, 'csrf')
+  const second = await loadCalendarStreams(sources, first.next, range, 'csrf', undefined, first.scope)
+  const span = { from: range.start.toISOString(), to: range.end.toISOString(), limit: 66,
+    fields: ['start', 'end', 'duration', 'allDay', 'name'] }
+  expect(calls).toEqual([{ scope: 'list', id, offset: 0, ...span },
+    { scope: 'crm', object: 'Order', offset: 0, ...span }, { scope: 'crm', object: 'Order', offset: 1, ...span }])
+  expect(second.scope).toEqual(first.scope)
+  const entries = workspaceEntries(sources, [first, second], 'UTC')
+  expect(entries).toHaveLength(2)
+  const event = entries.find(entry => entry.object === 'Task')!
+  expect(event).toMatchObject({ title: 'List', sourceLabel: 'List', recordId: id, allDay: true })
+  expect(calendarMove(list, { ...event, id: event.recordId }, event, 'UTC')).toMatchObject({
+    object: 'Task', id, version: 3, endField: 'end', durationField: 'duration', dayZone: 'UTC',
+  })
+})
+
 it('queries a half-open local range and follows the current source cursor without an idempotency key', async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
     Response.json({ scope: { revision: 'v1', acl: 1, cursor: 2, objects: ['Order'] },
@@ -88,7 +133,7 @@ it('queries a half-open local range and follows the current source cursor withou
   vi.stubGlobal('fetch', fetch)
   const result = await loadCalendar(source, range, 'csrf', 'first')
   expect(result.nextCursor).toBe('second')
-  expect(result.scope.revision).toBe('v1')
+  expect(result.scope?.revision).toBe('v1')
   expect(result.items[0].row).toEqual(row)
   const [url, init] = fetch.mock.calls[0]
   expect(url).toBe('/api/web/presentation/calendar')
@@ -217,8 +262,8 @@ it('batches over sixteen sources, budgets 200 records, and translates per-source
   expect(calls.map(call => call.length)).toEqual([16, 1])
   expect(calls.flat().reduce((sum, s) => sum + s.query.limit, 0)).toBeLessThanOrEqual(200)
   expect(calls.flat().every(s => !('label' in s) && !('revision' in s))).toBe(true)
-  expect(first.scope.objects).toEqual(sources.map(s => s.object))
-  expect(first.scope.cursor).toBe(7)
+  expect(first.scope?.objects).toEqual(sources.map(s => s.object))
+  expect(first.scope?.cursor).toBe(7)
   const second = await loadCalendarStreams(sources, first.next, range, 'csrf')
   expect(calls[2]).toMatchObject([{ object: 'Object16', query: { cursor: 'after', limit: calls[1][0].query.limit } }])
   expect(second.next).toHaveLength(0)

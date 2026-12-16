@@ -4460,6 +4460,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Restrict the selection to this record. An inaccessible or absent row returns no items."
+          },
           "fields": {
             "type": "array",
             "items": {

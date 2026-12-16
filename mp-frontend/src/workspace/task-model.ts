@@ -6,7 +6,7 @@ import { fieldVisible, type Schema } from './schema'
 
 export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export type TaskObject = 'Task' | typeof taskObjects[number]
-export const taskScopes = ['inbox', 'all', 'digest']
+export const taskScopes = ['inbox', 'all', 'mine', 'today', 'week', 'overdue']
 
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']

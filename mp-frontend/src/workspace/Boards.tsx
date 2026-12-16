@@ -1,11 +1,11 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { ActionMenu } from '../ui/ActionMenu'
+import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -26,8 +26,8 @@ import {
   automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
+import { LaneColor } from './RecordColors'
 import { paint, type Edge } from './pipeline'
-import { StageBadge } from './RecordColors'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -39,6 +39,7 @@ import type { ColorPlan } from './record-colors'
 
 type Props = Screen & {
   open: (id: string) => void
+  quickEntry?: (preset: RecordValues) => ReactNode
   createInLane?: (preset: RecordValues) => void
   criteria: Criteria
   membersOf?: BoardRequest['membersOf']
@@ -48,9 +49,10 @@ type Props = Screen & {
   item?: CatalogItem
   order?: LiveQuery['sort']
   options?: ViewSettings
+  fixedGroup?: string
   fixedPipeline?: boolean
   updateSettings?: (patch: ViewSettings) => void
-  openLimit?: (stage?: string) => void
+  openLimit?: (stage?: string, editStage?: boolean) => void
   decoration?: ColorPlan
 }
 
@@ -62,18 +64,32 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
+export function ColumnMenu({ dark, label, commands, index, length, move }: {
+  dark: boolean; label: string; commands: Command[]; index: number; length: number; move?: (from: number, to: number) => void
+}) {
+  const { action, t, b } = useBoardLabels(dark)
+  const title = t('columnSettings') + ' · ' + label
+  const items = [...commands]
+  if (move && length > 1) items.push(
+    { id: 'left', label: b('left'), disabled: !index, onClick: () => move(index, index - 1) },
+    { id: 'right', label: b('right'), disabled: index === length - 1, onClick: () => move(index, index + 1) },
+  )
+  return items.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
+    appearance={{ ...action, size: 'xs' }} items={items} /> : null
+}
+
 function creationColumns(schema: Schema, groupBy: string, settings?: ViewSettings) {
   const selected = settings?.groupBy === groupBy ? settings.createInOptions : undefined
   return selected ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
 }
 
-function BoardSettings({ schema, dark, options, fixedPipeline = false, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
+function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGroup, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
   const { i18n, b, t, input, action } = useBoardLabels(dark)
   const [draft, setDraft] = useState<ViewSettings>({})
   const settings = { ...options, ...draft }
   const pipelines = schema.pipelines?.filter(graph => graph.selector && graph.key) ?? []
   const groupBy = draft.groupBy ?? initialGroup
-  const groups = boardLanes(schema, groupBy, settings, fixedPipeline, b)
+  const groups = boardLanes(schema, groupBy, settings, fixedPipeline, b).filter(group => !fixedGroup || group.value !== null)
   const hidden = hiddenLanes(groups, groupBy, settings)
   const selected = creationColumns(schema, groupBy, settings) ?? []
   const creation = groups.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, settings.boardPipeline) ? [group.value] : [])
@@ -94,7 +110,7 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, updateSet
   }
   return <Modal open onClose={close} title={t('viewSettings')}>
     <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
-      {!fixedPipeline && <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
+      {!fixedPipeline && !fixedGroup && <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
         value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [],
           createInOptions: [], ...(settings.boardPipeline && { boardPipeline: '' }) })} />}
       <Choice dark={dark} label={b('order')} items={['automatic', 'manual']} display={b}
@@ -177,12 +193,20 @@ export function Board(input: Props) {
   const props = { ...input, options }
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
-  const groupBy = options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0]
+  const groupBy = input.fixedGroup ?? (options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0])
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
   const criteria = boardSelection(schema, props.criteria, options?.boardPipeline)
-  const all = boardLanes(schema, groupBy, options, !!input.fixedPipeline, b)
+  const all = boardLanes(schema, groupBy, options, !!input.fixedPipeline, b).filter(group => !input.fixedGroup || group.value !== null)
   const hidden = hiddenLanes(all, groupBy, options)
   const groups = all.filter(group => !hidden.has(group.value))
+  const moveColumn = input.updateSettings && ((from: number, to: number) => {
+    const visible = groups.map(group => group.value)
+    visible.splice(to, 0, ...visible.splice(from, 1))
+    let index = 0
+    // Keep hidden stages in their saved slots when reordering the visible subset.
+    const laneOrder = all.map(group => hidden.has(group.value) ? group.value : visible[index++])
+    input.updateSettings?.({ groupBy, laneOrder })
+  })
   const extra = (options?.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema)
     && Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
@@ -190,26 +214,26 @@ export function Board(input: Props) {
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
-        <Columns {...props} criteria={criteria} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
+        <Columns {...props} moveColumn={moveColumn} criteria={criteria} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
       </DatasetSubscriptions>}
   </FieldSet>
 }
 
 export function LoadError({ error, dark, reload }: { error: unknown; dark: boolean; reload: () => void }) {
-  const { t, b, action, problem } = useBoardLabels(dark)
-  return <div className="flex flex-wrap items-center gap-2">
-    <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.status === 413 ? b('narrow') : problem(error)} />
-    <ButtonControl label={t('reload')} appearance={action} onClick={reload} />
-  </div>
+  const { t, b, problem } = useBoardLabels(dark)
+  const title = error instanceof RecordRequestError && error.status === 413 ? b('narrow') : problem(error)
+  return <Alert dark={dark} tone="error" title={title + ' · ' + t('reload')} onClick={reload} />
 }
 
 type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
 
-function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string[] }) {
+function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
   const { b, t, action, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
+  const [settings, configure] = useState(false)
+  const [lane, editLane] = useState<Lane>()
   // Grouped dashboard measures have no membership constraint. The scoped
   // board already returns an exact count for every related lane.
   const setting = props.membersOf ? undefined : props.options?.boardTotal
@@ -309,32 +333,40 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     }
     const next = cursor
     const stage = group.value
-    const preset = props.createInLane && props.item?.actions.includes('create') &&
+    const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
     const stageColor = accents.get(stage)
-    const header = props.options?.colorColumns === false ? undefined : tone ? { backgroundColor: color(tone) } : stageColor
+    const pipeline = stage !== null && pipelineStages.has(stage)
+    const inherited = stageColor?.backgroundColor ?? 'var(--color-slate-500)'
+    const marker = props.options?.colorColumns !== false ? tone ? color(tone) : inherited : pipeline ? inherited : undefined
     // SQL emits no group for an empty lane. Keep null distinct from zero
     // for a nonempty selection whose measured values are unavailable.
     const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
     const value = byLane.get(stage) ?? emptyTotal
     const caption = total && !totalError && totals.data &&
       formatMeasure(value, total.unit, i18n.locale, total.op === 'count' ? undefined : schema.fields[total.column], total.field, display)
-    const command = t('columnSettings') + ' · ' + group.label
+    const commands: Command[] = []
+    if (props.openLimit && typeof stage === 'string' && group.active && pipeline) {
+      commands.push({ id: 'stage', label: b('stageSettings'), onClick: () => props.openLimit?.(stage, true) })
+      commands.push({ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) })
+    }
+    if (props.updateSettings) {
+      commands.push({ id: 'color', label: t('laneColors'), onClick: () => editLane(group) })
+      commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => configure(true) })
+      if (groups.length > 1) commands.push({ id: 'hide', label: b('hideColumn'), onClick: () =>
+        props.updateSettings?.({ groupBy, hidden: [...new Set([...(props.options?.hidden ?? []), stage])] }) })
+    }
     return {
-      id: 'column-' + index, label: group.label, total: first.total, records,
-      color: header?.backgroundColor,
-      // The header switch also exists on imported boards. Pipeline stages
-      // remain identifiable by their field color when headers are neutral.
-      tint: stage !== null && pipelineStages.has(stage) ? (header ?? stageColor)?.backgroundColor : undefined,
-      heading: <StageBadge label={group.label} dark={dark} accent={header} />,
+      id: 'column-' + index, label: group.label, total: first.total, records, color: marker, heading: group.label,
+      quickEntry: preset && props.quickEntry?.(preset),
       summary: <span className="inline-flex max-w-full items-center gap-1">
-        {preset && <ButtonControl label={t('new') + ' · ' + group.label} iconOnly leading={<IconPlus />}
-          appearance={{ ...action, size: 'xs' }} onClick={() => props.createInLane?.(preset)} />}
+        {props.createInLane && props.item?.actions.includes('create') && <ButtonControl label={t('new') + ' · ' + group.label}
+          iconOnly leading={<IconPlus />} disabled={!preset} appearance={{ ...action, size: 'xs' }}
+          onClick={() => { if (preset) props.createInLane?.(preset) }} />}
         {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
-        {props.openLimit && typeof stage === 'string' && group.active && <ActionMenu
-          label={command} trigger={<MoreButton aria-label={command} />} appearance={{ ...action, size: 'xs' }}
-          items={[{ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) }]} />}
+        <ColumnMenu dark={dark} label={group.label} commands={commands} index={index} length={groups.length}
+          move={move.isPending ? undefined : props.moveColumn} />
       </span>,
       footer: error ? <LoadError error={error} dark={dark} reload={() => { append([]); reload() }} /> :
         next ? <ButtonControl appearance={action} className="mt-2 w-full" label={b('more')} disabled={pending || move.isPending}
@@ -343,26 +375,20 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   })
   const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' : display(schema.fields[key], row.values, key)
   const name = (row: RecordRow) => title && value(row, title) || row.id
-  function status(row: RecordRow) {
-    const label = value(row, groupBy)
-    const key = row.values[groupBy]
-    const accent = typeof key === 'string' && accents.get(key)
-    return label && accent ? <StageBadge label={label} dark={dark} accent={accent} /> : label
-  }
   return <>
+    {lane && props.updateSettings && <LaneColor dark={dark} lane={lane} groupBy={groupBy} settings={props.options}
+      close={() => editLane(undefined)} apply={props.updateSettings} />}
+    {settings && <BoardSettings {...props} initialGroup={groupBy} onCloseSettings={() => configure(false)} />}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
-    {move.isError && !prompt && <div className="flex flex-wrap items-center gap-2 px-3">
-      <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : b('moveFailed')} />
-      {move.variables && <ButtonControl appearance={action} label={b('open')} onClick={() => open(move.variables.row.id)} />}
-    </div>}
+    {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
+        ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} columnWidth={width} readOnly={!canMove}
-        moveLabel={row => t('move') + ' · ' + name(row)} rowId={row => row.id}
+        onMoveColumn={props.moveColumn} moveLabel={row => t('move') + ' · ' + name(row)} rowId={row => row.id}
         pending={move.isPending || prompt?.drop.acl === current.scope.acl}
         automaticIndex={manual ? undefined : (row, column) => {
           const group = groups[columns.findIndex(item => item.id === column.id)]
@@ -374,8 +400,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
           move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
         }}>
         {row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
-          reference={row.id.slice(0, 8)} subtitle={props.extra[0] && value(row, props.extra[0])}
-          summary={status(row)}
+          subtitle={props.extra[0] && value(row, props.extra[0])}
+          summary={value(row, groupBy)}
           footer={props.extra.slice(1).map(key => value(row, key)).filter(Boolean).join(' · ')} />}
       </RecordBoard>
     </div>

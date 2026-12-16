@@ -82,6 +82,7 @@ export function recordNeedsReload(reason: unknown) {
 type ImageOptions = { includeAvatar?: boolean; includeCover?: boolean }
 
 type PageQuery = ImageOptions & {
+  id?: string
   fields?: readonly string[]
   relatedFields?: readonly string[]
   limit?: number
@@ -176,6 +177,17 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
   const path = 'records/' + record.shape.object.parse(object) + '/query'
   const result = page.parse(await request(path, { method: 'POST', body: query, csrfToken }, signal))
   return { ...result, items: result.items.map(row => ({ ...row, object })) }
+}
+
+// Fetch the editor's projection through the regular permission-aware query.
+// Never fall back to a full record or accept another row on a stale selection.
+export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal) {
+  if (!fields.length) throw new RecordRequestError(403)
+  const { items } = await queryRecords(object, {
+    id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false,
+  }, csrfToken, signal)
+  if (items.length !== 1 || items[0].id !== id) throw new RecordRequestError(404)
+  return items[0]
 }
 
 const offsetPage = z.object({

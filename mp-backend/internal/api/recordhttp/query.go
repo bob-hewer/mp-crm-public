@@ -57,6 +57,21 @@ func DecodeRecordQuery(m map[string]any) (records.Query, error) {
 	return decodeQuery(m, false)
 }
 
+// Keep an empty projection distinct from requesting all readable values.
+func decodeQueryFields(value any) ([]string, error) {
+	list, ok := value.([]any)
+	if !ok {
+		return nil, records.ErrInvalid
+	}
+	fields := make([]string, len(list))
+	for i, v := range list {
+		if fields[i], ok = v.(string); !ok {
+			return nil, records.ErrInvalid
+		}
+	}
+	return fields, nil
+}
+
 func decodeQuerySource(value any) (*records.QuerySource, error) {
 	m, ok := value.(map[string]any)
 	if !ok {
@@ -94,6 +109,9 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 		}
 		var ok bool
 		switch name {
+		case "id":
+			q.ID, ok = value.(string)
+			ok = ok && records.ValidID(q.ID)
 		case "candidateField":
 			q.CandidateField, ok = value.(string)
 			ok = ok && fieldKey.MatchString(q.CandidateField)
@@ -105,16 +123,9 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			q.Source = source
 			continue
 		case "fields", "relatedFields":
-			list, valid := value.([]any)
-			if !valid {
-				return q, records.ErrInvalid
-			}
-			// Keep an empty projection distinct from requesting all readable values.
-			fields := make([]string, len(list))
-			for i, v := range list {
-				if fields[i], ok = v.(string); !ok {
-					return q, records.ErrInvalid
-				}
+			fields, err := decodeQueryFields(value)
+			if err != nil {
+				return q, err
 			}
 			if name == "relatedFields" {
 				if !records.ValidRelatedFields(fields) {

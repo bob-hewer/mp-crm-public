@@ -105,6 +105,83 @@ func TestTaskCompletionTime(t *testing.T) {
 	}
 }
 
+func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := aclRecordFixture(t, nil)
+	if _, err := (&Service{sessionPool: pool}).OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	create := func(object string, values map[string]any) records.Row {
+		t.Helper()
+		return fCreate(t, repo, p, object, values)
+	}
+	board := create("TaskBoard", map[string]any{"name": "Sprint board"})
+	list := create("TaskList", map[string]any{
+		"name": "Sprint", "icon": "list-check", "color": "#4090ff", "private": true, "bookingEnabled": true,
+		"boardId": board.ID,
+	})
+	if list.Values["icon"] != "list-check" || list.Values["color"] != "#4090ff" || list.Values["private"] != true ||
+		list.Values["bookingEnabled"] != true || list.Values["boardId"] != board.ID {
+		t.Fatal("list settings missing", list.Values)
+	}
+	now := time.Now().UTC()
+	active := create("Task", map[string]any{
+		"name": "Today", "listId": list.ID, "assigneeId": p.SubjectID, "boardId": board.ID,
+		"start": now.Add(-24 * time.Hour).Format(time.RFC3339), "end": now.Add(24 * time.Hour).Format(time.RFC3339),
+	})
+	expired := create("Task", map[string]any{"name": "Late", "end": "2018-01-02T10:00:00Z", "start": "2018-01-02T09:00:00Z"})
+	done := create("Task", map[string]any{"name": "Done", "assigneeId": p.SubjectID, "status": "completed", "deadline": "2018-01-01T10:00:00Z"})
+	check := func(q tasks.Query, ids ...string) {
+		t.Helper()
+		q.IncludeTotal = true
+		page, err := repo.TaskWorkspace(ctx, p, q)
+		if err != nil || len(page.Items) != len(ids) || page.Total == nil || *page.Total != int64(len(ids)) {
+			t.Fatalf("scope %s returned %d tasks, expected %d: %v", q.Scope, len(page.Items), len(ids), err)
+		}
+		for _, row := range page.Items {
+			if !slices.Contains(ids, row.ID) {
+				t.Fatal("unexpected task", q.Scope, row.ID)
+			}
+		}
+	}
+	check(tasks.Query{Scope: "mine"}, active.ID, done.ID)
+	check(tasks.Query{Scope: "inbox"}, active.ID)
+	check(tasks.Query{Scope: "overdue"}, expired.ID)
+	check(tasks.Query{Scope: "today", TimeZone: "Europe/Berlin"}, active.ID)
+	check(tasks.Query{Scope: "week", WeekStart: "sunday"}, active.ID)
+	check(tasks.Query{Scope: "list", ID: list.ID, BoardID: board.ID}, active.ID)
+	check(tasks.Query{Scope: "all", BoardID: "none", From: "2018-01-02T09:00:00Z", To: "2018-01-02T10:00:00Z"}, expired.ID)
+	check(tasks.Query{Scope: "all", From: "2018-01-02T10:00:00Z", To: "2018-01-02T11:00:00Z"})
+	projected, err := repo.TaskWorkspace(ctx, p, tasks.Query{Scope: "all", BoardID: board.ID, Fields: []string{"name", "board"}})
+	if err != nil || len(projected.Items) != 1 || projected.Items[0].Values["boardId"] != board.ID ||
+		projected.Items[0].Values["boardName"] != "Sprint board" || projected.Items[0].Values["start"] != nil {
+		t.Fatal("unexpected board projection", projected, err)
+	}
+	project, err := repo.Query(ctx, p, "Task", records.Query{ID: active.ID, Fields: []string{"name"}})
+	if err != nil || len(project.Items) != 1 || len(project.Items[0].Values) != 1 || project.Items[0].Values["name"] != "Today" {
+		t.Fatal("expected only the selected task's title", project, err)
+	}
+	reader := discussionMember(t, repo, p, "reader@example.com")
+	role := create("Role", map[string]any{"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": reader.SubjectID}}})
+	for _, obj := range []string{"Task", "TaskList", "TaskBoard"} {
+		if err := repo.publishACL(ctx, p, obj, records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	private, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", BoardID: board.ID, Fields: []string{"name"}, IncludeTotal: true})
+	if err != nil || private.Total == nil || *private.Total != 0 || len(private.Items) > 0 {
+		t.Fatal("private task exposed in board selection", private, err)
+	}
+	direct, err := repo.Query(ctx, reader, "Task", records.Query{ID: active.ID, Fields: []string{"name"}})
+	if err != nil || len(direct.Items) > 0 {
+		t.Fatal("private task exposed by its ID", direct, err)
+	}
+	if err := repo.Delete(ctx, p, "TaskList", list.ID, list.Version); err == nil {
+		t.Fatal("removed a list containing tasks")
+	}
+	check(tasks.Query{Scope: "list", ID: list.ID}, active.ID)
+}
+
 func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{

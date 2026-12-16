@@ -6,6 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- The [task workspace](docs/architecture/RECORD_VIEWS.md) offers personal and shared lists, date and assignment filters, per-list calendar sources and inline quick entry. Drag board headings to reorder columns in Tasks and CRM.
+- The [trash](docs/architecture/NAVIGATION.md) supports restoring service-only tasks. Import and export stay visible while the next table loads. Board errors float above the workspace and link to the affected record.
+
 - [Workspace navigation](docs/architecture/NAVIGATION.md#returning-to-a-section) restores the last destination within each section, including record views, calendar sources and task timelines, across reloads in the same browser tab.
 - New objects start with a table. Scheduling and pipelines add [automatic tabs](docs/architecture/RECORD_VIEWS.md#connected-workspace). Use the plus button to add named views, including independent boards grouped by single-select fields.
 - [File fields](docs/architecture/CLIENT_RUNTIME.md) accept drops and keyboard selection. The object editor supports single and multiple attachments. Drop files directly into a comment or use its paperclip.

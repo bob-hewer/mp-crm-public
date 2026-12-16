@@ -132,7 +132,7 @@ export function ProcessChoice({ current, bindings, update, ...props }: Props & E
       display={key => [active.find(row => row.key === key)?.publishedLabel, key].filter(Boolean).join(' · ')} />
     {linked && <ButtonControl label={w('child')} appearance={action} leading={<IconArrowRight />} nativeButton={false}
       render={<a href={'/crm/workflows/' + props.value} target="_blank" rel="noopener" />} />}
-    {list.error && <p role="alert">{problem(list.error)}</p>}
+    {list.error && <Alert tone="error" dark={props.dark} title={problem(list.error)} />}
     {(list.hasNextPage || list.error) && <ButtonControl label={list.error ? t('retry') : w('more')} appearance={action}
       disabled={list.isFetching} onClick={() => list.error ? void list.refetch() : void list.fetchNextPage()} />}
     <div className="col-span-full!">
@@ -240,7 +240,7 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
           change({ ref: next.slice(1, -1) })
         } else change(previousLiteral ?? blank())
       }} />
-    {fx && !!catalog.error && <p role="alert">{problem(catalog.error)}</p>}
+    {fx && !!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
   </>
 }
 
@@ -381,7 +381,7 @@ export function Settings({ dark, items, value: d, change, actionsOnly, editActio
         <Toggle dark={dark} label={w('pipeline')} value={!!tr.pipeline} change={pipeline => trigger({ pipeline })} />
       </>}
       {byDate && <>
-        {schema.error && <p role="alert">{problem(schema.error)}</p>}
+        {schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}
         <OptionalChoice dark={dark} label={w('dateField')} value={tr.dateField ?? ''} items={dates}
           display={key => fields[key] && label(key, fields[key])} change={key => trigger({ dateField: key || undefined })} />
       </>}

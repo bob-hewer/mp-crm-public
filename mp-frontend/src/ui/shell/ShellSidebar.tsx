@@ -1,9 +1,10 @@
 import { Button } from '@base-ui/react/button'
 import { Checkbox } from '@base-ui/react/checkbox'
-import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, type Icon } from '@tabler/icons-react'
+import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, IconPlus, type Icon } from '@tabler/icons-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import { Resizable } from 'react-resizable'
 import { Hint } from '../Hint'
+import { FeedbackLayer } from '../feedback/FeedbackLayer'
 import { CheckboxControl } from '../ValueControls'
 import { colorTransition } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
@@ -22,8 +23,12 @@ export type ShellMenuItem = {
   expanded?: boolean
   nested?: boolean
   disabled?: boolean
+  actions?: ReactNode
 }
-export type ShellMenuGroup = { id?: string; label: string; items: readonly ShellMenuItem[] }
+export type ShellMenuGroup = {
+  id?: string; label: string; items: readonly ShellMenuItem[]
+  add?: { label: string; onClick: () => void }
+}
 
 type Props = {
   t: ShellLabels
@@ -48,7 +53,6 @@ export function ShellSidebar({
   const toggleLabel = t(compact ? 'expand' : 'collapse')
   const ToggleIcon = compact ? IconMenu2 : IconLayoutSidebarLeftCollapse
   const [brand] = t('brand').split(' ')
-  const groupTitle = 'mb-2 truncate px-2 text-xs font-semibold text-muted'
   const itemGroup = 'flex flex-col gap-(--shell-menu-gap)'
   const menuIcon = 'size-(--shell-menu-icon) shrink-0'
   const itemSize = compact ? 'size-(--shell-menu-button) justify-center self-center' : 'h-(--shell-menu-button) w-full gap-2.5 px-2.5'
@@ -103,9 +107,18 @@ export function ShellSidebar({
         </div>
         <nav className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} aria-label={t('sidebar')}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
-            {!compact && <h2 className={groupTitle}>{group.label}</h2>}
+            {!compact && <div className="group/section mb-1 flex min-h-6 items-center justify-between gap-1">
+              <h2 className="truncate px-2 text-xs font-semibold text-muted">{group.label}</h2>
+              {group.add && <Hint content={group.add.label} trigger={
+                <Button aria-label={group.add.label} onClick={group.add.onClick}
+                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted opacity-0 hover:bg-(--shell-menu-hover)
+                    hover:text-content group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
+                  <IconPlus className="size-icon-sm" aria-hidden />
+                </Button>
+              } />}
+            </div>}
             <div className={itemGroup}>
-              {group.items.map(({ id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled }) => {
+              {group.items.map(({ id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled, actions }) => {
                 if (checked !== undefined) {
                   const check = { checked, onCheckedChange: select }
                   // The expanded wrapper and compact checkbox have different trigger nodes.
@@ -128,12 +141,12 @@ export function ShellSidebar({
                       </div>
                     )} />
                 }
-                return (
+                const item = (
                   <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
                     <Button aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
                       disabled={disabled}
                       className={`relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                        ${nested && !compact ? 'ps-7!' : ''} ${itemSize} ${key === current
+                        ${nested && !compact ? 'ps-7!' : ''} ${itemSize} ${actions && !compact ? 'pe-7!' : ''} ${key === current
                         ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : 'hover:bg-(--shell-menu-hover)'}`}
                       onClick={select}>
                       <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />
@@ -144,6 +157,13 @@ export function ShellSidebar({
                     </Button>
                   } />
                 )
+                return !actions || compact ? item : <div key={key} className="group/item relative min-w-0">
+                  {item}
+                  <div className="absolute inset-y-0 end-1.5 flex items-center opacity-0 group-hover/item:opacity-100
+                    group-focus-within/item:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
+                    {actions}
+                  </div>
+                </div>
               })}
             </div>
           </div>)}
@@ -191,6 +211,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) menu.closeOverlay()
         }}>
+        <FeedbackLayer locale={locale}>
         {rail}
         <div className={'relative z-10 h-full shrink-0 ' + (menu.overlay ? 'w-(--shell-compact)' : '')}>
           {menu.overlay && !menu.collapsed && <div aria-hidden className="fixed inset-y-0 start-(--shell-rail) end-0 bg-neutral-ink/15"
@@ -204,6 +225,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
         </main>
         {tools}
         <div className="absolute inset-x-0 top-0" ref={portal} />
+        </FeedbackLayer>
       </div>
     </ControlPortalContext.Provider>
   )

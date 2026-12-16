@@ -191,7 +191,7 @@ For [board moves](GO_PRESENTATION.md#kanban), use the authorized move operation 
 
 ## Page messages
 
-Use the [shared feedback components](CLIENT_RUNTIME.md#record-views-and-feedback). Keep actionable page errors in an alert. Use the themed notification host for transient messages and request persistence when explicit dismissal is needed. The host chooses the viewport position. Respect reduced motion.
+Use the [shared feedback components](CLIENT_RUNTIME.md#record-views-and-feedback). Render actionable page errors through the floating alert layer. Use the message as the action when it opens the affected record. Use the themed notification host for transient messages and request persistence when explicit dismissal is needed. The host chooses the viewport position. Respect reduced motion.
 
 Associate [validation issues](FIELD_VALUES_GO.md#validation-boundary) with the submitted field, attribute and collection item. The [caption indicator](CLIENT_RUNTIME.md#field-actions) shows an error first, then a warning, then help when no diagnostic remains. Pin the localized reason in a themed tooltip until resolved. Keep diagnostic text out of the layout so field heights stay stable. Preserve the user's input and keep a rejected dialog open. Closing a page message leaves the invalid state on the field until corrected. Treat access failures and unavailable services separately from input errors.
 

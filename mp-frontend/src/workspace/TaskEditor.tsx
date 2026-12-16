@@ -1,6 +1,7 @@
+import { useLingui } from '@lingui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
-import { getRecord, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { getRecordFields, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
@@ -8,18 +9,18 @@ import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
-import { QuickTaskButton, QuickTaskForm } from './TaskQuickForm'
+import { QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
-import type { FieldInfo } from './schema'
+import type { FieldInfo, Schema } from './schema'
 import {
   editableTaskField, planTaskChange, privateAssignees, TaskBranchLimit, taskDraft, taskName,
-  taskPlan, taskSections, type TaskEdit, type TaskObject,
+  taskPlan, taskSections, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
 type Base = Pick<Screen, 'dark' | 'csrfToken'>
-type Props = Base & { edit: TaskEdit; close: () => void }
+type Props = Base & { edit: TaskEdit; close: () => void; fields?: readonly string[] }
 type NewItem = { object: TaskObject; initial?: RecordValues }
-export function useTaskEditor({ dark, csrfToken }: Base) {
+export function useTaskEditor({ dark, csrfToken, fields }: Base & { fields?: readonly string[] }) {
   const { t, problem, input } = useLabels(dark)
   const [edit, show] = useState<TaskEdit>()
   const key = useRef<string>(undefined)
@@ -33,7 +34,7 @@ export function useTaskEditor({ dark, csrfToken }: Base) {
     },
   })
   return {
-    show, active: !!edit, busy: create.isPending,
+    show, busy: create.isPending,
     create: (item: NewItem) => {
       if (create.isPending) return
       key.current = undefined
@@ -44,24 +45,52 @@ export function useTaskEditor({ dark, csrfToken }: Base) {
         <Alert dark={dark} tone="error" title={problem(create.error)} />
         <ButtonControl label={t('retry')} appearance={input} onClick={() => create.mutate(create.variables)} />
       </div>}
-      {edit && <TaskEditor edit={edit} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
+      {edit && <TaskEditor edit={edit} fields={fields} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
     </>,
   }
 }
 
-export function TaskQuickEntry({ initial, ...base }: Base & { initial: RecordValues }) {
-  const editor = useTaskEditor(base)
-  return <>
-    {!editor.active && <QuickTaskButton dark={base.dark} busy={editor.busy}
-      open={() => editor.create({ object: 'Task', initial })} />}
-    {editor.content}
-  </>
+type QuickEntry = { initial: RecordValues; compact?: boolean; onCreated?: (row: RecordRow) => void }
+type InlineEdit = QuickEntry & { object: 'Task'; mode: 'quick'; row?: never; draft?: never; inline: true }
+
+export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry) {
+  const { i18n } = useLabels(dark)
+  const subject = useSubject()
+  const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), staleTime: Infinity })
+  const [generation, reset] = useState(0)
+  if (!schema.data || !editableTaskField(schema.data, 'name', true)) return null
+  return <EditorForm key={generation} dark={dark} csrfToken={csrfToken} schema={schema.data}
+    edit={{ ...entry, object: 'Task', mode: 'quick', inline: true }} close={() => reset(n => n + 1)} />
 }
 
-function TaskEditor({ edit, dark, csrfToken, close }: Props) {
+function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {
+  const keys = new Set(['name', ...taskSections[edit.mode].filter(name => editableTaskField(schema, name, false))])
+  if (edit.mode === 'complete' || edit.mode === 'reopen') keys.add('status')
+  if (edit.mode === 'organize' || edit.mode === 'move') {
+    if (keys.has('assignee') || keys.has('board')) keys.add('list')
+    if (keys.has('board')) keys.add('taskType')
+  }
+  const required = [...keys].filter(name => schema.fields[name] && edit.row?.ruleStates?.[name]?.visible !== false)
+  // A nullable value can be absent even in a complete projection.
+  return required.some(name => !fields.includes(name)) ? required : []
+}
+
+function TaskEditor({ edit, dark, csrfToken, close, fields }: Props) {
   const { t, i18n, problem } = useLabels(dark)
   const subject = useSubject()
   const schema = useQuery({ ...schemaQuery(subject, edit.object, i18n.locale), refetchOnWindowFocus: false })
+  const row = edit.row
+  const required = fields && row && edit.object === 'Task' && schema.data
+    ? editorProjection(schema.data, edit, fields) : []
+  const details = useQuery({
+    ...quiet, enabled: required.length > 0, refetchOnWindowFocus: false,
+    queryKey: ['crm', 'task-editor', subject, schema.data?.revision, row?.id, row?.version, required],
+    queryFn: async ({ signal }) => {
+      const current = await getRecordFields('Task', row!.id, required, csrfToken, signal)
+      if (current.version !== row!.version) throw new RecordRequestError(409)
+      return current
+    },
+  })
   const discard = useMutation({
     ...quiet,
     mutationFn: async () => {
@@ -73,24 +102,40 @@ function TaskEditor({ edit, dark, csrfToken, close }: Props) {
   const cancel = () => { if (!discard.isPending) discard.mutate() }
   const title = i18n._('tasks.' + edit.mode)
   if (edit.mode === 'quick' && !schema.data && !schema.isError) return <ShellLoading>{t('loading')}</ShellLoading>
-  if (schema.isError || !schema.data) return <Modal title={title} open onClose={cancel}>
+  const load = schema.isError ? schema : details
+  if (load.isError || !schema.data || required.length > 0 && !details.data) return <Modal title={title} open onClose={cancel}>
     <div className="grid gap-2 p-3">
-      {schema.isError ? <><Alert dark={dark} tone="error" title={problem(schema.error)} />
-        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void schema.refetch()} /></> : <ShellLoading>{t('loading')}</ShellLoading>}
+      {load.isError ? <><Alert dark={dark} tone="error" title={problem(load.error)} />
+        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void load.refetch()} /></> : <ShellLoading>{t('loading')}</ShellLoading>}
       {discard.isError && <Alert dark={dark} tone="error" title={problem(discard.error)} />}
       <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={cancel} disabled={discard.isPending} />
     </div>
   </Modal>
-  return <EditorForm edit={edit} dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} />
+  const ready = edit.row && details.data ? { ...edit, row: details.data } : edit
+  return <EditorForm edit={ready} dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} />
 }
 
-function EditorForm(props: Props & Screen) {
+function useTaskReference(object: 'TaskList' | 'TaskType', id: string | undefined, names: string[], csrfToken: string) {
+  const { i18n } = useLingui()
+  const subject = useSubject()
+  const enabled = !!id && names.length > 0
+  const schema = useQuery({ ...schemaQuery(subject, object, i18n.locale), enabled, staleTime: Infinity })
+  const fields = names.filter(name => schema.data?.fields[name])
+  const result = useQuery({
+    ...quiet, enabled: enabled && fields.length > 0,
+    queryKey: ['crm', object === 'TaskList' ? 'task-list' : 'task-type', subject, id, fields],
+    queryFn: ({ signal }) => getRecordFields(object, id!, fields, csrfToken, signal),
+  })
+  return { data: result.data, isFetching: enabled && (schema.isFetching || result.isFetching),
+    error: enabled ? schema.error ?? result.error : null }
+}
+
+function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => void }) {
   const { dark, csrfToken, schema, close, edit } = props
   const { t, i18n, primary, problem } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
   const title = text(edit.mode)
   const client = useQueryClient()
-  const subject = useSubject()
   const [draft, updateDraft] = useState(edit.draft)
   const [creatingTag, setCreatingTag] = useState(false)
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
@@ -106,65 +151,86 @@ function EditorForm(props: Props & Screen) {
   })
   const [preview, review] = useState<TaskPreview>()
   const [confirm, ask] = useState(false)
-  const source = draft ?? edit.row!
+  const inline = 'inline' in edit
+  const source = draft ?? edit.row
   const rights = useCapabilities(props, edit.row ? [edit.row.id] : [], false, edit.row?.version)
   const grants = rights.data?.find(row => row.id === edit.row?.id && row.version === edit.row?.version)?.actions
   const statusChange = edit.mode === 'complete' || edit.mode === 'reopen'
-  const authorized = !!draft || !!grants?.includes('update') && (!statusChange || editableTaskField(schema, 'status', false))
+  const authorized = inline || !!draft || !!grants?.includes('update') && (!statusChange || editableTaskField(schema, 'status', false))
   const defaults = draft?.preview?.find(record => record.object === edit.object && record.id === draft.id)?.values
-  const values = { ...defaults, ...source.values, ...edits }
+  const values = { ...defaults, ...source?.values, ...edits }
   const listId = typeof values.listId === 'string' ? values.listId : undefined
   const typeId = typeof values.taskTypeId === 'string' ? values.taskTypeId : undefined
-  const assigning = edit.object === 'Task' && ['quick', 'move', 'organize'].includes(edit.mode)
-  const list = useQuery({
-    ...quiet, enabled: assigning && !!listId, queryKey: ['crm', 'task-list', subject, listId],
-    queryFn: ({ signal }) => getRecord('TaskList', listId!, {}, signal),
-  })
-  const type = useQuery({
-    ...quiet, enabled: assigning && !!typeId, queryKey: ['crm', 'task-type', subject, typeId],
-    queryFn: ({ signal }) => getRecord('TaskType', typeId!, {}, signal),
-  })
+  const assigning = edit.object === 'Task' && ['quick', 'move', 'organize'].includes(edit.mode) && (!inline || !!draft)
+  const full = !inline || !edit.compact
+  const canChooseBoard = assigning && (full || !edit.initial?.boardId) && editableTaskField(schema, 'board', !!draft)
+  const assignee = assigning && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
+  const list = useTaskReference('TaskList', assigning ? listId : undefined, [
+    ...(full && edit.initial?.listId === listId ? ['name'] : []),
+    ...(canChooseBoard ? ['board'] : []),
+    ...(assignee ? ['private', 'owner', 'createdBy', 'members'] : []),
+  ], csrfToken)
+  const type = useTaskReference('TaskType', canChooseBoard ? typeId : undefined, ['board'], csrfToken)
   const byList = list.data?.values.boardId
   const byType = type.data?.values.boardId
   const boardId = typeof byList === 'string' ? byList : typeof byType === 'string' ? byType : undefined
   const inconsistent = !!byList && !!byType && byList !== byType
-  const fixedBoard = !!boardId && editableTaskField(schema, 'board', !!draft)
+  const fixedBoard = !!boardId && canChooseBoard
   const commands = { ...edits }
   if (edit.mode === 'quick' && typeof commands.name === 'string') commands.name = commands.name.trim()
-  if (fixedBoard && boardId !== source.values.boardId) commands.boardId = boardId
+  if (fixedBoard && boardId !== source?.values.boardId) commands.boardId = boardId
   else if (fixedBoard) delete commands.boardId
   const inputs = taskSections[edit.mode].filter(name => editableTaskField(schema, name, !!draft))
-  const visible = { ...source, object: edit.object, values: { ...values } }
-  if (fixedBoard) {
+  const visible = source && { ...source, object: edit.object, values: { ...values } }
+  if (fixedBoard && visible) {
     visible.values.boardId = boardId
     visible.values.boardName = (byList ? list : type).data?.values.boardName ?? null
   }
-  if (list.data && edit.initial?.listId === listId) visible.values.listName = list.data.values.name
+  if (visible && list.data && edit.initial?.listId === listId) visible.values.listName = list.data.values.name
   const root = 'records/' + edit.object
-  const draftPath = root + '/drafts/' + source.id
   const requestKey = useRef<{ body: string; key: string }>(undefined)
   function key(body: object) {
     const encoded = JSON.stringify(body)
     if (requestKey.current?.body !== encoded) requestKey.current = { body: encoded, key: crypto.randomUUID() }
     return requestKey.current.key
   }
+  // Focusing the row is local. The first edit and any controls that need
+  // candidate permissions share one server draft, including a fast cancel.
+  const opening = useRef<Promise<TaskDraft> | undefined>(undefined)
+  const prepare = useMutation({
+    ...quiet,
+    mutationFn: async () => taskDraft.parse(await request(root + '/drafts',
+      { method: 'POST', csrfToken, idempotencyKey: key({}) })),
+    onSuccess: draft => updateDraft(draft),
+  })
+  function ensureDraft() {
+    if (draft) return
+    if (!opening.current) {
+      opening.current = prepare.mutateAsync()
+      opening.current.catch(() => { opening.current = undefined })
+    }
+  }
   const save = useMutation({
     ...quiet,
     mutationFn: async (operation: 'discard' | 'submit' | 'apply') => {
       if (operation === 'discard') {
-        if (draft) await request(draftPath + '?revision=' + draft.revision, { method: 'DELETE', csrfToken })
+        const current = draft ?? await opening.current?.catch(() => undefined)
+        if (current) await request(root + '/drafts/' + current.id + '?revision=' + current.revision, { method: 'DELETE', csrfToken })
         return
       }
       if (!authorized) throw new RecordRequestError(403)
-      if (draft) {
-        let accepted = draft
+      if (draft || inline) {
+        if (!draft) ensureDraft()
+        const current = draft ?? await opening.current!
+        const draftPath = root + '/drafts/' + current.id
+        let accepted = current
         if (Object.keys(commands).length) {
-          const body = { revision: draft.revision, values: commands }
+          const body = { revision: current.revision, values: commands }
           accepted = taskDraft.parse(await request(draftPath, { method: 'PATCH', csrfToken, body }))
-          if (accepted.id !== draft.id) throw new RecordRequestError(409)
+          if (accepted.id !== current.id) throw new RecordRequestError(409)
         }
         try {
-          recordRow.parse(await request(draftPath + '/save', {
+          return recordRow.parse(await request(draftPath + '/save', {
             method: 'POST', csrfToken, body: { revision: accepted.revision },
           }))
         } catch (reason) {
@@ -192,7 +258,8 @@ function EditorForm(props: Props & Screen) {
     },
     onSuccess(saved, operation) {
       if (saved) {
-        for (const name of ['task-workspace', 'task-lists', 'task-list', 'task-type', 'task-catalog', 'tasks', 'rights']) {
+        if (inline && typeof saved === 'object') edit.onCreated?.(saved)
+        for (const name of ['task-workspace', 'task-lists', 'task-list', 'task-type', 'task-catalog', 'tasks', 'rights', 'kanban', 'calendar']) {
           void client.invalidateQueries({ queryKey: ['crm', name] })
         }
       }
@@ -205,12 +272,12 @@ function EditorForm(props: Props & Screen) {
     if (Object.keys(edits).length || draft && draft.revision > 1 || preview) ask(true)
     else save.mutate('discard')
   }
-  const error = save.error ?? rights.error ?? list.error ?? type.error
+  const error = save.error ?? prepare.error ?? rights.error ?? list.error ?? type.error
   const problems = error instanceof RecordRequestError ? error.issues : draft?.issues ?? []
   const issueText = taskIssueText(problems, i18n)
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = busy || !authorized || invalidInput || list.isFetching || type.isFetching || inconsistent ||
-    (!draft && !Object.keys(commands).length) || (!!draft && !String(values.name ?? '').trim())
+  const disabled = busy || !authorized || invalidInput || list.isFetching || type.isFetching || inconsistent || !!list.error || !!type.error ||
+    (!draft && !Object.keys(commands).length) || ((!!draft || inline) && !String(values.name ?? '').trim())
   function localize(name: string, field: FieldInfo): FieldInfo {
     if (name === schema.tagField) return { ...field, update: draft ? field.create : field.update }
     const link = !field.relation || !!draft || !!grants?.includes('relate') || name === 'assignee' && !!grants?.includes('assign')
@@ -219,31 +286,23 @@ function EditorForm(props: Props & Screen) {
   const confirmation = confirm && <MessageDialog open dark={dark} tone="warning" title={t(draft ? 'discardCheck' : 'unsaved')}
     onClose={() => ask(false)} cancelLabel={text('keep')}
     confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />
-  if (edit.mode === 'quick' && !edit.initial?.parentTaskId && draft) {
-    const available = (name: string) => editableTaskField(schema, name, true) && source.ruleStates?.[name]?.visible !== false &&
-      source.ruleStates?.[name]?.editable !== false
+  if (inline) {
+    const available = (name: string) => editableTaskField(schema, name, true) && source?.ruleStates?.[name]?.visible !== false &&
+      source?.ruleStates?.[name]?.editable !== false
     const change = (patch: RecordValues) => {
       save.reset()
-      const next = { ...visible.values, ...patch }
-      if (typeof next.start === 'string') {
-        const start = Date.parse(next.start)
-        if (typeof patch.duration === 'number' && !('end' in patch) && available('end')) {
-          const end = new Date(start + patch.duration * 1000)
-          if (Number.isFinite(end.getTime())) patch = { ...patch, end: end.toISOString() }
-        } else if (('start' in patch || 'end' in patch) && typeof next.end === 'string' && available('duration')) {
-          const seconds = (Date.parse(next.end) - start) / 1000
-          if (Number.isInteger(seconds) && seconds >= 0) patch = { ...patch, duration: seconds }
-        }
-      }
+      ensureDraft()
       setEdits(old => ({ ...old, ...patch }))
     }
     return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
-      <QuickTaskForm dark={dark} values={visible.values} busy={busy} disabled={disabled}
-        blocked={confirm || !!error || inconsistent || invalidInput} change={change}
-        submit={() => save.mutate('submit')} cancel={cancel} discard={() => save.mutate('discard')}
-        available={available}
+      <QuickTaskForm dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
+        compact={edit.compact} change={change} prepare={ensureDraft} ready={!!draft} available={available}
+        submit={() => save.mutate('submit')} discard={() => {
+          if (!draft && !opening.current) close()
+          else save.mutate('discard')
+        }}
         priority={schema.fields.priority && localize('priority', schema.fields.priority)}
-        render={(name, compact) => <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
+        render={(name, compact) => visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
           cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
           field={localize(name, schema.fields[name])} row={visible} revision={draft.revision}
           candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
@@ -251,9 +310,9 @@ function EditorForm(props: Props & Screen) {
         {inconsistent && <Alert dark={dark} tone="error" title={text('task_destination')} />}
         {!!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>
-      {confirmation}
     </FieldSet>
   }
+  if (!visible || !source) return null
   return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
     <Modal title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>

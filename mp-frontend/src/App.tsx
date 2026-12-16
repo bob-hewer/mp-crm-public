@@ -10,6 +10,7 @@ import { ButtonControl } from './ui/ActionControls'
 import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
+import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
 import { ShellLoading } from './ui/shell/ShellLoading'
 import { IAMError, previewInvitation, readAuth, register, resetPassword, signIn } from './iam'
@@ -114,7 +115,7 @@ export function App() {
     setHeldKey(null)
   }
 
-  return <><ClientUpdate dark={dark} />{currentPage()}</>
+  return <FeedbackLayer locale={i18n.locale}><ClientUpdate dark={dark} />{currentPage()}</FeedbackLayer>
 
   function currentPage() {
     if (atReset) return <AuthPage appearance={appearance}>
