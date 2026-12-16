@@ -42,6 +42,8 @@ The two writes share the record transaction, caller permissions and preview roll
 
 ## Browser workspace
 
+[Quick entry](../../mp-frontend/src/workspace/TaskQuickForm.tsx) opens an inline [creation draft](RECORDS.md#editing-a-server-side-draft) below the view tabs. The title receives focus. The lower row offers the editable schedule, priority, list, tags, type and assignee. Today, tomorrow and next Monday set a whole local day in the user's time zone, including daylight saving transitions. A task supports one reminder offset in minutes. Enter submits from the title and Escape discards the draft. Leaving the form collapses it and retains edits while the scope stays mounted. Invalid input and failed submissions keep the form open. Subtasks use the parent-aware editor.
+
 Send JSON to `POST /tasks/query`. A response contains `items` in the usual record format, optional `unseen` task IDs for the caller and an optional `nextOffset`. Supply `limit` from 1 to 200 (default 50) and `offset` from zero. The server applies visibility before pagination.
 
 Set `"includeTotal": true` to receive `total`, the exact number of tasks visible to the caller in the requested scope across all pages. The count is independent of `limit` and `offset`, including when the page is empty. A scope with no visible tasks returns zero. Omitting `includeTotal` or setting it to false skips the count and omits `total`.

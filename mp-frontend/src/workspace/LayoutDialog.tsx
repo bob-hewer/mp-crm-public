@@ -334,7 +334,7 @@ export function LayoutDialog(props: Props) {
             <ButtonControl label={t('retry')} appearance={input} onClick={() => void catalog.refetch()} />
           </> : !catalog.data ? <ShellLoading>{t('loading')}</ShellLoading> :
             <WidgetSettings dark={dark} csrfToken={props.csrfToken} card={schema.object}
-              items={catalog.data.items.filter(item => item.actions.includes('read'))}
+              items={catalog.data.items.filter(item => !item.serviceOnly && item.actions.includes('read'))}
               widget={analytics === 'edit' ? widget.analytics : undefined} close={() => configure(undefined)}
               accept={value => {
                 edit((_, page, current) => {

@@ -230,7 +230,7 @@ it('restores a task tab only after its schema is available and keeps the inbox o
   expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
   inbox.unmount()
   const denied = show('all', false)
-  await screen.findByRole('button', { name: 'Quick task' })
+  await screen.findByRole('button', { name: 'Add task' })
   expect(screen.queryByRole('tab', { name: 'Gantt' })).toBeNull()
   expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
   denied.unmount()
@@ -284,6 +284,35 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
 })
 
+it('keeps the inline quick task on blur and submits the whole day with Enter', async () => {
+  const schema = { ...descriptor, fields: { ...descriptor.fields,
+    start: field('start', 'datetime'), end: field('end', 'datetime'), duration: field('duration', 'integer'),
+    deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
+  } }
+  const written: RecordValues[] = []
+  loadTasks((path, body) => {
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values as RecordValues)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema)
+  await click('Add task')
+  const title = await screen.findByRole('textbox', { name: 'Name' })
+  expect(title).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.change(title, { target: { value: 'Plan' } })
+  await click('Tomorrow')
+  fireEvent.pointerDown(document.body)
+  await click('Plan')
+  expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('Plan')
+  await userEvent.keyboard('{Enter}')
+  await screen.findByRole('button', { name: 'Add task' })
+  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
+})
+
 it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task', async mode => {
   const schema = { ...descriptor, tagField: 'tags', fields: { ...descriptor.fields,
     tags: { ...field('tags', 'multi_enum'), multiple: true },
@@ -315,7 +344,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, tags: ['pechat'] } }] })
   }, 'all', schema)
   if (draft) {
-    await click('Quick task')
+    await click('Add task')
     fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Print' } })
   } else {
     await click('Task actions · Prepare notes')
@@ -323,7 +352,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
   }
   await click('Add tag')
   await userEvent.keyboard('Печать{Enter}')
-  const submit = draft ? 'Create' : 'Preview changes'
+  const submit = draft ? 'Add' : 'Preview changes'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
     ...(draft && { draftRevision: 3 }), label: 'Печать', locale: 'en' }]))
   expect(screen.getByRole('button', { name: submit })).toBeDisabled()
@@ -337,7 +366,8 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     expect(await screen.findByText('Печать')).toBeVisible()
     await click('Apply changes')
   }
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  if (draft) await screen.findByRole('button', { name: 'Add task' })
+  else await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toEqual(draft ? ['PATCH records/Task/drafts/' + second, 'POST records/Task/drafts/' + second + '/save'] :
     ['POST tasks/preview', 'POST tasks/apply'])
 })
@@ -367,14 +397,14 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
     expect(body).toEqual({ revision: 2 })
     return Response.json({ ...task, id: second })
   }, list)
-  await click('Quick task')
+  await click('Add task')
   fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Prepare notes' } })
   await click('Assignee', 'combobox')
   await screen.findByRole('option', { name: 'Anna' })
   expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
   await click('Anna', 'option')
-  await click('Create')
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await click('Add')
+  await screen.findByRole('button', { name: 'Add task' })
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
 })
 

@@ -74,6 +74,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- [Quick task entry](docs/architecture/GO_TASKS.md#browser-workspace) expands in place with dates and task options below the title. Opening a task or linked record preserves the current screen. Task and planning objects are available through dedicated tools and the object manager.
+
 - The [object manager](docs/architecture/GO_METADATA.md#browser-object-builder) uses localized captions, accepts an initial title key and caption, and offers confirmed logical deletion of installation objects.
 - [Pipelines](docs/architecture/GO_PIPELINES.md) open in a directory with editable names and stable API keys. Single graphs without an authored key now report `main`. Automatic boards use the pipeline name and stage colors.
 - The [view bar](docs/architecture/RECORD_VIEWS.md) creates presets from a menu, groups tab commands and hosts calendar controls. Gallery tiles keep their dimensions when docking a card and show fields in a single column.

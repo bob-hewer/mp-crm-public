@@ -4,6 +4,7 @@ import { IconArrowLeft, IconCheck, IconGripVertical, IconHistory, IconInbox, Ico
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useLinkedCard } from './card-navigation'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { RecordRequestError, request } from '../records'
@@ -110,6 +111,7 @@ function Library(props: Props) {
 }
 
 function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }) {
+  const record = useLinkedCard('other')
   const { w, t, action, problem } = useWorkflowLabels(dark)
   const actions = usePublishedActions(!tasks)
   const inbox = useWorkflowInbox(tasks)
@@ -133,7 +135,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
             {'task' in row && row.task.task?.description &&
               <p className="line-clamp-3 text-sm whitespace-pre-wrap wrap-anywhere">{row.task.task.description}</p>}
             <p className="text-sm text-muted">{object}
-              {'task' in row ? row.task.recordId && <Link className="ms-2 link-hover-accent hover:underline"
+              {'task' in row ? row.task.recordId && <Link state={record} className="ms-2 link-hover-accent hover:underline"
                 to={'/crm/' + row.task.object + '/record/' + row.task.recordId}>{row.task.recordId}</Link>
                 : ' · ' + w(row.action.scope) + ' · ' + w('version') + ' ' + row.action.version}</p>
           </div>

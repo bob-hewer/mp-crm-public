@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useLingui } from '@lingui/react'
-import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
+import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
@@ -21,7 +21,7 @@ import { calendarFields } from './calendar-model'
 import { ListLine } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
-import { useTaskEditor } from './TaskEditor'
+import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion } from './task-completion'
 import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
@@ -77,7 +77,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   })
   const items: Entry[] = enabled ? scopes.map(id => ({ id, label: i18n._('tasks.' + id) })) : []
   if (enabled) for (const item of catalog) {
-    if (item.tasksEnabled) items.push({ id: 'crm-' + item.object, label: item.pluralLabel || item.label || item.object,
+    if (!item.serviceOnly && item.tasksEnabled) items.push({ id: 'crm-' + item.object, label: item.pluralLabel || item.label || item.object,
       folder: 'crm', folderName: labels('crm') })
   }
   if (enabled && listsVisible && result.isSuccess) items.push(...result.data)
@@ -104,7 +104,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const item = catalog.find(entry => entry.object === 'Task')
   const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
   const descriptor = schema.data
-  const source = catalog.find(entry => entry.tasksEnabled && scope === 'crm-' + entry.object)
+  const source = catalog.find(entry => !entry.serviceOnly && entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
   const setup = catalog.filter((entry): entry is Setup => taskObjects.some(key => key === entry.object) &&
     (entry.actions.includes('create') || entry.actions.includes('update')))
@@ -170,12 +170,11 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   })
   const canCreate = !source && item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
     (!byList || editableTaskField(descriptor, 'list', true))
-  const quick = (parent?: RecordRow) => {
-    const list = parent?.values.listId ?? (byList ? scope : undefined)
+  const quick = (parent: RecordRow) => {
+    const list = parent.values.listId ?? (byList ? scope : undefined)
     editor.create({ object: 'Task', initial: {
       ...(list ? { listId: list } : {}),
-      ...(parent ? { parentTaskId: parent.id } : {}),
-      ...(!parent && (scope === 'inbox' || scope === 'digest') && subject ? { assigneeId: subject } : {}),
+      parentTaskId: parent.id,
     } })
   }
   function commands(row: RecordRow) {
@@ -243,13 +242,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
-  const tools = (canCreate || setup.length > 0) && <>
-    {canCreate && <ButtonControl label={text('quick')} appearance={action} leading={<IconPlus />}
-      disabled={editor.busy} onClick={() => quick()} />}
-    {!!setup.length && <ActionMenu label={text('setup')} appearance={action}
-      trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
-      items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
-  </>
+  const tools = setup.length > 0 && <ActionMenu label={text('setup')} appearance={action}
+    trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
+    items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected !== 'list' && selected !== 'board'
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
@@ -295,6 +290,12 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       }} />
     </div>}
     {editor.content}
+    {canCreate && <div className="shell-inset my-2 min-w-0">
+      <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={{
+        ...(byList && { listId: scope }),
+        ...((scope === 'inbox' || scope === 'digest') && subject && { assigneeId: subject }),
+      }} />
+    </div>}
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">

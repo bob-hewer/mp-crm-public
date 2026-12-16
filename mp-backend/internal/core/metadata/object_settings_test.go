@@ -244,6 +244,16 @@ func TestObjectNavigationOnlyNarrowsPublishedVisibility(t *testing.T) {
 	if mustCompile(t, d).ObjectUse("Offer").Navigation {
 		t.Fatal("instance preference enabled navigation denied by factory policy")
 	}
+	policy := d.Protection["objects/Offer"].ObjectUse
+	policy.Navigation, policy.ManualRelationTarget, policy.ServiceOnly = true, true, true
+	service := mustCompile(t, d)
+	if use := service.ObjectUse("Offer"); !use.ServiceOnly || use.Navigation || use.ManualRelationTarget || !use.Visible {
+		t.Fatal("service objects must remain readable without general navigation or new manual links")
+	}
+	settings, open := service.AvailableObjectSettings("Offer")
+	if _, shown := settings["showNavigation"]; !open || shown || service.ObjectSetting("Offer", "/settings/showNavigation").Editable {
+		t.Fatal("the manager must not offer navigation for a service object")
+	}
 }
 
 func TestRecordImageUniqueness(t *testing.T) {

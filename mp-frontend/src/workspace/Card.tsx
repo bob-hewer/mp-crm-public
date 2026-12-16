@@ -20,7 +20,8 @@ import { useTaskHeader } from './useTaskHeader'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
 import { IdentityActions } from './Identity'
-import { cardEntry, PreferencesContext, type recordOpening } from './preferences'
+import { PreferencesContext, type recordOpening } from './preferences'
+import { useLinkedCard } from './card-navigation'
 import { Favorite } from './Personal'
 import { Presence } from './Presence'
 import { Actions } from './Actions'
@@ -73,6 +74,7 @@ function CardSession(props: Props & {
   const client = useQueryClient()
   const navigate = useNavigate()
   const { search, state } = useLocation()
+  const relation = useLinkedCard('relation')
   const modal = props.opening.mode === 'dialog'
   const layout = { ...initialCardLayout, width: props.width, modal }
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
@@ -232,7 +234,7 @@ function CardSession(props: Props & {
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} issues={inputIssues}
-    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: cardEntry('relation') }))}
+    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: relation }))}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {

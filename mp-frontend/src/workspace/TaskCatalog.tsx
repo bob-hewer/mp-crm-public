@@ -20,7 +20,7 @@ type Props = { dark: boolean; csrfToken: string; close: () => void }
 
 export function contextTargets(catalog: CatalogItem[]) {
   const internal = new Set<string>([...taskObjects, 'Task', 'User', 'Role', 'Group'])
-  return catalog.filter(item => !internal.has(item.object) && item.actions.includes('relate'))
+  return catalog.filter(item => !item.serviceOnly && !internal.has(item.object) && item.actions.includes('relate'))
 }
 
 function recordName(row: RecordRow) {

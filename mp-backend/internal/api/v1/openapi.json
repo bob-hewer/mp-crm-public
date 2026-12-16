@@ -1306,7 +1306,7 @@
       "post": {
         "operationId": "searchRecords",
         "summary": "Search accessible record titles across objects",
-        "description": "Required data scopes: records:read.",
+        "description": "Skips objects marked serviceOnly in the record catalog. Required data scopes: records:read.",
         "security": [
           {
             "apiKeyBearer": []
@@ -5662,6 +5662,10 @@
                 },
                 "navigation": {
                   "type": "boolean"
+                },
+                "serviceOnly": {
+                  "type": "boolean",
+                  "description": "Use the dedicated workspace for this object. When true, navigation is false. Record API permissions still apply. Omitted for ordinary objects."
                 },
                 "actions": {
                   "type": "array",

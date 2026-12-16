@@ -6,10 +6,45 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/resources"
 )
+
+func TestObjectCatalogServiceOnly(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"settings":{"showNavigation":false}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), membership: &access.Membership{Administrator: true}, decisions: map[string]metadata.RecordAccess{}}
+	result, err := tx.objectCatalog(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Booking", "Occupancy", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Task", "TaskBoard", "TaskFolder", "TaskList", "TaskType"}
+	var got []string
+	for _, item := range result.Items {
+		if !item.ServiceOnly {
+			continue
+		}
+		got = append(got, item.Object)
+		if item.Navigation || !slices.Contains(item.Actions, "read") || catalog.ObjectUse(item.Object).ManualRelationTarget {
+			t.Errorf("unexpected service object permissions for %s", item.Object)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected service objects in record catalog: %v", got)
+	}
+	if _, err := catalog.QueryPath("Task", "list.name", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.CalculationPath("Task", "list.name"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{

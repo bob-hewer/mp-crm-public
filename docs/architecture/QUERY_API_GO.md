@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
+| `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects, excluding service objects |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -33,12 +33,15 @@ Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the 
   "revision": "41e5...",
   "items": [
     {"object": "Deal", "label": "Deals", "navigation": true, "actions": ["read", "create", "update", "archive"]},
+    {"object": "Task", "serviceOnly": true, "navigation": false, "actions": ["read", "create"]},
     {"object": "User", "navigation": false, "actions": ["read"]}
   ]
 }
 ```
 
 Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
+
+When `serviceOnly` is true, use the dedicated workspace for the object. For example, task lists and planning resources belong in the Tasks workspace. These objects always have `navigation` set to false. The flag is omitted for ordinary objects, including those hidden from the menu by an administrator. Record permissions still govern queries and edits in both APIs.
 
 The optional `icon` and `color` use the same [Tabler glyphs](../../mp-frontend/src/ui/CatalogIcon.tsx) and [palette](../../mp-frontend/src/ui/catalog-colors.ts) as catalog options. A glyph key can start with a digit. Colors can be named hues, theme roles (`primary`, `secondary`, `neutral`) or six-digit `#RRGGBB` values. Resolve theme roles at display time so the same object follows the active palette. An unavailable glyph leaves the menu's default object icon in place.
 
@@ -442,7 +445,7 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 Send `{"search":"invoice","limit":5}` to either search route. The required `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
+Results are ordered by object key and then ID. Search skips objects marked `serviceOnly` in the [catalog](#object-catalog-and-row-actions) and objects without a searchable, permitted title. A [query for one object](#query-one-object) can still match a service object's title. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
 
 ```json
 {

@@ -3,7 +3,7 @@ import {
   IconActivity, IconAdjustments, IconPlus, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from 'react'
+import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -25,6 +25,7 @@ import { defaultCalendarSource, type CalendarSource } from './calendar-model'
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
+import { cardRoutes, linkedCard, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
@@ -108,8 +109,9 @@ export default function Workspace(props: Props) {
 function WorkspaceContent({ session, appearance }: Props) {
   const { dark, locale } = appearance
   const { csrfToken, subjectId } = session
-  const { object, section, key: routeKey } = useParams()
-  const { pathname, search, hash, state } = useLocation()
+  const route = useParams<'object' | 'section' | 'key'>()
+  const location = useLocation()
+  const { pathname, search, hash, state } = location
   const storage = useWorkspaceStorage()
   const navigate = useNavigate()
   const [switching, switchPage] = useTransition()
@@ -136,6 +138,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const profile = account.failed ? undefined : account.profile.data
   const avatar = useProfileAvatar(subjectId, !!profile)
   const requestLeave = useRef<(proceed: () => void) => void>(null)
+  const backgroundLeave = useRef<(proceed: () => void) => void>(null)
   useSessionCheck()
   const { closeOverlay } = menu
   useEffect(() => {
@@ -158,9 +161,22 @@ function WorkspaceContent({ session, appearance }: Props) {
     identityObjects.has(object) || (taskObjects.has(object) || planningObjects.has(object) ? tasksEnabled : crmEnabled)),
   [result.data, crmEnabled, tasksEnabled])
   const taskMenu = (key: string) => taskObjects.has(key) || planningObjects.has(key)
-  const visible = items.filter(item => item.navigation)
+  const service = (object: string) => items.some(item => item.object === object && item.serviceOnly)
+  const { page, cards } = cardRoutes(route, state, service, items.some(item => item.object === 'Task'))
+  const { object, section, key: routeKey } = page
+  // Keep the most recent docked card in place under a dialog. Hiding it
+  // would resize the source list and make it reflow on every relation click.
+  const panelIndex = cards.reduce((panel, address, index) => {
+    const entry = index === cards.length - 1 ? state : address
+    const opening = recordOpening(preferences.read.data, address.object, entry, address.section === 'draft')
+    return opening.mode === 'dialog' ? panel : index
+  }, -1)
+  // Specialized task and resource screens still need the authorized catalog.
+  // A personal menu or a saved display cannot turn a service into a directory.
+  const standalone = useMemo(() => items.filter(item => !item.serviceOnly), [items])
+  const visible = standalone.filter(item => item.navigation)
   const trash = object === 'trash'
-  const trashItems = trash ? items.filter(item => item.object !== 'User' && item.actions.includes('read')) : []
+  const trashItems = trash ? standalone.filter(item => item.object !== 'User' && item.actions.includes('read')) : []
   const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
   const taskHome = tasks ? 'tasks' : visible.find(item => taskMenu(item.object))?.object
@@ -194,16 +210,17 @@ function WorkspaceContent({ session, appearance }: Props) {
     items.some(item => item.object === 'TaskFolder'), items)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
-  const categoryItem = visible.find(item => item.object === 'ResourceSection')
+  const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
   const resourceItem = items.find(item => item.object === 'PlanningResource')
   const categories = useResourceSections(csrfToken, inTasks && !!categoryItem && !!resourceItem)
   const categoryRoute = object === 'ResourceSection' && section === 'category' && !!routeKey && !!resourceItem && !!categoryItem
   const category = categoryRoute && !categories.isError ? categories.data?.get(routeKey) : undefined
   const categoryPath = (id: string) => '/ResourceSection/category/' + id
-  const sources = useQueries({ queries: calendar ? visible.map(item => schemaQuery(subjectId, item.object, locale)) : [] })
+  const calendarItems = tasks?.serviceOnly ? [...visible, tasks] : visible
+  const sources = useQueries({ queries: calendar ? calendarItems.map(item => schemaQuery(subjectId, item.object, locale)) : [] })
   const calendars: CalendarSource[] = sources.flatMap(({ data }, index) => {
     if (!data || !defaultCalendarSource(data)) return []
-    return [{ schema: data, label: visible[index].label || data.object, color: visible[index].color }]
+    return [{ schema: data, label: calendarItems[index].label || data.object, color: calendarItems[index].color }]
   })
   const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
@@ -218,18 +235,18 @@ function WorkspaceContent({ session, appearance }: Props) {
   function resolve(area: Area, target: z.infer<typeof destination>) {
     return sectionPath(area, target, {
       objectArea: name => {
-        if (!items.some(item => item.object === name)) return
+        if (!standalone.some(item => item.object === name) && !(name === categoryItem?.object && target.section === 'category')) return
         if (identityObjects.has(name)) return canVisit(name) ? 'settings' : undefined
         return taskMenu(name) ? 'tasks' : 'crm'
       },
       setting: id => isSetting(id) && (['general', 'preferences', 'profile', 'workflows'].includes(id) || canVisit(id)),
-      trash: id => id !== 'User' && items.some(item => item.object === id && item.actions.includes('read')),
-      tasks: !!tasks, taskSource: id => items.some(item => item.object === id && item.tasksEnabled),
+      trash: id => id !== 'User' && standalone.some(item => item.object === id && item.actions.includes('read')),
+      tasks: !!tasks, taskSource: id => standalone.some(item => item.object === id && item.tasksEnabled),
     })
   }
   const ready = !!result.data && !!preferences.read.data
   useEffect(() => {
-    if (!object || !ready || section === 'draft' || section === 'trash') return
+    if (!object || !ready || cards.length || section === 'draft' || section === 'trash') return
     // A card reached from a calendar, task inbox or related record must not
     // replace the last independently visited screen in another section.
     if (section === 'record' && ['taskList', 'calendar', 'relation', 'notification', 'search'].includes(state?.cardSource)) return
@@ -238,7 +255,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       edit: object === 'workflow-actions' ? params.get('edit') ?? undefined : undefined,
       pipelineObject: object === 'workflows' ? params.get('pipelineObject') ?? undefined : undefined })
     if (target.success && resolve(area, target.data)) storage.write('section.' + area, target.data)
-  }, [storage, area, object, section, routeKey, search, state, ready, result.data, grants, admin])
+  }, [storage, area, object, section, routeKey, search, state, ready, result.data, grants, admin, cards.length])
   function showSection(key: Area) {
     const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key === 'settings' ? 'general' : key
     const previous = key !== area && storage.read('section.' + key, destination)
@@ -247,7 +264,9 @@ function WorkspaceContent({ session, appearance }: Props) {
     else if (target) go('/' + target)
   }
   function open(name: string, id: string) {
-    go('/' + name + '/record/' + id, cardEntry(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other'))
+    const show = () => go('/' + name + '/record/' + id, linkedCard(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
+    if (requestLeave.current) requestLeave.current(show)
+    else show()
   }
 
   const groups: ShellMenuGroup[] = []
@@ -330,7 +349,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       id: 'dashboard', label: labels('crm'),
       items: [{ id: 'dashboard', label: i18n._('dashboard.home'), icon: IconHome, select: () => go('/dashboard') }],
     }, ...navigation.groups)
-    else if (inTasks && tasksEnabled) groups.push({
+    else if (inTasks && tasksEnabled && visible.some(item => taskMenu(item.object))) groups.push({
       label: labels('objects'),
       items: visible.filter(item => taskMenu(item.object)).map(item => ({
         id: item.object, label: pluralName(item), icon: iconFor(item), color: colorAccent(item.color),
@@ -369,7 +388,8 @@ function WorkspaceContent({ session, appearance }: Props) {
         const { revision } = recordDraft.parse(result)
         recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
       }
-      if (openingKey.current === key) go('/' + name + '/draft/' + id, cardEntry(origin))
+      if (openingKey.current === key) go('/' + name + '/draft/' + id,
+        category || object === 'tasks' || cards.length ? linkedCard(origin, location) : cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
   const trail: Crumb[] = []
@@ -382,7 +402,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const nestedSetting = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '')
   const currentPage = trash || nestedSetting ? section : object
   const directory = current && identityObjects.has(current.object)
-  const showList = !directory || canVisit(current.object)
+  const showList = !current?.serviceOnly && (!directory || canVisit(current.object))
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
   trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
@@ -440,7 +460,8 @@ function WorkspaceContent({ session, appearance }: Props) {
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {/* The router can keep the previous page painted while its replacement
           loads. Only the shell should accept input during that interval. */}
-      <div className="contents" inert={switching} aria-busy={switching}>
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" inert={switching} aria-busy={switching}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
@@ -449,14 +470,14 @@ function WorkspaceContent({ session, appearance }: Props) {
             current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
             trash && !section ? <TrashOverview dark={dark} items={trashItems} labels={labels} /> :
             object === 'dashboard' && crmEnabled ?
-              <Dashboard {...screen} preferences={preferences} items={items} open={open}
+              <Dashboard {...screen} preferences={preferences} items={standalone} open={open}
                 emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
                   <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />
                   {admin && <ButtonControl label={i18n._('backup.title')} appearance={action} onClick={() => go('/backup')} />}
                 </div>} /> :
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
             object === 'workflows' && (!section || allowed('automations', 'read')) ?
-              <Workflows {...screen} admin={admin} items={items} workflowKey={section}
+              <Workflows {...screen} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
                 canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
@@ -471,7 +492,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
                   object === 'integrations' ? allowed('apiKeys', 'update') : admin} /> :
             object === 'workflow-actions' && canVisit(object) ?
-              <WorkflowActions {...screen} admin={admin} items={items} canRead={allowed('actions', 'read')}
+              <WorkflowActions {...screen} admin={admin} items={standalone} canRead={allowed('actions', 'read')}
                 canReadGraph={allowed('automations', 'read')}
                 canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} /> :
             object === 'general' || object === 'preferences' ?
@@ -480,7 +501,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Builder key={section} {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
                 onPublished={async key => {
                   await client.invalidateQueries({ queryKey: ['crm'] })
-                  if (key) go('/' + key)
+                  if (key && !items.some(item => item.object === key && item.serviceOnly)) go('/' + key)
                   else selectObject()
                 }} /></div> :
             object === 'tasks' && tasks ? <>
@@ -502,10 +523,12 @@ function WorkspaceContent({ session, appearance }: Props) {
               <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
                 createAction={createAction} /> :
             directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-            current && (showList || section === 'record') ?
+            current?.serviceOnly && tasks ? <Navigate replace to="/crm/tasks/all" /> :
+            current && !current.serviceOnly && (showList || section === 'record') ?
               <CardSectionsContext.Provider value={sectionPreferences}><ListDimensionsProvider>
                 <ObjectPage key={current.object} tasksEnabled={!!tasks && (current.object === 'Task' || !!current.tasksEnabled)} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
-                  createAction={createAction} requestLeave={requestLeave}
+                  address={page} covered={!!cards.length} keepPanel={panelIndex < 0} createAction={createAction}
+                  requestLeave={cards.length ? backgroundLeave : requestLeave}
                   createInLane={canCreate && !opening ? startCreate : undefined}
                   preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
               </ListDimensionsProvider></CardSectionsContext.Provider> :
@@ -514,12 +537,35 @@ function WorkspaceContent({ session, appearance }: Props) {
               {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}
             </div>}
         </Suspense>
+        </div>
+        {result.data && !result.isError && cards.map((address, index) => {
+          const item = items.find(entry => entry.object === address.object)
+          const covered = index < cards.length - 1
+          const close = () => state?.cardTrail ? navigate(-1) : navigate('/crm/tasks/all', { replace: true })
+          if (!item) return <div key={index} className="m-auto">
+            <Alert dark={dark} tone="warning" title={t('denied')} />
+            <ButtonControl label={t('close')} appearance={action} onClick={close} />
+          </div>
+          return <CardSectionsContext.Provider key={index + ':' + item.object} value={sectionPreferences}>
+            <Activity mode={covered && index !== panelIndex ? 'hidden' : 'visible'}>
+              <ObjectPage {...screen} item={item} catalogRevision={result.data.revision}
+                tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
+                address={address} covered={covered} close={close} showList={false} viewSource={viewSource}
+                requestLeave={covered ? backgroundLeave : requestLeave}
+                preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
+            </Activity>
+          </CardSectionsContext.Provider>
+        })}
       </div>
     </ShellLayout>
   </FieldSet></PreferencesContext.Provider>
 }
 
-function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave }: {
+function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
+  address: Partial<WorkspaceAddress>
+  covered?: boolean
+  keepPanel?: boolean
+  close?: () => void
   tasksEnabled: boolean
   catalogRevision: string
   createAction?: React.ReactNode
@@ -530,8 +576,9 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   viewSource: RefObject<ViewSource>
   kanbanWidth: number; subjectId: string; csrfToken: string; item: CatalogItem; admin: boolean; dark: boolean
 }) {
-  const { object: route, section, key } = useParams()
-  const { state } = useLocation()
+  const { object: route, section, key } = address
+  const location = useLocation()
+  const state = covered ? address : location.state
   const { object } = item
   const path = '/crm/' + object
   const navigate = useNavigate()
@@ -553,6 +600,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     return refreshing.current
   }
   if (data.isError) return <><Alert dark={dark} tone="error" title={problem(data.error)} />
+    {close && <ButtonControl label={t('close')} appearance={action} onClick={close} />}
     <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
   const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
@@ -567,10 +615,16 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   function open(id: string) {
     if (section === 'record' && id === key) return
     const entry = cardEntry(viewSource.current, !card)
-    const show = () => void navigate(path + '/record/' + id, { replace: card, state: entry })
+    const show = () => void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
+  const editor = opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled}
+    requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
+    previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
+    canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
+    refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
+  if (!showList) return editor
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
@@ -582,10 +636,6 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
     </div>}
-    {opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled}
-      canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
-      requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
-      previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
-      refresh={refresh} onClose={() => void navigate(showList ? path : '/crm', { replace: true })} />}
+    <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>{editor}</Activity>
   </div>
 }

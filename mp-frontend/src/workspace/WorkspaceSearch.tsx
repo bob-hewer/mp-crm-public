@@ -11,7 +11,7 @@ import { textClasses } from '../ui/typography'
 import { SearchCombobox } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
-import { cardEntry } from './preferences'
+import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 
@@ -26,6 +26,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
   const labels = useMemo(() => searchLabels(locale), [locale])
   const subject = useSubject()
   const navigate = useNavigate()
+  const entry = useLinkedCard('search')
   const [typed, type] = useState('')
   const [settled, settle] = useState('')
   const [selection, show] = useState<Selection>()
@@ -64,7 +65,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
     <SearchCombobox locale={locale} dark={dark} current={current}
       pendingLabel={pending ? t('loading') : undefined}
       query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
-      onSelect={row => void navigate(path(row), { state: cardEntry('search') })}
+      onSelect={row => void navigate(path(row), { state: entry })}
       onAll={(scope, search, rows) => {
         const name = current ? scope === 'current' ? objectLabel(current) : labels('others') : labels('everywhere')
         const groups = new Map<string, Match[]>()
@@ -87,7 +88,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
             <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
               rowId={row => row.id} columns={[{
                 id: 'title', header: objectLabel(object), cell: ({ row }) =>
-                  <Link to={path(row.original)} state={cardEntry('search')} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
+                  <Link to={path(row.original)} state={entry} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
               }]} />)}
         </div>
       </div>

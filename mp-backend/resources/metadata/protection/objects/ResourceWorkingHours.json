@@ -1,11 +1,12 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "visible": true,
   "open": false,
   "objectUse": {
     "visible": true,
     "navigation": false,
+    "serviceOnly": true,
     "relatable": true,
     "filterable": true,
     "calculable": true,

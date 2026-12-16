@@ -428,7 +428,7 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		remaining := queryPageBytes
 		var filesReadable *bool // One file permission check across all searched objects.
 		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
-			if !t.cat.ObjectUse(object).Visible {
+			if use := t.cat.ObjectUse(object); !use.Visible || use.ServiceOnly {
 				continue
 			}
 			d, err := t.decision(object)

@@ -98,6 +98,80 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await expect(page.getByText('Trash is empty', { exact: true })).toBeVisible()
 })
 
+test('opening a service-only task keeps All tasks mounted without requesting Task views', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 1650, height: 900 })
+  const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
+  const deal = { id: previous, version: 1, values: { name: 'Prototype' } }
+  let views = 0
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', actions, serviceOnly: true, navigation: false },
+    { object: 'Deal', actions, navigation: true, label: 'Contract' },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    ...shared, object: 'Deal', fields: { name: field('name') },
+  } }))
+  await page.route('**/api/web/records/*/views*', route => {
+    views++
+    return route.fulfill({ status: 404 })
+  })
+  await page.route('**/api/web/tasks/query', route => {
+    expect(route.request().postDataJSON().scope).toBe('all')
+    return route.fulfill({ json: { items: [row], total: 1 } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: task, version: row.version, actions }],
+  } }))
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: deal.id, version: deal.version, actions }],
+  } }))
+  await page.route('**/api/web/records/Deal/layouts/*', route => route.fulfill({ status: 404 }))
+  const group = { title: 'Links', style: 'linear', labelWidth: 160, width: 'full', widget: 'taskContexts', rows: [] }
+  await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ json: {
+    schema, layout: { revision: 'r', version: 1, fields: [], content: [{ title: '', groups: [group] }] },
+  } }))
+  await page.route('**/api/web/records/*/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: {
+    items: [{ id: deal.id, object: 'Deal', title: deal.values.name }],
+  } }))
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if ('field' in request) return
+      const record = request.id === deal.id ? deal : row
+      socket.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+        page: { items: [record], order: [record.id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/tasks/all')
+  const line = page.getByRole('listitem').getByRole('button', { name: row.values.name, exact: true })
+  const original = await line.elementHandle()
+  await line.click()
+  await expect(page).toHaveURL('/crm/Task/record/' + task)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(row.values.name)
+  const panel = await card.elementHandle()
+  await expect(line).toBeInViewport()
+  expect(await original.evaluate(node => node.isConnected)).toBe(true)
+  await card.getByRole('button', { name: 'Contract · Prototype' }).click()
+  await expect(page).toHaveURL('/crm/Deal/record/' + deal.id)
+  const linked = page.getByRole('dialog')
+  await expect(linked.locator('[data-card-title]').getByRole('textbox')).toHaveValue(deal.values.name)
+  expect(await panel.isVisible()).toBe(true)
+  expect(await original.evaluate(node => node.isConnected)).toBe(true)
+  await linked.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Task/record/' + task)
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(row.values.name)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/tasks/all')
+  await expect(card).toBeHidden()
+  await expect(line).toBeInViewport()
+  expect(await original.evaluate(node => node.isConnected)).toBe(true)
+  expect(views).toBe(0)
+})
+
 test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
@@ -241,7 +315,7 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await page.getByRole('menuitem', { name: 'Folders' }).click()
   await expect(page.getByRole('dialog').getByRole('list').getByRole('button', { name: 'Art studio' })).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
-  await button('Quick task').click()
+  await button('Add task').click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Not ready')
   await button('Cancel').click()
   const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
@@ -252,13 +326,13 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await discard.getByRole('button', { name: 'Discard draft' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(discarded).toBe(1)
-  await button('Quick task').click()
+  await button('Add task').click()
   await page.getByRole('textbox', { name: 'Name' }).fill('Send designs')
   await page.getByRole('combobox', { name: 'Assignee' }).click()
   await expect(page.getByRole('option', { name: 'Anna' })).toBeVisible()
   await expect(page.getByRole('option', { name: 'Ben' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Anna' }).click()
-  await button('Create').click()
+  await button('Add').click()
   await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Anna')
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Dependencies' }).click()

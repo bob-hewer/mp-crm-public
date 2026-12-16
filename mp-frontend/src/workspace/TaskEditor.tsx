@@ -8,6 +8,7 @@ import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
+import { QuickTaskButton, QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo } from './schema'
 import {
@@ -32,7 +33,7 @@ export function useTaskEditor({ dark, csrfToken }: Base) {
     },
   })
   return {
-    show, busy: create.isPending,
+    show, active: !!edit, busy: create.isPending,
     create: (item: NewItem) => {
       if (create.isPending) return
       key.current = undefined
@@ -46,6 +47,15 @@ export function useTaskEditor({ dark, csrfToken }: Base) {
       {edit && <TaskEditor edit={edit} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
     </>,
   }
+}
+
+export function TaskQuickEntry({ initial, ...base }: Base & { initial: RecordValues }) {
+  const editor = useTaskEditor(base)
+  return <>
+    {!editor.active && <QuickTaskButton dark={base.dark} busy={editor.busy}
+      open={() => editor.create({ object: 'Task', initial })} />}
+    {editor.content}
+  </>
 }
 
 function TaskEditor({ edit, dark, csrfToken, close }: Props) {
@@ -62,6 +72,7 @@ function TaskEditor({ edit, dark, csrfToken, close }: Props) {
   })
   const cancel = () => { if (!discard.isPending) discard.mutate() }
   const title = i18n._('tasks.' + edit.mode)
+  if (edit.mode === 'quick' && !schema.data && !schema.isError) return <ShellLoading>{t('loading')}</ShellLoading>
   if (schema.isError || !schema.data) return <Modal title={title} open onClose={cancel}>
     <div className="grid gap-2 p-3">
       {schema.isError ? <><Alert dark={dark} tone="error" title={problem(schema.error)} />
@@ -119,6 +130,7 @@ function EditorForm(props: Props & Screen) {
   const inconsistent = !!byList && !!byType && byList !== byType
   const fixedBoard = !!boardId && editableTaskField(schema, 'board', !!draft)
   const commands = { ...edits }
+  if (edit.mode === 'quick' && typeof commands.name === 'string') commands.name = commands.name.trim()
   if (fixedBoard && boardId !== source.values.boardId) commands.boardId = boardId
   else if (fixedBoard) delete commands.boardId
   const inputs = taskSections[edit.mode].filter(name => editableTaskField(schema, name, !!draft))
@@ -204,6 +216,44 @@ function EditorForm(props: Props & Screen) {
     const link = !field.relation || !!draft || !!grants?.includes('relate') || name === 'assignee' && !!grants?.includes('assign')
     return { ...taskField(name, field, text), update: link && !(name === 'board' && fixedBoard) }
   }
+  const confirmation = confirm && <MessageDialog open dark={dark} tone="warning" title={t(draft ? 'discardCheck' : 'unsaved')}
+    onClose={() => ask(false)} cancelLabel={text('keep')}
+    confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />
+  if (edit.mode === 'quick' && !edit.initial?.parentTaskId && draft) {
+    const available = (name: string) => editableTaskField(schema, name, true) && source.ruleStates?.[name]?.visible !== false &&
+      source.ruleStates?.[name]?.editable !== false
+    const change = (patch: RecordValues) => {
+      save.reset()
+      const next = { ...visible.values, ...patch }
+      if (typeof next.start === 'string') {
+        const start = Date.parse(next.start)
+        if (typeof patch.duration === 'number' && !('end' in patch) && available('end')) {
+          const end = new Date(start + patch.duration * 1000)
+          if (Number.isFinite(end.getTime())) patch = { ...patch, end: end.toISOString() }
+        } else if (('start' in patch || 'end' in patch) && typeof next.end === 'string' && available('duration')) {
+          const seconds = (Date.parse(next.end) - start) / 1000
+          if (Number.isInteger(seconds) && seconds >= 0) patch = { ...patch, duration: seconds }
+        }
+      }
+      setEdits(old => ({ ...old, ...patch }))
+    }
+    return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
+      <QuickTaskForm dark={dark} values={visible.values} busy={busy} disabled={disabled}
+        blocked={confirm || !!error || inconsistent || invalidInput} change={change}
+        submit={() => save.mutate('submit')} cancel={cancel} discard={() => save.mutate('discard')}
+        available={available}
+        priority={schema.fields.priority && localize('priority', schema.fields.priority)}
+        render={(name, compact) => <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
+          cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
+          field={localize(name, schema.fields[name])} row={visible} revision={draft.revision}
+          candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
+          onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
+        {inconsistent && <Alert dark={dark} tone="error" title={text('task_destination')} />}
+        {!!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
+      </QuickTaskForm>
+      {confirmation}
+    </FieldSet>
+  }
   return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
     <Modal title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>
@@ -232,9 +282,7 @@ function EditorForm(props: Props & Screen) {
             label={draft ? text('create') : edit.object !== 'Task' ? text('save') : preview ? text('confirm') : text('preview')}
             onClick={() => save.mutate(preview ? 'apply' : 'submit')} />
         </div>
-        {confirm && <MessageDialog open dark={dark} tone="warning" title={t(draft ? 'discardCheck' : 'unsaved')}
-          onClose={() => ask(false)} cancelLabel={text('keep')}
-          confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />}
+        {confirmation}
       </div>
     </Modal>
   </FieldSet>

@@ -10,6 +10,7 @@ import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog } from './Actions'
 import { PreferencesContext } from './preferences'
+import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
 import { useWorkflowLabels } from './WorkflowFields'
 
@@ -30,6 +31,7 @@ const page = z.object({
 
 export function WorkflowHistory({ process, close, ...props }: Props & { process?: string; close?: () => void }) {
   const { dark } = props
+  const record = useLinkedCard('other')
   const { w, action, problem, t, i18n } = useWorkflowLabels(dark)
   const subject = useSubject()
   const [picked, select] = useState<string>()
@@ -104,7 +106,7 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
           <p className="break-all text-muted">{picked}</p>
           {run && <>
             <p className="font-semibold">{run.process} · {w('version')} {run.version} · {run.node} · {status(run.status)}</p>
-            {run.recordId && <Link className="break-all link-hover-accent hover:underline" to={'/crm/' + run.object + '/record/' + run.recordId}>
+            {run.recordId && <Link state={record} onClick={close} className="break-all link-hover-accent hover:underline" to={'/crm/' + run.object + '/record/' + run.recordId}>
               {run.object} · {run.recordId}
             </Link>}
             {run.task?.title && <p className="font-semibold wrap-anywhere">{run.task.title}</p>}

@@ -59,6 +59,15 @@ func TestRecordQuery(t *testing.T) {
 	if err != nil || len(s.Items) != 1 || s.Items[0].Object != "Note" || len(s.Items[0].Row.Values) != 1 {
 		t.Fatal(s, err)
 	}
+	list := fCreate(t, repo, p, "TaskList", map[string]any{"name": "Private sprint"})
+	page, err = query.Query(ctx, p, "TaskList", records.Query{Search: "Private sprint"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != list.ID {
+		t.Fatal("the tasks workspace must still find its lists", err)
+	}
+	s, err = query.Search(ctx, p, records.Search{Search: "Private sprint"})
+	if err != nil || len(s.Items) != 0 {
+		t.Fatal("global search must skip service objects", err)
+	}
 }
 
 func TestQueryPageScratchIsolation(t *testing.T) {

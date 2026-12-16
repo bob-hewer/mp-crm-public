@@ -31,6 +31,7 @@ type ObjectUseAccess struct {
 	ManualRelationTarget bool `json:"manualRelationTarget"`
 	Visible              bool `json:"visible"`
 	Navigation           bool `json:"navigation"`
+	ServiceOnly          bool `json:"serviceOnly,omitempty"`
 	Relatable            bool `json:"relatable"`
 	Filterable           bool `json:"filterable"`
 	Calculable           bool `json:"calculable"`
@@ -202,6 +203,9 @@ func nodeSetting(p ManagerProtection, path string) SettingAccess {
 	return wholeProperty(p.Settings, path, nil)
 }
 func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
+	if path == "/settings/showNavigation" && c.objectPolicy(object).ServiceOnly {
+		return SettingAccess{}
+	}
 	if c.ObjectDeleted(object) {
 		return SettingAccess{Visible: path == "/settings/deleted" && c.ObjectAccess(object).Visible}
 	}
@@ -324,7 +328,12 @@ func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
 		return ObjectUseAccess{}
 	}
 	use := c.objectPolicy(key)
-	if string(c.definitions.Objects[key].Settings["showNavigation"]) == "false" {
+	if use.ServiceOnly {
+		// Dedicated screens keep their factory links, but an instance cannot
+		// introduce a new path into a service through a custom relation.
+		use.ManualRelationTarget = false
+		use.Navigation = false
+	} else if string(c.definitions.Objects[key].Settings["showNavigation"]) == "false" {
 		use.Navigation = false
 	}
 	return use
