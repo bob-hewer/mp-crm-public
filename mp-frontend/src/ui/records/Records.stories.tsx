@@ -27,7 +27,7 @@ import { GalleryCard, RecordCard, RecordDetails, RecordGrid } from './RecordCard
 import { RecordLine, lineLayouts, type LineLayout } from './RecordLine'
 import { RecordList } from './RecordList'
 import { moveVisibleRecord } from './SortableRecords'
-import { RecordTable, RecordTitleLink, type RecordColumns } from './RecordTable'
+import { RecordTable, RecordTitleLink, tablePageSize, type RecordColumns } from './RecordTable'
 
 const messages = { en, ru: ru satisfies typeof en }
 const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'emerald' } as const
@@ -44,6 +44,19 @@ type Message = keyof typeof en
 type Translate = (key: Message) => string
 const stageKeys = Object.keys(stages) as Stage[]
 const viewKeys = Object.keys(views) as View[]
+const pageSizes = ['25', '50', '100', '200']
+const compactPageSizes = ['10', ...pageSizes]
+
+function pageNumbers(current: number, last: number) {
+  // Keep the ends reachable, showing a single missing neighbour instead of an ellipsis.
+  const first = last <= 7 || current <= 4 ? 1 : Math.min(current - 1, last - 2)
+  const end = last <= 7 || current >= last - 3 ? last : Math.max(3, current + 1)
+  return [
+    ...(first > 1 ? [1, null] : []),
+    ...Array.from({ length: end - first + 1 }, (_, index) => first + index),
+    ...(end < last ? [null, last] : []),
+  ]
+}
 
 // Stable keys keep local edits independent of the language and active view.
 const orders = [
@@ -148,6 +161,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
   const [extraTags, addTags] = useState<CardTag[]>([])
   const [rowTags, setRowTags] = useState<Record<string, string[]>>({})
   const [query, search] = useState('')
+  const [pageSize, setPageSize] = useState(view === 'table' ? tablePageSize : 10)
   const [selected, select] = useState<string>()
   const [current, setView] = useState<View>(view ?? 'table')
   const t = useMemo<Translate>(() => {
@@ -168,7 +182,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
   }).format, [locale])
   const format = useMemo(() => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }), [locale])
   const date = (row: Order) => <time dateTime={row.deadline}>{format.format(new Date(row.deadline))}</time>
-  const count = virtual && view === 'table' ? 25000 : ordered.length
+  const count = view === 'table' ? (virtual ? 25000 : 2071) : ordered.length
   const allRecords = useMemo<Order[]>(() => Array.from({ length: count }, (_, index) => {
     const [reference, title, client, owner, deadline, budget, stage, priority, tags] = ordered[index % ordered.length]
     const id = count > ordered.length ? String(10000 + index) : reference
@@ -240,10 +254,35 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     })
   }
   const choice = { ...defaultAppearance, variant: 'none', dark } as const
+  function pageControls(offset: number, go: (offset: number) => void) {
+    const current = offset / pageSize + 1
+    const pages = pageNumbers(current, Math.ceil(data.length / pageSize))
+    const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
+    return {
+      afterTotal: <span className="flex items-center gap-2 sm:ms-3">
+        <span className="text-muted">{t('perPage')}</span>
+        <SelectControl width="auto" label={t('recordsPerPage')} items={view === 'table' ? pageSizes : compactPageSizes} value={String(pageSize)}
+          emptyLabel={t('empty')} appearance={{ ...appearance, variant: 'subtle' }}
+          onValueChange={value => {
+            if (!value) return
+            setPageSize(Number(value))
+            go(0)
+          }} />
+      </span>,
+      range: <span className="flex items-center sm:gap-1">
+        {pages.map((page, index) => page === null
+          ? <span key={'gap-' + index} aria-hidden className="text-muted sm:px-1">…</span>
+          : <ButtonControl key={page} className="min-w-control-sm max-sm:px-0.5" label={String(page)}
+              aria-label={t('page') + ' ' + page} aria-current={page === current ? 'page' : undefined}
+              appearance={{ ...appearance, tone: 'content', variant: page === current ? 'solid' : 'ghost' }}
+              onClick={() => go((page - 1) * pageSize)} />)}
+      </span>,
+    }
+  }
   function content(mode: View) {
     if (mode === 'table') return (
       <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
-        pagination={{ dark, locale }}
+        pagination={{ dark, locale, local: { size: pageSize, criteria: query, render: pageControls } }}
         onRowOpen={row => select(row.id)}
         selectAll={rows => {
           const all = !!rows.length && rows.every(item => checked.has(item.id))
@@ -334,7 +373,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     <Tabs.Root value={current} onValueChange={next => {
       const mode = viewKeys.find(key => key === next)
       if (mode) setView(mode)
-    }} className="flex min-w-0 flex-col gap-3">
+    }} className="flex min-h-0 min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {!view && (
           <Tabs.List aria-label={t('views')} className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-surface p-1">
@@ -399,7 +438,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
 
 function Records(props: Props) {
   return (
-    <Showcase title={locale => messages[locale].title}>
+    <Showcase title={locale => messages[locale].title} fitViewport={props.view === 'table'}>
       {options => <Orders {...options} {...props} />}
     </Showcase>
   )

@@ -7,7 +7,7 @@ import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
 } from '@tanstack/react-table'
-import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import en from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/fields.json'
 import { ButtonControl } from '../ActionControls'
@@ -39,18 +39,27 @@ type Page = {
   next?: () => void
 }
 
-function TablePagination({ labels, dark, page, count }: {
+type LocalControls = { afterTotal: ReactNode; range: ReactNode }
+type LocalPaging = {
+  size: number
+  criteria?: string
+  render: (offset: number, go: (offset: number) => void) => LocalControls
+}
+
+function TablePagination({ labels, dark, page, count, controls }: {
   labels: ReturnType<typeof setupI18n>; dark: boolean; page: Page; count: number
+  controls?: LocalControls
 }) {
   const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
   const format = useMemo(() => new Intl.NumberFormat(labels.locale).format, [labels])
   return <nav data-record-pages="" aria-label={labels._('recordPages')}
     className="sticky left-0 flex w-full flex-wrap items-center justify-between gap-x-2 border-b border-record-divider bg-surface px-2 py-1 text-sm tabular-nums">
     <span aria-live="polite">{labels._('totalRecords')} <strong>{format(page.total)}</strong></span>
+    {controls?.afterTotal}
     <span className="ms-auto flex items-center gap-1">
       <ButtonControl iconOnly leading={<IconChevronLeft />} label={labels._('previousPage')}
         appearance={action} disabled={!page.previous} onClick={page.previous} />
-      <span>{count ? format(page.offset + 1) + '–' + format(page.offset + count) : '0'}</span>
+      {controls?.range ?? <span>{count ? format(page.offset + 1) + '–' + format(page.offset + count) : '0'}</span>}
       <ButtonControl iconOnly leading={<IconChevronRight />} label={labels._('nextPage')}
         appearance={action} disabled={!page.next} onClick={page.next} />
     </span>
@@ -128,7 +137,7 @@ type TableProps<T extends object> = {
   rowActions?: RowActions<T>
   footer?: TableFooter
   /** Local pages follow sorting. A remote host supplies the exact page boundaries. */
-  pagination?: { dark: boolean; locale?: string; page?: Page }
+  pagination?: { dark: boolean; locale?: string; page?: Page; local?: LocalPaging }
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
@@ -137,8 +146,11 @@ export function RecordTable<T extends object>({
   label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
-  const [start, setStart] = useState({ offset: 0, criteria: viewport?.criteria })
-  const go = (offset: number) => setStart({ offset, criteria: viewport?.criteria })
+  const paging = pagination?.page ? undefined : pagination?.local
+  const size = paging?.size ?? tablePageSize
+  const criteria = paging?.criteria ?? viewport?.criteria
+  const [start, setStart] = useState({ offset: 0, criteria })
+  const go = (offset: number) => setStart({ offset, criteria })
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
   const table = useTable({
     features, columns, data, getRowId: rowId, enableMultiSort: false, sortDescFirst: false,
@@ -147,18 +159,18 @@ export function RecordTable<T extends object>({
       const next = functionalUpdate(update, sorting)
       if (!sort) setSorting(next)
       if (start.offset) go(0)
-      if (viewport && view.viewport.current) view.viewport.current.scrollTop = 0
+      if ((viewport || paging) && view.viewport.current) view.viewport.current.scrollTop = 0
       onSortChange?.(next.map(({ id, desc }) => ({ field: id, desc })))
     },
   })
   const ordered = table.getRowModel().rows
   const local = pagination && !pagination.page
-  const offset = start.criteria === viewport?.criteria && start.offset < ordered.length ? start.offset : 0
+  const offset = start.criteria === criteria && start.offset < ordered.length ? start.offset : 0
   if (start.offset !== offset) go(0)
-  const rows = local ? ordered.slice(offset, offset + tablePageSize) : ordered
+  const rows = local ? ordered.slice(offset, offset + size) : ordered
   const page = pagination?.page ?? {
     total: ordered.length, offset,
-    previous: offset ? () => go(offset - tablePageSize) : undefined,
+    previous: offset ? () => go(offset - size) : undefined,
     next: offset + rows.length < ordered.length ? () => go(offset + rows.length) : undefined,
   }
   const virtual = viewport && local ? { ...viewport, pageOnly: true, offset, total: page.total } : viewport
@@ -177,6 +189,9 @@ export function RecordTable<T extends object>({
   const leading = Number(!!selectRow) + Number(!!rowActions)
   const resize = useColumnResize(virtual, editColumns?.resize)
   const view = useTableWindow(resize.virtual, rows, leaves, groups.length === 1, inset)
+  useLayoutEffect(() => {
+    if (paging && view.viewport.current) view.viewport.current.scrollTop = 0
+  }, [paging?.size, offset, criteria])
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
@@ -234,6 +249,8 @@ export function RecordTable<T extends object>({
   const pageStart = virtual?.pageOnly ? virtual.offset ?? 0 : 0
   const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
+  const navigation = pagination && <TablePagination labels={labels} dark={pagination.dark} page={page} count={rows.length}
+    controls={paging?.render(offset, go)} />
 
   const content = (
     <div ref={view.mount} className={`w-full min-w-0 overflow-auto ${pagination || virtual?.pageOnly ? 'bg-transparent' : 'bg-surface'}`}
@@ -248,7 +265,7 @@ export function RecordTable<T extends object>({
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
         className={`w-full min-w-full whitespace-nowrap border-y border-record-divider bg-surface ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
         <thead ref={virtual ? view.header : undefined}
-          className={`text-record-header-ink ${virtual ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
+          className={`text-record-header-ink ${virtual || paging ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
           {groups.map((group, depth) => (
             <tr key={group.id}>
               {!depth && selectRow && <th scope="col" rowSpan={groups.length} aria-colindex={1}
@@ -366,11 +383,13 @@ export function RecordTable<T extends object>({
           </tr>
         </tfoot>}
       </table>
-      {pagination && <TablePagination labels={labels} dark={pagination.dark} page={page} count={rows.length} />}
+      {!paging && navigation}
       {editable && <span hidden id={hint}>{labels._('columnMoveHint')}</span>}
     </div>
   )
-  if (!editable) return content
+  // Keep the focused page button outside the scrolling rows so Tab cannot undo a scroll reset.
+  const body = paging ? <div className="flex min-h-0 flex-col">{content}{navigation}</div> : content
+  if (!editable) return body
   return <DragDropProvider sensors={columnSensors} onCollision={event => event.preventDefault()} onDragOver={event => event.preventDefault()}
     onDragStart={({ operation: { source, activatorEvent } }) => {
       const viewport = view.viewport.current
@@ -393,7 +412,7 @@ export function RecordTable<T extends object>({
       if (slot && slot.from !== slot.to) editable.move(current.id, leaves[slot.to].id, slot.to > slot.from)
       restoreHeaderFocus(current.source.querySelector('[data-sort-column]') ?? current.source)
     }}>
-    {content}
+    {body}
     {/* Keep the real header in its table. The cells render the entire column preview. */}
     <DragOverlay dropAnimation={null}>{null}</DragOverlay>
   </DragDropProvider>
