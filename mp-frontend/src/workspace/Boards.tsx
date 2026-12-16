@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
@@ -482,10 +482,12 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
   </div>
 }
 
-export function useDatasetRecords(screen: Screen, criteria: object, fields: string[], recordId?: string) {
-  const query = { ...criteria, fields, includeAvatar: false, limit: 50 }
+export function useDatasetRecords(screen: Screen, criteria: object, fields: string[], recordId?: string, pageSize?: number) {
+  const query = { ...criteria, fields, includeAvatar: false, limit: pageSize ?? 50, ...pageSize && { includeTotal: true } }
   return useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, 'records', query, recordId], initialPageParam: '',
+    // Table widgets remount on source changes. Within one widget only the size changes.
+    placeholderData: pageSize ? keepPreviousData : undefined,
     queryFn: ({ signal, pageParam }) => dataset(screen, details,
       { kind: 'records', recordId, query: { ...query, cursor: pageParam || undefined } }, signal),
     getNextPageParam: page => page.records.nextCursor || undefined,

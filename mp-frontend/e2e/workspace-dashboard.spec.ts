@@ -84,6 +84,64 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await expect(page.getByRole('tab', { name: 'Sales' })).toHaveCount(0)
 })
 
+test('a compact table pages by cursor and starts at the first row after changing size', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
+  }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object, revision, titleField: 'name', maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Name' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
+    },
+  } }))
+  const widgets = [{ id: 'rows', object, title: 'Recent deals', kind: 'table', op: 'count', fields: ['name'], x: 0, y: 0, w: 6, h: 9 }]
+  const dashboard = { tabs: [{ id: 'home', title: 'Home', widgets }], startTab: 'home' }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { dashboard } }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const requests: { limit: number; cursor?: string }[] = []
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/presentation/analytics', async route => {
+    const { query } = route.request().postDataJSON()
+    expect(query).toMatchObject({ fields: ['name'], includeTotal: true })
+    requests.push(query)
+    if (query.limit === 25) await pending
+    const start = query.cursor ? Number(query.cursor) : 0
+    const total = 31
+    const items = Array.from({ length: Math.min(total - start, query.limit) }, (_, index) => {
+      const n = start + index + 1
+      return { id: '1c575f49-85c3-493f-9539-' + String(n).padStart(12, '0'), version: 1, values: { name: 'Deal ' + n } }
+    })
+    const nextCursor = start + items.length < total ? String(start + items.length) : undefined
+    return route.fulfill({ json: { scope, records: { items, total, nextCursor } } })
+  })
+  await page.goto('/crm/dashboard')
+  const table = page.getByRole('table', { name: 'Recent deals' })
+  const pager = page.getByRole('navigation', { name: 'Record pages' })
+  await expect(pager).toContainText('Total records 31')
+  await expect(table.getByRole('cell')).toHaveCount(10)
+  await pager.getByRole('button', { name: 'Page 2' }).click()
+  await expect(table.getByRole('cell').first()).toHaveText('Deal 11')
+  expect(requests.at(-1)).toMatchObject({ limit: 10, cursor: '10' })
+  await pager.getByRole('combobox', { name: 'Records per page' }).click()
+  await expect(page.getByRole('option')).toHaveText(['10', '25', '50', '100', '200'])
+  await page.getByRole('option', { name: '25', exact: true }).click()
+  try {
+    await expect(pager.getByRole('combobox')).toBeDisabled()
+    await expect(table.getByRole('cell').first()).toHaveText('Deal 11')
+  } finally { release() }
+  await expect(table.getByRole('cell')).toHaveCount(25)
+  await expect(table.getByRole('cell').first()).toHaveText('Deal 1')
+  expect(requests.at(-1)?.limit).toBe(25)
+  expect(requests.at(-1)?.cursor).toBeUndefined()
+  await expect(pager).toBeInViewport()
+})
+
 test('dashboard preserves imported date metrics and filters when adding another group and measure', async ({ iam, page }) => {
   iam.state = 'authenticated'
   await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {

@@ -262,15 +262,26 @@ it.each(['list', 'table'] as const)('pages a projected %s and omits the values h
   const { bodies, open } = mount([{ ...base, kind, fields: ['name', 'phase'] }], body =>
     ({ records: body.query.cursor
       ? { items: [{ id: '68ac0685-964c-4461-a66c-adb50c649ea3', version: 1, values: { name: 'Acme North' } }] }
-      : { items: [{ ...row, ruleStates: { phase: { visible: false } } }], nextCursor: 'next' } }))
+      : { items: [{ ...row, ruleStates: { phase: { visible: false } } }], total: 2, nextCursor: 'next' } }))
   await screen.findByText('Acme')
   expect(screen.queryByText('New')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  const table = kind === 'table'
+  if (table) {
+    expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 2')
+    expect(bodies()[0].query).toMatchObject({ limit: 10, includeTotal: true })
+  }
+  fireEvent.click(screen.getByRole('button', { name: table ? 'Next page' : 'Load more' }))
   await screen.findByText('Acme North')
+  if (table) {
+    expect(screen.queryByText('Acme')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }))
+    await screen.findByText('Acme')
+  }
   fireEvent.click(screen.getByText('Acme'))
   expect(open).toHaveBeenCalledWith(id)
   expect(bodies()[1]).toEqual({ object: 'Deal', kind: 'records', query: {
-    ...criteria, cursor: 'next', fields: ['name', 'phase'], includeAvatar: false, limit: 50,
+    ...criteria, cursor: 'next', fields: ['name', 'phase'], includeAvatar: false, limit: table ? 10 : 50,
+    ...table && { includeTotal: true },
   } })
 })
 

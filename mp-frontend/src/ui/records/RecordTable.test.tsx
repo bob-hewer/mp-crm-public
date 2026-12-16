@@ -11,14 +11,15 @@ it('pages after sorting, showing the total and controls even for a single page o
     emptyLabel="Empty" columns={[{ accessorKey: 'id', header: 'ID' }]} pagination={{ dark: false, locale: 'en' }} />
   const { rerender } = render(table(data))
   const pager = screen.getByRole('navigation', { name: 'Record pages' })
-  expect(pager.previousElementSibling).toBe(screen.getByRole('table'))
+  expect(pager.previousElementSibling).toBe(screen.getByRole('table').parentElement)
   expect(pager).toHaveTextContent('Total records 51')
-  expect(pager).toHaveTextContent('1–50')
+  expect(screen.getByRole('combobox', { name: 'Records per page' })).toHaveTextContent('50')
+  expect(screen.getByRole('button', { name: 'Page 1' })).toHaveAttribute('aria-current', 'page')
   const previous = screen.getByRole('button', { name: 'Previous page' })
   const next = screen.getByRole('button', { name: 'Next page' })
   expect(previous).toBeDisabled()
   fireEvent.click(next)
-  expect(pager).toHaveTextContent('51–51')
+  expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page')
   expect(screen.getByRole('cell')).toHaveTextContent('51')
   expect(next).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'ID' }))
@@ -107,7 +108,7 @@ it('reserves the leading controls before sizing pinned fields, totals and the la
     }
     expect(screen.getByRole('separator', { name: 'Resize title' })).toHaveAttribute('aria-valuemin', String(width))
   }
-  check(36)
+  check(44)
   rerender(table(false))
   check(28)
 })

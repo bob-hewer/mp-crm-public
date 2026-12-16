@@ -2,7 +2,7 @@ import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { useWorkspaceStorage } from './workspace-state'
+import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { avatarInitials } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
 import { createRecordPatcher, type RecordRow } from '../records'
@@ -20,7 +20,8 @@ import type { LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { RecordTitleLink, tablePageSize, type RowActions } from '../ui/records/RecordTable'
+import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/TablePagination'
+import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
 import { useTableTotals } from './useTableTotals'
@@ -48,6 +49,7 @@ export type Appearance = {
 export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
 
 type Source = Screen & Appearance & {
+  viewKey: string
   pageKey?: string
   onVisibleOrder?: (ids: string[]) => void
   mode: RowMode
@@ -220,7 +222,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   </>
 }
 
-const pageStarts = z.array(z.int().nonnegative().max(2147483647)).min(1)
+const pageStarts = z.array(z.int().nonnegative().max(maxPageOffset)).min(1)
   .refine(starts => starts.every((n, i) => i ? n > starts[i - 1] : n === 0))
 
 function usePageMemory({ mode, schema, pageKey }: Props) {
@@ -329,9 +331,27 @@ function useRowActions(props: Props) {
     }} /> }
 }
 
+const pageSize = z.literal(tablePageSizes)
+const tablePosition = z.object({ size: pageSize, starts: pageStarts, order: z.string() })
+
 function Table(props: Props) {
-  const memory = usePageMemory(props)
   const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, refresh, open, sort } = props
+  const sortKey = hashKey([order])
+  const [position, savePosition] = useWorkspaceState('table.' + schema.object + '.' + props.viewKey, tablePosition,
+    () => ({ size: tablePageSize, starts: [0], order: sortKey }))
+  const [size, setSize] = useState(position.size)
+  // Only persist confirmed pages. Temporary searches and filters share the
+  // chosen size, but their offsets are meaningless in the unfiltered view.
+  function remember(starts: number[]) {
+    if (!props.pageKey) {
+      if (size !== position.size) savePosition({ size, starts: [0], order: sortKey })
+      return
+    }
+    if (size !== position.size || position.order !== sortKey ||
+      starts.length !== position.starts.length || starts.some((n, i) => n !== position.starts[i])) {
+      savePosition({ size, starts, order: sortKey })
+    }
+  }
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
   const { rowActions, dialog } = useRowActions(props)
@@ -358,7 +378,13 @@ function Table(props: Props) {
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
-        footer={footer} rowActions={rowActions} pageSize={tablePageSize} {...memory}
+        footer={footer} rowActions={rowActions} pageSize={size}
+        onPageSizeChange={value => {
+          const option = pageSize.safeParse(value)
+          if (option.success) setSize(option.data)
+        }}
+        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : undefined}
+        onPagesChange={remember}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
           id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
           id !== title ? content :

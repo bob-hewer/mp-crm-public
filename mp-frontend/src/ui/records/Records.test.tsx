@@ -29,7 +29,7 @@ it('sorts raw numbers instead of formatted cell text and keeps an empty table us
   expect(screen.getByRole('table', { name: 'Orders' })).toHaveClass('w-full', 'border-y')
 })
 
-it('pages the whole sorted order preview and restarts after resizing or searching', async () => {
+function orderTable() {
   const user = userEvent.setup()
   const Records = records.component
   render(<Records view="table" />)
@@ -40,6 +40,11 @@ it('pages the whole sorted order preview and restarts after resizing or searchin
   const next = pager.getByRole('button', { name: 'Следующая страница' })
   const viewport = screen.getByRole('table').parentElement!
   const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1)
+  return { user, nav, pager, page, previous, next, viewport, rows }
+}
+
+it('keeps focus on numbered pages and allows jumps to both ends of the order preview', async () => {
+  const { user, pager, page, previous, next, viewport, rows } = orderTable()
   expect(page(1)).toHaveAttribute('aria-current', 'page')
   expect(previous).toBeDisabled()
   expect(rows()).toHaveLength(50)
@@ -61,8 +66,14 @@ it('pages the whole sorted order preview and restarts after resizing or searchin
   expect(next).toBeDisabled()
   expect(rows()).toHaveLength(21)
   expect(rows().at(-1)).toHaveTextContent('12070')
-
   await user.click(page(1))
+  expect(rows()[0]).toHaveTextContent('10000')
+})
+
+it('restarts on page one after changing the preview size, sort or search', async () => {
+  const { user, nav, pager, page, previous, next, viewport, rows } = orderTable()
+  await user.click(page(3))
+  expect(page(3)).toHaveAttribute('aria-current', 'page')
   viewport.scrollTop = 500
   await user.click(pager.getByRole('combobox', { name: 'Записей на странице' }))
   expect((await screen.findAllByRole('option')).map(item => item.textContent)).toEqual(['25', '50', '100', '200'])

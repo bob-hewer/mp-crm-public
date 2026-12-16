@@ -74,6 +74,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- [Workspace tables](docs/architecture/TABLES.md#paging) sit flush against the tabs and have rounded bottom corners. Page numbers and the size selector stay visible while scrolling. Choose 25, 50, 100 or 200 records per page. The browser tab remembers the choice for each view.
 - [Text links](docs/architecture/CLIENT_RUNTIME.md#typography-and-sizing) become more saturated on hover, darker in light mode and brighter in dark mode.
 - Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.
 - The application image and development stack now run Go and React in place of Python and Vue. [Browser requests](docs/architecture/AUTHENTICATION.md) use sessions under `/api/web`. External clients need [integration credentials](docs/architecture/INTEGRATIONS.md) for `/api/v1`. Review the permitted API and update integrations before switching installations.

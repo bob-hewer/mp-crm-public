@@ -72,6 +72,8 @@ The [dashboard](../../mp-frontend/src/workspace/Dashboard.tsx) opens from Home i
 
 Each widget selects an accessible object, optional search and filter, and a measure, grouped chart, summary table, record fields or activity feed. Recharts renders line, vertical or horizontal bar and donut charts. Clicking a measure or legend item with a drilldown opens the exact server selection. The dashboard shares subscriptions across the active tab and periodically refreshes additional sources. Failure of an individual dataset leaves the other widgets available.
 
+[Table widgets](../../mp-frontend/src/workspace/DashboardWidget.tsx) use the compact [page bar](TABLES.md#paging) with ten rows by default. A summary pages the complete set of returned groups locally. A records widget requests an exact count and one cursor window at a time. Its numbered buttons cover cached rows and the next available cursor. Direct jumps beyond that point would require reading all intervening windows. Changing the page size starts a new query at the beginning. List widgets and drilldowns retain their incremental Load more action.
+
 The [widget schema](../../mp-frontend/src/workspace/dashboard-source.ts) holds metric alignment and text color separately from the query. A native metric defaults to centered text. The dashboard can hide the title while retaining the accessible heading and menu. Card groups control their own titles. The editor retains these settings on compatible edits.
 
 Send `POST /analytics` per widget. Use `query.filter` or `query.filterText` and `query.search` to restrict the entire dataset. Counts and reductions operate in SQL over all active matches before pagination.

@@ -459,10 +459,20 @@ test('imported table defaults and creation form use the current schema', async (
   const viewport = (await page.getByRole('table').locator('..').boundingBox())!
   expect(viewport.x).toBeCloseTo(box.x + 5, 0)
   expect(viewport.width).toBeCloseTo(box.width - 10, 0)
-  expect(viewport.y + viewport.height).toBeCloseTo(box.y + box.height - 5, 0)
+  const frame = area.locator('[data-table-frame]')
+  const panel = (await pager.boundingBox())!
   const grid = (await page.getByRole('table').boundingBox())!
-  expect((await pager.boundingBox())!.y).toBeCloseTo(grid.y + grid.height, 0)
-  expect(grid.height).toBeLessThan(viewport.height)
+  expect(panel.y).toBeCloseTo(grid.y + grid.height, 0)
+  const bounds = (await frame.boundingBox())!
+  expect(bounds.y + bounds.height).toBeCloseTo(panel.y + panel.height, 0)
+  expect(bounds.y + bounds.height).toBeLessThan(box.y + box.height - 5)
+  const tabs = (await page.locator('[data-shell=views]').boundingBox())!
+  expect(bounds.y).toBe(tabs.y + tabs.height)
+  for (const side of ['left', 'right']) {
+    await expect(frame).toHaveCSS('border-top-' + side + '-radius', '0px')
+    await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
+  }
+  expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderWidth)).toBe('0px 1px 1px')
   await expect(area.locator('.shell-inset')).toHaveCSS('background-color',
     await page.locator('[data-shell=header]').evaluate(node => getComputedStyle(node).backgroundColor))
   await page.getByRole('tab', { name: 'Table' }).hover()
@@ -1163,40 +1173,101 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
 })
 
-test('a long table scrolls to the record count and pages without skipping rows', async ({ page }) => {
+test('a long table keeps numbered pages visible, changes size and restores its confirmed window', async ({ page }) => {
   const requests: { offset: number; limit: number; includeTotal: boolean }[] = []
+  const total = 351
+  let hold = false
+  let release: (() => void) | undefined
   await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
       requests.push(query)
-      const items = Array.from({ length: Math.min(query.limit, 51 - query.offset) }, (_, index) => {
+      const items = Array.from({ length: Math.min(query.limit, total - query.offset) }, (_, index) => {
         const n = index + query.offset + 1
         return { version: 1, id: '439d64f1-2432-4453-a3ba-' + String(n).padStart(12, '0'), values: { name: 'Order ' + n } }
       })
-      socket.send(JSON.stringify({ type: requests.length === 1 ? 'ready' : 'update',
-        selection: requests.length, cursor: requests.length,
-        page: { items, order: items.map(row => row.id), total: 51, nextCursor: query.offset ? '' : 'next' } }))
+      const respond = () => socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total, nextCursor: query.offset + items.length < total ? 'next' : '' } }))
+      if (hold) release = respond
+      else respond()
     })
   })
   await page.goto('/crm/Order')
   const grid = page.getByRole('table')
   const viewport = grid.locator('..')
   const pages = page.getByRole('navigation', { name: 'Record pages' })
-  await expect(pages).toContainText('Total records 51')
-  expect(requests[0]).toMatchObject({ offset: 0, limit: 50, includeTotal: true })
-  await expect(pages).not.toBeInViewport()
-  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const number = (n: number) => pages.getByRole('button', { name: 'Page ' + n, exact: true })
+  const size = pages.getByRole('combobox', { name: 'Records per page' })
+  const confirm = async (n: number, limit: number) => {
+    const offset = (n - 1) * limit
+    await expect(grid.getByRole('link', { name: 'Order ' + (offset + 1), exact: true })).toBeInViewport()
+    await expect(number(n)).toHaveAttribute('aria-current', 'page')
+    await expect(size).toHaveText(String(limit), { useInnerText: true })
+    expect(requests.at(-1)).toMatchObject({ offset, limit, includeTotal: true })
+    expect(await viewport.evaluate(el => el.scrollTop)).toBe(0)
+  }
+  await expect(pages).toContainText('Total records 351')
+  await expect(pages).not.toContainText('1–50')
+  await confirm(1, 50)
   await expect(pages).toBeInViewport()
-  await expect(pages).toContainText('1–50')
-  await expect(grid.getByRole('link', { name: 'Order 50' })).toBeVisible()
-  await pages.getByRole('button', { name: 'Next page' }).click()
-  await expect(grid.getByRole('link', { name: 'Order 51' })).toBeVisible()
-  await expect(pages).toContainText('51–51')
-  expect(requests.at(-1)).toMatchObject({ offset: 50, limit: 50, includeTotal: true })
-  expect(await viewport.evaluate(el => el.scrollTop)).toBe(0)
+  const bounds = await pages.boundingBox()
+  const tabs = (await page.locator('[data-shell=views]').boundingBox())!
+  const heading = grid.locator('thead')
+  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height)
+  const area = (await page.getByTestId('work-area').boundingBox())!
+  expect(bounds!.y + bounds!.height).toBeCloseTo(area.y + area.height - 5, 0)
+  await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(grid.getByRole('link', { name: 'Order 50' })).toBeInViewport()
+  expect(await pages.boundingBox()).toEqual(bounds)
+  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height)
+  await number(3).press('Enter')
+  await confirm(3, 50)
+  await expect(number(3)).toBeFocused()
   await pages.getByRole('button', { name: 'Previous page' }).click()
-  await expect(grid.getByRole('link', { name: 'Order 1', exact: true })).toBeVisible()
-  await expect(pages).not.toBeInViewport()
+  await confirm(2, 50)
+  await pages.getByRole('button', { name: 'Next page' }).click()
+  await confirm(3, 50)
+  await number(8).click()
+  await confirm(8, 50)
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  await size.click()
+  await expect(page.getByRole('option')).toHaveText(['25', '50', '100', '200'])
+  hold = true
+  await page.getByRole('option', { name: '25', exact: true }).click()
+  await expect.poll(() => !!release).toBe(true)
+  await expect(number(8)).toHaveAttribute('aria-current', 'page')
+  await expect(size).toBeDisabled()
+  await expect(size).toHaveText('50', { useInnerText: true })
+  await expect(grid.getByRole('link', { name: 'Order 351' })).toBeVisible()
+  hold = false
+  release!()
+  await confirm(1, 25)
+  await number(3).click()
+  await confirm(3, 25)
+  await page.reload()
+  await confirm(3, 25)
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Sort order' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add field' }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await confirm(1, 25)
+  expect(requests.at(-1)).toMatchObject({ sort: [{ field: 'name' }] })
+  for (const limit of [100, 200]) {
+    await size.click()
+    await page.getByRole('option', { name: String(limit), exact: true }).click()
+    await confirm(1, limit)
+  }
+  await page.setViewportSize({ width: 360, height: 720 })
+  await size.click()
+  await page.getByRole('option', { name: '25', exact: true }).click()
+  await confirm(1, 25)
+  await number(3).click()
+  await confirm(3, 25)
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeInViewport({ ratio: 1 })
+  expect(await pages.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 })
 
 test('select all covers other live windows and keeps unchecked rows out of bulk operations', async ({ page }) => {
@@ -1339,6 +1410,8 @@ test('table actions check a window on demand and target one record independently
   const text = (await title.boundingBox())!
   const gap = text.x - box.x - box.width
   expect(gap).toBe(20)
+  expect(box.x - (await table.boundingBox())!.x).toBe(gap / 2)
+  expect((await all.locator('span').first().boundingBox())!.x).toBe(box.x)
   expect(dots.x).toBeGreaterThanOrEqual(box.x + box.width)
   expect(dots.x + dots.width).toBeLessThanOrEqual(text.x)
   expect(dots.x + dots.width / 2).toBeCloseTo(text.x - gap / 2, 0)

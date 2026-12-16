@@ -451,7 +451,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
       {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
-          pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
+          viewKey={key} pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
           {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}

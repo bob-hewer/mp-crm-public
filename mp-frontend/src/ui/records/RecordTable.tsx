@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button'
 import { DragDropProvider, DragOverlay, PointerSensor } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { setupI18n } from '@lingui/core'
-import { IconArrowDown, IconArrowsSort, IconArrowUp, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowsSort, IconArrowUp } from '@tabler/icons-react'
 import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
@@ -10,11 +10,10 @@ import {
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import en from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/fields.json'
-import { ButtonControl } from '../ActionControls'
-import { defaultAppearance } from '../control-appearance'
 import { useFieldPresentation } from '../field-presentation'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
+import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
 import { useColumnResize } from './table-resize'
 import { useTableWindow, type VirtualTable } from './table-window'
 
@@ -30,41 +29,6 @@ export type RecordColumns<T extends object> = TableOptions<typeof features, T>['
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
 export type RowActions<T> = { label: string; render: (row: T, page: T[]) => ReactNode }
-
-export const tablePageSize = 50
-type Page = {
-  total: number
-  offset: number
-  previous?: () => void
-  next?: () => void
-}
-
-type LocalControls = { afterTotal: ReactNode; range: ReactNode }
-type LocalPaging = {
-  size: number
-  criteria?: string
-  render: (offset: number, go: (offset: number) => void) => LocalControls
-}
-
-function TablePagination({ labels, dark, page, count, controls }: {
-  labels: ReturnType<typeof setupI18n>; dark: boolean; page: Page; count: number
-  controls?: LocalControls
-}) {
-  const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
-  const format = useMemo(() => new Intl.NumberFormat(labels.locale).format, [labels])
-  return <nav data-record-pages="" aria-label={labels._('recordPages')}
-    className="sticky left-0 flex w-full flex-wrap items-center justify-between gap-x-2 border-b border-record-divider bg-surface px-2 py-1 text-sm tabular-nums">
-    <span aria-live="polite">{labels._('totalRecords')} <strong>{format(page.total)}</strong></span>
-    {controls?.afterTotal}
-    <span className="ms-auto flex items-center gap-1">
-      <ButtonControl iconOnly leading={<IconChevronLeft />} label={labels._('previousPage')}
-        appearance={action} disabled={!page.previous} onClick={page.previous} />
-      {controls?.range ?? <span>{count ? format(page.offset + 1) + '–' + format(page.offset + count) : '0'}</span>}
-      <ButtonControl iconOnly leading={<IconChevronRight />} label={labels._('nextPage')}
-        appearance={action} disabled={!page.next} onClick={page.next} />
-    </span>
-  </nav>
-}
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
   return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
@@ -137,7 +101,7 @@ type TableProps<T extends object> = {
   rowActions?: RowActions<T>
   footer?: TableFooter
   /** Local pages follow sorting. A remote host supplies the exact page boundaries. */
-  pagination?: { dark: boolean; locale?: string; page?: Page; local?: LocalPaging }
+  pagination?: Pagination
 }
 
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
@@ -146,9 +110,9 @@ export function RecordTable<T extends object>({
   label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
-  const paging = pagination?.page ? undefined : pagination?.local
-  const size = paging?.size ?? tablePageSize
-  const criteria = paging?.criteria ?? viewport?.criteria
+  const [size, setSize] = useState<number>(pagination?.compact ? compactPageSize : tablePageSize)
+  const local = !!pagination && !pagination.page
+  const criteria = pagination?.criteria ?? viewport?.criteria
   const [start, setStart] = useState({ offset: 0, criteria })
   const go = (offset: number) => setStart({ offset, criteria })
   const sorting = useMemo(() => sort?.map(({ field, desc }) => ({ id: field, desc })) ?? localSort, [sort, localSort])
@@ -159,17 +123,16 @@ export function RecordTable<T extends object>({
       const next = functionalUpdate(update, sorting)
       if (!sort) setSorting(next)
       if (start.offset) go(0)
-      if ((viewport || paging) && view.viewport.current) view.viewport.current.scrollTop = 0
+      if ((viewport || local) && view.viewport.current) view.viewport.current.scrollTop = 0
       onSortChange?.(next.map(({ id, desc }) => ({ field: id, desc })))
     },
   })
   const ordered = table.getRowModel().rows
-  const local = pagination && !pagination.page
   const offset = start.criteria === criteria && start.offset < ordered.length ? start.offset : 0
   if (start.offset !== offset) go(0)
   const rows = local ? ordered.slice(offset, offset + size) : ordered
   const page = pagination?.page ?? {
-    total: ordered.length, offset,
+    total: ordered.length, offset, go,
     previous: offset ? () => go(offset - size) : undefined,
     next: offset + rows.length < ordered.length ? () => go(offset + rows.length) : undefined,
   }
@@ -180,7 +143,8 @@ export function RecordTable<T extends object>({
   // Keep the ellipsis midway between the checkbox and the first field.
   // Standalone actions such as unlink and archive need a full button width.
   const paired = !!selectRow && !!rowActions
-  const pickWidth = paired ? 20 : selectRow ? 32 : 0
+  const pickClass = paired ? 'flex justify-center ps-2' : 'flex justify-center'
+  const pickWidth = paired ? 28 : selectRow ? 32 : 0
   const actionsWidth = paired ? 16 : rowActions ? 28 : 0
   const cellPadding = (index: number) => paired && index === 0 ? 'ps-0.5 pe-3' : 'px-3'
   const menuVisibility = paired ? `[@media(hover:hover)]:*:opacity-0 group-hover/record:*:opacity-100
@@ -190,8 +154,8 @@ export function RecordTable<T extends object>({
   const resize = useColumnResize(virtual, editColumns?.resize)
   const view = useTableWindow(resize.virtual, rows, leaves, groups.length === 1, inset)
   useLayoutEffect(() => {
-    if (paging && view.viewport.current) view.viewport.current.scrollTop = 0
-  }, [paging?.size, offset, criteria])
+    if ((local || !viewport) && view.viewport.current) view.viewport.current.scrollTop = 0
+  }, [page.offset, size, pagination?.size, criteria])
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
@@ -249,12 +213,15 @@ export function RecordTable<T extends object>({
   const pageStart = virtual?.pageOnly ? virtual.offset ?? 0 : 0
   const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
-  const navigation = pagination && <TablePagination labels={labels} dark={pagination.dark} page={page} count={rows.length}
-    controls={paging?.render(offset, go)} />
+  const framed = !!pagination || virtual?.pageOnly
+  // Collapsed row borders can disappear under sticky selection cells.
+  const separator = framed ? '[&>td]:border-t [&>td]:border-record-divider' : 'border-t border-record-divider'
+  const navigation = pagination && <TablePagination {...pagination} labels={labels} page={page} count={rows.length} busy={busy}
+    size={local ? size : pagination.size} onSizeChange={local ? next => { setSize(next); go(0) } : pagination.onSizeChange} />
 
   const content = (
-    <div ref={view.mount} className={`w-full min-w-0 overflow-auto ${pagination || virtual?.pageOnly ? 'bg-transparent' : 'bg-surface'}`}
-      tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
+    <div ref={view.mount} className={`min-h-0 w-full min-w-0 overflow-auto ${framed ? 'bg-transparent' : 'bg-surface'}`}
+      tabIndex={virtual ? 0 : undefined} style={virtual && !framed ? { height: virtual.height } : undefined}
       onScroll={editable ? () => {
         const current = gesture.current
         if (current) track(current, current.x, current.y)
@@ -263,14 +230,14 @@ export function RecordTable<T extends object>({
       <table aria-label={label} aria-busy={busy} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length + leading : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
-        className={`w-full min-w-full whitespace-nowrap border-y border-record-divider bg-surface ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
+        className={`w-full min-w-full whitespace-nowrap bg-surface ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
         <thead ref={virtual ? view.header : undefined}
-          className={`text-record-header-ink ${virtual || paging ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
+          className={`text-record-header-ink ${virtual || local ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
           {groups.map((group, depth) => (
             <tr key={group.id}>
               {!depth && selectRow && <th scope="col" rowSpan={groups.length} aria-colindex={1}
                 className="sticky left-0 z-3 bg-record-header" style={{ width: pickWidth, minWidth: pickWidth }}>
-                <div className="flex justify-center">{selectAll?.(data, virtual?.total ?? view.total)}</div>
+                <div className={pickClass}>{selectAll?.(data, virtual?.total ?? view.total)}</div>
               </th>}
               {!depth && rowActions && <th scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
                 className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }} />}
@@ -338,11 +305,11 @@ export function RecordTable<T extends object>({
                   onRowOpen(row.original)
                 })}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
-                className={`group/record border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
+                className={`group/record ${separator} bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
                 {selectRow && <td aria-colindex={1} className="sticky left-0 z-3 cursor-default"
                   onClick={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className="flex justify-center">{selectRow(row.original)}</div>
+                  <div className={pickClass}>{selectRow(row.original)}</div>
                 </td>}
                 {rowActions && <td aria-colindex={leading} className="sticky z-3 cursor-default text-center" style={{ left: pickWidth }}
                   onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
@@ -367,11 +334,11 @@ export function RecordTable<T extends object>({
             )
           })}
           {!view.total && !!emptyLabel && (
-            <tr><td className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</td></tr>
+            <tr className={framed ? separator : undefined}><td className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</td></tr>
           )}
         </tbody>
         {footer && <tfoot aria-label={footer.label} className="sticky bottom-0 z-10 bg-record-header text-record-header-ink">
-          <tr aria-rowindex={virtual ? rowCount : undefined} className="border-t border-record-divider">
+          <tr aria-rowindex={virtual ? rowCount : undefined} className={separator}>
             {leading > 0 && <td aria-colindex={1} colSpan={leading} className="sticky left-0 z-3 bg-record-header" />}
             {columnTracks.map((col, index) => {
               if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
@@ -383,12 +350,18 @@ export function RecordTable<T extends object>({
           </tr>
         </tfoot>}
       </table>
-      {!paging && navigation}
       {editable && <span hidden id={hint}>{labels._('columnMoveHint')}</span>}
     </div>
   )
   // Keep the focused page button outside the scrolling rows so Tab cannot undo a scroll reset.
-  const body = paging ? <div className="flex min-h-0 flex-col">{content}{navigation}</div> : content
+  // The tabs already draw the top edge. Overlay the other three edges so
+  // the outline never takes space from pinned columns or the resize handle.
+  const body = framed ? <div data-table-frame="" style={{ maxHeight: virtual?.height }}
+    className="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden rounded-b-lg
+      after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-x after:border-b after:border-record-divider">
+    {content}
+    {navigation}
+  </div> : content
   if (!editable) return body
   return <DragDropProvider sensors={columnSensors} onCollision={event => event.preventDefault()} onDragOver={event => event.preventDefault()}
     onDragStart={({ operation: { source, activatorEvent } }) => {

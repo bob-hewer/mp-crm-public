@@ -805,11 +805,20 @@ function live() {
     close = vi.fn()
     constructor() { connected.push(this) }
     send(text: string) { this.sent.push(JSON.parse(text)) }
+    private publish(selection: number, version: number, page: object) {
+      const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
+      act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
+    }
     page(selection: number, title: string, nextCursor = '', version = 1) {
       const row = { version, id: first, values: { name: title } }
-      const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version,
-        page: { order: [first], items: [row], total: 2, nextCursor } }
-      act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
+      this.publish(selection, version, { order: [first], items: [row], total: 2, nextCursor })
+    }
+    window(selection: number, offset: number, count: number, total: number, version = 1) {
+      const items = Array.from({ length: count }, (_, index) => {
+        const n = offset + index + 1
+        return { version, id: '439d64f1-2432-4453-a3ba-' + String(n).padStart(12, '0'), values: { name: 'Order ' + n } }
+      })
+      this.publish(selection, version, { order: items.map(item => item.id), items, total, nextCursor: offset + count < total ? 'next' : '' })
     }
   }
   vi.stubGlobal('WebSocket', Socket)
@@ -832,9 +841,11 @@ it('pages the live table at actual response boundaries without changing the disp
   const next = within(pager).getByRole('button', { name: 'Следующая страница' })
   expect(pager).toHaveTextContent('Всего записей 2')
   await userEvent.click(next)
-  expect(next).toBeDisabled()
+  expect(next).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(next)
+  expect(table.sent).toHaveLength(2)
   expect(pager).toHaveTextContent('1–1')
-  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 1, limit: 50, includeTotal: true } })
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 1, limit: 49, includeTotal: true } })
   table.page(2, 'Second')
   expect(pager).toHaveTextContent('2–2')
   expect(next).toBeDisabled()
@@ -843,6 +854,128 @@ it('pages the live table at actual response boundaries without changing the disp
   table.page(3, 'First', 'next')
   expect(pager).toHaveTextContent('1–1')
   expect(next).toBeEnabled()
+})
+
+it('jumps to numbered windows, waits for confirmation and keeps short responses inside their page', async () => {
+  const connect = live()
+  const changed = vi.fn()
+  const resize = vi.fn()
+  const view = (size: number, search?: string) =>
+    <LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
+      columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name, sortAttribute: 'name' }]}
+      viewport={{ height: 500 }} pageSize={size} onPageSizeChange={resize} query={{ search }} onPagesChange={changed} />
+  const { rerender } = render(view(50))
+  const table = connect()
+  table.window(1, 0, 50, 201)
+  const nav = await screen.findByRole('navigation', { name: 'Страницы записей' })
+  const button = (name: string) => within(nav).getByRole('button', { name })
+  const selector = within(nav).getByRole('combobox', { name: 'Записей на странице' })
+  const previous = button('Предыдущая страница')
+  const next = button('Следующая страница')
+  await userEvent.click(button('Страница 5'))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 200, limit: 50 } })
+  expect(changed).toHaveBeenLastCalledWith([0])
+  expect(button('Страница 1')).toHaveAttribute('aria-current', 'page')
+  expect(button('Страница 5')).toHaveFocus()
+  expect(button('Страница 2')).toHaveAttribute('aria-disabled', 'true')
+  expect(selector).toBeDisabled()
+  expect(next).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(button('Страница 2'))
+  fireEvent.click(next)
+  table.window(2, 200, 1, 201)
+  expect(table.sent).toHaveLength(2)
+  expect(changed).toHaveBeenLastCalledWith([0, 200])
+  expect(button('Страница 5')).toHaveAttribute('aria-current', 'page')
+  expect(button('Страница 5')).toHaveFocus()
+  expect(next).toBeDisabled()
+  await userEvent.click(previous)
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 150, limit: 50 } })
+  table.window(3, 150, 7, 201)
+  expect(nav).toHaveTextContent('151–157')
+  await userEvent.click(next)
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 157, limit: 43 } })
+  table.window(4, 157, 43, 201)
+  expect(button('Страница 4')).toHaveAttribute('aria-current', 'page')
+  expect(nav).toHaveTextContent('158–200')
+  // Choosing the adjacent number should preserve the last fragment for Back, too.
+  await userEvent.click(button('Страница 5'))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 200, limit: 50 } })
+  table.window(5, 200, 1, 201)
+  await userEvent.click(previous)
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 157, limit: 43 } })
+  table.window(6, 157, 43, 201)
+  await userEvent.click(selector)
+  await userEvent.click(await screen.findByRole('option', { name: '100' }))
+  expect(resize).toHaveBeenCalledWith(100)
+  rerender(view(100))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 0, limit: 100 } })
+  expect(selector).toBeDisabled()
+  expect(button('Страница 4')).toHaveAttribute('aria-current', 'page')
+  expect(nav).toHaveTextContent('158–200')
+  table.window(7, 0, 100, 201)
+  expect(changed).toHaveBeenLastCalledWith([0])
+  expect(button('Страница 1')).toHaveAttribute('aria-current', 'page')
+  expect(nav).not.toHaveTextContent('158–200')
+  await userEvent.click(button('Страница 3'))
+  table.window(8, 200, 1, 201)
+  rerender(view(100, 'new'))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 0, limit: 100, search: 'new' } })
+  expect(previous).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(previous)
+  table.window(9, 0, 1, 1)
+  expect(changed).toHaveBeenLastCalledWith([0])
+  expect(table.sent).toHaveLength(9)
+  expect(table.close).not.toHaveBeenCalled()
+})
+
+it('returns a vanished restored page to the last surviving page and follows further live deletions', () => {
+  const connect = live()
+  const changed = vi.fn()
+  render(<LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} initialPages={[0, 200]} onPagesChange={changed} />)
+  const table = connect()
+  expect(table.sent[0]).toMatchObject({ query: { offset: 200, limit: 50 } })
+  table.window(1, 200, 0, 117)
+  expect(changed).not.toHaveBeenCalled()
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 100, limit: 50 } })
+  table.window(2, 100, 17, 117)
+  expect(changed).toHaveBeenLastCalledWith([0, 100])
+  table.window(2, 100, 0, 0, 2)
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 0, limit: 50 } })
+  table.window(3, 0, 0, 0)
+  expect(changed).toHaveBeenLastCalledWith([0])
+  expect(screen.getByRole('navigation')).toHaveTextContent('Всего записей 0')
+  expect(table.sent).toHaveLength(3)
+})
+
+it('keeps the sliding window unnumbered when a short response fits entirely in the viewport', async () => {
+  const connect = live()
+  render(<LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]} viewport={{ height: 300 }} />)
+  const table = connect()
+  table.window(1, 0, 3, 73)
+  const nav = within(screen.getByRole('navigation'))
+  expect(nav.queryByRole('combobox')).toBeNull()
+  expect(nav.queryByRole('button', { name: 'Страница 1' })).toBeNull()
+  await userEvent.click(nav.getByRole('button', { name: 'Следующая страница' }))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 3, limit: 50 } })
+  table.window(2, 3, 50, 73)
+  await userEvent.click(nav.getByRole('button', { name: 'Предыдущая страница' }))
+  expect(table.sent.at(-1)).toMatchObject({ query: { offset: 0, limit: 50 } })
+})
+
+it('blocks both next controls if the following page would exceed the live offset limit', () => {
+  const connect = live()
+  render(<LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} initialPages={[0, 2147483600]} />)
+  const table = connect()
+  table.window(1, 2147483600, 50, 2147483700)
+  const nav = within(screen.getByRole('navigation'))
+  expect(nav.getByRole('button', { name: 'Страница 42949674' })).toBeDisabled()
+  expect(nav.getByRole('button', { name: 'Следующая страница' })).toBeDisabled()
+  expect(nav.getByRole('button', { name: 'Предыдущая страница' })).toBeEnabled()
 })
 
 it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {
