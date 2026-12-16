@@ -159,7 +159,7 @@ A **составной контрол** or **сгруппированный ко
 
 Follow the procedures defined in TESTING.md. Determine the necessary checks based on the scope of changes, affected contracts, dependencies, and the criticality of the mechanisms involved.
 
-Contributors own the applicability and reliability of tests for the contracts they change. Update their classifications and affected consumers with the implementation. Before opening a pull request, run focused local checks as described in [TESTING.md](docs/TESTING.md#preflight-before-a-pull-request) and resolve failures. The full preflight normally runs in hosted CI.
+Contributors own the applicability and reliability of tests for the contracts they change. Update their classifications and affected consumers with the implementation. During development, use [short, focused local checks](docs/TESTING.md#local-development-checks) for each coherent change. Before opening a pull request, complete the [local preflight](docs/TESTING.md#preflight-before-a-pull-request) and resolve failures.
 
 Before creating new tests, examine existing coverage. Prefer updating and extending existing checks over creating duplicate tests.
 
@@ -188,6 +188,8 @@ Within the scope of an agreed task, you are authorized to investigate source cod
 This authorization does not extend to destroying user data, modifying the production environment, disclosing confidential information, or performing other actions outside the agreed task scope.
 
 Work with Git, the issue tracker, CI/CD, and publication according to project rules and granted permissions. Do not circumvent established verification, review, or change acceptance procedures.
+
+Leave [automatic validation](docs/TESTING.md#pull-request-checks) to the repository workflows. A request to commit or push does not authorize opening a pull request or starting CI separately. Only dispatch, rerun, expand or cancel hosted checks when the user explicitly requests that action.
 
 Preserve unrelated changes made by the user and other contributors.
 

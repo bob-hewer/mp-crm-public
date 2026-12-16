@@ -6,9 +6,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- The [task workspace](docs/architecture/RECORD_VIEWS.md) offers personal and shared lists, date and assignment filters, per-list calendar sources and inline quick entry. Drag board headings to reorder columns in Tasks and CRM.
-- The [trash](docs/architecture/NAVIGATION.md) supports restoring service-only tasks. Import and export stay visible while the next table loads. Board errors float above the workspace and link to the affected record.
-
+- The [task workspace](docs/architecture/GO_TASKS.md#browser-workspace) separates Inbox, All tasks, My tasks, Today, Week and Overdue from personal lists, shared lists, CRM sources and resources. Choose a calendar week or seven days starting today. Give lists names, colors and icons, and select them independently in the [global calendar](docs/architecture/GO_PRESENTATION.md).
+- [Task and CRM boards](docs/architecture/RECORD_VIEWS.md#object-view-defaults) share column controls. Drag a header to reorder the whole column or use Shift with Left or Right. Click the dot beside the title to choose or reset its color. Column settings include WIP limits for authorized pipeline editors. Manage visibility from the view tab.
 - [Workspace navigation](docs/architecture/NAVIGATION.md#returning-to-a-section) restores the last destination within each section, including record views, calendar sources and task timelines, across reloads in the same browser tab.
 - New objects start with a table. Scheduling and pipelines add [automatic tabs](docs/architecture/RECORD_VIEWS.md#connected-workspace). Use the plus button to add named views, including independent boards grouped by single-select fields.
 - [File fields](docs/architecture/CLIENT_RUNTIME.md) accept drops and keyboard selection. The object editor supports single and multiple attachments. Drop files directly into a comment or use its paperclip.
@@ -77,14 +76,15 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
-- [Quick task entry](docs/architecture/GO_TASKS.md#browser-workspace) expands in place with dates and task options below the title. Opening a task or linked record preserves the current screen. Task and planning objects are available through dedicated tools and the object manager.
-
+- [Quick task entry](docs/architecture/GO_TASKS.md#browser-workspace) expands in the list or directly in a board column. Set a priority beside the title and use the card schedule editor or date shortcuts below it. List entry also supports tags and additional fields. Leaving the editor cancels the draft without a prompt.
+- Click anywhere on a [list row](docs/architecture/RECORD_VIEWS.md#connected-workspace) to open the record. Checkboxes, links and menus retain their own actions. Opening a task or linked record preserves the current screen.
+- Task and planning objects are available through dedicated tools and the object manager. Their [factory settings](docs/architecture/GO_METADATA.md#factory-protection) prevent exposing them as standalone CRM directories.
+- [Pull request checks](docs/TESTING.md#pull-request-checks) run automatically on pull requests into `main` or `develop`. Pushing a working branch without an open pull request does not start CI.
 - The [object manager](docs/architecture/GO_METADATA.md#browser-object-builder) uses localized captions, accepts an initial title key and caption, and offers confirmed logical deletion of installation objects.
 - [Pipelines](docs/architecture/GO_PIPELINES.md) open in a directory with editable names and stable API keys. Single graphs without an authored key now report `main`. Automatic boards use the pipeline name and stage colors.
 - The [view bar](docs/architecture/RECORD_VIEWS.md) creates presets from a menu, groups tab commands and hosts calendar controls. Gallery tiles keep their dimensions when docking a card and show fields in a single column.
-
-- [Workspace tables](docs/architecture/TABLES.md#paging) sit flush against the tabs and have rounded bottom corners. Page numbers and the size selector stay visible while scrolling. Choose 25, 50, 100 or 200 records per page. The browser tab remembers the choice for each view.
-- [Text links](docs/architecture/CLIENT_RUNTIME.md#typography-and-sizing) become more saturated on hover, darker in light mode and brighter in dark mode.
+- [Workspace tables](docs/architecture/TABLES.md#paging) sit flush against the tabs and have rounded bottom corners. Page numbers and the size selector stay visible while scrolling. Choose 25, 50, 100 or 200 records per page. Compact table widgets also offer 10. The browser tab remembers the choice for each view.
+- [Text links](docs/architecture/CLIENT_RUNTIME.md#typography-and-sizing) use the primary theme color at medium weight without underlining. Hover changes the shade in both themes. List titles keep their color while the row highlights.
 - Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.
 - The application image and development stack now run Go and React in place of Python and Vue. [Browser requests](docs/architecture/AUTHENTICATION.md) use sessions under `/api/web`. External clients need [integration credentials](docs/architecture/INTEGRATIONS.md) for `/api/v1`. Review the permitted API and update integrations before switching installations.
 - Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.
@@ -104,7 +104,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
-- [Workspace navigation](docs/architecture/RECORD_VIEWS.md#connected-workspace) keeps the table background in place during object changes. Pending reads no longer flash loading labels. Dashboard widgets open at their measured positions.
+- [Trash](docs/architecture/NAVIGATION.md) can again restore deleted tasks with the required permissions, including from a direct link.
+- Board move errors appear above the workspace. Click the message to open the affected record. Alerts leave the layout in place.
+- [Workspace navigation](docs/architecture/RECORD_VIEWS.md#connected-workspace) keeps the table background in place during object changes. Import and export keep their positions while the next table loads. Pending reads no longer flash loading labels. Dashboard widgets open at their measured positions.
 - [Table row menus](docs/architecture/TABLES.md#row-actions) take less space between the checkbox and title. Hover the row or use keyboard focus to reveal the menu. Touch screens keep it visible.
 - [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) preserves cancelled task outcomes and history, booking sources and resource sections on older task cards. A task with a reservation now offers management of that booking instead of creating a duplicate.
 - Expanded [related records](docs/architecture/LAYOUTS.md) restore personal table columns and the configured order of table, Kanban and calendar views. Switching views keeps the search and filters within the saved links.

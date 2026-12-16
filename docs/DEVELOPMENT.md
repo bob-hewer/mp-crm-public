@@ -30,6 +30,10 @@ At the repository root, [`pnpm setup:dev`](../package.json) installs the locked 
 
 ## Local Environment
 
+Use a persistent local test build for day-to-day work. The default browser URL is [http://localhost:3200](http://localhost:3200). For an existing build, keep its checkout, `.env`, Compose overrides, project name, volumes and `mpcrm-data/` together. Check `docker compose ps -a` from that checkout before starting another instance. See [disposable test stands](#disposable-test-stands) for isolated demonstrations and installation checks.
+
+### First start
+
 From the repository root, copy [.env.example](../.env.example) to `.env` only if that file does not exist. Restrict its permissions with `chmod 600 .env`. Choose a unique `COMPOSE_PROJECT_NAME`, private nonempty `DB_PASSWORD` and `REDIS_PASSWORD` values and an available `HTTP_PORT`. Keep the service names and internal ports for the bundled databases. Use `POSTGRES_PORT=0` and `REDIS_PUBLISH_PORT=0` for Docker-assigned loopback ports.
 
 ```bash
@@ -39,9 +43,31 @@ docker compose ps -a
 docker compose exec -T server mpcrm status
 ```
 
-The installer should exit with code 0 and the application should report `ready`. Open `http://localhost:3200` with the default settings or use your configured hostname and port. Keep the installation private until [first administrator registration](OPERATIONS.md#creating-the-first-administrator). See [operations](OPERATIONS.md) for startup diagnostics and persistent data.
+The installer should exit with code 0 and the application should report `ready`. Use the configured hostname and port. Keep the installation private until [first administrator registration](OPERATIONS.md#creating-the-first-administrator).
 
-The React source, translations and public files are mounted from the checkout. Changes to Go code, container scripts or frontend dependencies require a rebuild. Rerun the start command with `--build` after those changes. Stop this project with `bash scripts/dev/test-down.sh`. Its data volumes and the files under `mpcrm-data/` survive the stop.
+### Reusing the test build
+
+- **React changes.** Vite serves the mounted source, translations and public files directly from the checkout. Leave a healthy build running. Editing those files requires no Compose command, installation, data import or migration.
+- **Starting an existing build.** Run `bash scripts/dev/test-up.sh` with the original project settings. The [wrapper](../scripts/dev/test-up.sh) runs `docker compose up -d` and forwards its arguments. It can start the one-shot installer again. The [installer](OPERATIONS.md#installation-diagnostics) applies migrations only when the application reports `migration_required` and the CLI confirms a pending migration.
+- **Rebuilding images.** After changes to Go code, container scripts or frontend dependencies, run the [first start commands](#first-start) with the existing configuration and data.
+- **Taking the build down.** Run `bash scripts/dev/test-down.sh` only when you intend to remove the project's containers. Its named volumes and bind-mounted files survive. Container restart policies cannot bring back removed containers.
+
+### Automatic restart
+
+Detached startup leaves the services running when the terminal closes. To bring them back when Docker starts, configure a restart policy for the five long-running services. The [base development file](../docker-compose.yaml) leaves this policy unset. Keep `install` as a one-shot service with `restart: "no"`.
+
+For example, on Linux or WSL save this private override as `.runtime/restart.yaml` in the checkout.
+
+```yaml
+services:
+  db:     { restart: unless-stopped }
+  redis:  { restart: unless-stopped }
+  server: { restart: unless-stopped }
+  web:    { restart: unless-stopped }
+  proxy:  { restart: unless-stopped }
+```
+
+In the root `.env`, set `COMPOSE_FILE=docker-compose.yaml:.runtime/restart.yaml`. If a local override already configures these services, preserve it and check its policies first. Apply changed settings with `bash scripts/dev/test-up.sh`. Docker must itself start on the host. A service you stopped manually stays stopped until you start it again.
 
 ### Parallel Development
 
@@ -49,7 +75,9 @@ Use a distinct checkout, project name, published ports and browser session for e
 
 ### Disposable Test Stands
 
-For a temporary clean installation check with Python 3 available on the host, run `bash scripts/dev/test-go-container.sh --fresh-install`. The script stages an independent checkout of the build inputs, selects a free loopback port starting at 3300 in steps of 100, starts through `scripts/dev/test-up.sh` and cleans up its own project. See [installation checks](TESTING.md#installation-upgrades-and-recovery) for coverage and the extended scenario.
+Start a temporary demonstration stand only on explicit request. Follow [parallel development](#parallel-development) to isolate it from the persistent build. In the stand's own `.env`, set `HTTP_PORT` to the first free loopback port in the sequence 3300, 3400, 3500 and so on. The start wrapper uses the configured port. Run `bash scripts/dev/test-up.sh --build` in the stand's checkout. After the demonstration, verify the project name and run `bash scripts/dev/test-down.sh` there. Leave the persistent build running.
+
+For an automated clean installation check with Python 3 available on the host, run `bash scripts/dev/test-go-container.sh --fresh-install`. This [installation check](TESTING.md#installation-upgrades-and-recovery) stages an independent copy of the build inputs, selects a free loopback port from the same sequence by default, starts through `scripts/dev/test-up.sh` and cleans up its own project on exit.
 
 ## Source Code Organization
 

@@ -92,7 +92,7 @@ Expect `install` to exit with code 0, the other five services to be healthy and 
 
 Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Registration takes you directly to the workspace. No administrator password ships with the application.
 
-React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
+Keep this [local test build](docs/DEVELOPMENT.md#reusing-the-test-build) running for everyday work. React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. For startup after a host reboot, configure [automatic restart](docs/DEVELOPMENT.md#automatic-restart). Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 
 ### Storybook
 
@@ -116,7 +116,7 @@ Use the [operator CLI](docs/architecture/GO_CLI.md) to inspect application state
 
 ## Disposable test stands
 
-With the development prerequisites and Python 3 available for the test probes, run the following from the repository root.
+For a temporary feature demonstration, follow the [isolated stand instructions](docs/DEVELOPMENT.md#disposable-test-stands). For an automated installation check, run the following from the repository root with the development prerequisites and Python 3 available.
 
 ```bash
 bash scripts/dev/test-go-container.sh --fresh-install

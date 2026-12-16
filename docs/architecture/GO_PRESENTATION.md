@@ -48,6 +48,8 @@ A board can add one field reduction per column to the server's row counts. The c
 
 ## Object and global calendars
 
+The [global calendar adapter](../../mp-frontend/src/workspace/calendar-model.ts) splits the selection into two kinds of streams. Object calendars use the presentation request below. Each task list or task-enabled CRM source uses its own [task query](GO_TASKS.md#browser-workspace) with the same visible range converted to instants. This preserves list visibility and CRM context checks. A task stream advances by offset and carries no presentation cursor. If several selected lists return a task, the adapter keeps the highest visible version for that task ID. A CRM record and a task linked to it remain separate events.
+
 Send `POST /calendar` with one to sixteen sources. Each source can have an independent filter, projection, limit, count request and continuation. The server orders by start then ID. It merges the requested pages chronologically and returns `items` with a zero-based `source` index, `allDay` and ordinary projected `row`. Map fields from `row.values` using that source's keys. Optional titles and colors remain subject to row-level visibility. The parallel `sources` array contains each total when requested and `nextCursor` when another page exists. To continue, pass that source's cursor in its `query`. Merge the returned page into the visible set by source and record ID.
 
 ```json

@@ -30,16 +30,16 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/reset-password` | Follow the private link issued by an administrator to set a new password, then sign in. |
 | `/` | Go directly to `/crm` with a valid session. An unknown authenticated path offers a link to the workspace. |
 | `/crm` | Open the first visible CRM object, Home when the CRM menu is empty, or Tasks for tasks-only access. The [workspace controls](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) provide navigation, search, favorites and notifications. Open the upper-right three-dot menu for your account and **Sign out**. |
-| `/crm/tasks/:scope?` | Open Inbox by default. Choose `all`, `digest` or a list UUID for another [task scope](../docs/architecture/GO_TASKS.md#browser-workspace). Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
+| `/crm/tasks/:scope?` | Choose a [task scope](../docs/architecture/GO_TASKS.md#browser-workspace) using `inbox` (default), `all`, `mine`, `today`, `week`, `overdue`, a list UUID or `crm-<Object>`. The older `digest` route opens Inbox. Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
 | `/crm/dashboard` | Open Home to view or customize the [dashboard](../docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals). |
-| `/crm/calendar` | Open the calendar section. |
+| `/crm/calendar` | Filter the calendar by scheduled CRM objects and individual task lists. |
 | `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assigned task or inspect a personal run. Administrators can delegate draft management. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Edit a process graph or configure its manual actions with the corresponding [grants](../docs/architecture/ACL.md#file-and-administration-permissions). |
 | `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |
 | `/crm/audit` | Administrators and delegated audit readers can browse record history by event, object and record ID. |
-| `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. This also applies to `/crm/Task`. Choose New record to allocate a private draft. |
-| `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft in the object workspace. Expand the card to fill the work area. |
-| `/crm/trash`, `/crm/trash/:object` | Open [Trash](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) from any workspace page. Select an object to review, restore or permanently delete records with the required permissions. |
+| `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. Service-only objects stay out of ordinary CRM lists. With task access, `/crm/Task` redirects to All tasks. Choose New record to allocate a private draft. |
+| `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft. In-app links preserve the originating list, calendar or card. Expand the card to fill the work area. |
+| `/crm/trash`, `/crm/trash/:object` | Open [Trash](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) from any workspace page. Review, restore or permanently delete records with the required permissions. The task trash is available at `/crm/trash/Task`. |
 | `/crm/settings`, `/crm/settings/new`, `/crm/settings/:object` | Open the [object manager](../docs/architecture/GO_METADATA.md#browser-object-builder), create an object, edit its definition or change supported permissions for General. Use the manager to [transfer definitions](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. |
 
 Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. [Search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) groups matches for the current object and other objects. **All results** shows all matches in that group from the first 200 results. The notifications dialog has separate tabs for the inbox and favorites.
@@ -86,7 +86,14 @@ See the [component conventions](../docs/architecture/CLIENT_RUNTIME.md#component
 
 ## Checks
 
-Run these commands in `mp-frontend/`. The Playwright install step prepares Chromium and its system dependencies.
+Run [focused local checks](../docs/TESTING.md#local-development-checks) from `mp-frontend/`. For a board change, select the affected scenarios by name.
+
+```sh
+pnpm exec vitest run src/workspace/Boards.test.tsx -t 'reorders only visible columns'
+pnpm test:e2e e2e/workspace-builder-board.spec.ts -g 'colors the board'
+```
+
+The following commands cover the full client. The Playwright install step prepares Chromium and its system dependencies.
 
 ```sh
 pnpm typecheck

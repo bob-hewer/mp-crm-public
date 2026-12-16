@@ -1,6 +1,6 @@
 # Tasks in Go
 
-[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard and TaskType are factory objects. Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. The browser uses [workspace queries](#browser-workspace) for scoped task lists, boards and calendars. [Presentation queries](GO_PRESENTATION.md) remain available for record views. All examples use the `/api/web` prefix.
+[Task](../../mp-backend/resources/metadata/definition/objects/Task.json), TaskList, TaskFolder, TaskBoard and TaskType are [service-only factory objects](GO_METADATA.md#factory-protection). Use the ordinary [record API](RECORDS.md#go-record-api) for cards, lists, metadata, comments, files, history and versioned writes on either transport. The browser uses [workspace queries](#browser-workspace) for scoped task lists, boards and calendars. [Presentation queries](GO_PRESENTATION.md) remain available for record views. All examples use the `/api/web` prefix.
 
 The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
 
@@ -18,7 +18,9 @@ On those earlier installations, the first publication adding the native fields c
 
 ## Visibility and assignments
 
-A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). Set the list's optional `icon` and `color` using the [catalog icon and color conventions](QUERY_API_GO.md#object-catalog-and-row-actions). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. Equal positions sort by UUID in the workspace. A board selected on the list or type constrains the task's board. Include that board in the same change.
+A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.folder`. These folders organize task lists independently of [menu folders](NAVIGATION.md). Set the list's optional `icon` and `color` using the [catalog icon and color conventions](QUERY_API_GO.md#object-catalog-and-row-actions). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. The workspace orders tasks by position with missing values last, then by UUID. If the caller lacks read access to `position` across the full selection, the server orders by UUID alone. A board selected on the list or type constrains the task's board. Include that board in the same change.
+
+A [task board](../../mp-backend/resources/metadata/definition/objects/TaskBoard.json) supplies constraints such as required resources and a work-in-progress limit. The board relation identifies membership. The shared `Task.status` field identifies the column. A task may have no board and still have a status. [Column order](RECORD_VIEWS.md#connected-workspace) is a display preference and does not change the stored status or the board’s constraints.
 
 Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurring tasks use the ordered keys in `tags`. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
 
@@ -50,22 +52,24 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 
 | Body | Selection |
 | --- | --- |
-| `{"scope":"all"}` | Active visible tasks |
+| `{"scope":"all"}` | All visible tasks outside the trash, including completed and cancelled tasks |
 | `{"scope":"inbox"}` | Open and in-progress assignments for the caller |
 | `{"scope":"mine"}` | All visible tasks assigned to the caller, including completed tasks |
 | `{"scope":"today","timeZone":"Europe/Berlin"}` | Tasks scheduled during the local day or due that day |
 | `{"scope":"week","weekStart":"monday","timeZone":"Europe/Berlin"}` | Tasks scheduled during the selected seven local days or due in the period |
 | `{"scope":"overdue"}` | Unfinished tasks with a past deadline, using the scheduled end if the deadline is absent |
-| `{"scope":"digest"}` | Inbox tasks due within 24 hours or overdue |
+| `{"scope":"digest"}` | Inbox tasks with a deadline at or before the next 24-hour cutoff, including past deadlines |
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
 | `{"scope":"crm","object":"Order"}` | Tasks placed in this CRM source or linked to its readable records without an explicit placement |
 | `{"scope":"context","object":"Order","id":"<order UUID>"}` | Tasks linked to a readable CRM record |
 
-For `today` and `week`, supply an IANA `timeZone` or use the UTC default. A week starts on the current week's Monday by default. Choose `sunday` to start on Sunday or `today` for the next seven days including today. The server computes local midnight boundaries across daylight saving changes.
+The [query validator](../../mp-backend/internal/core/tasks/workspace.go) checks the scope and date parameters before the repository reads any tasks. Filtering still requires permission to see the attributes that determine membership, even if the request omits them from `fields`. For example, an overdue selection checks `status`, `deadline` and `end` before counting or paging.
 
-For other scopes supply `from` and `to` together as RFC 3339 instants to select scheduled tasks overlapping that calendar interval. The start is inclusive and the end exclusive. An event with only a start or a zero-duration milestone belongs to the interval containing its start. Select sources from readable `TaskList` records and [catalog objects](QUERY_API_GO.md#object-catalog-and-row-actions) with `tasksEnabled`. Use a `list` or `crm` query per selected source. The server rechecks the list or CRM permissions on every page.
+For `today` and `week`, supply an IANA `timeZone` or use the UTC default. A week starts on the current week's Monday by default. Choose `sunday` to start on Sunday or `today` for the next seven days including today. The server computes local midnight boundaries across daylight saving changes. These scopes include a task if its schedule overlaps the window or its deadline falls in the window, regardless of completion. They reject explicit `from` and `to` bounds. Only `week` accepts `weekStart`.
+
+For other scopes supply `from` and `to` together as RFC 3339 instants to select scheduled tasks overlapping that calendar interval. These scopes reject `timeZone` and `weekStart`. The start is inclusive and the end exclusive. A deadline alone does not match this schedule filter. An event with only a start or a zero-duration milestone belongs to the interval containing its start. Select sources from readable `TaskList` records and [catalog objects](QUERY_API_GO.md#object-catalog-and-row-actions) with `tasksEnabled`. Use a `list` or `crm` query per selected source. The server rechecks the list or CRM permissions on every page. The CRM object must allow manual relation targeting and read access. An explicit imported placement takes precedence over links to other records.
 
 Pass `boardId` to any scope other than `board` to restrict the result to one readable board, or use `"none"` for tasks without a board. Request just the logical field names needed in `fields`, for example `["name","board","status","assignee"]`. The [repository](../../mp-backend/internal/postgres/task_workspace.go) applies the board and date restrictions before counting and paging. The SQL projection uses the same field permissions and relation labels as a [record query](QUERY_API_GO.md#query-one-object). Include `assignee` to receive unseen assignments. Omit `fields` for the full readable projection. An empty array requests only identities and versions.
 
