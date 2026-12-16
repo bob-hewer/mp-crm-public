@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { verifyBranch } from './branch-policy.mjs';
 
@@ -23,6 +23,22 @@ test('main accepts individual and combined working branches without develop hist
     );
   for (const source of ['main', 'fix/records', 'integration/experiment'])
     verifyBranch({ target: 'develop', source, mergedDevelopHistory: true });
+});
+
+test('automatic checks run only for pull requests to main or develop', () => {
+  const directory = new URL('../../.github/workflows/', import.meta.url);
+  for (const name of readdirSync(directory).filter((file) =>
+    /\.ya?ml$/.test(file),
+  )) {
+    const source = readFileSync(new URL(name, directory), 'utf8');
+    assert.doesNotMatch(source, /^  (push|pull_request_target):/m, name);
+    if (source.includes('pull_request:'))
+      assert.match(
+        source,
+        /pull_request:\s*\n\s*branches: \[main, develop\]/,
+        name,
+      );
+  }
 });
 
 test('PR CI checks the proposed merge and cannot publish or deploy', () => {

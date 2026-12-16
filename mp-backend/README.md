@@ -199,7 +199,7 @@ Use [output and exit codes](../docs/architecture/GO_CLI.md#output-and-exit-codes
 
 ## Verification
 
-The [backend workflow](../.github/workflows/go-backend.yml) uses disposable services. See [Go backend checks](../docs/TESTING.md#go-backend-checks) to run its groups locally. Keep any diagnostic dumps outside the checkout. Use a disposable PostgreSQL cluster and separate Redis instance for integration checks.
+The [shared test groups](../.github/workflows/check-suites.yml) use disposable services. See [Go backend checks](../docs/TESTING.md#go-backend-checks) to run its groups locally. Keep any diagnostic dumps outside the checkout. Use a disposable PostgreSQL cluster and separate Redis instance for integration checks.
 
 ```sh
 gofmt -l .

@@ -2,7 +2,7 @@
 
 ## Go backend checks
 
-The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test jobs with the race detector and one independent [production build](RELEASING.md#go-backend-preview). The final `verify` job requires all seven to pass. Pushes to `refactor/go-backend` and `refactor/full-rewrite` and pull requests into `refactor/full-rewrite` run the workflow for changes to the backend or its build and test inputs.
+The [pull request workflow](../.github/workflows/pull-request.yml) selects six Go test groups with the race detector through the shared planner. A separate [backend preview](../.github/workflows/go-backend.yml) packages the [production build](RELEASING.md#go-backend-preview) for pull requests that touch its inputs.
 
 | Job | Coverage |
 | --- | --- |
@@ -310,7 +310,7 @@ Test names must reflect the behavior or contract being verified.
 
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
-Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The Go workflow selects jobs by paths and packages and does not infer a P0 classification for each test.
+Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The planner selects jobs by paths and packages and does not infer a P0 classification for each test.
 
 Shared fixtures, data factories, and supporting mechanisms should be reused when they have equivalent responsibilities and do not conceal important test conditions.
 
@@ -392,9 +392,9 @@ Test selection results must make it possible to determine which checks were sele
 
 Changes to test selection tools must undergo their own verification and must not be used to circumvent mandatory requirements.
 
-The [Go workflow](../.github/workflows/go-backend.yml) also supports manual dispatch. Its path filters include `mp-frontend/package.json` for the [phone metadata check](#international-phone-validation). Edits limited to React source files or documentation fall outside those filters. Check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
+Automatic CI runs only for pull requests targeting `main` or `develop`. Pushing a branch by itself starts no checks. Updating an open pull request triggers validation of its proposed merge.
 
-The [application workflow](../.github/workflows/rewrite.yml) checks pushes and incoming pull requests on `refactor/full-rewrite` through the same [planner](../scripts/ci/test-selection.mjs) used for `main` and `develop`. Run `node scripts/ci/check.mjs preflight local origin/main --plan-only` to see the file selection without provisioning services. `--expand` includes the full applicable inventory. `node scripts/ci/test-selection.mjs --inventory` lists the active entries. Unsupported test entry points fail planning. An unavailable comparison or unmapped change expands the plan.
+The [planner](../scripts/ci/test-selection.mjs) selects the applicable checks. Run `node scripts/ci/check.mjs preflight local origin/main --plan-only` to see the file selection without provisioning services. `--expand` includes the full applicable inventory. `node scripts/ci/test-selection.mjs --inventory` lists the active entries. Unsupported test entry points fail planning. An unavailable comparison or unmapped change expands the plan.
 
 Changes to the client and the local FullCalendar Gantt workspace require TypeScript, Vitest, Vite and Chromium fixtures. Go changes also select these consumers, the six [Go groups](#go-backend-checks) and production checks. Browser fixtures run on isolated Vite, split across up to four workers in hosted CI. `auth-live.spec.ts` runs separately against the assembled application. [Browser evidence](../scripts/ci/browser-results.mjs) must contain every selected file, with zero skipped, failed or flaky tests. The production group verifies SPA routing, compiled assets, first registration, login and logout, then exercises the Go restart and restore checks. A release verifies the exact image digest and the extracted deployment archive.
 
@@ -459,7 +459,7 @@ Successful pull request checks do not replace mandatory release testing.
 
 Configure `Required pull request checks` as a required check for `main` and `develop`. Pull request CI checks the proposed merge result, verifies the merge direction, and reports a stable check name even when the affected-area plan omits runtime checks. To expand the plan for one pull request, assign the `ci:full` label before a validation-triggering event. Opening, reopening or pushing new commits triggers validation. Label changes and transitions from draft to ready do not trigger duplicate runs. Branch protection and review rules are configured by maintainers on the hosting service.
 
-The [pull request workflow](../.github/workflows/pull-request.yml) for `main` and `develop` and the [Go workflow](#go-backend-checks) for the refactoring branches have separate triggers and results. Verify the applicable runs for the proposed revision.
+Verify the applicable checks for the proposed merge revision in the [pull request workflow](../.github/workflows/pull-request.yml).
 
 ## User Interface Testing
 

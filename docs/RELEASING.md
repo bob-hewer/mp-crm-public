@@ -15,9 +15,9 @@ The [deployment catalog](../deploy/go-production/catalog.json) currently declare
 
 ## Go backend preview
 
-The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview on the refactoring branches. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
+The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview for applicable pull requests into `main` or `develop`. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
 
-Choose a successful run with a green `verify` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. The artifact includes the executable archive `mpcrm-linux-amd64.tar.gz`, the image archive `mpcrm-go-image-linux-amd64.tar.gz` and checksums for both in `SHA256SUMS`.
+Choose a successful run with a green `Linux amd64 backend preview` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. The artifact includes the executable archive `mpcrm-linux-amd64.tar.gz`, the image archive `mpcrm-go-image-linux-amd64.tar.gz` and checksums for both in `SHA256SUMS`.
 
 The [build script](../scripts/ci/build-go-preview.sh) extracts the executable directly from the tested `mpcrm-go:preview-<commit>` image. The binary archive includes the license, the [host backup CLI](OPERATIONS.md#backup-and-recovery) and its Redis and Compose helpers. Keep the directory structure intact. CI extracts this archive and exercises recovery with the packaged scripts before publishing either artifact. The image includes CA certificates, timezone data and `rclone`. Native execution uses the [Go service settings](../mp-backend/README.md#environment-variables) and requires those runtime dependencies on the host.
 
