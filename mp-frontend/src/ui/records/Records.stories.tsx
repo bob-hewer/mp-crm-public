@@ -259,7 +259,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         virtual={virtual ? { height: 560, criteria: query } : undefined} />
     )
     if (mode === 'list') return (
-      <RecordList<Order> label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
+      <RecordList<Order> onRowOpen={row => select(row.id)} label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
         moveLabel={row => t('move') + ' ' + row.title} onReorder={reorderVisible}
         hierarchy={hierarchical ? {
           parentId: row => parents[row.id], allRecords, maxDepth: 4,

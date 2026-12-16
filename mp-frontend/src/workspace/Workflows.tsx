@@ -81,7 +81,7 @@ export function Workflows(props: Props) {
         )} /> :
         !key ? actionsOnly ? <List {...props} /> : <Library {...props} /> :
         draft.isError ? <div className="flex flex-wrap items-center gap-2">
-          <Link className="link-hover-accent hover:underline" to={root}>{w('title')}</Link>
+          <Link className="crm-link" to={root}>{w('title')}</Link>
           <Alert tone="error" dark={dark} title={problem(draft.error)} />
           <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
         </div> : !draft.data ? <ShellLoading>{t('loading')}</ShellLoading> : <Editor key={'edit:' + key + ':' + readsGraph(props)} {...props} source={draft.data} />}
@@ -135,7 +135,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
             {'task' in row && row.task.task?.description &&
               <p className="line-clamp-3 text-sm whitespace-pre-wrap wrap-anywhere">{row.task.task.description}</p>}
             <p className="text-sm text-muted">{object}
-              {'task' in row ? row.task.recordId && <Link state={record} className="ms-2 link-hover-accent hover:underline"
+              {'task' in row ? row.task.recordId && <Link state={record} className="ms-2 crm-link"
                 to={'/crm/' + row.task.object + '/record/' + row.task.recordId}>{row.task.recordId}</Link>
                 : ' · ' + w(row.action.scope) + ' · ' + w('version') + ' ' + row.action.version}</p>
           </div>
@@ -174,7 +174,7 @@ function List(props: Props) {
   const columns: RecordColumns<Row>[number][] = [
     { id: 'name', header: w(actionsOnly ? 'buttonLabel' : 'label'), cell: ({ row: { original: row } }) => <>
       <Link to={actionsOnly ? '?edit=' + row.key : workflows + '/' + row.key}
-        className="font-semibold link-hover-accent hover:underline">{actionsOnly && row.button?.label || row.label || row.key}</Link>
+        className="crm-link">{actionsOnly && row.button?.label || row.label || row.key}</Link>
       <p className="text-xs text-muted">{row.key}</p>
     </> },
     { id: 'object', header: w('object'), cell: ({ row: { original: row } }) =>
@@ -363,7 +363,7 @@ function Editor(props: Props & { source: Draft }) {
         appearance={primary} leading={<IconCheck />} onClick={() => execute.mutate('publish')} />}
     </header>
     {actionsOnly && <p className="text-sm text-muted">{w(admin ? 'actionHelp' : 'delegatedActionHelp')} {readsGraph(props) && initial && !dirty &&
-      <Link to={workflows + '/' + initial} className="underline link-hover-accent">{w('editSteps')}</Link>}</p>}
+      <Link to={workflows + '/' + initial} className="crm-link">{w('editSteps')}</Link>}</p>}
     {actionsOnly ? <fieldset disabled={busy || !writable} className="mx-auto grid w-full max-w-xl gap-2 rounded-lg border border-divider bg-surface p-3">
       {feedback}
       {processKey}

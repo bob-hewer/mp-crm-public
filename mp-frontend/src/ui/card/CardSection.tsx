@@ -14,13 +14,13 @@ export function CardSection({ title, children, height, dark, expanded, thread, d
   actions?: ReactNode
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: textStyles[sectionHeading].size,
-    variant: 'link', tone: 'content' } as const
+    variant: 'ghost', tone: 'content' } as const
   const heading = (
     <h3 className={actions ? 'min-w-0 grow basis-32' : 'shrink-0'}>
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section h-auto! w-full justify-start! text-start whitespace-normal! no-underline!
+          className={`group/section h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
             ${textClasses(sectionHeading)} font-bold! leading-normal! text-content! ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
           style={{ minHeight: height ?? 'var(--spacing-control-sm)' }}
           leading={<IconChevronRight stroke={2.5} className="text-content group-aria-expanded/section:rotate-90" />} />

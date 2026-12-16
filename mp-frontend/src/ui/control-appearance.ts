@@ -39,7 +39,7 @@ export function readOnlyAppearance(appearance: ControlAppearance): ControlAppear
 
 export function controlProps(appearance: ControlAppearance<Variant | 'none'>, kind: Kind = 'control') {
   const frame = controlFrame(appearance, kind)
-  const link = appearance.variant === 'link' ? 'underline underline-offset-2' : ''
+  const link = appearance.variant === 'link' ? 'crm-link!' : ''
   const size = controlSizeClasses(appearance.size, appearance.fontSize, false)
   // Group segments share a frame, but tags inside a segment keep their own borders and corners.
   return { ...frame, className: `control-frame ${frame.className} ${size} ${link}` }

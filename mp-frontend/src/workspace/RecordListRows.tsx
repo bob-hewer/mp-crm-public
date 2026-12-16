@@ -196,7 +196,8 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     parentId, countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
-  const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder,
+  const open = (row: RecordRow) => source.open(row.id)
+  const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
       const grant = grants.data?.find(item => item.id === row.id && item.version === row.version)
@@ -205,7 +206,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
         dark: source.dark, show: editor.show, busy: editor.busy || grants.isFetching, text: key => i18n._('tasks.' + key),
       }) : undefined
       return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} dark={source.dark} title={title} layout={source.layout}
-        selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => source.open(row.id)} />
+        selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
     },
   }
   const error = move.error ?? grants.error

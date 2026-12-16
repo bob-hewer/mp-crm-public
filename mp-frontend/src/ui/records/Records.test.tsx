@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { GalleryCard, galleryColumns } from './RecordCard'
 import { RecordLine } from './RecordLine'
+import { RecordList } from './RecordList'
 import { RecordTable, type RecordColumns } from './RecordTable'
 import records from './Records.stories'
 
@@ -210,7 +211,11 @@ it('keeps two fields per record line in reading order and separates completion f
     selection: { dark: false, label: 'Select', checked: true, onChange: select },
     completion: { dark: false, label: 'Complete', checked: false, onChange: complete },
   }
-  const { container, rerender } = render(<RecordLine layout="twoLines" {...props} />)
+  const { container, rerender } = render(
+    <RecordList readOnly label="Orders" data={[props]} rowId={row => row.title} emptyLabel="Empty" onRowOpen={open}>
+      {row => <RecordLine layout="twoLines" {...row} />}
+    </RecordList>,
+  )
   expect(container).toHaveTextContent('ProduceActiveOwnerHighStudioClientTuesday')
   expect(container).not.toHaveTextContent('Extra')
   await user.click(screen.getByRole('checkbox', { name: 'Complete' }))
@@ -221,6 +226,9 @@ it('keeps two fields per record line in reading order and separates completion f
   expect(open).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'Produce' }))
   expect(open).toHaveBeenCalledOnce()
+  await user.click(screen.getByText('Tuesday'))
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(open).toHaveBeenLastCalledWith(props)
 
   const branch = <button type="button" aria-expanded={false}>Children</button>
   for (const selection of [props.selection, undefined]) {

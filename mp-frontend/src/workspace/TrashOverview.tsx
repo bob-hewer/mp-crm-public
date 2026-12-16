@@ -28,7 +28,7 @@ export function TrashOverview({ dark, items, labels }: { dark: boolean; items: C
   return <section aria-label={labels('trash')} className="flex-1 overflow-auto shell-inset">
     <ul className="max-w-3xl divide-y divide-divider rounded-lg border border-divider bg-surface">
       {nonempty.map(item => <li key={item.object}>
-        <Link to={'/crm/trash/' + item.object} className="flex items-center justify-between gap-3 px-3 py-2 text-content link-hover-accent hover:underline">
+        <Link to={'/crm/trash/' + item.object} className="flex items-center justify-between gap-3 px-3 py-2 crm-link">
           <span>{item.pluralLabel || item.label || item.object}</span>
           <span className="text-muted tabular-nums">{totals.get(item.object)?.toLocaleString(i18n.locale)}</span>
         </Link>

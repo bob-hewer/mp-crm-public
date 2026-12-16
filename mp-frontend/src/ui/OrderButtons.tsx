@@ -36,7 +36,7 @@ function Example({ variant, recipe, size, mode, preview }: {
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
       className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap
         ${insetStroke} ${colorTransition} ${stateClasses[state]} ${recipe.radius} ${controlSizeClasses(size)} ${textMetrics('strong', preview.draft.strong)}
-        ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
+        ${variant === 'link' ? 'crm-link!' : ''}`}
       onPointerEnter={event => setHover(event.pointerType !== 'touch')}
       onPointerLeave={() => { setHover(false); setPressed(false) }}
       onPointerDown={event => setPressed(event.button === 0)}
@@ -91,7 +91,7 @@ export function OrderButtons({ preview, dark, styles, edit }: {
             {variants.map(variant => (
               <tr key={variant} style={buttonVariables(styles[variant])} className="border-t-rule border-t-divider">
                 <th scope="row" className="sticky left-0 bg-surface pe-3 text-left">
-                  <Button className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium hover:underline"
+                  <Button className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium crm-link"
                     aria-label={`${t('editRow')} ${variant}`} onClick={() => edit(variant)}>
                     <span className="size-3 rounded-full border border-current/15 bg-accent" />
                     {variant}

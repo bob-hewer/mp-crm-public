@@ -3,6 +3,7 @@ import { RecordLabel, type RelationRecord } from '../RelationPicker'
 import { Tag } from '../Tag'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
+import { isRowClick } from '../records/record-row'
 import { RecordLine } from '../records/RecordLine'
 import { textClasses } from '../typography'
 import type { FrameLabels } from './card-frame-labels'
@@ -24,8 +25,9 @@ export function CardTasks({ tasks, t, dark }: { tasks: readonly RelatedTask[]; t
   return (
     <ol aria-label={t('tasks')} className={`divide-y divide-divider overflow-clip rounded-lg ${text}`}>
       {tasks.map(task => (
-        <li key={task.id} className={`px-2 py-1.5 hover:bg-record-hover focus-within:bg-record-hover
-          ${task.complete ? '[&_[data-record-title]]:text-muted [&_[data-record-title]]:line-through' : ''}`}>
+        <li key={task.id} onClick={event => { if (isRowClick(event)) task.onOpen() }}
+          className={`cursor-pointer px-2 py-1.5 hover:bg-record-hover focus-within:bg-record-hover
+          ${task.complete ? '[&_[data-record-title]]:line-through' : ''}`}>
           <RecordLine layout="twoLines" title={task.title} onOpen={task.onOpen}
             reference={null} detail={null} amount={null}
             selection={task.onComplete && { dark, label: t('completeRecord') + ' ' + task.title, checked: task.complete, onChange: task.onComplete }}

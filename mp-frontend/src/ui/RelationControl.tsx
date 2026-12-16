@@ -119,7 +119,7 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
     <>
       {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
       <Hint onlyOverflow content={value.label} trigger={href ? (
-        <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
+        <a className={`truncate ${textClasses('link', appearance.fontSize)}`}
           href={href}>{value.label}</a>
       ) : <span className="truncate">{value.label}</span>} />
     </>

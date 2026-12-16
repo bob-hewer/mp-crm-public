@@ -167,6 +167,11 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       parentTaskId: parent.id,
     } })
   }
+  function openTask(row: RecordRow) {
+    if (unseen.has(row.id) && item) seen.mutate(row)
+    open(row.id)
+  }
+
   function commands(row: RecordRow) {
     const rights = grants.get(row.id)
     const update = rights?.version === row.version && rights.actions.includes('update')
@@ -303,7 +308,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
       {plan.feedback}
       {loadState ?? <>
-        <RecordList {...listProps} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
+        <RecordList {...listProps} onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
             const grant = grants.get(row.id)
@@ -315,10 +320,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
                 title={title(row)} branch={branch} completion={taskLineCompletion(descriptor, row, grant, {
                   dark, text, busy: plan.busy || editor.busy, show: editor.show,
-                })} onOpen={() => {
-                  if (unseen.has(row.id) && item) seen.mutate(row)
-                  open(row.id)
-                }} />
+                })} onOpen={() => openTask(row)} />
               {unseen.has(row.id) && <span className="max-w-1/4 truncate text-xs font-semibold">{text('new')}</span>}
               {!!actions.length && <ActionMenu label={menu} items={actions} appearance={action}
                 trigger={<MoreButton aria-label={menu} disabled={editor.busy} />} />}

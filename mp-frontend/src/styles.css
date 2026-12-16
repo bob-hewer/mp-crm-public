@@ -10,13 +10,13 @@
   --color-syntax: --value(--color-*);
 }
 
-/* Resolve the link's local theme binding, including accents scoped to a field. */
-@utility link-hover-* {
+/* Field and tag accents can be local. Links always follow the shell's primary palette. */
+@utility crm-link {
+  @apply font-medium text-role-primary no-underline;
   @variant hover {
-    --link-color: --value(--color-*);
     color: light-dark(
-      oklch(from var(--link-color) calc(l - 0.06) calc(c * 1.12) h),
-      oklch(from var(--link-color) calc(l + 0.07) calc(c * 1.25) h)
+      oklch(from var(--color-role-primary) calc(l - 0.06) calc(c * 1.12) h),
+      oklch(from var(--color-role-primary) calc(l + 0.07) calc(c * 1.25) h)
     );
   }
 }
@@ -74,7 +74,8 @@
   --border-width-card: 1px;
   --border-width-rule: 1px;
   --border-width-action: 0px;
-  --color-accent: var(--color-blue-500);
+  --color-role-primary: var(--color-blue-500);
+  --color-accent: var(--color-role-primary);
   --color-record-header: var(--color-elevated);
   --color-record-header-ink: var(--color-muted);
   --color-record-row: var(--color-surface);

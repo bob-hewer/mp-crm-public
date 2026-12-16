@@ -44,7 +44,7 @@ export function Alert({ tone, dark, title, description, dismiss, onClick }: Tone
       className={`flex items-start gap-2 rounded-lg p-3 ring-1 ring-inset ${themes[tone].fill}`}>
       <MessageIcon tone={tone} dark={dark} />
       <div className="min-w-0 flex-1 wrap-anywhere">
-        {onClick ? <button type="button" className={`cursor-pointer text-start hover:underline ${textClasses('h6')}`}
+        {onClick ? <button type="button" className={`cursor-pointer text-start ${textClasses('link')}`}
           onClick={onClick}>{title}</button> : <p className={textClasses('h6')}>{title}</p>}
         {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
       </div>

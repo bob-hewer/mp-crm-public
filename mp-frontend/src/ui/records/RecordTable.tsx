@@ -14,6 +14,7 @@ import { useFieldPresentation } from '../field-presentation'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
+import { isRowClick } from './record-row'
 import { useColumnResize } from './table-resize'
 import { useTableWindow, type VirtualTable } from './table-window'
 
@@ -300,9 +301,7 @@ export function RecordTable<T extends object>({
                   if (event.key === 'Enter' && event.target === event.currentTarget) onRowOpen(row.original)
                 })}
                 onClick={onRowOpen && (event => {
-                  if (event.defaultPrevented || !(event.target instanceof Element) ||
-                    event.target.closest('a,button,input,textarea,select,[role=button],[contenteditable=true]')) return
-                  onRowOpen(row.original)
+                  if (isRowClick(event)) onRowOpen(row.original)
                 })}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
                 className={`group/record ${separator} bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>

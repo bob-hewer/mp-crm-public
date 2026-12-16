@@ -53,7 +53,7 @@ function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'clos
       <Alert dark={dark} tone="error" title={problem(records.error)} />
       <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void records.refetch()} />
     </> : !records.data ? <ShellLoading>{t('loading')}</ShellLoading> : <div className="grid min-w-0 gap-1" inert={disabled}>
-      <RecordList readOnly label={title} emptyLabel={t('empty')} data={records.data.pages.flatMap(page => page.items)} rowId={row => row.id}>
+      <RecordList readOnly onRowOpen={select} label={title} emptyLabel={t('empty')} data={records.data.pages.flatMap(page => page.items)} rowId={row => row.id}>
         {row => <RecordLine title={recordName(row)} layout="twoLines" onOpen={() => select(row)}
           status={null} amount={null} date={null} person={null} reference={null} detail={null} />}
       </RecordList>

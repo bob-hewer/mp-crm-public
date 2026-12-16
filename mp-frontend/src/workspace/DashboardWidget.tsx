@@ -193,7 +193,7 @@ function Rows(props: Props) {
       }))} />
   }
   return <div className="grid min-w-0 grid-cols-1 justify-items-start gap-2 text-sm">
-    <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={rows} rowId={row => row.id}>
+    <RecordList readOnly onRowOpen={row => open(row.id)} label={widget.title} emptyLabel={t('empty')} data={rows} rowId={row => row.id}>
       {row => <RecordLine title={fields.length && value(row, fields[0]) || row.id} layout="twoLines"
         reference={row.id.slice(0, 8)} detail={fields.slice(1).map(field => value(row, field)).filter(Boolean).join(' · ')}
         status={null} amount={null} date={null} person={null} onOpen={() => open(row.id)} />}
@@ -221,7 +221,7 @@ function Activity(props: Props) {
   if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const entries = pages.flatMap(page => page.activity.items)
   return <>
-    <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>
+    <RecordList readOnly onRowOpen={row => open(row.id)} label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>
       {item => <RecordLine title={t(events[item.action])} layout="twoLines" detail={item.id.slice(0, 8)}
         reference={null} status={null} amount={null} person={null} onOpen={() => open(item.id)}
         date={<time dateTime={item.at}>

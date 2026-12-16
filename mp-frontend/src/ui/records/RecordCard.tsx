@@ -25,7 +25,7 @@ export function RecordCard({ title, color, subtitle, reference, action, summary,
       </header>}
       <div className="grow">
         <h3 className={textClasses('h6')}>
-          <Button type="button" data-record-title="" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere link-hover-record-link ${colorTransition}`}>
+          <Button type="button" data-record-title="" onClick={onOpen} className={`cursor-pointer text-start wrap-anywhere crm-link ${colorTransition}`}>
             {title}
           </Button>
         </h3>
@@ -59,7 +59,7 @@ export function GalleryCard({ title, action, image, mode, coverFormat, fields, o
       <div className="flex grow flex-col gap-2 p-4">
         <header className="flex items-start justify-between gap-2">
           <h3 className={`min-w-0 ${textClasses('h6')}`}>
-            <Button type="button" className="cursor-pointer text-start wrap-anywhere after:absolute after:inset-0 link-hover-record-link"
+            <Button type="button" className="cursor-pointer text-start wrap-anywhere after:absolute after:inset-0 crm-link"
               onClick={onOpen}>{title}</Button>
           </h3>
           {action}

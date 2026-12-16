@@ -98,7 +98,7 @@ const accents: Partial<Record<TextRole, string>> = {
   em: 'italic',
   del: 'line-through',
   numbers: 'tabular-nums',
-  link: 'text-accent no-underline link-hover-accent',
+  link: 'crm-link',
 }
 
 export function textMetrics(role: TextRole, value: Omit<TextStyle, 'size'>) {

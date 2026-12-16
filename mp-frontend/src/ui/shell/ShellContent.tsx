@@ -77,7 +77,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const data = filterRecords(rows, results?.query ?? active?.filter ?? '')
     const columns: Array<RecordColumns<Row>[number]> = [
       { accessorKey: 'title', header: t(!others && current === 'contacts' ? 'person' : 'name'), cell: ({ row }) => (
-        <Button className="cursor-pointer font-semibold link-hover-record-link hover:underline" onClick={() => open(row.original)}>
+        <Button className="cursor-pointer crm-link" onClick={() => open(row.original)}>
           {row.original.title}
         </Button>
       ) },
@@ -143,7 +143,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const scheduled = hasSchedule(current)
     const showDone = sectionOf(current) === 'tasks' && active.showDone
     if (active.kind === 'list') return (
-      <RecordList label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
+      <RecordList onRowOpen={open} label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
         hierarchy={active.hierarchical ? {
           parentId: row => row.parentId, allRecords: rows, maxDepth: 4,
           canAccept: row => row.stage !== 'won',

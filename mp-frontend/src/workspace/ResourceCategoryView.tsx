@@ -77,7 +77,8 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
         {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
           query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :
           !rows.length ? <p role="status">{label('none')}</p> : view === 'list' ?
-            <RecordList readOnly label={categoryName(category)} emptyLabel={label('none')} data={rows} rowId={row => row.id}>
+            <RecordList readOnly onRowOpen={row => open('PlanningResource', row.id)}
+              label={categoryName(category)} emptyLabel={label('none')} data={rows} rowId={row => row.id}>
               {row => {
                 const limit = resourceLimit(row, sections)
                 const zone = row.ruleStates?.timeZone?.visible !== false && row.values.timeZone
