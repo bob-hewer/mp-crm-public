@@ -3,7 +3,7 @@ import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
-import { avatarInitials } from '../record-images'
+import { recordAvatar } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
 import { createRecordPatcher, type RecordRow } from '../records'
 import { relationBinding } from '../relations'
@@ -25,7 +25,7 @@ import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
 import { useTableTotals } from './useTableTotals'
-import type { ViewSettings } from './record-view-settings'
+import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { ListLine, RecordPriority } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
@@ -42,14 +42,16 @@ export type RowMode = 'table' | 'list' | 'gallery'
 export type CheckedRows = { all?: false; items: Map<string, number> } | { all: true; excluded: Set<string> }
 export type Appearance = {
   layout: LineLayout
-  image: 'avatar' | 'cover'
+  image?: ReturnType<typeof galleryImage>
+  imagePending?: boolean
   format: 'portrait' | 'square'
   lines: 'oneLine' | 'twoLines' | 'fourLines'
 }
-export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
+export const initialAppearance: Appearance = { layout: 'twoLines', format: 'portrait', lines: 'oneLine' }
 
 type Source = Screen & Appearance & {
   viewKey: string
+  galleryPanel?: { open: boolean; width: number }
   pageKey?: string
   onVisibleOrder?: (ids: string[]) => void
   mode: RowMode
@@ -89,7 +91,7 @@ function headline(props: Props, row: RecordRow) {
   const title = titleKey(schema)
   if (props.mode === 'list') return { key: title ?? '', title: title && value(props, row, title) || row.id }
   const key = title && fields.includes(title) ? title : fields[0]
-  return { key, title: value(props, row, key) || row.id }
+  return { key, title: key && value(props, row, key) || row.id }
 }
 
 function selection(props: Props, row: RecordRow, title: string) {
@@ -236,28 +238,35 @@ function usePageMemory({ mode, schema, pageKey }: Props) {
 }
 
 function Page(props: Props) {
-  const { mode, csrfToken, schema, fields, image, format, criteria, order, open, status, refresh } = props
+  const { mode, csrfToken, schema, fields, image, imagePending, format, criteria, order, open, status, refresh } = props
   const { action, t } = useLabels(props.dark)
   const parent = mode === 'list' && props.parentField || undefined
-  const query = { ...criteria, fields: parent && !fields.includes(parent) ? [...fields, parent] : fields,
-    sort: order, limit: 50,
-    includeAvatar: mode === 'gallery' && image === 'avatar', includeCover: mode === 'gallery' && image === 'cover' }
-  const key = hashKey([query])
+  const preview = mode === 'gallery' ? image : undefined
+  // Live visibility rules are evaluated only for projected fields. The image
+  // receipt itself never appears among the text values of the gallery card.
+  const extra = parent ?? preview?.field
+  const query = { ...criteria, fields: extra && !fields.includes(extra) ? [...fields, extra] : fields,
+    sort: order, limit: 50, includeAvatar: preview?.mode === 'avatar', includeCover: preview?.mode === 'cover' }
   const { initialPages, onPagesChange } = usePageMemory(props)
-  const [history, setHistory] = useState({ key, offsets: initialPages ?? [0] })
-  const offsets = history.key === key ? history.offsets : [0]
-  if (history.key !== key) setHistory({ key, offsets })
+  // Keep the list subscription until the gallery's image projection is known.
+  // A fresh tab waits for the layout before opening its first live window.
+  const [history, setHistory] = useState({ key: imagePending ? null : query, offsets: initialPages ?? [0] })
+  const key = imagePending ? history.key : query
+  const signature = hashKey([key])
+  const changed = signature !== hashKey([history.key])
+  const offsets = history.key && changed ? [0] : history.offsets
+  if (changed) setHistory({ key, offsets })
   const offset = offsets.at(-1)!
-  const request = { ...query, offset }
-  const live = useLiveRecords({ object: schema.object, csrfToken, query: request,
+  const request = key && { ...key, offset }
+  const live = useLiveRecords(request && { object: schema.object, csrfToken, query: request,
     onReset: reason => { if (reason !== 'invalid') refresh() } })
   // A new query can leave the old live snapshot available until its replacement arrives.
-  const current = live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
+  const current = imagePending || live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
   useLayoutEffect(() => {
     if (current !== 'ready') return
     if (offset && !live.rows.length) setHistory({ key, offsets: [0] })
     else onPagesChange(offsets)
-  }, [key, current, offsets, live.rows.length, props.pageKey])
+  }, [signature, current, offsets, live.rows.length, props.pageKey])
   useEffect(() => { status(current) }, [current, status, mode])
   useLayoutEffect(() => {
     if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
@@ -267,13 +276,14 @@ function Page(props: Props) {
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto">
       {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
-        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label}>
+        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label} panel={props.galleryPanel}>
           {live.rows.map(row => {
             const { key, title } = headline(props, row)
-            return <GalleryCard key={row.id} title={title} mode={image} coverFormat={format} reference={row.id.slice(0, 8)}
+            const avatar = preview && row.ruleStates?.[preview.field]?.visible !== false
+              ? recordAvatar(title, row[preview.mode]) : undefined
+            return <GalleryCard key={row.id} title={title} mode={preview?.mode} coverFormat={format}
               onOpen={() => open(row.id)} action={checkbox(props, row, title)}
-              image={<ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)"
-                avatar={{ src: row[image], initials: avatarInitials(title) }} />}
+              image={avatar && <ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)" avatar={avatar} />}
               fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({
                 key: name, label: label(name, schema.fields[name]), value: value(props, row, name),
               }))} />
@@ -421,6 +431,7 @@ function pinOrder(layout: ColumnLayout, id: string) {
 
 export function RecordListRows(source: Source) {
   useLayoutEffect(() => () => source.onVisibleOrder?.([]), [source.onVisibleOrder])
-  const props = { ...source, display: useFieldDisplay() }
+  const fields = source.mode === 'gallery' ? source.fields.filter(key => source.schema.fields[key].type !== 'image') : source.fields
+  const props = { ...source, fields, display: useFieldDisplay() }
   return props.mode === 'table' ? <Table {...props} /> : <Page {...props} />
 }

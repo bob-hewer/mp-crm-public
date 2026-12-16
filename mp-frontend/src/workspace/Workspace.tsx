@@ -576,7 +576,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<PendingRecordList createAction={createAction} dark={dark} />}>
         {/* Restart the list on publication without discarding the card's local draft. */}
-        <RecordList key={catalogRevision} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
+        <RecordList key={catalogRevision} panelOpen={opening?.mode === 'panel'} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           createInLane={createInLane}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />

@@ -8,7 +8,7 @@ import { queryRecords, RecordRequestError, recordRow, request, taskPage, type Re
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
-import { ViewTab, viewTabButton, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, ViewTab, viewTabButton, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordList } from '../ui/records/RecordList'
 import { useShellLabels } from '../ui/shell/shell-labels'
@@ -250,9 +250,11 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
       items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />}
   </>
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const calendarBar = selected !== 'list' && selected !== 'board'
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <ViewTabList data-shell="views" label={t('tasks')} reveal={selected} tools={tools} endActions={createAction}>
+    <ViewTabList data-shell="views" calendarRef={calendarBar ? setToolbar : undefined} label={t('tasks')} reveal={selected} tools={tools} endActions={createAction}>
       <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList}
         actions={<ActionMenu label={options} appearance={action} trigger={<MoreButton {...viewTabButton} aria-label={options} />}
           items={[
@@ -295,26 +297,28 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     {editor.content}
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}
-    {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset flex min-h-0 flex-1 flex-col">
-      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        {selected === 'board' ? <>
-          {sortOpen && <SortDialog dark={dark} csrfToken={csrfToken} schema={descriptor} available={listFields(descriptor)} order={sort || undefined}
-            close={() => showSort(false)} apply={order => {
-              personal.update('board', { boardOrder: 'automatic', sort: [...order ?? []] })
-              showSort(false)
-            }} />}
-          <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
-            options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
-        </> :
-          selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-            <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
-              calendarKey={'tasks.' + scope} criteria={criteria} options={personal.tabs.calendar} /> :
-          loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
-            catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
-            total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
-      </Suspense>
+    {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
+      <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
+        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          {selected === 'board' ? <>
+            {sortOpen && <SortDialog dark={dark} csrfToken={csrfToken} schema={descriptor} available={listFields(descriptor)} order={sort || undefined}
+              close={() => showSort(false)} apply={order => {
+                personal.update('board', { boardOrder: 'automatic', sort: [...order ?? []] })
+                showSort(false)
+              }} />}
+            <Board dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} item={item}
+              options={{ groupBy: 'status', boardOrder }} order={sort || undefined} criteria={criteria} kanbanWidth={preferences?.values.kanbanColumnWidth} />
+          </> :
+            selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+                calendarKey={'tasks.' + scope} criteria={criteria} options={personal.tabs.calendar} /> :
+            loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
+              catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
+              total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
+        </Suspense>
+      </CalendarToolbarContext>
     </Tabs.Panel>}
-    <Tabs.Panel value="list" className="shell-inset flex min-h-0 flex-1 flex-col gap-2">
+    <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
       {plan.feedback}
       {loadState ?? <>
         <RecordList {...listProps} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>

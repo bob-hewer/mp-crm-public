@@ -24,6 +24,13 @@ export function layoutPath(schema: Schema, variant: Variant, template?: string) 
   return 'records/' + schema.object + '/layouts/' + (template ?? variant)
 }
 
+export function layoutQuery(schema: Schema, variant: Variant, fallback: 'compact' | 'detail', template?: string) {
+  return {
+    queryKey: ['crm', 'layout', layoutPath(schema, variant, template), schema.revision, fallback],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readLayout(schema, variant, signal, fallback, template),
+  }
+}
+
 export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
   fallback: 'compact' | 'detail' = 'compact', template?: string): Promise<{
     version: number; layout?: Layout; template?: string; inheritedVersion?: number

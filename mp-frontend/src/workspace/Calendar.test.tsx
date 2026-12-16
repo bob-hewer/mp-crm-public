@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -35,8 +35,19 @@ it('restores the global calendar week, layout and date without carrying it to an
   </WorkspaceStorageContext>)
   const first = show(id)
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Week' }))
-  await user.click(screen.getByRole('button', { name: 'Schedule' }))
+  const period = () => screen.getByRole('combobox', { name: 'Calendar range' })
+  const view = () => screen.getByRole('combobox', { name: 'Calendar view' })
+  const navigation = within(screen.getByRole('group', { name: 'Calendar' }))
+  expect(navigation.getAllByRole('button').map(node => node.getAttribute('aria-label')))
+    .toEqual(['Previous month', 'Today', 'Next month'])
+  await user.click(view())
+  expect(screen.queryByRole('option', { name: 'By hour' })).toBeNull()
+  await user.keyboard('{Escape}')
+  await user.click(period())
+  await user.click(screen.getByRole('option', { name: 'Week' }))
+  await user.click(view())
+  expect(screen.getByRole('option', { name: 'By hour', selected: true })).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'Schedule' }))
   const title = () => screen.getByRole('heading', { level: 2 }).textContent
   const previous = title()
   await user.click(screen.getByRole('button', { name: 'Next week' }))
@@ -44,12 +55,17 @@ it('restores the global calendar week, layout and date without carrying it to an
   const next = title()
   first.unmount()
   const restored = show(id)
-  expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(period())
+  expect(screen.getByRole('option', { name: 'Week', selected: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(view())
+  expect(screen.getByRole('option', { name: 'Schedule', selected: true })).toBeVisible()
+  await user.keyboard('{Escape}')
   await waitFor(() => expect(title()).toBe(next))
   restored.unmount()
   show(taskId)
-  expect(screen.getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(period())
+  expect(screen.getByRole('option', { name: 'Month', selected: true })).toBeVisible()
 })
 
 it('restores queued calendar filters over a partial save but leaves a different server selection intact', async () => {
@@ -89,7 +105,8 @@ it('keeps early hours available when opening the day view for a timed field', as
     scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items: [], sources: [{}],
   })))
   mount(<Calendar {...props} schema={schema} open={vi.fn()} />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Day' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Calendar range' }))
+  await userEvent.click(screen.getByRole('option', { name: 'Day' }))
   await waitFor(() => expect(document.querySelector('.calendar-hour-label')).toBeTruthy())
   expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
 })

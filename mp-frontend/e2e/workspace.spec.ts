@@ -800,7 +800,9 @@ test('save columns, favorite and select the default view, then delete it', async
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
   expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name'] } } } })
-  await page.getByRole('button', { name: 'Add view' }).click()
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Save view' }).click()
   await modal.getByRole('textbox').fill('Short')
   await modal.getByRole('button', { name: 'Save view' }).click()
   const saved = page.getByRole('tab', { name: 'Short' })
@@ -1093,6 +1095,48 @@ async function savedRowViews(page: Page) {
     [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' },
   } } })
 }
+
+test('adds a named gallery immediately, then renames it from the grouped tab menu', async ({ page }) => {
+  const snapshot = await columnWorkspace(page)
+  let view: { name: string; version: number } | undefined
+  await page.route('**/api/web/records/Order/views**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      items: view ? [view] : [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: true,
+    } })
+    const body = req.postDataJSON()
+    if (req.method() === 'POST') expect(body).toEqual({ name: 'Gallery', scope: 'personal' })
+    else {
+      expect(req.method()).toBe('PUT')
+      expect(req.url()).toContain('/views/' + galleryId)
+      expect(body).toEqual({ name: 'Orders', scope: 'personal', version: 1 })
+    }
+    view = { ...body, id: galleryId, editable: true, version: (view?.version ?? 0) + 1 }
+    return route.fulfill({ json: view })
+  })
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  await bar.getByRole('button', { name: 'Add view' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Calendar' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Gallery' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const gallery = bar.getByRole('tab', { name: 'Gallery', selected: true })
+  await expect(gallery.locator('svg')).toHaveCount(1)
+  await expect(page.getByRole('article')).toContainText('First')
+  await expect.poll(() => snapshot.personal.revision).toBe(3)
+  await gallery.hover()
+  await bar.getByRole('button', { name: 'View options' }).click()
+  await expect(page.getByRole('menuitem').first()).toHaveText('Rename')
+  await expect(page.getByRole('menu').getByRole('separator').first()).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  const name = page.getByRole('textbox', { name: 'View name' })
+  await name.fill('Orders')
+  await name.press('Enter')
+  await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
+  await page.reload()
+  await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
+  await expect(page.getByRole('article')).toContainText('First')
+})
 
 test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {
   const snapshot = await savedRowViews(page)
@@ -1596,6 +1640,8 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
 
 test('switches named views without flashing loading or showing rows from another view', async ({ page }) => {
   await savedRowViews(page)
+  const photo = { type: 'image', multiple: false, create: true, update: true, settings: { mode: 'avatar' }, attributes: [] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, photo } } }))
   let pageConnections = 0
   let sendGallery: (() => void) | undefined
   await page.routeWebSocket('**/api/web/live', socket => {
@@ -1631,6 +1677,7 @@ test('switches named views without flashing loading or showing rows from another
   const panel = page.getByRole('tabpanel', { name: 'Gallery' })
   await expect(panel.getByRole('status')).toHaveCSS('clip-path', 'inset(50%)')
   await expect(panel).not.toContainText('List row')
+  await expect.poll(() => !!sendGallery).toBe(true)
   expect(pageConnections).toBe(2)
   sendGallery!()
   await expect(panel.getByRole('article')).toContainText('Gallery row')
@@ -1639,12 +1686,17 @@ test('switches named views without flashing loading or showing rows from another
 })
 
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page }) => {
+  await page.setViewportSize({ width: 1650, height: 900 })
   await savedRowViews(page)
   await page.goto('/crm/Order')
   const tabs = page.getByRole('tablist', { name: 'Views' })
   const menu = tabs.getByRole('button', { name: 'View options' })
   const table = tabs.getByRole('tab', { name: 'Table' })
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+  const panel = page.getByRole('tabpanel').filter({ has: page.locator('article, table, [role=listitem]') }).first()
+  await expect(panel).toHaveCSS('padding-top', '0px')
+  const inset = await panel.evaluate(node => getComputedStyle(node).paddingLeft)
+  expect(parseFloat(inset)).toBeGreaterThan(0)
   await page.getByRole('link', { name: 'First', exact: true }).press('Enter')
   await expect(page).toHaveURL('/crm/Order/record/' + id)
   await page.goBack()
@@ -1655,6 +1707,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await list.click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
   await expect(row).toBeVisible()
+  await expect(panel).toHaveCSS('padding-top', inset)
   await expect(row.getByRole('checkbox')).toHaveCount(0)
   await list.hover()
   await menu.click()
@@ -1669,6 +1722,8 @@ test('one live row can be selected in a table and opened from the line or galler
   await tabs.getByRole('tab', { name: 'Gallery' }).click()
   const card = page.getByRole('article').filter({ hasText: 'First' })
   await expect(card).toBeVisible()
+  await expect(panel).toHaveCSS('padding-top', inset)
+  await expect(card.locator('img')).toHaveCount(0)
   await expect(card.getByRole('checkbox')).toHaveCount(0)
   await tabs.getByRole('tab', { name: 'Gallery' }).hover()
   await menu.click()
@@ -1677,8 +1732,81 @@ test('one live row can be selected in a table and opened from the line or galler
   await card.getByRole('checkbox').check()
   await expect(tabs.getByRole('tab', { name: 'Gallery' })).toHaveText('Gallery')
   await card.getByRole('checkbox').uncheck()
+  await expect(card).not.toContainText(id.slice(0, 8))
+  const { width, height } = (await card.boundingBox())!
+  const area = (await panel.boundingBox())!.width
   await card.getByRole('button', { name: 'First' }).click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await expect(page.getByRole('region', { name: 'Record' })).toBeVisible()
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(area)
+  await expect(card).toHaveCSS('width', width + 'px')
+  await expect(card).toHaveCSS('height', height + 'px')
+})
+
+test('gallery keeps all 18 tiles the same size across six and four columns when docking a record', async ({ page }) => {
+  await page.setViewportSize({ width: 2277, height: 1000 })
+  await savedRowViews(page)
+  const delivery = { ...fields.name, settings: { label: 'Delivery instructions' },
+    attributes: [{ ...fields.name.attributes[0], key: 'delivery' }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, delivery },
+  } }))
+  const rows = Array.from({ length: 18 }, (_, i) => ({
+    id: i ? '439d64f1-2432-4453-a3ba-' + String(i).padStart(12, '0') : id, version: 1,
+    values: { name: 'Order ' + (i + 1), stage: steps[i % steps.length], delivery: i === 4
+      ? 'Call the warehouse before delivery and leave the signed documents with the supervisor at the east entrance.'
+      : 'Reception' },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    let record: string | undefined
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if ('field' in request) return
+      record ??= request.id
+      const items = record ? rows.filter(row => row.id === record) : rows
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'Gallery', exact: true }).click()
+  const tiles = page.getByRole('tabpanel', { name: 'Gallery' }).getByRole('article')
+  await expect(tiles).toHaveCount(rows.length)
+  await page.evaluate(() => document.fonts.ready)
+  async function measure(columns: number) {
+    await expect.poll(() => tiles.evaluateAll(nodes => new Set(nodes.map(node => node.getBoundingClientRect().left)).size)).toBe(columns)
+    const layout = await tiles.evaluateAll((nodes, columns) => {
+      const area = nodes[0].closest('section')!.getBoundingClientRect()
+      const boxes = nodes.map(node => node.getBoundingClientRect())
+      const { width, height } = boxes[0]
+      const ends = boxes.filter((_, index) => (index + 1) % columns === 0)
+      const instructions = (index: number) => nodes[index].querySelectorAll('dd')[1].getBoundingClientRect()
+      return {
+        width, height, area: area.width, count: boxes.length,
+        uniform: boxes.every(box => box.width === width && box.height === height),
+        rightGap: Math.max(...ends.map(box => Math.abs(area.right - box.right))),
+        stacked: nodes.every(node => {
+          const [first, second] = Array.from(node.querySelectorAll('dl > div'), field => field.getBoundingClientRect())
+          return first.left === second.left && first.bottom <= second.top
+        }),
+        // The tall fifth tile moves to a different row in the narrower layout.
+        wrapped: instructions(4).height > instructions(0).height,
+      }
+    }, columns)
+    expect(layout).toMatchObject({ count: rows.length, uniform: true, stacked: true, wrapped: true })
+    expect(layout.rightGap).toBeLessThanOrEqual(1)
+    return layout
+  }
+  const initial = await measure(6)
+  expect(Math.abs(initial.area - 1943)).toBeLessThan(32)
+  await tiles.first().getByRole('button', { name: 'Order 1', exact: true }).click()
+  const panel = page.getByRole('region', { name: 'Record' })
+  await expect(panel).toBeVisible()
+  expect(await measure(4)).toMatchObject({ width: initial.width, height: initial.height })
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(panel).toBeHidden()
+  expect(await measure(6)).toEqual(initial)
 })
 
 for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying · ' + locale, async ({ page, iam }) => {
@@ -1783,7 +1911,9 @@ test('quick filters combine saved conditions without changing columns and save o
   await expect.poll(() => filter).toEqual(second)
   await bar.getByRole('button', { name: 'Priority' }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [second, first] })
-  await page.getByRole('button', { name: 'Add view' }).click()
+  await page.getByRole('tab', { selected: true }).hover()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Save view' }).click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('textbox').fill('Paired')
   await modal.getByRole('switch', { name: 'Save only the filter' }).click()

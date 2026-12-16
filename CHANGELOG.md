@@ -74,6 +74,10 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- The [object manager](docs/architecture/GO_METADATA.md#browser-object-builder) uses localized captions, accepts an initial title key and caption, and offers confirmed logical deletion of installation objects.
+- [Pipelines](docs/architecture/GO_PIPELINES.md) open in a directory with editable names and stable API keys. Single graphs without an authored key now report `main`. Automatic boards use the pipeline name and stage colors.
+- The [view bar](docs/architecture/RECORD_VIEWS.md) creates presets from a menu, groups tab commands and hosts calendar controls. Gallery tiles keep their dimensions when docking a card and show fields in a single column.
+
 - [Workspace tables](docs/architecture/TABLES.md#paging) sit flush against the tabs and have rounded bottom corners. Page numbers and the size selector stay visible while scrolling. Choose 25, 50, 100 or 200 records per page. The browser tab remembers the choice for each view.
 - [Text links](docs/architecture/CLIENT_RUNTIME.md#typography-and-sizing) become more saturated on hover, darker in light mode and brighter in dark mode.
 - Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.

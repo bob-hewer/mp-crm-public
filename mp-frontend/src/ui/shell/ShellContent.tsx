@@ -14,7 +14,7 @@ import { textClasses } from '../typography'
 import { ShellCalendar } from './ShellCalendar'
 import type { ShellContext } from './ShellChrome'
 import { details, filterRecords, type ObjectKey, type SearchRecord } from './search-data'
-import { sectionOf, sources, type CalendarSource } from './shell-labels'
+import { hasSchedule, sectionOf, sources, type CalendarSource } from './shell-labels'
 import { stages, type Row, type Stage, type useShellRecords } from './shell-records'
 import { viewSort, type useShellViews } from './shell-views'
 
@@ -140,6 +140,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const summary = (items: readonly Row[]) => current === 'deals' && amount(items.reduce((sum, row) => sum + row.amount, 0))
 
     const date = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })
+    const scheduled = hasSchedule(current)
     const showDone = sectionOf(current) === 'tasks' && active.showDone
     if (active.kind === 'list') return (
       <RecordList label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
@@ -159,7 +160,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
           <RecordLine layout={active.layout} branch={branch} title={row.title} reference={<>№ {row.index + 1}</>} detail={row.detail}
             status={active.group !== 'stage' && badge(row.stage)}
             person={!byOwner && current !== 'team' && (active.layout === 'singleLine' ? person(row.owner) : row.owner)}
-            amount={current === 'deals' && amount(row.amount)} date={<time>{date.format(row.date)}</time>}
+            amount={current === 'deals' && amount(row.amount)} date={scheduled && <time>{date.format(row.date)}</time>}
             onOpen={() => open(row)} selection={{
               dark, label: t('select') + ' ' + row.title, checked: checked.has(row.id),
               onChange: value => setChecked(previous => {
@@ -189,7 +190,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
           <RecordCard title={row.title} subtitle={row.detail} onOpen={() => open(row)} reference={t(current)}
             summary={<>
               {current === 'deals' && <span className={textClasses('h6')}>{amount(row.amount)}</span>}
-              <time>{date.format(row.date)}</time>
+              {scheduled && <time>{date.format(row.date)}</time>}
             </>}
             footer={byOwner ? badge(row.stage) : person(row.owner)} />
         )}
@@ -197,7 +198,8 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     )
   }
   return (
-    <div key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto shell-inset">
+    <div key={current + (active?.id ?? results?.scope ?? '')}
+      className={`min-h-0 flex-1 overflow-auto shell-inset ${calendar || active && active.kind !== 'table' ? 'shell-inset-top' : ''}`}>
       {content()}
     </div>
   )

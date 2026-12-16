@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
+import { GalleryCard, galleryColumns } from './RecordCard'
 import { RecordLine } from './RecordLine'
 import { RecordTable, type RecordColumns } from './RecordTable'
 import records from './Records.stories'
@@ -116,6 +117,53 @@ it('allows ten rows for the smaller table in the combined preview', async () => 
   await user.click(screen.getByRole('option', { name: '25' }))
   expect(rows()).toHaveLength(12)
   expect(screen.getByRole('button', { name: 'Следующая страница' })).toBeDisabled()
+})
+
+it('uses the same gallery tracks on both sides of docking and fills both widths', () => {
+  for (const [full, dock, wide, narrow] of [
+    [1943, 650, 6, 4], [1440, 730, 4, 2], [2200, 970, 7, 4],
+    [1810, 650, 6, 4], [1450, 650, 5, 3], [1180, 650, 4, 2],
+  ]) {
+    const closed = galleryColumns(full, { width: dock, open: false })
+    const opened = galleryColumns(full - dock, { width: dock, open: true })
+    expect(closed.columns).toBe(wide)
+    expect(opened.columns).toBe(narrow)
+    expect(closed.width).toBe(opened.width)
+    for (const [layout, area] of [[closed, full], [opened, full - dock]] as const) {
+      expect(layout.columns * layout.width + (layout.columns - 1) * layout.gap).toBeCloseTo(area)
+      expect(layout.gap).toBeGreaterThanOrEqual(10)
+      expect(layout.gap).toBeLessThan(50)
+    }
+  }
+  expect(galleryColumns(238, { width: 650, open: true })).toMatchObject({ columns: 1, width: 238 })
+})
+
+it('omits empty image and field areas while keeping the gallery title operable', async () => {
+  const user = userEvent.setup()
+  const open = vi.fn()
+  const props = { title: 'Order', onOpen: open, fields: [] }
+  const { container, rerender } = render(<GalleryCard {...props} mode="cover" image={undefined} />)
+  expect(container.querySelector('[data-image-mode]')).toBeNull()
+  expect(container.querySelector('dl')).toBeNull()
+  rerender(<GalleryCard {...props} mode="avatar" image={undefined} />)
+  expect(container.querySelector('[data-image-mode]')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Order' }))
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('can hide gallery artwork independently and restore it as an avatar', async () => {
+  const user = userEvent.setup()
+  const Records = records.component
+  const { container } = render(<Records view="gallery" />)
+  const mode = screen.getByRole('combobox', { name: 'Вид изображения' })
+  expect(container.querySelector('[data-image-mode=cover]')).toBeInTheDocument()
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'Без изображения' }))
+  expect(container.querySelector('[data-image-mode]')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Формат обложки' })).not.toBeInTheDocument()
+  await user.click(mode)
+  await user.click(await screen.findByRole('option', { name: 'Аватар' }))
+  expect(container.querySelector('[data-image-mode=avatar]')).toBeInTheDocument()
 })
 
 it('shares filtered records and confirmed stage edits across all four views', async () => {

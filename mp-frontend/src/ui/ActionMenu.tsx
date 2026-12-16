@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu'
 import { IconChevronDown } from '@tabler/icons-react'
-import { useContext, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useContext, type ReactElement, type ReactNode } from 'react'
 import { ButtonControl } from './ActionControls'
 import { itemClasses, popup } from './ChoiceControls'
 import { Hint } from './Hint'
@@ -11,8 +11,14 @@ export type Command = {
   id: string
   label: string
   icon?: ReactNode
+  separatorBefore?: boolean
   disabled?: boolean
   onClick: () => void
+}
+
+export function commandGroups(...groups: Command[][]): Command[] {
+  return groups.filter(group => group.length > 0).flatMap((group, index) =>
+    index === 0 ? group : [{ ...group[0], separatorBefore: true }, ...group.slice(1)])
 }
 
 export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel }: {
@@ -38,10 +44,13 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
         <Menu.Positioner align="end" {...placement} sideOffset={4} className="z-30">
           <Menu.Popup className={pendingLabel ? 'sr-only' : `${popup} outline-none`}>
             {pendingLabel ? <span role="status">{pendingLabel}</span> : items.map(item => (
-              <Menu.Item key={item.id} className={row} disabled={item.disabled} onClick={item.onClick}>
-                {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
-                <span className="truncate">{item.label}</span>
-              </Menu.Item>
+              <Fragment key={item.id}>
+                {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}
+                <Menu.Item className={row} disabled={item.disabled} onClick={item.onClick}>
+                  {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
+                  <span className="truncate">{item.label}</span>
+                </Menu.Item>
+              </Fragment>
             ))}
           </Menu.Popup>
         </Menu.Positioner>

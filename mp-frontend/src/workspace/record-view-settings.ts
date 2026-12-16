@@ -1,10 +1,13 @@
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError } from '../records'
 import type { ColumnLayout } from '../ui/records/table-window'
 import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
 import type { Schema } from './schema'
-import { fieldVisible, options, totalOperation as operation } from './schema'
+import { fieldVisible, layoutFields, totalOperation as operation } from './schema'
+import { layoutQuery } from './card-layout-model'
+import { quiet } from './runtime'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
 import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } from './board-model'
 import { summary, validSummary } from './dashboard-model'
@@ -12,8 +15,9 @@ import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from 
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 export type ViewKind = z.infer<typeof kind>
-// A single pipeline has an empty key. A selector key is unique within its object.
+// Older single-pipeline boards used an empty suffix.
 const key = z.union([kind, z.guid(), z.string().regex(/^pipeline:[A-Za-z0-9_-]{0,128}$/)])
+const viewName = z.string().trim().min(1).max(128)
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 const lane = z.string().nullable()
 export { columnTotal, maxTableMeasures }
@@ -28,7 +32,7 @@ const tab = z.strictObject({
   listFields: z.strictObject({ top: field.array().max(2), bottom: field.array().max(2) }).optional(),
   listOrder: z.enum(['manual', 'automatic']).optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
-  image: z.enum(['avatar', 'cover']).optional(),
+  image: z.enum(['avatar', 'cover', 'none']).optional(),
   format: z.enum(['portrait', 'square']).optional(),
   parentField: field.nullable().optional(),
   locked: z.boolean().optional(),
@@ -53,12 +57,13 @@ const tab = z.strictObject({
 })
 const settings = z.strictObject({
   order: key.array().optional(),
+  names: z.record(key, viewName).optional(),
   rowOrder: z.record(key, z.guid().array()).optional(),
   columnLayouts: z.record(key, columnLayout).optional(),
   tabs: z.record(key, tab).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
-export const publishedViewSettings = settings.omit({ order: true, resources: true, rowOrder: true, columnLayouts: true })
+export const publishedViewSettings = settings.omit({ order: true, names: true, resources: true, rowOrder: true, columnLayouts: true })
 export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
@@ -80,19 +85,15 @@ export function automaticTabs(schema: Schema, groups: string[], board?: ViewSett
   }
   // All variants share the stage and selector fields. Preserve an explicitly
   // configured legacy board without adding a duplicate of its pipeline.
-  const selector = schema.pipelines?.[0]?.selector
-  const labels = new Map(selector && schema.fields[selector]
-    ? options(schema.fields[selector]).map(item => [item.key, item.label]) : [])
   if (board?.groupBy && groups.includes(board.groupBy) && board.groupBy !== schema.pipelines?.[0]?.field) {
     tabs.set('board', { mode: 'board' })
   }
   for (const graph of schema.pipelines ?? []) {
     if (!groups.includes(graph.field)) continue
-    const translated = labels.get(graph.key)
     tabs.set('pipeline:' + graph.key, {
       mode: 'board', pipeline: graph,
       inheritBoard: board?.groupBy === graph.field && (!board.boardPipeline || board.boardPipeline === graph.key),
-      name: translated && translated !== graph.key ? translated : graph.label || graph.key,
+      name: graph.label,
     })
   }
   return tabs
@@ -129,6 +130,23 @@ export function personalColumns(previous: Layout = [], fields: string[], styles:
     const { width, pinned } = styles[field] ?? stored.get(field) ?? {}
     return { field, ...width && { width }, ...pinned && { pinned } }
   })
+}
+
+export function galleryImage(schema: Schema): { field: string; mode: 'avatar' | 'cover' } | undefined {
+  for (const [field, info] of Object.entries(schema.fields)) {
+    if (info.type !== 'image' || !fieldVisible(info, 'list') || !fieldVisible(info, 'compact')) continue
+    const mode = info.settings?.mode
+    if (mode === 'avatar' || mode === 'cover') return { field, mode }
+  }
+}
+
+// Gallery opens the side card. Observe its published layout so a local edit
+// updates all tiles without loading individual records or the expanded card.
+export function useGalleryImage(schema: Schema, active: boolean) {
+  const candidate = active ? galleryImage(schema) : undefined
+  const card = useQuery({ ...quiet, ...layoutQuery(schema, 'compact', 'compact'), enabled: !!candidate })
+  const placed = candidate && card.isSuccess && card.data.layout && layoutFields(card.data.layout).includes(candidate.field)
+  return { available: placed ? candidate : undefined, pending: !!candidate && card.isPending }
 }
 
 export function parentFields(schema: Schema) {
@@ -253,14 +271,39 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
   return { current: draft ?? parsed.data, setDraft, busy, failure, reload, setFailure, writing, finishPublication }
 }
 
-export function useViewSettings(object: string, preferences?: WorkspacePreferences) {
+// A single graph used to have no public key. Resolve its preferences before
+// merging layers so adding a second graph keeps the primary board intact.
+export function resolvePrimaryBoard(settings: Settings, primary?: string): Settings {
+  const legacy = 'pipeline:'
+  if (!primary) return settings
+  const id = legacy + primary
+  function resolve<T>(items: Record<string, T>) {
+    if (!(legacy in items)) return items
+    const { [legacy]: old, ...rest } = items
+    return { [id]: old, ...rest }
+  }
+  return {
+    ...settings,
+    ...settings.tabs && { tabs: resolve(settings.tabs) },
+    ...settings.names && { names: resolve(settings.names) },
+    ...settings.order?.includes(legacy) && {
+      order: settings.order.includes(id) ? settings.order.filter(key => key !== legacy)
+        : settings.order.map(key => key === legacy ? id : key),
+    },
+  }
+}
+
+export function useViewSettings(object: string, preferences?: WorkspacePreferences, primary?: string) {
   const key = `recordViews.${object}` as const
   const snapshot = preferences?.read.data
   const shared = snapshot?.workspace.values[key]
-  const baseline = useMemo(() => publishedViewSettings.safeParse(shared === undefined ? {} : shared), [shared])
+  const baseline = useMemo(() => {
+    const parsed = publishedViewSettings.safeParse(shared === undefined ? {} : shared)
+    return parsed.success ? { success: true, data: resolvePrimaryBoard(parsed.data, primary) } as const : parsed
+  }, [shared, primary])
   const { current: value, setDraft, busy, failure, reload, setFailure, writing, finishPublication } =
     usePersonalDocument(key, settings, preferences)
-  const current: Settings = value ?? {}
+  const current = useMemo(() => resolvePrimaryBoard(value ?? {}, primary), [value, primary])
   const save = preferences?.save
   const tabs = useMemo(() => {
     const tabs = { ...baseline.data?.tabs }
@@ -287,9 +330,23 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       }
     }, published)
   }
+  function withName(base: Settings, id: string, name?: string) {
+    const names = { ...base.names }
+    if (name === undefined) delete names[id]
+    else names[id] = name
+    const next: Settings = { ...base, names }
+    if (!Object.keys(names).length) delete next.names
+    return next
+  }
+  function rename(id: string, name?: string) {
+    const value = name === undefined ? undefined : viewName.parse(name)
+    if (current.names?.[id] === value) return
+    setDraft(draft => withName(draft ?? current, id, value))
+  }
   function remove(id: string, keepPosition = false) {
-    if (!current.order?.includes(id) && !current.tabs?.[id] && !current.resources?.[id] && !current.rowOrder?.[id] && !current.columnLayouts?.[id]) return
-    const next = { ...current }
+    if (!current.order?.includes(id) && (keepPosition || !current.names?.[id]) && !current.tabs?.[id] &&
+      !current.resources?.[id] && !current.rowOrder?.[id] && !current.columnLayouts?.[id]) return
+    const next = keepPosition ? { ...current } : withName(current, id)
     if (next.order && !keepPosition) next.order = next.order.filter(key => key !== id)
     if (next.tabs) {
       next.tabs = { ...next.tabs }
@@ -331,7 +388,7 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       finishPublication(result)
     }
   }
-  return { order: current.order, tabs, own: current.tabs, defaults: baseline.data?.tabs, busy, publish,
+  return { order: current.order, names: current.names ?? {}, rename, tabs, own: current.tabs, defaults: baseline.data?.tabs, busy, publish,
     rowOrder: current.rowOrder, columnLayouts: current.columnLayouts,
     reorderRows(id: string, rows: string[]) {
       setDraft(draft => {

@@ -1,4 +1,3 @@
-import { ToggleGroup } from '@base-ui/react/toggle-group'
 import FullCalendar, { type CalendarOptions, type CalendarRef, type PluginInput } from '@fullcalendar/react'
 import dayGridPlugin from '@fullcalendar/react/daygrid'
 import interactionPlugin from '@fullcalendar/react/interaction'
@@ -7,19 +6,19 @@ import ru from '@fullcalendar/react/locales/ru'
 import classicThemePlugin from '@fullcalendar/react/themes/classic'
 import timeGridPlugin from '@fullcalendar/react/timegrid'
 import scrollGridPlugin from '@fullcalendar/react-scheduler/scrollgrid'
-import {
-  IconCalendar, IconCalendarEvent, IconCalendarMonth, IconCalendarStats, IconCalendarWeek, IconChevronLeft, IconChevronRight,
-  IconClock, IconLayoutGrid, IconList, IconX,
-} from '@tabler/icons-react'
-import { addDays } from 'date-fns'
+import { IconChevronLeft, IconChevronRight, IconX } from '@tabler/icons-react'
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import '@fullcalendar/react/skeleton.css'
 import '@fullcalendar/react/themes/classic/theme.css'
 import '@fullcalendar/react/themes/classic/palette.css'
 import './ShellCalendar.css'
-import { ButtonControl, ToggleControl } from '../ActionControls'
+import { ButtonControl } from '../ActionControls'
+import { SelectControl } from '../ChoiceControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
+import { useCalendarToolbar } from '../ViewTabs'
+import { standard, type CalendarViewGroup } from '../calendar/calendar-layouts'
 import { TimelineMotion, TimelineTitle, useTimelineViewport, type createTimelineLink } from '../calendar/useTimelineViewport'
 import { calendarSourcePlugins } from '../calendar/calendar-source-plugins'
 import { defaultAppearance } from '../control-appearance'
@@ -28,15 +27,6 @@ import type { ShellContext } from './ShellChrome'
 import type { CalendarRange } from './shell-records'
 
 const plugins = [classicThemePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, scrollGridPlugin, ...calendarSourcePlugins]
-const icons = {
-  day: IconCalendarEvent, week: IconCalendarWeek, month: IconCalendarMonth, year: IconCalendar, fiveYears: IconCalendarStats,
-  schedule: IconList, byMonth: IconCalendarMonth, byDay: IconLayoutGrid, byHour: IconClock,
-}
-
-export type CalendarViewGroup = {
-  label: 'calendarView' | 'calendarRange'
-  options: { value: string; label: keyof typeof icons }[]
-}
 
 export type CalendarSetup = {
   timeline?: 'gantt' | 'mpTimeline'
@@ -52,16 +42,6 @@ export type CalendarSetup = {
   options: CalendarOptions
   groups: (view: string) => CalendarViewGroup[]
 }
-
-const workspaceViews: CalendarViewGroup[] = [{
-  label: 'calendarView',
-  options: [
-    { value: 'dayGridMonth', label: 'month' },
-    { value: 'timeGridWeek', label: 'week' },
-    { value: 'timeGridDay', label: 'day' },
-    { value: 'listMonth', label: 'schedule' },
-  ],
-}]
 
 const dayMinWidth = 112
 const clock = { hour: '2-digit', minute: '2-digit', hour12: false } as const
@@ -140,7 +120,7 @@ function taskRow(target: EventTarget | null) {
   return target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
 }
 
-export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup }: {
+export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup = standard }: {
   context: Pick<ShellContext, 't' | 'locale' | 'dark'>
   today: Date
   records: readonly T[]
@@ -152,18 +132,19 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   const { t, locale, dark } = context
   const calendar = useRef<CalendarRef>(null)
   const pressedRow = useRef<{ id: string; x: number; y: number } | null>(null)
-  const initialView = setup?.initialView ?? workspaceViews[0].options[0].value
-  const activePlugins = useMemo(() => setup ? [...plugins, setup.plugin] : plugins, [setup?.plugin])
+  const toolbarHost = useCalendarToolbar()
+  const { initialView } = setup
+  const activePlugins = useMemo(() => [...plugins, setup.plugin], [setup.plugin])
   const [calendarMode, setMode] = useState(initialView)
-  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup?.timeline, setup?.timelineLink, setup?.hideTimelineHeader)
+  const timeline = useTimelineViewport(calendar, today, locale, initialView, setup.timeline, setup.timelineLink, setup.hideTimelineHeader)
   const mode = timeline?.mode ?? calendarMode
-  const resources = setup?.resourcesForView?.(mode) ?? setup?.options.resources
+  const resources = setup.resourcesForView?.(mode) ?? setup.options.resources
   const CalendarSurface = timeline ? TimelineMotion : CalendarSchedule
   const [title, setTitle] = useState('')
   const [anchor, setAnchor] = useState(today.getTime())
   const grid = useRef<HTMLDivElement>(null)
   const [available, setAvailable] = useState(0)
-  const requested = setup?.allDayHeight
+  const requested = setup.allDayHeight
   useLayoutEffect(() => {
     const node = grid.current
     if (!node || requested === undefined) return
@@ -177,13 +158,13 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   // temporary reduction of the viewport, including an open side panel.
   const allDayHeight = requested && Math.max(24, Math.min(requested, Math.floor(available / 4)))
   const views = useMemo(() => {
-    const current = { ...appearance.views, ...setup?.options.views }
+    const current = { ...appearance.views, ...setup.options.views }
     if (!allDayHeight) return current
     // FullCalendar's automatic event limit takes precedence over a row count.
     return { ...current, timeGrid: { ...current.timeGrid, dayMaxEvents: false,
       dayMaxEventRows: Math.max(1, Math.floor(allDayHeight / 22)) } }
-  }, [setup?.options.views, allDayHeight])
-  const groups = setup?.groups(mode) ?? workspaceViews
+  }, [setup.options.views, allDayHeight])
+  const groups = setup.groups(mode)
   const [previous, next] = mode.endsWith('Hour') ? [t('previousHour'), t('nextHour')]
     : mode.endsWith('Week') ? [t('previousWeek'), t('nextWeek')]
     : mode.endsWith('Day') ? [t('previousDay'), t('nextDay')]
@@ -199,66 +180,60 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
     extendedProps: { position, source: sourceLabel?.(record) },
   })), [records, sourceLabel])
 
-  return (
-    <section aria-label={t('calendar')} className={`@container flex flex-1 flex-col text-record-ink ${setup?.timelineLink ? 'min-h-0' : 'min-h-96'}`}>
-      <div className="flex shrink-0 items-center">
-        {setup?.heading}
-        <div hidden={setup?.hideTimelineHeader} className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2 px-2 py-1.5">
-          <h2 className="grow text-center font-semibold first-letter:uppercase" aria-live="polite">
-            {timeline ? <TimelineTitle {...timeline.heading} /> : title}
-          </h2>
-          <div className="flex items-center gap-2">
-            <ButtonControl label={t('today')} appearance={controls} onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
-            <ControlGroup appearance={controls}>
-              <Hint content={previous} hoverable={false} trigger={
-                <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
-                  onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
-              } />
-              <Hint content={next} hoverable={false} trigger={
-                <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
-                  onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
-              } />
-            </ControlGroup>
-          </div>
-          {setup?.toolbar}
-          {groups.map(({ label, options }) => (
-            <ToggleGroup key={label} aria-label={t(label)} value={[mode]} className="flex max-w-full overflow-x-auto"
-              onValueChange={([value], details) => {
-                if (!value) {
-                  timeline?.changeScale(mode)
-                  return details.cancel()
-                }
-                if (timeline) timeline.changeScale(value)
-                else calendar.current?.getApi().changeView(value)
-              }}>
-              <ControlGroup appearance={controls}>
-                {options.map(({ value, label }) => {
-                  const Icon = icons[label]
-                  return (
-                    <Hint key={label} content={t(label)} onlyOverflow hoverable={false} trigger={
-                      <ToggleControl value={value} label={t(label)} appearance={controls} activeTone="accent" activeVariant="soft"
-                        className="@max-[17rem]:w-control-sm" render={props => (
-                          <button {...props}>
-                            <Icon aria-hidden className="hidden size-icon-sm @max-[17rem]:block" />
-                            <span className="truncate @max-[17rem]:sr-only">{props.children}</span>
-                          </button>
-                        )} />
-                    } />
-                  )
-                })}
-              </ControlGroup>
-            </ToggleGroup>
-          ))}
-        </div>
+  // The upper visible pane owns navigation and zoom for both linked timelines.
+  const toolbar = !setup.hideTimelineHeader && (
+    <div className={`flex min-w-0 flex-1 flex-wrap items-center justify-center gap-y-1 text-record-ink ${toolbarHost === undefined ? 'px-2 py-1.5' : ''}`}>
+      <h2 className="grow px-1 text-center text-base leading-tight font-semibold first-letter:uppercase" aria-live="polite">
+        {timeline ? <TimelineTitle {...timeline.heading} /> : title}
+      </h2>
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
+        <ControlGroup label={t('calendar')} appearance={controls} segmentBorders={false}>
+          <Hint content={previous} hoverable={false} trigger={
+            <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
+              onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
+          } />
+          <ButtonControl label={t('today')} appearance={controls}
+            onClick={() => timeline ? timeline.navigate(0) : calendar.current?.getApi().today()} />
+          <Hint content={next} hoverable={false} trigger={
+            <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
+              onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
+          } />
+        </ControlGroup>
+        {groups.map(({ label, options }) => {
+          // A new option set must not restore the previous select's initial item.
+          const choices = options.map(option => option.label)
+          return <SelectControl key={label + ':' + choices.join(':')} width="auto" appearance={controls} label={t(label)} emptyLabel={t(label)}
+            items={choices} value={options.find(option => option.value === mode)?.label ?? null}
+            itemLabels={Object.fromEntries(options.map(option => [option.label, t(option.label)]))}
+            onValueChange={choice => {
+              // Period and layout are independent choices even when they resolve to the same calendar view.
+              const value = options.find(option => option.label === choice)?.value
+              if (!value) return
+              if (timeline) timeline.changeScale(value)
+              else calendar.current?.getApi().changeView(value)
+            }} />
+        })}
+        {setup.toolbar}
       </div>
+    </div>
+  )
+  return (
+    <section aria-label={t('calendar')} className={`@container flex flex-1 flex-col text-record-ink ${setup.timelineLink ? 'min-h-0' : 'min-h-96'}`}>
+      {(setup.heading || toolbarHost === undefined) && (
+        <div className="flex shrink-0 flex-wrap items-center">
+          {setup.heading}
+          {toolbarHost === undefined && toolbar}
+        </div>
+      )}
+      {toolbarHost && createPortal(toolbar, toolbarHost)}
       <div ref={timeline?.host ?? grid} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
         data-manual-all-day={allDayHeight ? true : undefined}
         style={allDayHeight ? { '--calendar-all-day-height': allDayHeight + 'px' } as CSSProperties : undefined}
-        onPointerDownCapture={setup?.rowDates ? event => {
+        onPointerDownCapture={setup.rowDates ? event => {
           const id = taskRow(event.target)
           pressedRow.current = id ? { id, x: event.clientX, y: event.clientY } : null
         } : undefined}
-        onClick={setup?.rowDates && timeline ? event => {
+        onClick={setup.rowDates && timeline ? event => {
           const id = taskRow(event.target)
           const pressed = pressedRow.current
           pressedRow.current = null
@@ -273,32 +248,26 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
           {/* Changing locale in place refreshes FullCalendar's NowTimer during React render.
               Recreate that timer with the same view and date. Bookings live outside the grid. */}
           <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
-            {...appearance} {...setup?.options} views={views} {...(resources && { resources })}
+            {...appearance} {...setup.options} views={views} {...(resources && { resources })}
             // The linked scrollers need a measurable header width even when the upper pane owns the scale.
-            {...(setup?.hideTimelineHeader && { tableHeaderClass: 'invisible h-0 overflow-hidden' })}
+            {...(setup.hideTimelineHeader && { tableHeaderClass: 'invisible h-0 overflow-hidden' })}
             {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}
             headerToolbar={false} height="100%" eventsHint={t('events')} noEventsContent={t('noEvents')} allDayText={t('allDay')}
             datesSet={info => {
-              setup?.options.datesSet?.(info)
+              setup.options.datesSet?.(info)
               const { view } = info
-              if (setup?.timeline) return
+              if (setup.timeline) return
               setMode(view.type)
               setAnchor(view.calendar.getDate().getTime())
-              if (setup) {
-                const zone = setup.options.timeZone
-                const week = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric',
-                  timeZone: zone === 'local' ? undefined : zone })
-                setTitle(view.type.endsWith('Week')
-                  ? week.formatRange(view.currentStart, new Date(+view.currentEnd - 1)) : view.title)
-                return
-              }
-              // Thursday belongs to the majority month of a Monday-based week.
-              const date = view.type === 'timeGridWeek' ? addDays(view.currentStart, 3) : view.currentStart
-              setTitle(new Intl.DateTimeFormat(locale, { month: 'long' }).format(date) + ' ' + date.getFullYear())
+              const zone = setup.options.timeZone
+              const week = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric',
+                timeZone: zone === 'local' ? undefined : zone })
+              setTitle(view.type.endsWith('Week')
+                ? week.formatRange(view.currentStart, new Date(+view.currentEnd - 1)) : view.title)
             }}
-            events={events} eventOrder={setup?.options.eventOrder ?? 'position'}
-            eventOrderStrict={setup?.options.eventOrderStrict ?? true} listDayHeaderContent={scheduleHeader}
-            editable={setup?.options.editable ?? true} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
+            events={events} eventOrder={setup.options.eventOrder ?? 'position'}
+            eventOrderStrict={setup.options.eventOrderStrict ?? true} listDayHeaderContent={scheduleHeader}
+            editable={setup.options.editable ?? true} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()
               const resource = resources ? event.getResources()[0] : undefined

@@ -142,7 +142,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
   const error = result.error ?? moves.error
-  return <div className="shell-inset flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
+  return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
     {dialog && <CalendarSettings dark={dark} global sources={available} initial={settings} close={() => show(false)} apply={update} />}
     {!!failure && <div className="flex flex-wrap items-center gap-2">
       <Alert dark={dark} tone="error" title={t('saveFailed')} />

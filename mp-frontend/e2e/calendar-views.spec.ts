@@ -4,20 +4,22 @@ import { measureTimelineJumps } from './timeline-latency'
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are only served by Vite.')
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const calendarSelect = (page: Page, name = 'Период календаря') => page.getByRole('combobox', { name, exact: true })
 const studio = (page: Page, name: string) => page.locator('.calendar-resource').filter({ hasText: name })
 
 async function openCalendar(page: Page, kind: string, title: string) {
   await page.goto('/e2e/components.html?calendar=' + kind)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
   const initial = kind === 'standard' ? 'Месяц' : 'День'
-  await expect(button(page, initial)).toHaveAttribute('aria-pressed', 'true')
+  await expect(calendarSelect(page)).toHaveText(initial, { useInnerText: true })
   await page.evaluate(() => document.fonts.ready)
 }
 
-async function selectPeriod(page: Page, name: string) {
-  const period = button(page, name)
-  await period.click()
-  await expect(period).toHaveAttribute('aria-pressed', 'true')
+async function selectPeriod(page: Page, name: string, label?: string) {
+  const control = calendarSelect(page, label)
+  await control.click()
+  await page.getByRole('option', { name, exact: true }).click()
+  await expect(control).toHaveText(name, { useInnerText: true })
 }
 
 async function expectBalancedTimeColumns(page: Page) {
@@ -32,6 +34,14 @@ async function expectBalancedTimeColumns(page: Page) {
 
 test('standard calendar navigates months, returns to today and switches to the schedule', async ({ page }) => {
   await openCalendar(page, 'standard', 'Обычный календарь')
+  const layout = calendarSelect(page, 'Вид календаря')
+  const navigation = page.getByRole('group', { name: 'Календарь', exact: true })
+  await expect(navigation.getByRole('button')).toHaveCount(3)
+  await expect(navigation.getByRole('button').nth(1)).toHaveAccessibleName('Сегодня')
+  await layout.click()
+  await expect(page.getByRole('option')).toHaveText(['По дням', 'Расписание'])
+  await page.keyboard.press('Escape')
+  await expect(layout).toBeFocused()
   const firstDay = page.locator('[data-date]').first()
   const start = (await firstDay.getAttribute('data-date'))!
   await button(page, 'Следующий месяц').click()
@@ -39,13 +49,13 @@ test('standard calendar navigates months, returns to today and switches to the s
   await button(page, 'Сегодня').click()
   await expect(firstDay).toHaveAttribute('data-date', start)
   await selectPeriod(page, 'Год')
-  await expect(button(page, 'По месяцам')).toHaveAttribute('aria-pressed', 'true')
+  await expect(layout).toHaveText('По месяцам', { useInnerText: true })
   await selectPeriod(page, 'Неделя')
-  await expect(button(page, 'По часам')).toHaveAttribute('aria-pressed', 'true')
+  await expect(layout).toHaveText('По часам', { useInnerText: true })
   await expectBalancedTimeColumns(page)
-  await selectPeriod(page, 'По дням')
+  await selectPeriod(page, 'По дням', 'Вид календаря')
   await selectPeriod(page, 'День')
-  await expect(button(page, 'По дням')).toHaveAttribute('aria-pressed', 'true')
+  await expect(layout).toHaveText('По дням', { useInnerText: true })
   await button(page, 'Сегодня').click()
   const events = page.getByRole('listitem').locator('.calendar-event:visible')
   const gap = () => events.evaluateAll(([first, second]) =>
@@ -53,7 +63,7 @@ test('standard calendar navigates months, returns to today and switches to the s
   await expect(events.nth(1)).toBeVisible()
   const gridGap = await gap()
   expect(gridGap).toBeGreaterThan(0)
-  await selectPeriod(page, 'Расписание')
+  await selectPeriod(page, 'Расписание', 'Вид календаря')
   await expect(page.locator('.calendar-event--list').nth(1)).toBeVisible()
   await expect.poll(gap).toBe(gridGap)
 })
@@ -96,7 +106,7 @@ test('a vertical timeline move changes the studio and preserves the time across 
   await checkBooking('Студия Б')
   await selectPeriod(page, 'Месяц')
   await page.getByRole('radio', { name: 'English' }).click()
-  await expect(button(page, 'Month')).toHaveAttribute('aria-pressed', 'true')
+  await expect(calendarSelect(page, 'Calendar range')).toHaveText('Month', { useInnerText: true })
   await expect(studio(page, 'Studio B')).toBeVisible()
   await page.getByRole('radio', { name: 'Русский' }).click()
   await selectPeriod(page, 'День')
@@ -190,7 +200,7 @@ for (const [kind, title] of [['gantt', 'Гантт'], ['timeline', 'Таймла
     for (const [ticks, name, count] of [[4, 'Неделя', 1.35 ** 4], [7, 'Месяц', 1.35 ** 11 / 7],
       [6, 'Год', 1.35 ** 17 * 12 / 365.25], [20, '5 лет', 5], [-30, 'День', 24]] as const) {
       await burst(ticks)
-      await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
+      await expect(calendarSelect(page)).toHaveText(name, { useInnerText: true })
       await settled(count)
       if (name === '5 лет') {
         const year = new Date(now).getFullYear()
@@ -267,10 +277,10 @@ for (const [kind, title] of [['gantt', 'Гантт'], ['timeline', 'Таймла
     await expect.poll(count).toBeCloseTo(24 * 2 ** (10 / 80), 1)
     await anchored(x + 54)
     await page.mouse.move(x + 30, y - 114, { steps: 8 })
-    await expect(button(page, 'Неделя')).toHaveAttribute('aria-pressed', 'true')
+    await expect(calendarSelect(page)).toHaveText('Неделя', { useInnerText: true })
     await anchored(x + 30)
     await page.mouse.move(x - 15, y + 32, { steps: 12 })
-    await expect(button(page, 'День')).toHaveAttribute('aria-pressed', 'true')
+    await expect(calendarSelect(page)).toHaveText('День', { useInnerText: true })
     await expect(body.locator('.calendar-timeline-slot').first()).toHaveCSS('cursor', 'grabbing')
     await anchored(x - 15)
     await page.mouse.up()
@@ -850,9 +860,9 @@ test('Gantt moves a milestone as a point and edits finish-to-start links with po
   await page.getByRole('radio', { name: 'English' }).click()
   await expect(point).toHaveAccessibleName(/Milestone/)
   await expect(link).toHaveCount(1)
-  await button(page, 'Month').click()
+  await selectPeriod(page, 'Month', 'Calendar range')
   await expect(point).toBeVisible()
-  await button(page, 'Day').click()
+  await selectPeriod(page, 'Day', 'Calendar range')
   await expect(link).toHaveCount(1)
   await point.click()
   await expect(dialog).toContainText('14:00')

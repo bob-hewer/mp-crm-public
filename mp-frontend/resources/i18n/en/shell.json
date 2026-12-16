@@ -91,6 +91,7 @@
   "kanban": "Kanban",
   "views": "Views",
   "addView": "Add view",
+  "renameView": "Rename tab",
   "viewSettings": "View settings",
   "viewName": "View name",
   "viewType": "Layout",

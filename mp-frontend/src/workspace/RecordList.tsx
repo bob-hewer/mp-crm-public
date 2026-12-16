@@ -2,24 +2,26 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   IconCalendarMonth, IconChartBar, IconColumns, IconFilter, IconLayoutKanban, IconList, IconPhoto,
-  IconSearch, IconStarFilled, IconTable, IconUsers,
+  IconPencil, IconSearch, IconTable,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordValues } from '../records'
+import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { MoreButton } from '../ui/MoreButton'
-import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
+import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
+import { ActionMenu, commandGroups, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { listFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
+import { defaultPipelineLabel } from './pipeline'
 import { useWorkspaceState } from './workspace-state'
 import type { ViewSource, WorkspaceSnapshot } from './preferences'
 import { Filter, FilterTags } from './Filter'
@@ -30,15 +32,15 @@ import { Board, Analytics } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
 import { calendarFields } from './calendar-model'
 import { useExchange } from './Exchange'
-import { initialAppearance, RecordListRows, type CheckedRows, type RowMode } from './RecordListRows'
+import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
-import { ColumnSettings, SearchDialog, SortDialog, ViewDialog, type ViewSubmission } from './RecordListDialogs'
+import { ColumnSettings, RenameView, SearchDialog, SortDialog, ViewDialog, type ViewSubmission } from './RecordListDialogs'
 import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
 import { colorPlan } from './record-colors'
-import { automaticTabs, parentFields, personalColumns, shareableSettings, tabOrder, useViewSettings, type ViewKind, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
+import { automaticTabs, parentFields, personalColumns, shareableSettings, tabOrder, useGalleryImage, useViewSettings, type ViewKind, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
 
 const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calendar }))
 const BoardWip = lazy(async () => ({ default: (await import('./BoardWip')).BoardWip }))
@@ -62,7 +64,8 @@ const identityOrder = new Map([
   ['Group', ['name', 'users', 'roles']],
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
-type Dialog = 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
+type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
+type Dialog = 'rename' | 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -74,6 +77,7 @@ type Props = Screen & {
   admin?: boolean
   onConfigure?: () => void
   kanbanWidth?: number
+  panelOpen?: boolean
   preferences?: WorkspacePreferences
 }
 type Selection = {
@@ -128,9 +132,11 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const { t, i18n, action, problem } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const barRef = useViewBarHeight()
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
-  const personal = useViewSettings(item.object, props.preferences)
+  const primaryKey = schema.pipelines?.[0]?.key
+  const personal = useViewSettings(item.object, props.preferences, primaryKey)
   const [dialog, show] = useState<Dialog>()
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string; stage?: string }>()
@@ -162,12 +168,14 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   }
   // Validate a remembered tab against the complete first response. Losing an
   // active saved filter during a refresh must not start an unfiltered query.
-  const [active, setActive] = useWorkspaceState('records.' + schema.object + '.view',
-    z.string().refine(key => automatic.has(key) || saved.has(key)), () => {
+  const currentTab = (key: string) => key === 'pipeline:' && primaryKey ? key + primaryKey : key
+  const [remembered, setActive] = useWorkspaceState('records.' + schema.object + '.view',
+    z.string().refine(key => automatic.has(currentTab(key)) || saved.has(key)), () => {
       if (defaultId && saved.has(defaultId)) return defaultId
       const initial = savedMode('table')
       return [...automatic].find(([, tab]) => tab.mode === initial)?.[0] ?? 'table'
     })
+  const active = currentTab(remembered)
   const selected = saved.get(active)
   const builtin = automatic.get(active)
   const unavailable = !selected && !builtin
@@ -190,7 +198,12 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const editModel = props.admin || workspace?.adminActions?.metadata?.includes('read') && workspace.adminActions.metadata.includes('update')
   const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
     ? (stage?: string) => setLimit({ field: group, stage }) : undefined
-  const appearance = { ...initialAppearance, ...options }
+  const gallery = useGalleryImage(schema, presentation === 'gallery')
+  const availableImage = gallery.available?.mode
+  const appearance: Appearance = { ...initialAppearance, ...options,
+    image: !options.image || options.image === availableImage ? gallery.available : undefined,
+    imagePending: gallery.pending && options.image !== 'none',
+  }
   const parent = options.parentField && parentFields(schema).includes(options.parentField) ? options.parentField : undefined
   const updateSettings = (patch: ViewSettings) => personal.update(active, patch)
   const rows = rowModes.find(key => key === presentation)
@@ -275,7 +288,15 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     },
   })
   const save = useMutation({
-    mutationFn: async ({ name, scope, filterOnly }: ViewSubmission) => {
+    mutationFn: async (change: ViewWrite) => {
+      if ('rename' in change) {
+        // Only the saved definition belongs in a rename. Ignore unsaved filters and layout edits.
+        const { id, scope, version, filter, sort, columns } = change.rename
+        return view.parse(await request(path + '/' + id, { method: 'PUT', csrfToken,
+          body: { name: change.name, scope, version, filter, sort, columns } }))
+      }
+      const { name, scope, filterOnly, quick } = change
+      if (quick) return view.parse(await request(path, { method: 'POST', csrfToken, body: { name, scope } }))
       const update = dialog === 'update' && selected
       const columns = update && selected.scope === 'shared' ? selected.columns :
         savedColumns(selected, fields, available, styles, !!update)
@@ -284,10 +305,15 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
         : request(path, { method: 'POST', csrfToken, body })))
     },
-    onSuccess: async (result, { mode, groupBy, filterOnly }) => {
+    onSuccess: async (result, change) => {
       await reload()
+      if ('rename' in change) {
+        close()
+        return
+      }
+      const { mode, groupBy, filterOnly, quick } = change
       if (result.id !== active && !filterOnly) {
-        const copy = mode === presentation && groupBy === group && !pipeline
+        const copy = !quick && mode === presentation && groupBy === group && !pipeline
         personal.update(result.id, { ...copy && options, columns: undefined, visibleFields: undefined, sort: undefined,
           mode: mode === 'table' ? undefined : mode, groupBy })
       }
@@ -304,11 +330,34 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const busy = adjust.isPending || loading || save.isPending
   const saveDisabled = busy || !!search || unavailable || !fields.length
   const starred = favorites.includes(active)
-  const commands: Command[] = []
+  const tabCommands: Command[] = []
+  const queryCommands: Command[] = []
+  const displayCommands: Command[] = []
+  const modeCommands: Command[] = []
+  const dataCommands: Command[] = []
+  const defaultsCommands: Command[] = []
+  const adminCommands: Command[] = []
+  const removeCommands: Command[] = []
   const pendingStars = adjust.isPending && 'preferences' in adjust.variables ? adjust.variables.preferences.favorites : favorites
   const inherited = [...automatic].find(([, tab]) => tab.inheritBoard)?.[0]
   const tabKeys = tabOrder([...automatic.keys(), ...ordered], pendingStars,
     inherited ? personal.order?.map(key => key === 'board' ? inherited : key) : personal.order)
+  function defaultName(key: string) {
+    const tab = automatic.get(key)
+    if (!tab) return saved.get(key)!.name
+    return tab.name || (tab.pipeline ? defaultPipelineLabel(i18n.locale) : t(tab.mode))
+  }
+  function tabName(key: string) {
+    return personal.names[key] ?? defaultName(key)
+  }
+  const addItems = modes.map(mode => {
+    const Icon = icons[mode]
+    const label = t(mode)
+    return { id: mode, label, icon: <Icon />, onClick: () => save.mutate({
+      quick: true, name: nextViewName(label, tabKeys.map(tabName)), scope: canCreatePersonal ? 'personal' : 'shared',
+      mode, groupBy: mode === 'board' ? boardGroups[0] : undefined, filterOnly: false,
+    }) }
+  })
   function moveTab(id: string, index: number) {
     const start = tabKeys.indexOf(id)
     if (busy || start === index || start < 0 || index < 0 || index >= tabKeys.length) return
@@ -365,15 +414,17 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     <ButtonControl label={t('resetFilters')} appearance={{ ...action, size: 'md' }}
       onClick={() => change({ quick: undefined, checked: undefined })} />
   </div>
+  if (builtin || editable) tabCommands.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />,
+    disabled: busy, onClick: () => { save.reset(); show('rename') } })
   if (!unavailable && (presentation !== 'calendar' || hasDates)) {
-    commands.push({ id: 'search', label: t('search'), icon: <IconSearch />, onClick: () => show('search') })
-    if (search) commands.push({ id: 'clear', label: t('clearSearch'), onClick: () => change({ search: undefined, checked: undefined }) })
-    commands.push({ id: 'filter', label: t(filter ? 'filterActive' : 'filter'), icon: <IconFilter />, onClick: () => show('filter') })
+    queryCommands.push({ id: 'search', label: t('search'), icon: <IconSearch />, onClick: () => show('search') })
+    if (search) queryCommands.push({ id: 'clear', label: t('clearSearch'), onClick: () => change({ search: undefined, checked: undefined }) })
+    queryCommands.push({ id: 'filter', label: t(filter ? 'filterActive' : 'filter'), icon: <IconFilter />, onClick: () => show('filter') })
     if ((rows || presentation === 'board') && (order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))) {
-      commands.push({ id: 'sort', label: t('sortOrder'), onClick: () => show('sort') })
+      queryCommands.push({ id: 'sort', label: t('sortOrder'), onClick: () => show('sort') })
     }
     if (selected) {
-      for (const next of modes) if (next !== presentation) commands.push({
+      for (const next of modes) if (next !== presentation) modeCommands.push({
         id: next, label: t(next) + ' · ' + t('localMode'), onClick: () => {
           setStatus('connecting')
           updateSettings({ mode: next })
@@ -381,55 +432,59 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       })
     }
     if (rows) {
-      if (rows !== 'list') commands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
+      if (rows !== 'list') displayCommands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
       if (rows === 'list') {
-        commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
+        displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
         const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
-        commands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
+        displayCommands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
       }
-      if (rows === 'gallery') {
-        const image = appearance.image === 'avatar' ? 'cover' : 'avatar'
-        commands.push({ id: 'image', label: t(image), onClick: () => updateSettings({ image }) })
-        if (appearance.image === 'cover') {
+      if (rows === 'gallery' && availableImage) {
+        const shown = !!appearance.image
+        const hide = availableImage === 'avatar' ? 'hideAvatars' : 'hideCovers'
+        displayCommands.push({ id: 'image', label: t(shown ? hide : availableImage),
+          onClick: () => updateSettings({ image: shown ? 'none' : availableImage }) })
+        if (shown && availableImage === 'cover') {
           const format = appearance.format === 'portrait' ? 'square' : 'portrait'
-          commands.push({ id: 'format', label: t(format), onClick: () => updateSettings({ format }) })
+          displayCommands.push({ id: 'format', label: t(format), onClick: () => updateSettings({ format }) })
         }
       }
-      if (exchange || bulk || workflows.canSelect || checked) commands.push({ id: 'selection', label: t(checked ? 'stopSelecting' : 'selectRows'),
+      if (exchange || bulk || workflows.canSelect || checked) dataCommands.push({ id: 'selection', label: t(checked ? 'stopSelecting' : 'selectRows'),
         onClick: () => change({ checked: checked ? undefined : { items: new Map() } }) })
-      if (exchange) commands.push(exchange.command)
-      if (bulk) commands.push({ ...bulk.command, disabled: bulk.command.disabled || status !== 'ready' || !fields.length })
+      if (exchange) dataCommands.push(exchange.command)
+      if (bulk) dataCommands.push({ ...bulk.command, disabled: bulk.command.disabled || status !== 'ready' || !fields.length })
     } else {
-      commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
-      if (openLimit) commands.push({ id: 'wip', label: t('boardLimit'), onClick: () => openLimit() })
+      displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
+      if (openLimit) displayCommands.push({ id: 'wip', label: t('boardLimit'), onClick: () => openLimit() })
     }
-    if (group || presentation === 'table') commands.push({
+    if (group || presentation === 'table') displayCommands.push({
       id: 'colors', label: t(group ? 'boardColors' : 'tableColors'), onClick: () => show('colors'),
     })
     if (personal.own?.[active] || personal.resources?.[active] || personal.rowOrder?.[active] || layout) {
-      commands.push({ id: 'reset', label: t('myDisplayReset'), onClick: () => personal.reset(active) })
-      if (canPublish && personal.own?.[active]) commands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
+      defaultsCommands.push({ id: 'reset', label: t('myDisplayReset'), onClick: () => personal.reset(active) })
+      if (canPublish && personal.own?.[active]) defaultsCommands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
         onClick: () => show('publish') })
     }
-    if (canPublish && personal.defaults?.[active]) commands.push({ id: 'clearDefaults', label: t('clearDisplay'),
+    if (canPublish && personal.defaults?.[active]) defaultsCommands.push({ id: 'clearDefaults', label: t('clearDisplay'),
       disabled: busy || personal.busy || !!personal.failure, onClick: () => show('clearDefaults') })
   }
-  if (canCreate) commands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
+  if (canCreate) tabCommands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
   if (selected) {
-    if (editable) commands.push({ id: 'update', label: t('updateView'),
+    if (editable) tabCommands.push({ id: 'update', label: t('updateView'),
       disabled: saveDisabled || selected.scope === 'shared' && !canCreateShared && !filter, onClick: () => editor(true) })
-    if (editable && selected.scope === 'personal') commands.push({
+    if (editable && selected.scope === 'personal') tabCommands.push({
       id: 'share', label: t('sendCopy'), disabled: busy, onClick: () => show('share'),
     })
-    if (canCreatePersonal) commands.push(
+    if (canCreatePersonal) tabCommands.push(
       { id: 'star', label: t(starred ? 'unstarView' : 'starView'), disabled: busy, onClick: () =>
         adjust.mutate({ preferences: { ...preferences, favorites: starred ? favorites.filter(key => key !== active) : [...favorites, active] } }) },
       { id: 'default', label: t(defaultId === active ? 'unsetDefault' : 'makeDefault'), disabled: busy, onClick: () =>
         adjust.mutate({ preferences: { ...preferences, defaultId: defaultId === active ? undefined : active } }) },
     )
-    if (editable) commands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
+    if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
   }
-  if (props.admin && props.onConfigure) commands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
+  if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
+  const commands = commandGroups(tabCommands, queryCommands, displayCommands, modeCommands, dataCommands,
+    defaultsCommands, adminCommands, removeCommands)
   const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
   const rowExchange = !unavailable && rows && exchange
@@ -451,6 +506,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
       {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
+          galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
           {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
@@ -463,19 +519,16 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
       <ViewTabList barRef={barRef} data-shell="views" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
-        add={canCreate ? { label: t('addView'), disabled: saveDisabled, onClick: () => editor() } : undefined}>
+        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
+        add={canCreate ? { label: t('addView'), disabled: saveDisabled, items: addItems } : undefined}>
         {tabKeys.map((key, index) => {
           const tab = saved.get(key)
           const shared = tab?.scope === 'shared'
           const builtin = automatic.get(key)
           const kind = builtin?.mode ?? savedMode(key)
           return <SortableViewTab key={key} index={index} moveTab={moveTab} value={key}
-            name={tab?.name || builtin?.name || t(kind)} icon={icons[kind]} active={active === key}
-            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} actions={menu}
-            badge={<>
-              {favorites.includes(key) && <IconStarFilled aria-hidden className="size-icon-xs" />}
-              {shared && <IconUsers aria-hidden className="size-icon-xs" />}
-            </>} />
+            name={tabName(key)} icon={icons[kind]} active={active === key}
+            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} actions={menu} />
         })}
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}
       </ViewTabList>
@@ -498,7 +551,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}
     <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
-      className="shell-inset flex min-h-0 min-w-0 flex-1 flex-col outline-none">{content}</Tabs.Panel>
+      className={`shell-inset ${presentation === 'table' ? '' : 'shell-inset-top'} flex min-h-0 min-w-0 flex-1 flex-col outline-none`}>
+      <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
+    </Tabs.Panel>
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} fixedPipeline={!!pipeline} close={close} apply={updateSettings} />}
@@ -538,6 +593,15 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         lines={rows === 'table' ? appearance.lines : undefined} styles={styles} settings={options}
         canChoose={canChoose} sharedVisibility={canChoose && !personalView}
         busy={!!props.preferences && (personal.busy || !!personal.failure)} apply={applyColumns} />}
+      {dialog === 'rename' && (builtin || editable) &&
+        <RenameView key={key} initial={tabName(active)} dark={dark} pending={save.isPending} error={save.error}
+          close={() => { if (!save.isPending) { save.reset(); close() } }} rename={name => {
+            if (selected) save.mutate({ rename: selected, name })
+            else if (builtin) {
+              personal.rename(active, name === defaultName(active) ? undefined : name)
+              close()
+            }
+          }} />}
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
         shared={canCreateShared} sharedFilter={canShareFilter} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
         error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}

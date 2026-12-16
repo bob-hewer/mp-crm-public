@@ -6,7 +6,7 @@ import { addDays, addMonths, addWeeks, addYears, startOfDay, startOfISOWeek, sta
 import type en from '../../../resources/i18n/en/calendar.json'
 import type fields from '../../../resources/i18n/en/fields.json'
 import { color, type Tone } from '../order-theme'
-import type { CalendarSetup, CalendarViewGroup } from '../shell/ShellCalendar'
+import type { CalendarSetup } from '../shell/ShellCalendar'
 import type { ShellContext } from '../shell/ShellChrome'
 import type { CalendarRange } from '../shell/shell-records'
 import { gridClass } from './timeline-grid'
@@ -54,6 +54,11 @@ type Period = 'day' | 'week' | 'month' | 'year'
 type Layout = 'byHour' | 'byDay' | 'byMonth' | 'schedule'
 type Choice = { label: Layout; value: string }
 type Range = { label: Period; layouts: [Choice, ...Choice[]] }
+
+export type CalendarViewGroup = {
+  label: 'calendarView' | 'calendarRange'
+  options: { value: string; label: Period | 'fiveYears' | Layout }[]
+}
 
 function viewGroups(ranges: Range[]): CalendarSetup['groups'] {
   return view => {

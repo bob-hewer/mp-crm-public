@@ -24,7 +24,7 @@ import {
   describeLayout, disabledPriorityKey, fieldVisible, isAuditField, label, layoutFields, parseLayout, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
-  CardSectionsContext, canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
+  CardSectionsContext, canSwap, eligible, layoutPath, layoutQuery, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
   swapFields, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
@@ -104,10 +104,9 @@ export function CardLayout(props: Props) {
     contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
   const templates = task ? contextPages?.[0].templates : undefined
   const template = templates?.[cardVariant]
-  const queryKey = ['crm', 'layout', layoutPath(schema, variant, template), schema.revision, cardVariant]
+  const { queryKey, queryFn } = layoutQuery(schema, variant, cardVariant, template)
   const current = useQuery({
-    ...quiet, queryKey, enabled: !task || !contexts.isPending, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
-    queryFn: ({ signal }) => readLayout(schema, variant, signal, cardVariant, template),
+    ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
   })
   const selectedTemplate = current.data?.template
   const path = layoutPath(schema, variant, selectedTemplate)

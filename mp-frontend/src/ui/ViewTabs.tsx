@@ -2,9 +2,23 @@ import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconPlus, type Icon } from '@tabler/icons-react'
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { ActionMenu, type Command } from './ActionMenu'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
 import { controlFrame, defaultAppearance } from './control-appearance'
+
+// Undefined keeps standalone calendars inline. Null waits for the tab bar to mount.
+export const CalendarToolbarContext = createContext<HTMLDivElement | null | undefined>(undefined)
+export function useCalendarToolbar() {
+  return useContext(CalendarToolbarContext)
+}
+
+export function nextViewName(label: string, names: string[]) {
+  const used = new Set(names.map(name => name.trim().toLowerCase()))
+  let name = label
+  for (let suffix = 2; used.has(name.toLowerCase()); suffix++) name = `${label} ${suffix}`
+  return name
+}
 
 type Variant = 'underline' | 'pill'
 const TabVariant = createContext<Variant>('underline')
@@ -60,14 +74,15 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
-export function ViewTabList({ ref, barRef, label, add, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+export function ViewTabList({ ref, barRef, calendarRef, label, add, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
   ref?: Ref<HTMLDivElement>
   barRef?: Ref<HTMLDivElement>
+  calendarRef?: Ref<HTMLDivElement>
   label: string
   variant?: Variant
   tone?: 'primary' | 'neutral'
   dark?: boolean
-  add?: { label: string; onClick: () => void; disabled?: boolean }
+  add?: { label: string; disabled?: boolean } & ({ onClick: () => void } | { items: readonly Command[] })
   tools?: ReactNode
   endActions?: ReactNode
   reveal?: string
@@ -101,12 +116,20 @@ export function ViewTabList({ ref, barRef, label, add, reveal, tools, endActions
   // Let the action group move as a unit if it no longer fits beside the tabs.
   const narrowBar = endActions ? '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0' : ''
   const narrowTabs = endActions ? '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]' : ''
+  const addButton = add && <Button aria-label={add.label} onClick={'onClick' in add ? add.onClick : undefined} disabled={add.disabled}
+    className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50
+      ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]
+      ${endActions ? '@max-[18rem]:h-(--shell-tab-height)' : ''} ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height)' : ''}`}>
+    <IconPlus aria-hidden className={viewTabIcon} />
+  </Button>
   return (
     <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${narrowBar}
+      ${calendarRef ? '@max-[62rem]:h-auto @max-[62rem]:flex-wrap @max-[62rem]:gap-y-0' : ''}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
       ${pill ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) border-b border-divider bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
       <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
-        className={`flex h-full min-w-0 items-center overflow-x-auto ${narrowTabs} ${tools ? '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1' : ''} ${pill
+        className={`flex h-full min-w-0 items-center overflow-x-auto ${narrowTabs}
+          ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max' : ''} ${tools ? '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1' : ''} ${pill
           ? `relative isolate gap-1 rounded-lg p-1 ${dark ? 'bg-white/10' : 'bg-black/6'}`
           : 'gap-(--shell-tab-gap)'}`}>
         {pill && <Tabs.Indicator data-tab-pill="" className="pointer-events-none absolute top-(--active-tab-top) left-0
@@ -114,12 +137,12 @@ export function ViewTabList({ ref, barRef, label, add, reveal, tools, endActions
           motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out" />}
         <TabVariant value={variant}>{children}</TabVariant>
       </Tabs.List>
-      {add && <Hint hoverable={false} placement={{ side: 'bottom' }} content={add.label} trigger={
-        <Button aria-label={add.label} onClick={add.onClick} disabled={add.disabled}
-          className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50 ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)] ${endActions ? '@max-[18rem]:h-(--shell-tab-height)' : ''}`}>
-          <IconPlus aria-hidden className={viewTabIcon} />
-        </Button>
-      } />}
+      {add && addButton && ('items' in add
+        ? <ActionMenu label={add.label} trigger={addButton} items={add.items} placement={{ side: 'bottom', align: 'start' }}
+            appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }} />
+        : <Hint hoverable={false} placement={{ side: 'bottom' }} content={add.label} trigger={addButton} />)}
+      {calendarRef && <div ref={calendarRef} data-calendar-toolbar=""
+        className="me-1 flex min-w-[35rem] flex-1 items-center @max-[62rem]:me-0 @max-[62rem]:order-last @max-[62rem]:min-w-0 @max-[62rem]:basis-full @max-[62rem]:pb-1" />}
       {/* Keep the primary action outside the scrolling tablist. Secondary
           commands can wrap below it when a card narrows the available pane. */}
       {tools && <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 @max-2xl:order-last @max-2xl:basis-full @max-2xl:justify-end @max-2xl:pb-1">

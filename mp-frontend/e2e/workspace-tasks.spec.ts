@@ -164,7 +164,7 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.getByRole('tab', { name: 'Calendar' }).click()
   expect((await request).postDataJSON().sources[0]).toMatchObject({ object: 'Task', ...mapping })
   await expect(page.getByRole('button', { name: 'Planning', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Next day' })).toBeVisible()
+  await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'Next day' })).toBeVisible()
   await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
 })
 

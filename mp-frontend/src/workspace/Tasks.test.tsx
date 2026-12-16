@@ -193,7 +193,8 @@ it('remembers the Gantt scale and center date independently for each task scope'
   }
   const title = () => screen.getByRole('heading', { level: 2 }).textContent
   const all = show('all')
-  fireEvent.click(await screen.findByRole('button', { name: 'Week' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Calendar range' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Week' }))
   const previous = title()
   fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
   await waitFor(() => expect(title()).not.toBe(previous))

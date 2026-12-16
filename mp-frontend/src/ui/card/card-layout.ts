@@ -1,4 +1,5 @@
 // The card canvas is four half-units. The host adds its outer inset separately.
+export const panelInset = 10
 export const sectionHeading = 'h6'
 export const cardMetrics = {
   width: [640, 640, 1280],

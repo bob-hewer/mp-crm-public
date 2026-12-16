@@ -36,7 +36,7 @@ const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'te
 const views = { table: IconTable, list: IconList, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
 type View = keyof typeof views
 const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
-const imageModes = ['cover', 'avatar'] as const
+const imageModes = ['cover', 'avatar', 'none'] as const
 type GroupOption = typeof groupOptions[number]
 type Props = { view?: View; virtual?: boolean; completion?: boolean }
 type Stage = keyof typeof stages
@@ -301,8 +301,9 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     if (mode === 'gallery') return (
       <RecordGrid label={t('gallery')}>
         {data.map(row => (
-          <GalleryCard key={row.id} reference={<>№ {row.id}</>} title={row.title} onOpen={() => select(row.id)}
-            mode={imageMode} coverFormat={coverFormat} image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
+          <GalleryCard key={row.id} title={row.title} onOpen={() => select(row.id)}
+            mode={imageMode === 'none' ? undefined : imageMode} coverFormat={coverFormat}
+            image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
             fields={[
               { key: 'client', label: t('client'), value: row.client },
               { key: 'owner', label: t('owner'), value: row.owner },
@@ -371,9 +372,9 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         {current === 'gallery' && (
           <div className="flex flex-wrap gap-2">
             <SelectControl width="auto" label={t('image')} items={imageModes} value={imageMode}
-              itemLabels={{ cover: t('cover'), avatar: t('avatar') }} emptyLabel={t('cover')}
+              itemLabels={{ cover: t('cover'), avatar: t('avatar'), none: t('noImage') }} emptyLabel={t('noImage')}
               appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
-              onValueChange={value => setImageMode(value === 'avatar' ? value : 'cover')} />
+              onValueChange={value => setImageMode(imageModes.find(mode => mode === value) ?? 'none')} />
             {imageMode === 'cover' && <CoverFormatControl value={coverFormat} onChange={setCoverFormat} dark={dark} t={t} />}
           </div>
         )}

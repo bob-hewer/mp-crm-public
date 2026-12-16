@@ -159,8 +159,11 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
-/* The view starts directly under the tabs. Only the working pane owns
-   these insets, so a docked card keeps its full height and width. */
+/* The table meets the tab bar. Other views use the same inset on all sides. */
+@utility shell-inset-top {
+  padding-top: var(--shell-gutter);
+}
+
 @utility shell-inset {
   padding-inline: var(--shell-gutter);
   padding-bottom: var(--shell-gutter);

@@ -9,7 +9,7 @@ import type { FrameLabels } from './card-frame-labels'
 import type { FieldControl } from '../CrmField'
 import { FieldSet } from '../field-presentation'
 import { TextareaControl } from '../ValueControls'
-import { cardMetrics, changeMetric, initialCardLayout, type CardLayout } from './card-layout'
+import { cardMetrics, changeMetric, initialCardLayout, panelInset as inset, type CardLayout } from './card-layout'
 
 type PanelProps = {
   label: string
@@ -23,7 +23,6 @@ type PanelProps = {
 export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded }: PanelProps) {
   const panelId = useId()
   const [, min, max] = cardMetrics.width
-  const inset = 10
   const panel = useRef<HTMLElement>(null)
   const [available, setAvailable] = useState(window.innerWidth)
   useLayoutEffect(() => {

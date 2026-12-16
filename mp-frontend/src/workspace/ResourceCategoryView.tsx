@@ -5,7 +5,7 @@ import { useContext, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { page, request, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
@@ -63,31 +63,35 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
     <ButtonControl label={label('categorySettings')} appearance={action} iconOnly leading={<IconSettings />}
       onClick={() => open('ResourceSection', category.id)} />
   </>
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const calendarBar = view !== 'list' && rows.length > 0
   return <Tabs.Root value={view} onValueChange={value => change(categoryView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <ViewTabList data-shell="views" label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
+    <ViewTabList data-shell="views" calendarRef={calendarBar ? setToolbar : undefined} label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
       <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
       <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />
       <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />
     </ViewTabList>
-    <Tabs.Panel value={view} className="shell-inset flex min-h-0 flex-1 flex-col gap-2">
-      {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
-        query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :
-        !rows.length ? <p role="status">{label('none')}</p> : view === 'list' ?
-          <RecordList readOnly label={categoryName(category)} emptyLabel={label('none')} data={rows} rowId={row => row.id}>
-            {row => {
-              const limit = resourceLimit(row, sections)
-              const zone = row.ruleStates?.timeZone?.visible !== false && row.values.timeZone
-              const kind = row.ruleStates?.kind?.visible !== false && row.values.kind
-              return <RecordLine title={resourceName(row)} layout="twoLines" onOpen={() => open('PlanningResource', row.id)}
-                reference={null} person={null} amount={null} date={typeof zone === 'string' && zone}
-                detail={typeof limit === 'number' && label(wip ? 'taskWipLimit' : 'wipLimit') + ' · ' + limit}
-                status={(kind === 'person' || kind === 'place' || kind === 'equipment') && label(kind)} />
-            }}
-          </RecordList> : wip ?
-          <RoleTasks key={view} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken} open={open} rows={rows} timeline={view === 'timeline'} /> :
-          <Planning key={view + history.length} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken}
-            scope={{ category, resources: rows, refresh }} timeline={view === 'timeline'} />}
+    <Tabs.Panel value={view} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+      <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
+        {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
+          query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :
+          !rows.length ? <p role="status">{label('none')}</p> : view === 'list' ?
+            <RecordList readOnly label={categoryName(category)} emptyLabel={label('none')} data={rows} rowId={row => row.id}>
+              {row => {
+                const limit = resourceLimit(row, sections)
+                const zone = row.ruleStates?.timeZone?.visible !== false && row.values.timeZone
+                const kind = row.ruleStates?.kind?.visible !== false && row.values.kind
+                return <RecordLine title={resourceName(row)} layout="twoLines" onOpen={() => open('PlanningResource', row.id)}
+                  reference={null} person={null} amount={null} date={typeof zone === 'string' && zone}
+                  detail={typeof limit === 'number' && label(wip ? 'taskWipLimit' : 'wipLimit') + ' · ' + limit}
+                  status={(kind === 'person' || kind === 'place' || kind === 'equipment') && label(kind)} />
+              }}
+            </RecordList> : wip ?
+            <RoleTasks key={view} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken} open={open} rows={rows} timeline={view === 'timeline'} /> :
+            <Planning key={view + history.length} calendarKey={calendarKey} dark={dark} csrfToken={csrfToken}
+              scope={{ category, resources: rows, refresh }} timeline={view === 'timeline'} />}
+      </CalendarToolbarContext>
     </Tabs.Panel>
   </Tabs.Root>
 }

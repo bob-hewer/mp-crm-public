@@ -2,18 +2,22 @@ import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import type { RecordRow } from '../records'
+import { FieldSet } from '../ui/field-presentation'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
+import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
 import { listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
 import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
-import { automaticTabs, columnTotal, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
-  usePersonalDocument, useViewSettings } from './record-view-settings'
+import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
+  resolvePrimaryBoard, usePersonalDocument, useViewSettings } from './record-view-settings'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
 import { cardSections } from './card-layout-model'
-import type { Schema } from './schema'
+import { describeLayout, layoutFields, translateSchema, type Schema } from './schema'
 
 const first = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
@@ -90,16 +94,17 @@ it('offers only a visible, singular and self-referencing parent with projected i
 })
 
 async function open(views: object = data, model = schema, actions = ['read'], workflows: object[] = []) {
+  const client = new QueryClient()
   const calls = vi.fn(async (_url: string, _init: RequestInit) => Response.json(views))
   const discovery = vi.fn(async () => Response.json({ items: workflows }))
   const onOpen = vi.fn()
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url === '/api/web/actions' && init.method === 'GET' ? discovery() : calls(url, init))
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <RecordList dark={false} schema={model} item={{ object: model.object, navigation: true, actions }}
       csrfToken="session" open={onOpen} refresh={vi.fn()} />
   </QueryClientProvider></I18nProvider>)
-  return { calls, discovery, onOpen, tabs: within(await screen.findByRole('tablist', { name: 'Views' })) }
+  return { calls, client, discovery, onOpen, tabs: within(await screen.findByRole('tablist', { name: 'Views' })) }
 }
 
 it('uses one Shell tab bar for the table and real saved views, with the favorite first and default active', async () => {
@@ -133,11 +138,12 @@ const boardPage = (count: number) => Response.json({
 
 it('only adds enabled calendar and named pipeline tabs alongside saved views and respects creation rights', async () => {
   live()
-  const { tabs, calls } = await open({ ...data, canCreatePersonal: false }, { ...schema, fields: { name: field, starts,
+  const model = translateSchema({ ...schema, fields: { name: field, starts,
     route: { ...stage, settings: { options: ['sales', { key: 'support', label: 'Customer service' }] },
       attributes: [{ ...stage.attributes[0], key: 'route' }] }, stage },
     views: { calendarEnabled: true },
-    pipelines: [pipeline, { ...pipeline, key: 'support', label: 'Support', stages: ['done'], start: 'done' }] })
+    pipelines: [pipeline, { ...pipeline, key: 'support', label: 'Support', stages: ['done'], start: 'done' }] }, 'en')
+  const { tabs, calls } = await open({ ...data, canCreatePersonal: false }, model)
   expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')))
     .toEqual(['Table', 'Calendar', 'Sales', 'Customer service', 'Team', 'Mine'])
   expect(screen.queryByRole('button', { name: 'Add view' })).toBeNull()
@@ -146,6 +152,23 @@ it('only adds enabled calendar and named pipeline tabs alongside saved views and
   await screen.findByRole('region', { name: 'Kanban' })
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toMatchObject({
     groupBy: 'stage', columns: [{ value: 'done' }], query: { filter: { field: 'route', op: 'eq', value: 'support' } },
+  })
+})
+
+it('uses the pipeline name on its automatic board and localizes the missing legacy name', async () => {
+  const { tabs } = await open(data, { ...schema, fields: { name: field, stage },
+    pipelines: [{ ...pipeline, selector: undefined, key: 'main', label: '' }] })
+  expect(tabs.getByRole('tab', { name: 'Main pipeline' })).toBeVisible()
+})
+
+it('retains the primary board when a second pipeline is added and prefers explicit settings', () => {
+  const saved = { tabs: { 'pipeline:': { hidden: ['won'] } }, names: { 'pipeline:': 'Sales' }, order: ['pipeline:', 'table'] }
+  const resolved = resolvePrimaryBoard(saved, 'main')
+  expect(resolved).toEqual({ tabs: { 'pipeline:main': { hidden: ['won'] } }, names: { 'pipeline:main': 'Sales' },
+    order: ['pipeline:main', 'table'] })
+  expect(resolvePrimaryBoard({ ...saved, tabs: { ...saved.tabs, 'pipeline:main': { hidden: [] } },
+    order: [...saved.order, 'pipeline:main'] }, 'main')).toEqual({
+    ...resolved, tabs: { 'pipeline:main': { hidden: [] } }, order: ['table', 'pipeline:main'],
   })
 })
 
@@ -188,13 +211,54 @@ it('waits for explicit removal if an active quick filter disappears during a pre
   expect(screen.queryByRole('group', { name: 'Quick filters' })).toBeNull()
 })
 
+it('groups commands, shows a single leading icon and renames a saved view without applying draft filters', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const columns = [{ field: 'name', width: 246 }]
+  const sort = [{ field: 'name', desc: true }]
+  const source = { ...personal, columns, sort, filter }
+  const { calls, tabs } = await open({ ...data, items: [source, shared] })
+  expect(tabs.getByRole('tab', { name: 'Team' }).querySelectorAll('svg')).toHaveLength(1)
+  await userEvent.click(screen.getByRole('button', { name: /Remove · .*First/ }))
+  await userEvent.click(tabs.getByRole('button', { name: 'View options' }))
+  expect((await screen.findAllByRole('menuitem'))[0]).toHaveAccessibleName('Rename')
+  expect(within(screen.getByRole('menu')).getAllByRole('separator').length).toBeGreaterThan(2)
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Rename' }))
+  const updated = { ...source, name: 'Named', version: 2 }
+  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, shared] }))
+  await userEvent.clear(dialog.getByRole('textbox'))
+  expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled()
+  await userEvent.type(dialog.getByRole('textbox'), 'Named{Enter}')
+  await screen.findByRole('tab', { name: 'Named', selected: true })
+  const [url, init] = calls.mock.calls[1]
+  expect(url).toBe('/api/web/records/Order/views/' + personal.id)
+  expect(init.method).toBe('PUT')
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'Named', scope: 'personal', version: 1, filter, columns, sort })
+})
+
+it('allows a personal name on an automatic tab and lists a configured calendar for quick creation', async () => {
+  const { calls } = await open({ ...data, items: [] }, { ...schema, fields: { name: field, starts },
+    views: { scheduleStartField: 'starts' } })
+  await option('Rename')
+  await userEvent.type(screen.getByRole('textbox', { name: 'View name' }), ' A{Enter}')
+  await screen.findByRole('tab', { name: 'Table A', selected: true })
+  expect(calls).toHaveBeenCalledTimes(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Add view' }))
+  expect(await screen.findByRole('menuitem', { name: 'Calendar' })).toBeVisible()
+})
+
 it('offers a manual board by any eligible field without a pipeline, and no calendar just because a date exists', async () => {
   live()
   const { calls, tabs } = await open({ ...data, items: [] }, { ...schema, views: { kanbanEnabled: false },
     fields: { name: field, starts, stage, priority: { ...stage, settings: { options: ['low', 'high'], allowCustomOptions: true },
       attributes: [{ ...stage.attributes[0], key: 'priority' }] } } })
   expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual(['Table'])
-  fireEvent.click(screen.getByRole('button', { name: 'Add view' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Add view' }))
+  expect(await screen.findByRole('menuitem', { name: 'Kanban' })).toBeVisible()
+  expect(screen.queryByRole('menuitem', { name: 'Calendar' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await userEvent.keyboard('{Escape}')
+  await option('Save view')
   const dialog = within(await screen.findByRole('dialog', { name: 'Save view' }))
   expect(dialog.getByRole('button', { name: 'Save view' })).toBeDisabled()
   await userEvent.click(dialog.getByRole('combobox', { name: 'View type' }))
@@ -250,15 +314,10 @@ it('creates independent list tabs, reopens the last one on reload and recovers t
   </QueryClientProvider></I18nProvider>)
   const firstVisit = mount()
   await screen.findByRole('tab', { selected: true, name: 'Team' })
-  for (const name of ['Morning', 'Evening']) {
+  for (const name of ['List', 'List 2']) {
     await userEvent.click(screen.getByRole('button', { name: 'Add view' }))
-    const dialog = within(await screen.findByRole('dialog', { name: 'Save view' }))
-    await userEvent.type(dialog.getByRole('textbox'), name)
-    if (name === 'Morning') {
-      await userEvent.click(dialog.getByRole('combobox', { name: 'View type' }))
-      await userEvent.click(await screen.findByRole('option', { name: 'List' }))
-    }
-    await userEvent.click(dialog.getByRole('button', { name: 'Save view' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'List' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     await screen.findByRole('tab', { selected: true, name })
   }
   await waitFor(() => expect(snapshot.personal.values['recordViews.Order']).toEqual({ tabs: {
@@ -266,7 +325,7 @@ it('creates independent list tabs, reopens the last one on reload and recovers t
   } }))
   firstVisit.unmount()
   const reload = mount()
-  await screen.findByRole('tab', { selected: true, name: 'Evening' })
+  await screen.findByRole('tab', { selected: true, name: 'List 2' })
   await option('Single line')
   reload.unmount()
   catalog.items.pop()
@@ -280,7 +339,7 @@ it('does not offer writes when the saved view API is in read-only mode', async (
     preferences: { ...data.preferences, defaultId: second } })
   await userEvent.click(tabs.getByRole('button', { name: 'View options' }))
   await screen.findByRole('menuitem', { name: 'Columns' })
-  for (const name of ['Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
+  for (const name of ['Rename', 'Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
 })
@@ -423,6 +482,27 @@ it('finishes both writes when leaving the table before the administrator save re
   expect(screen.queryByRole('checkbox', { name: 'name' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
   expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
+})
+
+it('keeps personal names separate from published appearance and supports restoring the system name', async () => {
+  const { people, workspace } = columnPreferences()
+  const client = new QueryClient()
+  const { result } = renderHook(() => useViewSettings('Order', useWorkspacePreferences('admin', 'session')), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(result.current.defaults?.table).toBeDefined())
+  act(() => result.current.rename('table', '  My orders  '))
+  await waitFor(() => expect(result.current.busy).toBe(false))
+  const names = { table: 'My orders' }
+  expect(result.current.names).toEqual(names)
+  expect(people.admin.values['recordViews.Order']).toMatchObject({ names })
+  expect(publishedViewSettings.safeParse({ names }).success).toBe(false)
+  await act(async () => { await result.current.publish('table', { image: 'none' }) })
+  await waitFor(() => expect(result.current.defaults?.table.image).toBe('none'))
+  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { image: 'none' } } })
+  act(() => result.current.rename('table', undefined))
+  await waitFor(() => expect(people.admin.values['recordViews.Order']).not.toHaveProperty('names'))
+  expect(result.current.names).toEqual({})
 })
 
 it.each([false, true])('drains rapid resizes alongside section preferences after leaving (clearing defaults: %s)', async clear => {
@@ -809,8 +889,8 @@ function live() {
       const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
       act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
     }
-    page(selection: number, title: string, nextCursor = '', version = 1) {
-      const row = { version, id: first, values: { name: title } }
+    page(selection: number, title: string, nextCursor = '', version = 1, image?: Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates'>) {
+      const row = { version, id: first, values: { name: title }, ...image }
       this.publish(selection, version, { order: [first], items: [row], total: 2, nextCursor })
     }
     window(selection: number, offset: number, count: number, total: number, version = 1) {
@@ -1056,6 +1136,113 @@ it('edits tags in a list with the current row grant and sends only the tag keys 
   expect(screen.queryByRole('group', { name: 'Tags' })).toBeNull()
 })
 
+it('requires a visible card image field with an enabled mode before offering a gallery preview', () => {
+  const preview = (mode: string, presentation: Record<string, boolean> = {}) => galleryImage({ ...schema, fields: {
+    photo: { ...field, type: 'image', settings: { mode, presentation } },
+  } })
+  expect(galleryImage(schema)).toBeUndefined()
+  expect(preview('none')).toBeUndefined()
+  expect(preview('avatar', { list: false })).toBeUndefined()
+  expect(preview('cover', { compact: false, detail: false })).toBeUndefined()
+  expect(preview('avatar', { detail: false })).toEqual({ field: 'photo', mode: 'avatar' })
+  expect(preview('cover', { compact: false })).toBeUndefined()
+})
+
+const compactPath = '/api/web/records/Order/layouts/compact'
+const photo = { ...field, type: 'image', attributes: [{ ...field.attributes[0], key: 'photo', kind: 'json' }] }
+const withPhoto = { ...schema, titleField: 'name', fields: { name: field, photo: { ...photo, settings: { mode: 'avatar' } } } }
+
+it.each(['avatar', 'cover'])('shows only authorized gallery %ss, dropping the projection while hidden', async mode => {
+  const connect = live()
+  const { calls } = await open(data, { ...schema, fields: { name: field, photo: { ...photo, settings: { mode } } } })
+  expect(calls).toHaveBeenCalledOnce()
+  calls.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await option('Gallery · for me')
+  await waitFor(() => expect(calls.mock.calls[1]?.[0]).toBe(compactPath))
+  const gallery = await waitFor(connect)
+  const shown = { fields: ['name', 'photo'], includeAvatar: mode === 'avatar', includeCover: mode === 'cover' }
+  const variant = { id: second, width: 100, height: 100 }
+  const image = mode === 'avatar' ? { avatar: variant } : { cover: variant }
+  expect(gallery.sent.at(-1)).toMatchObject({ query: shown })
+  gallery.page(1, 'First', '', 1, image)
+  const card = await screen.findByRole('article')
+  expect(card.querySelector('[data-image-mode]')).toHaveAttribute('data-image-mode', mode)
+  expect(card.querySelector('dl')).toBeNull()
+  gallery.page(1, 'First', '', 2, { ...image, ruleStates: { photo: { visible: false } } })
+  expect(card.querySelector('[data-image-mode]')).toBeNull()
+  await option('Hide ' + mode + 's')
+  expect(gallery.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false } })
+  gallery.page(2, 'First', '', 2, image)
+  expect((await screen.findByRole('article')).querySelector('[data-image-mode]')).toBeNull()
+  await option('Show ' + mode + 's')
+  expect(gallery.sent.at(-1)).toMatchObject({ query: shown })
+  gallery.page(3, 'First', '', 2)
+  expect((await screen.findByRole('article')).querySelector('[data-image-mode]')).toBeNull()
+  expect(gallery.close).not.toHaveBeenCalled()
+  expect(calls).toHaveBeenCalledTimes(2)
+})
+
+it.each(['omitted', 'denied'])('reuses the list socket without requesting a gallery image when the compact placement is %s', async reason => {
+  const connect = live()
+  const { calls } = await open(data, withPhoto)
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First')
+  let resolve!: (response: Response) => void
+  calls.mockReturnValueOnce(new Promise<Response>(ready => { resolve = ready }))
+  await option('Gallery · for me')
+  expect(calls.mock.calls[1][0]).toBe(compactPath)
+  expect(socket.close).not.toHaveBeenCalled()
+  expect(socket.sent).toHaveLength(1)
+  expect(screen.queryByText('First')).toBeNull()
+  const content = describeLayout({ ...withPhoto, fields: { name: field } })
+  resolve(reason === 'denied' ? new Response(null, { status: 403 }) : Response.json({
+    schema: withPhoto, layout: { revision: schema.revision, version: 1, content, fields: layoutFields(content) },
+  }))
+  const card = await screen.findByRole('article')
+  expect(card).toHaveTextContent('First')
+  expect(card.querySelector('[data-image-mode]')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  expect(screen.queryByRole('menuitem', { name: /avatars|covers/ })).toBeNull()
+  expect(socket.close).not.toHaveBeenCalled()
+  expect(socket.sent).toHaveLength(1)
+})
+
+it('drops gallery thumbnails after the side card publishes a layout without its image', async () => {
+  const connect = live()
+  const { calls, client } = await open(data, withPhoto)
+  calls.mockImplementation(async (url, init) => {
+    if (url.endsWith('/comments')) return Response.json({ items: [] })
+    if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
+    return new Response(null, { status: 404 })
+  })
+  await option('Gallery · for me')
+  const gallery = await waitFor(connect)
+  const image = { avatar: { id: second, width: 100, height: 100 } }
+  gallery.page(1, 'First', '', 1, image)
+  expect((await screen.findByRole('article')).querySelector('[data-image-mode]')).toBeInTheDocument()
+  function Editor() {
+    const [editing, configure] = useState(false)
+    return <CardLayout dark={false} schema={withPhoto} expanded={false} admin csrfToken="session" version={1}
+      row={{ object: schema.object, id: first, values: { name: 'First', photo: null } }}
+      editing={editing} configure={configure} writable={false} issues={[]} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <FieldSet locale="en" usage="card"><Editor /></FieldSet>
+  </QueryClientProvider></I18nProvider>)
+  const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+  await click('Card layout')
+  await click('Field options photo')
+  await click('Remove photo')
+  expect(gallery.sent).toHaveLength(1)
+  await click('Publish layout')
+  await waitFor(() => expect(gallery.sent).toHaveLength(2))
+  expect(gallery.sent[1]).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false } })
+  gallery.page(2, 'First', '', 2, image)
+  expect((await screen.findByRole('article')).querySelector('[data-image-mode]')).toBeNull()
+  expect(gallery.close).not.toHaveBeenCalled()
+})
+
 it('uses live selection and actual short-page offsets in the list, then opens a gallery record', async () => {
   const connect = live()
   const filter = { field: 'name', op: 'eq', value: 'First' }
@@ -1077,12 +1264,12 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   list.page(3, 'First', 'next')
   await option('Gallery · for me')
   expect(list.close).not.toHaveBeenCalled()
-  expect(list.sent).toHaveLength(4)
-  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: true, offset: 0, filter, sort } })
+  expect(list.sent).toHaveLength(3)
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false, offset: 0, filter, sort } })
   expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
-  expect(screen.queryByText('First')).toBeNull()
-  list.page(4, 'First')
-  const card = within(await screen.findByRole('article'))
+  const article = await screen.findByRole('article')
+  expect(article.querySelector('[data-image-mode]')).toBeNull()
+  const card = within(article)
   await userEvent.click(card.getByRole('button', { name: 'First' }))
   expect(onOpen).toHaveBeenCalledWith(first)
   calls.mockResolvedValueOnce(Response.json({ count: 1, token: second }))

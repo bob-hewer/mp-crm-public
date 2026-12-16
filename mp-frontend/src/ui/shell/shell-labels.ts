@@ -49,3 +49,8 @@ export function sectionOf(key: ObjectKey): Section {
   if (key === 'calendar') return key
   return lists.some(list => list === key) ? 'tasks' : 'crm'
 }
+
+// Preview rows share a sample date range, but only scheduled objects use it.
+export function hasSchedule(object: ObjectKey) {
+  return object === 'deals' || object === 'projects' || sectionOf(object) === 'tasks'
+}
