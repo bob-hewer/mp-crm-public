@@ -25,7 +25,7 @@ import { Board } from './Boards'
 import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
 import { publishedViewSettings } from './record-view-settings'
-import { workspaceQuery } from './preferences'
+import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns } from './useRelationColumns'
 import { useCardDisplay } from './useCardRelations'
@@ -354,7 +354,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
     const group = tabs?.board?.groupBy ?? schema.views?.kanbanField ?? schema.pipelines?.[0]?.field ?? groups[0]
     if (mode === 'kanban' && groups.includes(group)) {
-      return <Board {...common} item={catalog.data?.items.find(entry => entry.object === object)}
+      return <Board {...common} editCatalog={canEditMetadata(snapshot)} item={catalog.data?.items.find(entry => entry.object === object)}
         options={{ ...tabs?.board, groupBy: group, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs?.board?.boardOrder }} />
     }
     if (mode === 'calendar' && (tabs?.calendar?.calendar || schema.views?.scheduleStartField && defaultMapping(schema))) {

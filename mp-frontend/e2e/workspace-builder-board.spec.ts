@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { catalogColors } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
 
 const revision = 'a'.repeat(64)
@@ -759,13 +760,22 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
 
 test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  let modelRevision = candidate
   const colors = ['#FBEAAC', '#19355A', '#C17C52']
   const phase = { ...fields.phase, settings: { ...fields.phase.settings,
     optionSource: { kind: 'catalog', catalogId: savedId },
     options: choices.map((choice, index) => ({ ...choice, color: colors[index] })) } }
+  const catalog = {
+    key: 'stages', name: 'Этапы', names: { ru: 'Этапы', en: 'Stages' },
+    options: [
+      { ...phase.settings.options[0], id, label: 'Новый', labels: { ru: 'Новый', en: 'New' }, order: 1, icon: 'star' },
+      ...phase.settings.options.slice(1),
+      { key: 'archive', label: 'Archive', active: false, description: 'Retired stage' },
+    ],
+  }
   const primary = { ...stages[0], key: 'main', label: '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: [primary],
+    object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -782,18 +792,18 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.route('**/api/web/admin/workspace', route => {
     const body = route.request().postDataJSON()
     expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { board: imported, 'pipeline:main': {
-      groupBy: 'phase', boardPipeline: 'main', colorColumns: true, laneColors: [{ key: 'new', color: colors[1] }],
+      groupBy: 'phase', boardPipeline: 'main', colorColumns: true,
       boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
     } } } } })
     state.workspace = { ...body, revision: 2 }
     return route.fulfill({ json: state })
   })
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: modelRevision, items: [object] } }))
   await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
     items: [preset], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
-    scope, columns: route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+    scope: { ...scope, revision: modelRevision }, columns: route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
       value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
@@ -810,8 +820,20 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.route('**/api/web/admin/metadata**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: {
-      revision: candidate, relationTargets: [], fieldTypes: [], objects: [item],
+      revision: modelRevision, relationTargets: [], fieldTypes: [], objects: [item],
+      optionCatalogs: { [savedId]: { ...catalog, pipelineBound: true, readOnly: false } },
     } })
+    if (req.url().endsWith('/catalogs')) {
+      expect(req.method()).toBe('PUT')
+      expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      expect(modelRevision).toBe(revision)
+      expect(req.postDataJSON()).toEqual({ revision, id: savedId, ...catalog,
+        options: [{ ...catalog.options[0], color: 'lime' }, ...catalog.options.slice(1)] })
+      catalog.options = req.postDataJSON().options
+      phase.settings.options[0].color = req.postDataJSON().options[0].color
+      modelRevision = 'c'.repeat(64)
+      return route.fulfill({ json: { revision: modelRevision } })
+    }
     if (req.url().endsWith('/preview')) {
       reviewed = req.postData()
       expect(req.postDataJSON()).toEqual({ revision: candidate, objects: { Deal: { ...source, settings: { ...source.settings,
@@ -820,6 +842,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
     }
     expect(req.postData()).toBe(reviewed)
     published = true
+    modelRevision = revision
     return route.fulfill({ json: { revision } })
   })
   await page.goto('/crm/Deal')
@@ -855,16 +878,10 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   const editor = page.getByRole('dialog', { name: 'Kanban colors' })
   const headers = editor.getByRole('switch', { name: 'Color column headers' })
   await expect(headers).not.toBeChecked()
-  await editor.getByRole('button', { name: 'Cancel' }).click()
-  const color = first.getByRole('button', { name: 'Column color · New' })
-  await color.click()
-  const palette = page.getByRole('group', { name: 'Colors' })
-  await expect(palette.getByRole('button')).toHaveCount(3)
-  await expect(palette.getByRole('button', { name: colors[0] })).toHaveAttribute('aria-pressed', 'true')
-  await expect(palette.getByRole('button', { name: 'lime' })).toHaveCount(0)
-  await palette.getByRole('button', { name: colors[1] }).click()
+  await headers.click()
+  await editor.getByRole('button', { name: 'Apply' }).click()
   await expect.poll(() => state.personal.revision).toBe(3)
-  expect((await renderedColors(marker('New')))[0]).toEqual([25, 53, 90, 255])
+  expect((await renderedColors(marker('New')))[0]).toEqual(original[0])
   await editColors()
   await expect(headers).toBeChecked()
   await editor.getByRole('combobox', { name: 'Card color' }).click()
@@ -873,8 +890,8 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
   await editor.getByRole('button', { name: 'Apply' }).click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  await expect(first).toHaveCSS('border-top-color', 'rgb(25, 53, 90)')
-  await expect(marker('New')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
+  await expect(first).toHaveCSS('border-top-color', 'rgb(251, 234, 172)')
+  await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(status).toHaveCount(0)
   await board.hover()
   await menu.click()
@@ -919,7 +936,31 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.reload()
   await expect(columns.first()).toHaveAttribute('aria-label', 'Won')
   await expect(first.getByRole('article')).toHaveText('AcmeNew')
-  await expect(marker('New')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
+  await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
+
+  const color = first.getByRole('button', { name: 'Column color · New' })
+  await color.click()
+  const palette = page.getByRole('group', { name: 'Colors' })
+  await expect(palette.getByRole('button')).toHaveText(catalogColors)
+  const lime = palette.getByRole('button', { name: 'lime', exact: true })
+  await lime.click()
+  await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
+  await expect(first).toHaveAttribute('style', /--color-lime-500/)
+  await page.reload()
+  await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
+  await expect(marker('Won')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
+  await color.click()
+  await expect(lime).toHaveAttribute('aria-pressed', 'true')
+  expect(state.personal.revision).toBe(6)
+  expect(state.workspace.revision).toBe(2)
+
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [] } }))
+  await page.goto('/crm/settings/catalogs')
+  await page.getByText('Stages', { exact: true }).click()
+  const choice = page.getByRole('group', { name: 'Color and icon · new', exact: true })
+  await choice.getByRole('button', { name: 'Choose color' }).click()
+  await expect(palette.getByRole('button')).toHaveText(catalogColors)
+  await expect(lime).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('issues an invitation on demand and drops its link when the administrator closes Accounts', async ({ page }) => {

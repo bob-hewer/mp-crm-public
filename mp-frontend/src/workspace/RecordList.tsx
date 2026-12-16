@@ -23,7 +23,7 @@ import { useShellLabels } from '../ui/shell/shell-labels'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { defaultPipelineLabel } from './pipeline'
 import { useWorkspaceState } from './workspace-state'
-import type { ViewSource, WorkspaceSnapshot } from './preferences'
+import { canEditMetadata, type ViewSource, type WorkspaceSnapshot } from './preferences'
 import { Filter, FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
@@ -195,7 +195,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const group = presentation !== 'board' ? undefined :
     options.groupBy && boardGroups.includes(options.groupBy) ? options.groupBy : boardGroups[0]
   const workspace = props.preferences?.read.data
-  const editModel = props.admin || workspace?.adminActions?.metadata?.includes('read') && workspace.adminActions.metadata.includes('update')
+  const editModel = props.admin || canEditMetadata(workspace)
   const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
     ? (stage?: string, editStage?: boolean) => setLimit({ field: group, stage, editStage }) : undefined
   const gallery = useGalleryImage(schema, presentation === 'gallery')
@@ -499,7 +499,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       <Calendar key={active} calendarKey={'view.' + schema.object + '.' + active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
-    presentation === 'board' ? <Board {...input} {...settings} fixedPipeline={!!pipeline} order={order} openLimit={openLimit} decoration={decoration} /> :
+    presentation === 'board' ? <Board {...input} {...settings} editCatalog={editModel} fixedPipeline={!!pipeline} order={order} openLimit={openLimit} decoration={decoration} /> :
     presentation === 'analytics' ? <Analytics {...input} {...settings} /> : <>
       {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
         <ButtonControl label={t('reload')} appearance={action} onClick={reloadRows} /></div>}
@@ -556,7 +556,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     </Tabs.Panel>
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
-        settings={options} groupBy={group} fixedPipeline={!!pipeline} close={close} apply={updateSettings} />}
+        settings={options} groupBy={group} close={close} apply={updateSettings} />}
       {canPublish && (dialog === 'publish' || dialog === 'clearDefaults') && <MessageDialog open dark={dark}
         size="md" tone="warning" onClose={close} title={t(dialog === 'publish' ? 'publishDisplay' : 'clearDisplay')}
         description={t(dialog === 'clearDefaults' ? 'clearDisplayHint' : publishable ? 'publishDisplayHint' : 'privateDisplay')}

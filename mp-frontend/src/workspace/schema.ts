@@ -69,6 +69,12 @@ export function options(field: FieldInfo): { key: string; label: string; active:
   })
 }
 
+export function catalogOf(field: FieldInfo) {
+  const source = field.settings?.optionSource
+  if (source && typeof source === 'object' && !Array.isArray(source) && source.kind === 'catalog' &&
+    typeof source.catalogId === 'string') return source.catalogId
+}
+
 // A removed catalog choice stays in the record. Only a new selection replaces
 // the stored value. A later list revision can therefore reveal the same key.
 export function catalogOnly(field: FieldInfo) {

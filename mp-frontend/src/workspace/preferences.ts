@@ -27,6 +27,11 @@ export const workspaceSnapshot = z.object({
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 
+export function canEditMetadata(snapshot?: WorkspaceSnapshot) {
+  const permissions = snapshot?.adminActions?.metadata
+  return snapshot?.canManage === true || !!permissions?.includes('read') && permissions.includes('update')
+}
+
 const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
 const cardMode = z.enum(['panel', 'expanded', 'dialog'])
 const openingPolicy = z.partialRecord(cardSource, z.strictObject({ view: cardMode.optional(), create: cardMode.optional() }))

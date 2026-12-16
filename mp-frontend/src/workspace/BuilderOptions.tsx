@@ -8,7 +8,7 @@ import { legacyPriority, optionLabel, type CatalogOption, type CatalogValue } fr
 import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { catalogLabels, objectValue, priorityCatalog, receipt, setting, type Manager, type Settings } from './builder-model'
+import { catalogLabels, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { storeTagCatalog, tagCatalog, type TagCatalog } from './tag-catalog'
 
@@ -119,7 +119,7 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
       const options = serializeOptions(list?.options ?? [], value.options)
       const body = { revision: source.revision, id: source.id, key: value.key || undefined,
         name: renamed ? value.name : list?.name ?? value.name, names: renamed ? undefined : list?.names, options }
-      return receipt.parse(await request('admin/metadata/catalogs', { method: 'PUT', csrfToken, body }))
+      return saveOptionCatalog(csrfToken, body)
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm'] }),
   })

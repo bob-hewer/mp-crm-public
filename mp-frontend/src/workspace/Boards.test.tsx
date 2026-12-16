@@ -5,10 +5,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board } from './Boards'
-import { RecordColors } from './RecordColors'
+import { withOptionColor } from './RecordColors'
 import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
-import { shareableSettings } from './record-view-settings'
+import { publishedViewSettings, shareableSettings } from './record-view-settings'
 import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -113,7 +113,7 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-    groupBy: 'channel', hidden: [], laneOrder: [], laneColors: [], createInOptions: ['Online'],
+    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
   }))
 })
 
@@ -228,8 +228,7 @@ it('projects color dependencies once without exposing them as card details, and 
   const flagged = { ...row, values: { ...row.values, flag: 'urgent' }, ruleStates: { name: { visible: false } } }
   const decoration = colorPlan(model, [], { mode: 'field', field: 'flag' })
   const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [flagged], total: 1 }] }),
-    { schema: model, decoration, options: { groupBy: 'phase', hidden: ['done', null],
-      laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '600' } }] } })
+    { schema: model, decoration, options: { groupBy: 'phase', hidden: ['done', null] } })
   const card = await screen.findByRole('article')
   expect(card).toHaveTextContent(id)
   expect(card).not.toHaveTextContent('Acme')
@@ -256,6 +255,7 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
   expect(suppressed.querySelector('.tag-frame')).toBeNull()
   expect(lane.style.borderTopColor).toBe('#FBEAAC')
   expect(lane.style.backgroundColor).toBe('')
+  expect(within(lane).queryByRole('button', { name: 'Column color · New' })).toBeNull()
   const heading = within(lane).getByRole('heading', { name: 'New' })
   expect(heading.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#FBEAAC')
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
@@ -264,10 +264,10 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
 it('leaves non-stage columns neutral when their colors are disabled, even with a saved lane override', async () => {
   const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
   mount(Board, () => ({ scope, boardVersion: 1, columns: [{ items: [row], total: 1 }] }),
-    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: {
+    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: publishedViewSettings.parse({ tabs: { board: {
       groupBy: 'phase', hidden: [null], colorColumns: false, boardOrder: 'manual',
       laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '200' } }],
-    } })
+    } } }).tabs?.board })
   const lane = await screen.findByRole('region', { name: 'New' })
   expect(lane.style.borderTopColor).toBe('')
   expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
@@ -285,27 +285,21 @@ it('reorders only visible columns and retains hidden keys when moving a heading'
   expect(updateSettings).toHaveBeenCalledWith({ groupBy: 'phase', laneOrder: ['Last', 'Hidden', 'First', null] })
 })
 
-it('previews the inherited option color instead of selecting a palette override until the user chooses one', async () => {
-  const user = userEvent.setup()
-  const apply = vi.fn()
-  const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
-  render(<I18nProvider i18n={createI18n(['en'])}>
-    <RecordColors {...props} schema={{ ...schema, fields: { ...schema.fields, phase } }} groupBy="phase" settings={{}}
-      views={[]} close={vi.fn()} apply={apply} />
-  </I18nProvider>)
-  const dialog = await screen.findByRole('dialog', { name: 'Kanban colors' })
-  await user.click(within(dialog).getByRole('button', { name: 'Customize column colors' }))
-  const dot = await within(dialog).findByRole('button', { name: 'Column color · New' })
-  const marker = () => dot.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor
-  expect(marker()).toBe('#19355A')
-  await user.click(dot)
-  await user.click(await screen.findByRole('button', { name: 'primary' }))
-  expect(marker()).toContain('--color-role-primary')
-  await user.click(dot)
-  await user.click(await screen.findByRole('button', { name: 'Use option color' }))
-  expect(marker()).toBe('#19355A')
-  await user.click(within(dialog).getByRole('button', { name: 'Apply' }))
-  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ laneColors: [] }))
+it('drops both legacy column color formats without losing shared display settings', () => {
+  const view = { groupBy: 'phase', laneOrder: ['done', 'new'], colorColumns: true }
+  const laneColors = [{ key: 'new', tone: { palette: 'amber', shade: '600' } }, { key: 'done', color: 'lime' }]
+  expect(publishedViewSettings.parse({ tabs: { board: { ...view, laneColors } } })).toEqual({ tabs: { board: view } })
+})
+
+it('preserves the original catalog when coloring a string option and refuses protected or missing choices', () => {
+  const other = { key: 'done', label: 'Done', icon: 'star', active: false }
+  const list = { name: 'Stage', options: ['new', other], pipelineBound: true }
+  expect(withOptionColor(list, 'new', 'primary')).toEqual({
+    name: 'Stage', options: [{ key: 'new', label: 'new', color: 'primary' }, other],
+  })
+  expect(list.options).toEqual(['new', other])
+  expect(() => withOptionColor({ ...list, readOnly: true }, 'new', 'primary')).toThrow(expect.objectContaining({ status: 403 }))
+  expect(() => withOptionColor(list, 'gone', 'primary')).toThrow(expect.objectContaining({ status: 409 }))
 })
 
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {

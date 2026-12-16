@@ -25,7 +25,7 @@ import {
   automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
-import { columnPalette, laneAppearance } from './RecordColors'
+import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import type { Edge } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
@@ -50,6 +50,7 @@ type Props = Screen & {
   options?: ViewSettings
   fixedGroup?: string
   fixedPipeline?: boolean
+  editCatalog?: boolean
   updateSettings?: (patch: ViewSettings) => void
   openLimit?: (stage?: string, editStage?: boolean) => void
   decoration?: ColorPlan
@@ -110,7 +111,7 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGrou
   return <Modal open onClose={close} title={t('viewSettings')}>
     <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
       {!fixedPipeline && !fixedGroup && <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
-        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneColors: [], laneOrder: [],
+        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneOrder: [],
           createInOptions: [], ...(settings.boardPipeline && { boardPipeline: '' }) })} />}
       <Choice dark={dark} label={b('order')} items={['automatic', 'manual']} display={b}
         value={settings.boardOrder ?? 'automatic'} change={value => setDraft({ ...draft, boardOrder: value === 'manual' ? 'manual' : 'automatic' })} />
@@ -193,6 +194,7 @@ export function Board(input: Props) {
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
   const groupBy = input.fixedGroup ?? (options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0])
+  const colors = useColumnColors(input, input.editCatalog && groupBy ? schema.fields[groupBy] : undefined)
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
   const criteria = boardSelection(schema, props.criteria, options?.boardPipeline)
   const all = boardLanes(schema, groupBy, options, !!input.fixedPipeline, b).filter(group => !input.fixedGroup || group.value !== null)
@@ -210,10 +212,12 @@ export function Board(input: Props) {
     && Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
+    {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
-        <Columns {...props} moveColumn={moveColumn} criteria={criteria} key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
+        <Columns {...props} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
+          key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
       </DatasetSubscriptions>}
   </FieldSet>
 }
@@ -226,7 +230,10 @@ export function LoadError({ error, dark, reload }: { error: unknown; dark: boole
 
 type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
 
-function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void }) {
+function Columns(props: Props & {
+  groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
+  colorEditor?: ColumnColorEditor
+}) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
   const { b, t, action, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
@@ -300,7 +307,6 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
-  const palette = columnPalette(schema.fields[groupBy])
   const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
@@ -333,7 +339,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const pipeline = stage !== null && pipelineStages.has(stage)
-    const appearance = laneAppearance(dark, group, palette, groupBy, props.options, props.updateSettings, pipeline)
+    const appearance = laneAppearance(group, pipeline || props.options?.colorColumns !== false, props.colorEditor)
     // SQL emits no group for an empty lane. Keep null distinct from zero
     // for a nonempty selection whose measured values are unavailable.
     const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null

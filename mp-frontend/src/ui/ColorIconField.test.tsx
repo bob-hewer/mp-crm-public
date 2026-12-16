@@ -4,31 +4,27 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { catalogColors } from './catalog-colors'
 import { catalogIconNames } from './CatalogIcon'
 import { ColorIconField, ColorPicker, colorAccent, type ColorIconValue } from './ColorIconField'
 
 afterEach(() => vi.restoreAllMocks())
 
-it('opens only the supplied catalog colors from a custom trigger and can restore the source color', async () => {
+it('opens the complete standard palette in the same order from a custom trigger without an icon picker', async () => {
   const change = vi.fn()
-  const restore = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}>
-    <ColorPicker dark={false} value="rose" colors={['rose', '#19355A', 'unknown', 'rose']} onChange={change}
-      trigger={<button type="button" aria-label="Color · Won" />} reset={{ label: 'Use stage color', onClick: restore }} />
+    <ColorPicker dark={false} value="rose" onChange={change} trigger={<button type="button" aria-label="Color · Won" />} />
   </I18nProvider>)
   const trigger = screen.getByRole('button', { name: 'Color · Won' })
   expect(screen.queryByRole('button', { name: 'Choose icon' })).toBeNull()
   fireEvent.click(trigger)
   const palette = within(await screen.findByRole('group', { name: 'Colors' }))
-  expect(palette.getAllByRole('button')).toHaveLength(3)
+  expect(palette.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(catalogColors)
   expect(palette.getByRole('button', { name: 'rose' })).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(palette.getByRole('button', { name: '#19355A' }))
-  expect(change).toHaveBeenCalledWith('#19355A')
-  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
-  fireEvent.click(trigger)
-  fireEvent.click(await screen.findByRole('button', { name: 'Use stage color' }))
-  expect(restore).toHaveBeenCalledOnce()
+  fireEvent.click(palette.getByRole('button', { name: 'primary' }))
+  expect(change).toHaveBeenCalledWith('primary')
   expect(change).toHaveBeenCalledOnce()
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
 })
 
 it('keeps color and icon independent, searches every Tabler icon and limits the rendered window', async () => {

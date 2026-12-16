@@ -4,7 +4,7 @@ import enBuilder from '../../resources/i18n/en/builder.json'
 import ruBuilder from '../../resources/i18n/ru/builder.json'
 import enPipelines from '../../resources/i18n/en/pipelines.json'
 import ruPipelines from '../../resources/i18n/ru/pipelines.json'
-import { requestRaw, type RecordValues } from '../records'
+import { request, requestRaw, type RecordValues } from '../records'
 import { englishOptionName, optionKey, type CatalogOption } from '../ui/catalog-model'
 import { factoryCaptions, factoryFieldCaption, localizedFieldCaption, localizedObjectCaptions, objectKey, type FieldInfo } from './schema'
 
@@ -53,6 +53,10 @@ export const manager = z.object({
 })
 export const review = z.object({ revision, candidate: revision, objects: managerObject.array() })
 export const receipt = z.object({ revision })
+
+export async function saveOptionCatalog(csrfToken: string, body: z.infer<typeof optionCatalog> & { id: string; revision: string }) {
+  return receipt.parse(await request('admin/metadata/catalogs', { method: 'PUT', csrfToken, body }))
+}
 
 const values = z.record(z.string(), z.json())
 const definition = z.strictObject({

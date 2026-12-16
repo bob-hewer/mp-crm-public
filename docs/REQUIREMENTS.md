@@ -88,7 +88,9 @@ New CRM objects start with a table. Scheduling adds a calendar and each availabl
 
 A click on either line or the padding of a record list item must open the card. Embedded controls and links keep their own actions. Text links must follow the theme’s primary color at medium weight without underlining. Hover changes their color slightly. A list item highlights as a unit and keeps its title color stable.
 
-CRM and task boards must support moving an entire column by dragging its header. Each column must keep its cards. The new order must survive a reload without changing the order of stages in the underlying pipeline. The color dot opens the standard color picker without icon selection. For a catalog-backed grouping, users can only choose colors available in that catalog. Column visibility belongs to the view settings. The column menu gives authorized users access to its WIP limits and stage transitions.
+CRM and task boards must support moving an entire column by dragging its header. Each column must keep its cards. The new order must survive a reload without changing the order of stages in the underlying pipeline. Column visibility belongs to the view settings. The column menu gives authorized users access to its WIP limits and stage transitions.
+
+Users with metadata read and update rights may change a column’s color when its grouping field uses an editable catalog. The dot to the left of the title must open the full standard palette without an icon selector or reset action. Choosing a color must update the shared option wherever the catalog is used. Inline options and protected catalogs must remain read-only on the board.
 
 A gallery must use the available width and preserve tile dimensions when a side card opens wherever space permits. Each tile shows a title and one vertical stack of fields. An avatar or cover requires both a visible image in the compact card and a gallery setting that permits it.
 

@@ -46,9 +46,9 @@ const tab = z.strictObject({
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
   createInOptions: z.string().array().max(1000).optional(),
+  // Accept both historic formats, then drop them so they cannot mask or republish catalog colors.
   laneColors: z.array(z.union([
     z.strictObject({ key: lane, color: z.string().refine(value => !!colorAccent(value)) }),
-    // Existing views stored a free palette and shade. Match them against the active catalog on read.
     z.strictObject({ key: lane, tone: colorTone }),
   ])).optional(),
   boardColors: colorSettings.optional(),
@@ -59,7 +59,7 @@ const tab = z.strictObject({
   summary: summary.nullable().optional(),
   analyticsBy: z.union([field, z.literal('$all')]).optional(),
   measure: z.union([field, z.literal('$count')]).optional(),
-})
+}).transform(({ laneColors: _legacy, ...view }) => view)
 const settings = z.strictObject({
   order: key.array().optional(),
   names: z.record(key, viewName).optional(),
@@ -199,12 +199,12 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
       options.analyticsBy && options.analyticsBy !== '$all' && !names.has(options.analyticsBy) ||
       options.measure && options.measure !== '$count' && !visible.some(([, field]) =>
         field.attributes.some(attr => attr.key === options.measure))) return false
-  if (!options.groupBy) return !options.hidden?.length && !options.laneColors?.length && !options.laneOrder?.length && !options.createInOptions?.length
+  if (!options.groupBy) return !options.hidden?.length && !options.laneOrder?.length && !options.createInOptions?.length
   if (!boardFields(schema).includes(options.groupBy)) return false
   const allowed = new Set(lanes(schema.fields[options.groupBy], key => key).map(item => item.value))
   if (options.createInOptions?.some(key => !allowed.has(key))) return false
   if (options.laneOrder?.some(key => !allowed.has(key)) || new Set(options.laneOrder).size !== (options.laneOrder?.length ?? 0)) return false
-  return !options.hidden?.some(key => !allowed.has(key)) && !options.laneColors?.some(item => !allowed.has(item.key))
+  return !options.hidden?.some(key => !allowed.has(key))
 }
 
 export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | 'calendar' | 'cardSections' | 'taskNavigation' | 'taskViews', model: z.ZodType<T>,
@@ -316,14 +316,14 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       const base = tabs[id]
       // Lanes belong to one grouping field, even when two fields share a key.
       const changed = base?.groupBy && personal.groupBy && personal.groupBy !== base.groupBy
-      tabs[id] = { ...base, ...changed && { hidden: [], laneColors: [], laneOrder: [], createInOptions: undefined }, ...personal }
+      tabs[id] = { ...base, ...changed && { hidden: [], laneOrder: [], createInOptions: undefined }, ...personal }
     }
     return tabs
   }, [baseline.data, current.tabs])
   function update(id: string, patch: ViewSettings, layout?: Layout, published?: WorkspaceSnapshot) {
     const previous = current.tabs?.[id] ?? {}
     const changed = patch.groupBy && tabs[id]?.groupBy && patch.groupBy !== tabs[id].groupBy
-    const merged = { ...previous, ...changed && { hidden: [], laneColors: [], laneOrder: [], createInOptions: undefined }, ...patch }
+    const merged = { ...previous, ...changed && { hidden: [], laneOrder: [], createInOptions: undefined }, ...patch }
     const next = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined))
     const changedTab = JSON.stringify(previous) !== JSON.stringify(next)
     if (!changedTab && !layout) return

@@ -23,7 +23,7 @@ import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import type { ViewSettings } from './record-view-settings'
-import { columnPalette, laneAppearance } from './RecordColors'
+import { laneAppearance } from './RecordColors'
 import { canPlanTaskField, editableTaskField, taskPlan, taskSections } from './task-model'
 import { taskOrder } from './task-order'
 import { useWorkspaceState } from './workspace-state'
@@ -120,7 +120,7 @@ export function TaskBoards(props: Props) {
   }
   const options = { ...props.options, groupBy: 'status', boardPipeline: undefined,
     ...props.options?.groupBy && props.options.groupBy !== 'status' &&
-      { laneOrder: [], hidden: [], laneColors: [], createInOptions: [] } }
+      { laneOrder: [], hidden: [], createInOptions: [] } }
   const task = catalog.find(row => row.object === 'Task')
   return <FieldSet usage="admin" locale={i18n.locale}>
     {!!readable && (canCreate || id || visible.length > 0) && <div className="mb-2 flex flex-wrap items-end gap-2">
@@ -184,7 +184,6 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   const display = useFieldDisplay()
   const client = useQueryClient()
   const [expanded, expand] = useWorkspaceState('tasks.backlog.' + scope, z.boolean(), false)
-  const palette = columnPalette(schema.fields.status)
   const stages = lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
   const move = (from: number, to: number) => {
     const laneOrder = stages.map(stage => stage.value)
@@ -298,7 +297,7 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
     if (stage.value === null) return
     columns.push({
       id: stage.value, label: stage.label, heading: stage.label,
-      ...laneAppearance(dark, stage, palette, 'status', options, updateSettings, true),
+      ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [], quickEntry: entry(stage),
       summary: <ColumnMenu dark={dark} label={stage.label} commands={[]}
         index={index} length={stages.length} move={busy ? undefined : move} />,
