@@ -50,6 +50,8 @@ export function Tag({
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
+  // Solid tags need their contrast ink. Neutral tags have no object accent of their own.
+  const linkHover = variant === 'solid' ? '' : appearance.tone === 'content' ? 'link-hover-record-link' : 'link-hover-accent'
   const selected = colorAccent(accent)
   if (selected) frame.style['--color-control-accent'] = selected
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
@@ -78,7 +80,7 @@ export function Tag({
       {href && !disabled ? (
         <Hint onlyOverflow content={label} trigger={
           <a href={href} data-field-view=""
-            className="truncate cursor-pointer before:absolute before:inset-0"
+            className={`truncate cursor-pointer before:absolute before:inset-0 ${linkHover}`}
             onKeyDown={event => {
               // Combobox.Chip redirects Enter to its input and traps Tab on the link.
               if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()

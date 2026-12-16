@@ -29,7 +29,7 @@ import { recordSchema } from './schema'
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 type Panel = Props & { close: () => void }
 const tabs = { favorites: IconStar, notifications: IconBell }
-const entry = 'flex min-w-0 flex-1 items-center gap-2 py-1 font-semibold hover:text-record-link hover:underline'
+const entry = 'flex min-w-0 flex-1 items-center gap-2 py-1 font-semibold link-hover-record-link hover:underline'
 const path = (object: string, id: string) => '/crm/' + object + '/record/' + id
 
 export function usePersonalLabels(dark: boolean) {

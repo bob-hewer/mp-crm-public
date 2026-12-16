@@ -127,7 +127,7 @@ export function AccountActions({ t, dark, profile, preferences, onSignOut, pendi
   </>
 }
 
-export const profileAction = 'flex cursor-pointer items-center gap-2 font-semibold text-content hover:underline'
+export const profileAction = 'flex cursor-pointer items-center gap-2 font-semibold text-content link-hover-accent hover:underline'
 
 export type Crumb = { id: string; label: string; select?: () => void }
 
@@ -152,7 +152,7 @@ export function ShellHeader({ context, trail, search, notifications, avatar, acc
           {crumb => <Breadcrumb id={crumb.id}
             className={`flex items-center gap-2 ${crumb.id === 'section' ? '@max-sm:hidden' : crumb.select ? 'shrink-0 @max-[3rem]/trail:hidden' : ''}`}>
             {crumb.select ? <>
-              <Link aria-label={crumb.label} className="inline-flex min-h-control-sm @max-[12rem]:min-h-5 cursor-pointer items-center truncate text-base font-medium opacity-70 hover:opacity-100 hover:underline decoration-(--shell-header-hover)">
+              <Link aria-label={crumb.label} className="inline-flex min-h-control-sm @max-[12rem]:min-h-5 cursor-pointer items-center truncate text-base font-medium opacity-70 hover:opacity-100 link-hover-accent hover:underline decoration-(--shell-header-hover)">
                 <IconChevronLeft aria-hidden className="size-icon-md shrink-0 @sm:hidden" />
                 <span className="@max-sm:hidden">{crumb.label}</span>
               </Link>

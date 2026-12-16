@@ -77,7 +77,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const data = filterRecords(rows, results?.query ?? active?.filter ?? '')
     const columns: Array<RecordColumns<Row>[number]> = [
       { accessorKey: 'title', header: t(!others && current === 'contacts' ? 'person' : 'name'), cell: ({ row }) => (
-        <Button className="cursor-pointer font-semibold hover:text-record-link hover:underline" onClick={() => open(row.original)}>
+        <Button className="cursor-pointer font-semibold link-hover-record-link hover:underline" onClick={() => open(row.original)}>
           {row.original.title}
         </Button>
       ) },

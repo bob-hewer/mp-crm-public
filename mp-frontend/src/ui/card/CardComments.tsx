@@ -77,7 +77,7 @@ export function useCommentDraft(post: (comment: CardComment) => void | Promise<v
 
 export type Discussion = { messages: CardComment[]; composer: ReturnType<typeof useCommentDraft> }
 
-const prose = `${documentClasses} min-w-0 wrap-anywhere whitespace-pre-wrap outline-none [&_a]:text-accent [&_a]:underline`
+const prose = `${documentClasses} min-w-0 wrap-anywhere whitespace-pre-wrap outline-none [&_a]:text-accent [&_a]:link-hover-accent [&_a]:underline`
 
 function CommentBody({ body }: { body: JSONContent }) {
   const editor = useEditor({

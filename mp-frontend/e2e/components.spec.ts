@@ -106,6 +106,30 @@ test('changing language preserves selections and local files can be added, remov
   await expect(files).toContainText('end.wav')
 })
 
+test('record links gain chroma on hover and follow the current theme without fading', async ({ page }) => {
+  await page.goto('/e2e/components.html?records')
+  const link = page.getByRole('table').getByRole('link').first()
+  async function color() {
+    const value = await link.evaluate(node => getComputedStyle(node).color)
+    const opaque = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/
+    expect(value).toMatch(opaque)
+    const [, lightness, chroma, hue] = value.match(opaque)!.map(Number)
+    return { value, lightness, chroma, hue }
+  }
+  for (const dark of [false, true]) {
+    if (dark) await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+    const normal = await color()
+    await link.hover()
+    const hovered = await color()
+    expect(hovered.chroma).toBeGreaterThan(normal.chroma)
+    expect(hovered.hue).toBeCloseTo(normal.hue)
+    if (dark) expect(hovered.lightness).toBeGreaterThan(normal.lightness)
+    else expect(hovered.lightness).toBeLessThan(normal.lightness)
+    await page.mouse.move(1, 1)
+    await expect(link).toHaveCSS('color', normal.value)
+  }
+})
+
 test('the gallery switches from a cover to an avatar and fits a narrow screen', async ({ page }) => {
   await page.goto('/e2e/components.html?records')
   const table = page.getByRole('table')

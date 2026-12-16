@@ -74,6 +74,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- [Text links](docs/architecture/CLIENT_RUNTIME.md#typography-and-sizing) become more saturated on hover, darker in light mode and brighter in dark mode.
 - Tab and Shift+Tab skip the information icon on every CRM field. Field descriptions remain available to assistive technology and on hover.
 - The application image and development stack now run Go and React in place of Python and Vue. [Browser requests](docs/architecture/AUTHENTICATION.md) use sessions under `/api/web`. External clients need [integration credentials](docs/architecture/INTEGRATIONS.md) for `/api/v1`. Review the permitted API and update integrations before switching installations.
 - Saving [one object's permissions](docs/architecture/ACL.md#managing-a-policy) reuses the unchanged schema and stored calculations. Publication verifies table identities, columns and constraints in batches.

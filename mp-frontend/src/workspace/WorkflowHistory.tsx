@@ -104,7 +104,7 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
           <p className="break-all text-muted">{picked}</p>
           {run && <>
             <p className="font-semibold">{run.process} · {w('version')} {run.version} · {run.node} · {status(run.status)}</p>
-            {run.recordId && <Link className="break-all hover:underline" to={'/crm/' + run.object + '/record/' + run.recordId}>
+            {run.recordId && <Link className="break-all link-hover-accent hover:underline" to={'/crm/' + run.object + '/record/' + run.recordId}>
               {run.object} · {run.recordId}
             </Link>}
             {run.task?.title && <p className="font-semibold wrap-anywhere">{run.task.title}</p>}

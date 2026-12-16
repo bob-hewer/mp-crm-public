@@ -68,7 +68,7 @@ The Tailwind theme sets `--font-sans` to locally hosted Nunito Sans. Controls in
 
 Use the [typography adapter](../../mp-frontend/src/ui/typography.ts) for text roles and sizes. Components with a text size option accept `TextSize` and use `textClasses(role, size)`. For example, `textClasses('code', 'sm')` keeps the monospace family and weight while changing the size. The component size `md` maps to Tailwind `text-base` (1rem). Keep utility names explicit so Tailwind can discover them at build time.
 
-The `link` role uses the theme accent, medium weight (500) and no underline. Keep the native anchor and its keyboard focus indication for navigable labels.
+The `link` role uses the theme accent, medium weight (500) and no underline. Keep the native anchor and its keyboard focus indication for navigable labels. On hover, the [link utilities](../../mp-frontend/src/styles.css) increase the local accent's chroma in OKLCH. They lower lightness in light mode and raise it in dark mode. This keeps the text opaque and its width stable. Use `link-hover-accent` for text links and `link-hover-record-link` for titles that take the record link color on hover. Solid tags retain their contrasting text color.
 
 The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare these defaults with an editable preview, including intermediate sizes outside the component API. The gap between blocks applies to the whole preview. Copy settings to share the selected classes. Edits stay in the story until reset or reload and never change the application.
 
