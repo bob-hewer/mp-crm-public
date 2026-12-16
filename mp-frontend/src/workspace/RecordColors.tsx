@@ -1,21 +1,20 @@
 import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
-import { defaultAppearance } from '../ui/control-appearance'
+import { ColorPicker } from '../ui/ColorIconField'
+import { catalogColors, colorAccent } from '../ui/catalog-colors'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
-import { Tag } from '../ui/Tag'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice, Toggle } from './BuilderFields'
 import { boardLanes, type Lane } from './board-model'
-import { paint } from './pipeline'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
 import type { Screen } from './runtime'
 import { useLabels } from './runtime'
-import { label } from './schema'
+import { label, options, type FieldInfo } from './schema'
 
 type Props = Screen & {
   views: ColorView[]
@@ -27,25 +26,11 @@ type Props = Screen & {
 }
 const defaultTone: Tone = { palette: 'blue', shade: '500' }
 
-export function StageBadge({ label, dark, accent }: {
-  label: string; dark: boolean; accent?: { backgroundColor: string; color?: string }
-}) {
-  const { border } = defaultAppearance
-  // Only explicit RGB values have known luminance. Palette variables depend
-  // on the active theme, so keep neutral text next to their color sample.
-  if (accent && (accent.color === '#000' || accent.color === '#fff')) {
-    return <Tag label={label} shape="badge" accent={accent.backgroundColor}
-      appearance={{ border, dark: accent.color === '#000', variant: 'solid', state: 'normal' }} />
-  }
-  return <Tag label={label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: 'content' }}
-    leading={accent && <span className="block size-full rounded-full inset-ring inset-ring-current/20" style={{ backgroundColor: accent.backgroundColor }} />} />
-}
-
-function Swatch({ dark, tone, name, change, inherited }: {
-  dark: boolean; tone: Tone; name: string; change: (tone: Tone) => void; inherited?: ReactNode
+function Swatch({ dark, tone, name, change }: {
+  dark: boolean; tone: Tone; name: string; change: (tone: Tone) => void
 }) {
   const { t } = useLabels(dark)
-  return <ToneRow label={name} tone={tone} onChange={change} inherited={inherited}>
+  return <ToneRow label={name} tone={tone} onChange={change}>
     <div className="min-w-40 flex-1">
       <Choice dark={dark} label={t('palette')} value={tone.palette} items={buttonPalettes}
         change={key => {
@@ -56,34 +41,55 @@ function Swatch({ dark, tone, name, change, inherited }: {
   </ToneRow>
 }
 
-export function LaneColor({ dark, lane, groupBy, settings, close, apply }: {
-  dark: boolean; lane: Lane; groupBy: string; settings?: ViewSettings; close: () => void; apply: Props['apply']
+type LaneColors = NonNullable<ViewSettings['laneColors']>
+
+export function columnPalette(field: FieldInfo): readonly string[] {
+  const source = field.settings?.optionSource
+  if (!source || typeof source !== 'object' || Array.isArray(source) || source.kind !== 'catalog') return catalogColors
+  return [...new Set(options(field).flatMap(({ active, color }) => active && color && colorAccent(color) ? [color] : []))]
+}
+
+function selectedColor(colors: LaneColors, lane: Lane, palette: readonly string[]) {
+  const saved = colors.find(entry => entry.key === lane.value)
+  if (!saved) return
+  const name = 'color' in saved ? saved.color : saved.tone.shade === '500' ? saved.tone.palette : undefined
+  return name && palette.includes(name) ? name : undefined
+}
+
+function LanePicker({ dark, lane, value, palette, reset, change, marker }: {
+  dark: boolean; lane: Lane; value?: string; palette: readonly string[]; reset: boolean
+  change: (color?: string) => void; marker?: string
 }) {
-  const { t, primary } = useLabels(dark)
+  const { t, i18n } = useLabels(dark)
+  const label = i18n._('board.columnColor') + ' · ' + lane.label
+  return <ColorPicker dark={dark} value={value} colors={palette} onChange={change}
+    reset={reset ? { label: t('useStageColor'), onClick: () => change() } : undefined}
+    trigger={<button type="button" aria-label={label}
+      className="-mx-1.5 inline-grid size-6 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-current/10 focus-visible:outline-record-selection">
+      <span data-lane-color="" aria-hidden className="size-2.5 rounded-full ring ring-control-border"
+        style={{ backgroundColor: marker }} />
+    </button>} />
+}
+
+// The header and the view editor share the same palette and reset semantics.
+// Only the view override changes. The grouping field and its catalog are untouched.
+export function laneAppearance(dark: boolean, lane: Lane, palette: readonly string[], groupBy: string,
+  settings?: ViewSettings, apply?: Props['apply'], pipeline = false) {
   const colors = settings?.groupBy === groupBy ? settings.laneColors ?? [] : []
-  const current = colors.find(item => item.key === lane.value)
-  const [tone, change] = useState(current?.tone)
-  const title = t('laneColors') + ' · ' + lane.label
-  function save() {
-    const laneColors = colors.filter(item => item.key !== lane.value)
-    if (tone) laneColors.push({ key: lane.value, tone })
-    apply({ groupBy, laneColors, ...(tone && { colorColumns: true }) })
-    close()
+  const override = selectedColor(colors, lane, palette)
+  const enabled = settings?.colorColumns !== false
+  const value = enabled ? override ?? lane.color : pipeline ? lane.color : undefined
+  const color = colorAccent(value) ?? (enabled || pipeline ? 'var(--color-slate-500)' : undefined)
+  const reset = colors.some(entry => entry.key === lane.value)
+  function change(next?: string) {
+    if (next && !palette.includes(next)) return
+    const laneColors = colors.filter(entry => entry.key !== lane.value)
+    if (next && next !== lane.color) laneColors.push({ key: lane.value, color: next })
+    apply?.({ groupBy, laneColors, ...(next && { colorColumns: true }) })
   }
-  return <Modal title={title} open onClose={close}>
-    <FieldSet usage="admin">
-      <div className="grid w-[min(28rem,90vw)] gap-3 p-3">
-        <h2 className="font-semibold">{title}</h2>
-        <Swatch name={lane.label} tone={tone ?? defaultTone} change={change} dark={dark}
-          inherited={tone ? undefined : <StageBadge dark={dark} label={lane.label} accent={paint(lane.color)} />} />
-        <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!tone} onClick={() => change(undefined)} />
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-          <ButtonControl label={t('apply')} appearance={primary} onClick={save} />
-        </footer>
-      </div>
-    </FieldSet>
-  </Modal>
+  const colorPicker = apply && (palette.length || reset) ? <LanePicker dark={dark} lane={lane} marker={color}
+    value={value} palette={palette} change={change} reset={reset} /> : undefined
+  return { color, colorPicker }
 }
 
 export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipeline = false, close, apply }: Props) {
@@ -100,7 +106,8 @@ export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipe
   const [laneColors, update] = useState(groupBy === settings.groupBy ? settings.laneColors ?? [] : [])
   const [index, selectLane] = useState(0)
   const item = groups[index]
-  const selected = laneColors.find(value => value.key === item?.value)
+  const picker = groupBy && item && columns && laneAppearance(dark, item, columnPalette(schema.fields[groupBy]), groupBy,
+    { groupBy, laneColors }, patch => update(patch.laneColors ?? [])).colorPicker
   const available = useMemo(() => views.filter(view => view.filter && !colorPlan(schema, [view],
     { mode: 'rules', rules: [{ view: view.id, tone: defaultTone }] }).invalid), [schema, views])
   const choices = available.map(view => view.id)
@@ -125,14 +132,14 @@ export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipe
         <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1">
           {groupBy && <>
             <Toggle dark={dark} label={t('colorColumns')} checked={columns} change={setColumns} />
-            {columns && item && <CardSection dark={dark} title={t('laneColors')}>
-              <Choice dark={dark} label={t('lane')} value={String(index)} items={groups.map((_, i) => String(i))}
-                display={key => groups[Number(key)].label} change={key => selectLane(Number(key))} />
-              <Swatch dark={dark} name={item.label} tone={selected?.tone ?? defaultTone}
-                inherited={selected ? undefined : <StageBadge dark={dark} label={item.label} accent={paint(item.color)} />}
-                change={tone => update([...laneColors.filter(value => value.key !== item.value), { key: item.value, tone }])} />
-              <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!selected}
-                onClick={() => update(laneColors.filter(value => value !== selected))} />
+            {picker && <CardSection dark={dark} title={t('laneColors')}>
+              <div className="flex items-center gap-3 px-2">
+                {picker}
+                <div className="min-w-0 flex-1">
+                  <Choice dark={dark} label={t('lane')} value={String(index)} items={groups.map((_, i) => String(i))}
+                    display={key => groups[Number(key)].label} change={key => selectLane(Number(key))} />
+                </div>
+              </div>
             </CardSection>}
           </>}
           <Choice dark={dark} label={t(groupBy ? 'cardColor' : 'rowColor')} items={['none', 'field', 'rules']}

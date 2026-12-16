@@ -9,6 +9,7 @@ export type BoardColumn<T> = {
   id: string
   label: string
   color?: string
+  colorPicker?: ReactNode
   fixed?: boolean
   collapsed?: ReactNode
   quickEntry?: ReactNode
@@ -73,18 +74,21 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
     <section ref={drag.ref} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
-      className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition} ${isDropTarget
+      className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition}
+        data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
         ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
-      <header className="mb-3 flex flex-wrap items-center gap-1.5 px-1 pt-1">
-        <h2 ref={drag.handleRef} data-board-handle="" role="heading" tabIndex={move ? 0 : -1}
-          aria-keyshortcuts={move ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
-          className={`flex min-w-0 max-w-full items-center gap-2 wrap-anywhere ${textClasses('h6')} ${move ? 'touch-none cursor-grab active:cursor-grabbing' : ''}`}
-          onKeyDown={event => {
-            if (!move || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-            event.preventDefault()
-            move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
-          }}>
-          {column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline" style={{ backgroundColor: column.color }} />}
+      <header ref={drag.handleRef} role="group" aria-label={column.label} data-board-handle={move ? '' : undefined} tabIndex={move ? 0 : undefined}
+        aria-keyshortcuts={move ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
+        className={`-mx-2 -mt-2 mb-1 flex flex-wrap items-center gap-1.5 rounded-t-lg px-3 pt-3 pb-2
+          ${move ? 'touch-none cursor-grab focus-visible:outline-record-selection active:cursor-grabbing' : ''}`}
+        onKeyDown={event => {
+          if (!move || event.target !== event.currentTarget || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+          event.preventDefault()
+          move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
+        }}>
+        <h2 aria-label={column.label} className={`flex min-w-0 max-w-full items-center gap-2 wrap-anywhere ${textClasses('h6')}`}>
+          {column.colorPicker ?? (column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline"
+            style={{ backgroundColor: column.color }} />)}
           {column.heading}
         </h2>
         <span className={`text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>

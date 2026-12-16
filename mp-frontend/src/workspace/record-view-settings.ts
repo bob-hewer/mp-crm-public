@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError } from '../records'
+import { colorAccent } from '../ui/catalog-colors'
 import type { ColumnLayout } from '../ui/records/table-window'
 import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
 import type { Schema } from './schema'
@@ -45,7 +46,11 @@ const tab = z.strictObject({
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
   createInOptions: z.string().array().max(1000).optional(),
-  laneColors: z.array(z.strictObject({ key: lane, tone: colorTone })).optional(),
+  laneColors: z.array(z.union([
+    z.strictObject({ key: lane, color: z.string().refine(value => !!colorAccent(value)) }),
+    // Existing views stored a free palette and shade. Match them against the active catalog on read.
+    z.strictObject({ key: lane, tone: colorTone }),
+  ])).optional(),
   boardColors: colorSettings.optional(),
   tableColors: colorSettings.optional(),
   totals: z.record(field, operation).optional(),

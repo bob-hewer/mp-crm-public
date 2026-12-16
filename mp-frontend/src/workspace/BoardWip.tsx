@@ -41,7 +41,7 @@ export function BoardWip(props: Props) {
   })
   if (source.data && !source.isError) return <LimitEditor {...props} {...source.data} />
   const missing = source.error instanceof RecordRequestError && source.error.code === 'no_pipeline'
-  return <Modal open onClose={close} title={t('boardLimit')}>
+  return <Modal open onClose={close} title={stage ? i18n._('board.columnSettings') : t('boardLimit')}>
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full gap-3 p-3">
         {source.isError ? <>
@@ -95,7 +95,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const error = publish.error ?? preview.error
   const stale = error instanceof RecordRequestError && error.status === 409
   const selected = schema.pipelines?.find(item => item.key === (graph.key ?? 'main'))
-  const heading = editStage ? i18n._('board.stageSettings') : active ? t('laneLimit') : t('boardLimit')
+  const heading = editStage ? i18n._('board.stageSettings') : active ? i18n._('board.columnSettings') : t('boardLimit')
   const title = [heading, selected && (selected.label || pipe.t('primary')), active && option(active.key)].filter(Boolean).join(' · ')
   const names = new Map(stageOptions(draft, amended.field, catalogs, pipe.locale).map(item => [item.key, item.label]))
   const name = (key: string) => names.get(key) ?? option(key)
@@ -125,6 +125,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
           {editing && <PipelineDialog dark={dark} object={object} csrfToken={csrfToken} definition={draft} graph={amended}
             catalogs={catalogs} editing={editing} close={() => edit(undefined)} onChange={change} />}
         </> : <>
+          {active && <h3 className="font-semibold">{t('laneLimit')}</h3>}
           <p className="text-sm text-muted">{t('limitScope')}</p>
           {!active && <p>{t('countedStages')} · {graph.stages.filter(item => !terminal(item)).map(item => option(item.key)).join(', ')}</p>}
           {assignee && <p>{pipe.t('assignee')} · {schema.fields[assignee] ? label(assignee, schema.fields[assignee]) : assignee}</p>}

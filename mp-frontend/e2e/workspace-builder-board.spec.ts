@@ -782,7 +782,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.route('**/api/web/admin/workspace', route => {
     const body = route.request().postDataJSON()
     expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { board: imported, 'pipeline:main': {
-      groupBy: 'phase', boardPipeline: 'main', colorColumns: true, laneColors: [{ key: 'new', tone: { palette: 'blue', shade: '600' } }],
+      groupBy: 'phase', boardPipeline: 'main', colorColumns: true, laneColors: [{ key: 'new', color: colors[1] }],
       boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
     } } } } })
     state.workspace = { ...body, revision: 2 }
@@ -793,7 +793,8 @@ test('colors the board, shares only display keys, and previews a column WIP chan
     items: [preset], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
-    scope, columns: [row, null, null].map(item => item ? { items: [item], total: 1 } : { items: [], total: 0 }),
+    scope, columns: route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+      value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
     stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
@@ -854,27 +855,26 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   const editor = page.getByRole('dialog', { name: 'Kanban colors' })
   const headers = editor.getByRole('switch', { name: 'Color column headers' })
   await expect(headers).not.toBeChecked()
-  await headers.click()
-  await editor.getByRole('button', { name: 'Apply' }).click()
+  await editor.getByRole('button', { name: 'Cancel' }).click()
+  const color = first.getByRole('button', { name: 'Column color · New' })
+  await color.click()
+  const palette = page.getByRole('group', { name: 'Colors' })
+  await expect(palette.getByRole('button')).toHaveCount(3)
+  await expect(palette.getByRole('button', { name: colors[0] })).toHaveAttribute('aria-pressed', 'true')
+  await expect(palette.getByRole('button', { name: 'lime' })).toHaveCount(0)
+  await palette.getByRole('button', { name: colors[1] }).click()
   await expect.poll(() => state.personal.revision).toBe(3)
-  expect((await renderedColors(marker('New')))[0]).toEqual(original[0])
-  expect((await renderedColors(marker('Won')))[0]).toEqual([25, 53, 90, 255])
+  expect((await renderedColors(marker('New')))[0]).toEqual([25, 53, 90, 255])
   await editColors()
-  const columnColors = editor.getByRole('button', { name: 'Customize column colors' })
-  await expect(columnColors).toHaveAttribute('aria-expanded', 'false')
-  await columnColors.press('Enter')
-  await expect(columnColors).toHaveAttribute('aria-expanded', 'true')
-  expect(await renderedColors(editor.locator('.tag-frame'))).toEqual(original)
-  await expect(editor.getByRole('button', { name: 'New · blue-500' })).toHaveAttribute('aria-pressed', 'false')
-  await editor.getByRole('button', { name: 'New · blue-600' }).click()
+  await expect(headers).toBeChecked()
   await editor.getByRole('combobox', { name: 'Card color' }).click()
   await page.getByRole('option', { name: 'By rules' }).click()
   await editor.getByRole('button', { name: 'Add color rule' }).click()
   await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
   await editor.getByRole('button', { name: 'Apply' }).click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  await expect(first).toHaveAttribute('style', /border-top:.*--color-blue-600/)
-  await expect(marker('New')).toHaveAttribute('style', /--color-blue-600/)
+  await expect(first).toHaveCSS('border-top-color', 'rgb(25, 53, 90)')
+  await expect(marker('New')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
   await expect(status).toHaveCount(0)
   await board.hover()
   await menu.click()
@@ -890,7 +890,9 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await first.getByRole('button', { name: 'Column settings · New' }).click()
-  await page.getByRole('menuitem', { name: 'Column WIP limits' }).click()
+  await expect(page.getByRole('menuitem', { name: /Hide column|View settings|Column WIP limits/ })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Column WIP limits' })).toBeVisible()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('4')
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   const publish = page.getByRole('button', { name: 'Publish', exact: true })
@@ -902,6 +904,22 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
+
+  // Start on empty header space, then cross the adjacent column with the mouse held down.
+  const columns = page.locator('[data-column]')
+  const from = (await lane('Won').locator('[data-board-handle]').boundingBox())!
+  const to = (await first.locator('[data-board-handle]').boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 55, to.y + 12, { steps: 18 })
+  await expect(page.locator('[data-column][data-dnd-dragging]')).toBeVisible()
+  await page.mouse.up()
+  await expect(columns.first()).toHaveAttribute('aria-label', 'Won')
+  await expect.poll(() => state.personal.revision).toBe(6)
+  await page.reload()
+  await expect(columns.first()).toHaveAttribute('aria-label', 'Won')
+  await expect(first.getByRole('article')).toHaveText('AcmeNew')
+  await expect(marker('New')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
 })
 
 test('issues an invitation on demand and drops its link when the administrator closes Accounts', async ({ page }) => {

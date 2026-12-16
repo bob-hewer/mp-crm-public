@@ -3,7 +3,7 @@ import { setupI18n } from '@lingui/core'
 import { useLingui } from '@lingui/react'
 import { IconCheck, IconPlus, IconSearch } from '@tabler/icons-react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import en from '../../resources/i18n/en/color-icon.json'
 import ru from '../../resources/i18n/ru/color-icon.json'
 import { ButtonControl, InputControl } from './ActionControls'
@@ -30,19 +30,30 @@ export function colorIconLabels(locale: string) {
 }
 
 type Picker = { dark: boolean; value?: string; select: (next?: string) => void; t: ReturnType<typeof colorIconLabels> }
+type PaletteOptions = { colors?: readonly string[]; resetLabel?: string }
 
 function ColorSquare() {
   return <span aria-hidden className="size-full rounded-sm bg-current" />
 }
 
-function Palette({ dark, value, select, t }: Picker) {
+function Palette({ dark, value, select, t, colors = catalogColors, resetLabel }: Picker & PaletteOptions) {
+  const entries = [...new Set(colors)].filter(name => colorAccent(name))
   return <div role="group" aria-label={t('palette')} className="grid gap-0.5">
-    {catalogColors.map(name => <ButtonControl key={name} label={t(name)} aria-pressed={name === value}
-      appearance={{ ...defaultAppearance, dark, tone: 'accent', variant: 'ghost', fontSize: 'sm' }}
-      style={{ '--color-control-accent': colorAccent(name) } as CSSProperties}
-      className="justify-start! aria-pressed:bg-current/10"
-      leading={<ColorSquare />}
-      trailing={name === value && <IconCheck />} onClick={() => select(name)} />)}
+    {entries.map(name => {
+      const key = catalogColors.find(color => color === name)
+      return <ButtonControl key={name} label={key ? t(key) : name} aria-pressed={name === value}
+        appearance={{ ...defaultAppearance, dark, tone: 'accent', variant: 'ghost', fontSize: 'sm' }}
+        style={{ '--color-control-accent': colorAccent(name) } as CSSProperties}
+        className="justify-start! aria-pressed:bg-current/10"
+        leading={<ColorSquare />}
+        trailing={name === value && <IconCheck />} onClick={() => select(name)} />
+    })}
+    {resetLabel && <>
+      <div role="separator" className="my-1 border-t border-divider" />
+      <ButtonControl label={resetLabel} className="justify-start!"
+        appearance={{ ...defaultAppearance, dark, tone: 'content', variant: 'ghost', fontSize: 'sm' }}
+        onClick={() => select()} />
+    </>}
   </div>
 }
 
@@ -144,8 +155,8 @@ function IconPicker({ dark, value, select, t }: Picker) {
   </>
 }
 
-function Segment({ kind, dark, disabled, value, select, t, content, accent }: Picker & {
-  kind: 'color' | 'icon'; disabled: boolean; content: ReactNode; accent?: string
+function Segment({ kind, dark, disabled, value, select, t, content, accent, trigger, colors, resetLabel }: Picker & PaletteOptions & {
+  kind: 'color' | 'icon'; disabled: boolean; content?: ReactNode; accent?: string; trigger?: ReactElement
 }) {
   const portal = useContext(ControlPortalContext)
   const [open, show] = useState(false)
@@ -156,7 +167,7 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent }: Pi
     'flex size-[min(22rem,var(--available-width),var(--available-height))] flex-col gap-2 p-2'
   return <Popover.Root open={open && !disabled} onOpenChange={show}>
     <Hint content={value ? label + ' · ' + value : label} trigger={
-      <Popover.Trigger disabled={disabled} render={
+      <Popover.Trigger disabled={disabled} render={trigger ??
         <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="w-full! p-0!"
           appearance={{ ...defaultAppearance, dark, variant: 'subtle', tone: accent ? 'accent' : 'content' }}
           style={{ '--color-control-accent': accent } as CSSProperties} />
@@ -167,7 +178,7 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent }: Pi
         collisionAvoidance={{ side: 'flip', align: 'flip', fallbackAxisSide: 'none' }} className="z-30">
         <Popover.Popup aria-label={label} className={`rounded-lg outline-none ${popupSurface} ${size}`}>
           <GroupSegment.Provider value={null}>
-            <PickerBody dark={dark} value={value} t={t} select={next => {
+            <PickerBody dark={dark} value={value} t={t} colors={colors} resetLabel={resetLabel} select={next => {
               if (!disabled) select(next)
               show(false)
             }} />
@@ -178,11 +189,24 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent }: Pi
   </Popover.Root>
 }
 
-export function ColorIconField({ dark, label, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {
+function usePickerLabels() {
   const { i18n } = useLingui()
   const locale = useFieldPresentation().locale ?? i18n.locale
-  const t = useMemo(() => colorIconLabels(locale), [locale])
-  const props = { dark, disabled: useControlDisabled(disabled), t }
+  return useMemo(() => colorIconLabels(locale), [locale])
+}
+
+export function ColorPicker({ dark, value, colors, onChange, trigger, reset, disabled }: {
+  dark: boolean; value?: string; colors?: readonly string[]; disabled?: boolean
+  onChange: (color: string) => void; trigger: ReactElement; reset?: { label: string; onClick: () => void }
+}) {
+  const t = usePickerLabels()
+  const inactive = useControlDisabled(disabled)
+  return <Segment kind="color" dark={dark} t={t} value={value} disabled={inactive} trigger={trigger}
+    colors={colors} resetLabel={reset?.label} select={color => color === undefined ? reset?.onClick() : onChange(color)} />
+}
+
+export function ColorIconField({ dark, label, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {
+  const props = { dark, disabled: useControlDisabled(disabled), t: usePickerLabels() }
   const glyph = icon ? <CatalogIcon name={icon} /> : <IconPlus />
   const accent = colorAccent(color)
   const swatch = {

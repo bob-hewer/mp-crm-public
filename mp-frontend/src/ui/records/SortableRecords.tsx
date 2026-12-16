@@ -7,7 +7,13 @@ import { insertAfter, type Direction } from './record-outline'
 // default activation rules for checkboxes, editors and other row actions.
 export const recordPointer = PointerSensor.configure({
   preventActivation(event, source) {
-    if (event.target instanceof Element && event.target.closest('[data-record-title], [data-board-handle]')) return false
+    // dnd-kit accepts every descendant of a handle by default. The column
+    // header also contains independent actions, including the color picker.
+    if (source.type === 'lane' && event.target instanceof Element) {
+      const control = event.target.closest('button, a, input, select, textarea, label, [role=button], [role=menu], [contenteditable=true]')
+      return !!control && control !== source.handle && !!source.handle?.contains(control)
+    }
+    if (event.target instanceof Element && event.target.closest('[data-record-title]')) return false
     return PointerSensor.defaults.preventActivation?.(event, source) ?? false
   },
 })
@@ -214,7 +220,9 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
           return children(column, records, active)
         })}
       </section>
-      <DragOverlay dropAnimation={null}>
+      {/* Only records have a custom preview. Let dnd-kit lift the whole
+          column and move its placeholder instead of dragging an empty overlay. */}
+      <DragOverlay disabled={source => source?.type === 'lane'} dropAnimation={null}>
         {source => {
           if (dragged === undefined) return null
           return <div inert>{preview(dragged, source.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)}</div>

@@ -7,8 +7,6 @@ import {
 } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import type { LiveQuery } from '../record-live'
-import { color } from '../ui/order-theme'
-import { colorAccent } from '../ui/catalog-colors'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
@@ -25,7 +23,7 @@ import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import type { ViewSettings } from './record-view-settings'
-import { LaneColor } from './RecordColors'
+import { columnPalette, laneAppearance } from './RecordColors'
 import { canPlanTaskField, editableTaskField, taskPlan, taskSections } from './task-model'
 import { taskOrder } from './task-order'
 import { useWorkspaceState } from './workspace-state'
@@ -186,7 +184,7 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   const display = useFieldDisplay()
   const client = useQueryClient()
   const [expanded, expand] = useWorkspaceState('tasks.backlog.' + scope, z.boolean(), false)
-  const [colors, configure] = useState<Lane>()
+  const palette = columnPalette(schema.fields.status)
   const stages = lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
   const move = (from: number, to: number) => {
     const laneOrder = stages.map(stage => stage.value)
@@ -298,13 +296,12 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   const start = columns.length
   stages.forEach((stage, index) => {
     if (stage.value === null) return
-    const tone = options?.colorColumns === false ? undefined : options?.laneColors?.find(item => item.key === stage.value)?.tone
     columns.push({
-      id: stage.value, label: stage.label, heading: stage.label, color: tone ? color(tone) : colorAccent(stage.color),
+      id: stage.value, label: stage.label, heading: stage.label,
+      ...laneAppearance(dark, stage, palette, 'status', options, updateSettings, true),
       records: byColumn.get(stage.value) ?? [], quickEntry: entry(stage),
-      summary: <ColumnMenu dark={dark} label={stage.label} commands={[
-        { id: 'settings', label: t('columnSettings'), disabled: busy, onClick: () => configure(stage) },
-      ]} index={index} length={stages.length} move={busy ? undefined : move} />,
+      summary: <ColumnMenu dark={dark} label={stage.label} commands={[]}
+        index={index} length={stages.length} move={busy ? undefined : move} />,
     })
   })
   const field = (row: RecordRow, key: string) => schema.fields[key] && row.ruleStates?.[key]?.visible !== false
@@ -312,8 +309,6 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   const name = (row: RecordRow) => field(row, 'name') || t('record')
   const code = transfer.error instanceof RecordRequestError ? transfer.error.code : undefined
   return <>
-    {colors && <LaneColor dark={dark} lane={colors} groupBy="status" settings={options}
-      close={() => configure(undefined)} apply={updateSettings} />}
     {transfer.isError && <Alert tone="error" dark={dark} onClick={() => open(transfer.variables.row.id)}
       title={code && ['planLimit', 'orderUnavailable', 'orderMore'].includes(code) ? i18n._('tasks.' + code) :
         code === 'PIPELINE_CAPACITY' ? t('capacity') : b('moveFailed')} />}

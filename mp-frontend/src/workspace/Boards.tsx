@@ -10,7 +10,6 @@ import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { color } from '../ui/order-theme'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
@@ -26,8 +25,8 @@ import {
   automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
-import { LaneColor } from './RecordColors'
-import { paint, type Edge } from './pipeline'
+import { columnPalette, laneAppearance } from './RecordColors'
+import type { Edge } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -67,8 +66,8 @@ export function useBoardLabels(dark: boolean) {
 export function ColumnMenu({ dark, label, commands, index, length, move }: {
   dark: boolean; label: string; commands: Command[]; index: number; length: number; move?: (from: number, to: number) => void
 }) {
-  const { action, t, b } = useBoardLabels(dark)
-  const title = t('columnSettings') + ' · ' + label
+  const { action, b } = useBoardLabels(dark)
+  const title = b('columnSettings') + ' · ' + label
   const items = [...commands]
   if (move && length > 1) items.push(
     { id: 'left', label: b('left'), disabled: !index, onClick: () => move(index, index - 1) },
@@ -232,8 +231,6 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const { b, t, action, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
-  const [settings, configure] = useState(false)
-  const [lane, editLane] = useState<Lane>()
   // Grouped dashboard measures have no membership constraint. The scoped
   // board already returns an exact count for every related lane.
   const setting = props.membersOf ? undefined : props.options?.boardTotal
@@ -303,7 +300,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
-  const accents = new Map(groups.map(group => [group.value, paint(group.color)]))
+  const palette = columnPalette(schema.fields[groupBy])
   const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
@@ -335,11 +332,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     const stage = group.value
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
-    const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
-    const stageColor = accents.get(stage)
     const pipeline = stage !== null && pipelineStages.has(stage)
-    const inherited = stageColor?.backgroundColor ?? 'var(--color-slate-500)'
-    const marker = props.options?.colorColumns !== false ? tone ? color(tone) : inherited : pipeline ? inherited : undefined
+    const appearance = laneAppearance(dark, group, palette, groupBy, props.options, props.updateSettings, pipeline)
     // SQL emits no group for an empty lane. Keep null distinct from zero
     // for a nonempty selection whose measured values are unavailable.
     const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
@@ -348,17 +342,11 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
       formatMeasure(value, total.unit, i18n.locale, total.op === 'count' ? undefined : schema.fields[total.column], total.field, display)
     const commands: Command[] = []
     if (props.openLimit && typeof stage === 'string' && group.active && pipeline) {
+      commands.push({ id: 'settings', label: b('columnSettings'), onClick: () => props.openLimit?.(stage) })
       commands.push({ id: 'stage', label: b('stageSettings'), onClick: () => props.openLimit?.(stage, true) })
-      commands.push({ id: 'wip', label: t('laneLimit'), onClick: () => props.openLimit?.(stage) })
-    }
-    if (props.updateSettings) {
-      commands.push({ id: 'color', label: t('laneColors'), onClick: () => editLane(group) })
-      commands.push({ id: 'settings', label: t('viewSettings'), onClick: () => configure(true) })
-      if (groups.length > 1) commands.push({ id: 'hide', label: b('hideColumn'), onClick: () =>
-        props.updateSettings?.({ groupBy, hidden: [...new Set([...(props.options?.hidden ?? []), stage])] }) })
     }
     return {
-      id: 'column-' + index, label: group.label, total: first.total, records, color: marker, heading: group.label,
+      id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
       summary: <span className="inline-flex max-w-full items-center gap-1">
         {props.createInLane && props.item?.actions.includes('create') && <ButtonControl label={t('new') + ' · ' + group.label}
@@ -376,9 +364,6 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' : display(schema.fields[key], row.values, key)
   const name = (row: RecordRow) => title && value(row, title) || row.id
   return <>
-    {lane && props.updateSettings && <LaneColor dark={dark} lane={lane} groupBy={groupBy} settings={props.options}
-      close={() => editLane(undefined)} apply={props.updateSettings} />}
-    {settings && <BoardSettings {...props} initialGroup={groupBy} onCloseSettings={() => configure(false)} />}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
