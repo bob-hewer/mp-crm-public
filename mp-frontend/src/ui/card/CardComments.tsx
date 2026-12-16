@@ -257,7 +257,7 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
                 appearance={{ ...defaultAppearance, dark, variant: 'ghost', tone: 'content' }} onClick={() => fileInput.current?.click()} />
             </Field.Root>
             <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
-              pressed={format} onPressedChange={setFormat} disabled={busy} />
+              onMouseDown={event => event.preventDefault()} pressed={format} onPressedChange={setFormat} disabled={busy} />
             <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconSend />}
               disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
           </div>

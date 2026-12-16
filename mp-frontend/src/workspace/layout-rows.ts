@@ -1,10 +1,15 @@
 import {
-  blank, eligible, removePlacement, rowWidths, sectionFields, sectionGroups, setPlacement, type FieldLocation, type Location,
+  blank, eligible, keepRowWidths, removePlacement, rowWidths, sectionFields, sectionGroups, setPlacement, type FieldLocation, type Location,
 } from './card-layout-model'
 import type { Layout, LayoutGroup, Schema } from './schema'
 
 export function tiles(section: number): LayoutGroup {
   return { ...blank(section), style: 'tile' }
+}
+
+export function relationBlock(group: LayoutGroup) {
+  return (group.widget === 'relations' || group.widget === 'fields') && group.rows.length === 1 && group.rows[0].length === 1 &&
+    (group.widget === 'relations' && !!group.hideTitle || group.settings?.[group.rows[0][0]]?.relationView === 'table')
 }
 
 // Keep named groups, tables and dedicated linear blocks intact. A flat tile
@@ -28,8 +33,33 @@ export function prepareLayout(layout: Layout, main: boolean) {
         return part
       })
     })
+    cleanRows(page, main && tab === 0)
   })
   return draft
+}
+
+export function maximumWidth(widths: readonly number[], index: number, capacity: number) {
+  // Only the outer edge controls how many columns the row occupies.
+  if (index < widths.length - 1) {
+    return widths.slice(index + 1).reduce((max, width) => max + width - 1, widths[index])
+  }
+  const before = widths.slice(0, index).reduce((sum, width) => sum + width, 0)
+  return Math.max(1, capacity - before)
+}
+
+// Move a shared boundary by transferring columns to or from the nearest
+// neighbours on the right. Preview from the original row on every movement.
+export function resizeRow(widths: readonly number[], index: number, units: number, capacity: number) {
+  const next = [...widths]
+  next[index] = Math.max(1, Math.min(units, maximumWidth(widths, index, capacity)))
+  let excess = next[index] - widths[index]
+  if (excess < 0 && index + 1 < next.length) next[index + 1] -= excess
+  for (let i = index + 1; i < next.length && excess > 0; i++) {
+    const take = Math.min(next[i] - 1, excess)
+    next[i] -= take
+    excess -= take
+  }
+  return next
 }
 
 export function sectionRows(page: Layout[number], section: number, pinned: boolean) {
@@ -78,7 +108,7 @@ export function cleanRows(page: Layout[number], pinned: boolean) {
 
 export function canAppend(layout: Layout, from: FieldLocation, to: Location, schema: Schema) {
   const page = layout[to.tab]
-  if (from.tab !== to.tab || !page.groups[from.group] || !page.groups[to.group]) return false
+  if (from.tab !== to.tab || !page.groups[from.group]?.rows.some(row => row.includes(from.field)) || !page.groups[to.group]) return false
   const src = page.groups[from.group]
   const dest = page.groups[to.group]
   const section = dest.section ?? 0
@@ -86,12 +116,13 @@ export function canAppend(layout: Layout, from: FieldLocation, to: Location, sch
   return eligible(schema, tiles(section), from.field)
 }
 
-export function appendField(layout: Layout, from: FieldLocation, to: Location, schema: Schema, main: boolean, block: boolean) {
+export function appendField(layout: Layout, from: FieldLocation, to: Location, schema: Schema, main: boolean, block: boolean, capacity = 4) {
   if (!canAppend(layout, from, to, schema)) return
   const next = structuredClone(layout)
   const page = next[to.tab]
   const src = page.groups[from.group]
   const anchor = page.groups[to.group]
+  keepRowWidths(src, from.field, capacity)
   const options = src.settings?.[from.field]
   const dest = block ? anchor : tiles(anchor.section ?? 0)
   removePlacement(src, from.field)

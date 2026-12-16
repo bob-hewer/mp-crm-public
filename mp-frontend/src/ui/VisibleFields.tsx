@@ -1,3 +1,4 @@
+import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { IconChevronRight, IconEye, IconEyeOff, IconSearch } from '@tabler/icons-react'
@@ -8,6 +9,7 @@ import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext, popupSurface } from './control-portal'
 
 type Props = {
+  inMenu?: boolean
   dark: boolean
   label: string
   searchLabel: string
@@ -16,7 +18,7 @@ type Props = {
   change: (key: string, visible: boolean) => void
 }
 
-export function VisibleFields({ dark, label, searchLabel, emptyLabel, items, change }: Props) {
+export function VisibleFields({ inMenu, dark, label, searchLabel, emptyLabel, items, change }: Props) {
   const portal = useContext(ControlPortalContext)
   const search = useRef<HTMLInputElement>(null)
   const [open, show] = useState(false)
@@ -31,6 +33,7 @@ export function VisibleFields({ dark, label, searchLabel, emptyLabel, items, cha
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return
     const input = event.target === search.current
+    if (inMenu && !['Escape', 'Tab'].includes(event.key)) event.stopPropagation()
     if (event.key === 'ArrowLeft' && (!input || !query)) {
       event.preventDefault()
       show(false)
@@ -46,36 +49,53 @@ export function VisibleFields({ dark, label, searchLabel, emptyLabel, items, cha
     else buttons[next]?.focus()
   }
 
-  return <Popover.Root open={open} onOpenChange={show} onOpenChangeComplete={opened => { if (!opened) filter('') }}>
+  const trigger = <>
+    <IconEye aria-hidden className="size-icon-sm shrink-0 text-muted" />
+    <span className="flex-1 truncate text-start">{label}</span>
+    <IconChevronRight aria-hidden className="size-icon-sm shrink-0 text-muted" />
+  </>
+  const contents = <>
+    <InputControl ref={search} autoFocus={inMenu} appearance={appearance} label={searchLabel} placeholder={searchLabel}
+      leading={<IconSearch />} value={query} onValueChange={filter} />
+    <div className="min-h-0 overflow-y-auto overscroll-contain">
+      {!matches.length && <p role="status" className="p-2 text-sm text-muted">{emptyLabel}</p>}
+      {matches.map(({ key, label: caption, visible }, index) => {
+        const Eye = visible ? IconEye : IconEyeOff
+        const separator = !visible && matches[index - 1]?.visible
+        return <Toggle key={key} data-field-key={key} pressed={visible} onPressedChange={next => change(key, next)}
+          className={row + (separator ? ' mt-1 border-t border-divider' : '')}>
+          <span className="truncate">{caption}</span>
+          <Eye aria-hidden className={'size-icon-sm shrink-0 ' + (visible ? dark ? 'text-white' : 'text-black' : dark ? 'text-neutral-400' : 'text-neutral-500')} />
+        </Toggle>
+      })}
+    </div>
+  </>
+  const className = popupSurface +
+    ' flex max-h-[min(22rem,var(--available-height))] w-64 max-w-(--available-width) flex-col gap-1 rounded-lg p-1.5'
+  const position = { side: 'right', align: 'start', sideOffset: 4, collisionPadding: 8, className: 'z-30' } as const
+  const root = { open, onOpenChange: show, onOpenChangeComplete: (opened: boolean) => { if (!opened) filter('') } }
+  if (inMenu) return <Menu.SubmenuRoot {...root}>
+    <Menu.SubmenuTrigger delay={100} className={row + ' data-popup-open:bg-elevated'}>{trigger}</Menu.SubmenuTrigger>
+    <Menu.Portal container={portal}>
+      <Menu.Positioner {...position}>
+        <Menu.Popup data-visible-fields="" aria-label={label} onKeyDown={navigate} className={className}>
+          {contents}
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.SubmenuRoot>
+  return <Popover.Root {...root}>
     <Popover.Trigger openOnHover delay={100} closeDelay={120}
       className={row + ' data-popup-open:bg-elevated'} onKeyDown={event => {
         if (event.key !== 'ArrowRight') return
         event.preventDefault()
         if (open) search.current?.focus()
         else event.currentTarget.click()
-      }}>
-      <IconEye aria-hidden className="size-icon-sm shrink-0 text-muted" />
-      <span className="flex-1 truncate text-start">{label}</span>
-      <IconChevronRight aria-hidden className="size-icon-sm shrink-0 text-muted" />
-    </Popover.Trigger>
+      }}>{trigger}</Popover.Trigger>
     <Popover.Portal container={portal}>
-      <Popover.Positioner side="right" align="start" sideOffset={4} collisionPadding={8} className="z-30">
-        <Popover.Popup data-visible-fields="" aria-label={label} onKeyDown={navigate}
-          className={popupSurface + ' flex max-h-[min(22rem,var(--available-height))] w-64 max-w-(--available-width) flex-col gap-1 rounded-lg p-1.5'}>
-          <InputControl ref={search} appearance={appearance} label={searchLabel} placeholder={searchLabel}
-            leading={<IconSearch />} value={query} onValueChange={filter} />
-          <div className="min-h-0 overflow-y-auto overscroll-contain">
-            {!matches.length && <p role="status" className="p-2 text-sm text-muted">{emptyLabel}</p>}
-            {matches.map(({ key, label: caption, visible }, index) => {
-              const Eye = visible ? IconEye : IconEyeOff
-              const separator = !visible && matches[index - 1]?.visible
-              return <Toggle key={key} data-field-key={key} pressed={visible} onPressedChange={next => change(key, next)}
-                className={row + (separator ? ' mt-1 border-t border-divider' : '')}>
-                <span className="truncate">{caption}</span>
-                <Eye aria-hidden className={'size-icon-sm shrink-0 ' + (visible ? 'text-accent' : 'text-muted')} />
-              </Toggle>
-            })}
-          </div>
+      <Popover.Positioner {...position}>
+        <Popover.Popup data-visible-fields="" aria-label={label} onKeyDown={navigate} className={className}>
+          {contents}
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>

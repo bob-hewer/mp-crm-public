@@ -98,8 +98,8 @@ export function CardCanvas({ ref, children, settings }: {
   </div>
 }
 
-export function CardTitleFrame({ layout, priority, children, heading }: {
-  layout: CardLayout; priority?: ReactNode; children: ReactNode; heading?: string
+export function CardTitleFrame({ layout, priority, children, heading, actions }: {
+  layout: CardLayout; priority?: ReactNode; children: ReactNode; heading?: string; actions?: ReactNode
 }) {
   return (
     <div data-card-title="" className="flex shrink-0 items-start gap-1 rounded-t-lg bg-surface" style={{
@@ -114,6 +114,7 @@ export function CardTitleFrame({ layout, priority, children, heading }: {
           {children}
         </FieldSet>
       </div>
+      {actions}
       {priority && <div className={layout.priorityCentered ? 'self-center' : ''} style={{
         marginTop: layout.priorityCentered ? 0 : (layout.titleHeight - layout.priorityHeight) / 2,
       }}>{priority}</div>}

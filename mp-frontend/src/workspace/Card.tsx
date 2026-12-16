@@ -91,6 +91,7 @@ function CardSession(props: Props & {
   const [edits, setEdits] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [editing, configure] = useState(false)
+  const [layoutDirty, setLayoutDirty] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [last, remember] = useState<RecordRow>()
   const [resyncVersion, preserveQueue] = useState<number>()
@@ -182,7 +183,7 @@ function CardSession(props: Props & {
     },
   })
   const blocked = pending || save.isPending || publishing
-  const unsaved = !!(dirty || editing || failure)
+  const unsaved = !!(dirty || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
     if (blocked) return
     if (unsaved) confirmLeave(() => proceed)
@@ -218,7 +219,7 @@ function CardSession(props: Props & {
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = blocked || invalidInput || editing
+  const disabled = blocked || invalidInput
   const calculations = useCalculationPreview({
     schema, csrfToken, draft: draft ? current : undefined, edits, record: snapshot,
     enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
@@ -233,10 +234,10 @@ function CardSession(props: Props & {
     }
     setEdits(prev => ({ ...prev, ...values }))
   }
-  const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout key={expanded ? 'detail' : 'compact'} {...props}
+  const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout {...props} onLayoutChange={setLayoutDirty}
     expanded={expanded} editing={editing} configure={configure} disabled={paused || blocked || checking} publishing={setPublishing}
     historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
-    stages={snapshot && !draft && <div inert={editing || pending} className="empty:hidden">
+    stages={snapshot && !draft && <div inert={pending} className="empty:hidden">
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
@@ -247,33 +248,38 @@ function CardSession(props: Props & {
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {
-    if (!target || modal || editing || draft || paused || !snapshot) return
+    if (!target || modal || draft || paused || !snapshot) return
     return () => requestLeave(() => void navigate('/crm/' + object + '/record/' + target, { replace: true, state }))
+  }
+  function leaveLayout(proceed: () => void) {
+    if (layoutDirty) requestLeave(proceed)
+    else proceed()
   }
   const close = () => requestLeave(() => {
     if (props.opening.back) void navigate(-1)
     else onClose()
   })
   const actions = <>
-    {draft && current && !editing && <>
+    {draft && current && <>
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
       <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
-        onClick={blocked ? undefined : () => confirmDiscard(true)} />
+        onClick={blocked ? undefined : () => leaveLayout(() => confirmDiscard(true))} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
-      <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />
+      <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => leaveLayout(() => save.mutate('create'))} />
     </>}
-    {(props.admin || props.canReadRoles) && !draft && snapshot && !paused && !editing &&
+    {(props.admin || props.canReadRoles) && !draft && snapshot && !paused &&
       <IdentityActions {...props} row={snapshot} disabled={blocked} />}
-    {object === 'PlanningResource' && !draft && snapshot && !paused && !editing &&
+    {object === 'PlanningResource' && !draft && snapshot && !paused &&
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
-    {!draft && snapshot && !paused && !editing && <>
+    {!draft && snapshot && !paused && <>
       <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
       <Favorite {...props} /><Actions {...props} />
     </>}
-    {!draft && snapshot && !paused && !editing && (grants.includes('delete') || grants.includes('archive')) &&
+    {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
       <div className="contents" inert={checking || blocked}>
-        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />
+        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}
+          beforeStart={leaveLayout} done={onClose} />
       </div>}
     {modal && <LayoutActions dark={dark} />}
   </>
@@ -283,7 +289,7 @@ function CardSession(props: Props & {
         zoomLabel={expanded ? t('collapse') : t('expand')} closeLabel={t('close')}
         previous={neighbor(props.previous)} next={neighbor(props.next)}
         pending={!draft && (blocked || timing?.busy)}
-        expand={editing || draft && blocked ? undefined : () => expand(!expanded)}
+        expand={draft && blocked ? undefined : () => expand(!expanded)}
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {timing?.feedback}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
@@ -291,7 +297,7 @@ function CardSession(props: Props & {
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}
       {(failed || !!error) && <ButtonControl appearance={action} label={t('reload')} onClick={() => requestLeave(() => {
-        save.reset(); setFailure(undefined); setEdits({}); setInvalid({}); configure(false)
+        save.reset(); setFailure(undefined); setEdits({}); setInvalid({}); configure(false); setLayoutDirty(false)
         if (draft) void server.refetch()
         else { refresh(); remount(true) }
       })} />}
@@ -305,7 +311,7 @@ function CardSession(props: Props & {
     if (!projected || object !== 'Task' && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       locale={locale} expanded={expanded} grants={grants} draft={draft} onChange={change} refresh={refresh}
-      disabled={paused || editing} pending={blocked || rights.isFetching}>
+      disabled={paused} pending={blocked || rights.isFetching}>
       {timing => contents(projected, timing)}
     </WithTaskHeader>
   }

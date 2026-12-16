@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { CardMain } from './CardFrame'
@@ -43,13 +43,14 @@ type Props = {
   active: string
   select: (id: string) => void
   commands?: ReactNode
+  add?: ComponentProps<typeof ViewTabList>['add']
   reorder?: { first: number; keys: string[]; moveTab: (id: string, index: number) => void }
   commentsLabel: string
   commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, reorder,
+export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reorder,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -57,13 +58,13 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
   // scroll independently so the fields above them stay reachable.
   const scroll = docked ? 'min-h-0 overflow-y-auto' : 'shrink-0'
   const thread = docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
-  const headers = <ViewTabList label={label} variant="pill" tone={layout.tabTone} dark={dark} reveal={active}>
+  const headers = <ViewTabList label={label} variant="pill" tone={layout.tabTone} dark={dark} reveal={active} add={add}>
     {tabs.map(({ id, name, count }, index) => {
       const props = { value: id, name, active: active === id, actions: commands,
         description: count === undefined ? undefined : String(count),
         badge: count === undefined ? undefined : <span aria-hidden className="tabular-nums">{count}</span> }
       return reorder && index >= reorder.first ?
-        <SortableViewTab key={reorder.keys[Number(id)]} {...props} index={index - reorder.first} moveTab={reorder.moveTab} /> :
+        <SortableViewTab key={reorder.keys[index]} {...props} index={index - reorder.first} moveTab={reorder.moveTab} /> :
         <ViewTab key={id} {...props} />
     })}
   </ViewTabList>
@@ -80,15 +81,15 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
           } as CSSProperties}>{tags}</div>}
           {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
-        {tabs.length ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
+        {tabs.length || add ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
           {reorder ? <SortableViewTabs moveTab={reorder.moveTab}>{headers}</SortableViewTabs> : headers}
           {tabs.map(({ id, keepMounted, content, surface }) => <Tabs.Panel key={id} value={id} keepMounted={keepMounted}
             className={surface ? 'rounded-lg bg-surface' : 'grid grid-cols-1 *:rounded-lg *:bg-surface' +
-              (commands ? '' : ' *:overflow-clip')} style={{ gap }}>
+              (reorder ? '' : ' *:overflow-clip')} style={{ gap }}>
             {content}
           </Tabs.Panel>)}
-        </Tabs.Root> : commands && <div className="relative min-h-control-md">{commands}</div>}
+        </Tabs.Root> : null}
       </div>
       {comments && <div data-card-block="comments" className={`relative overflow-clip rounded-lg bg-surface ${thread}`}>
         <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} expanded thread disclosure={commentsDisclosure}>

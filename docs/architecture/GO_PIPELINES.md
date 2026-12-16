@@ -85,7 +85,7 @@ The [card strip](../../mp-frontend/src/workspace/PipelineStrip.tsx) appears belo
 
 The [stage field](../../mp-frontend/src/ui/card/CardStages.tsx) takes the earlier nonterminal stages and the current stage in graph order. An allowed return move activates the corresponding earlier arrow. Allowed forward branches share one position, ordered by the graph. Additional moves appear in an overflow menu. The clock opens a paginated log of entry times, exit times and elapsed durations, including repeated visits. Loading older visits and reopening a card leave the graph order unchanged.
 
-Success and failure actions have separate buttons above the arrows on the right. A terminal card shows its status across the strip and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
+The row above the arrows places history on the left and separate success and failure actions on the right. All three use the same control height. A terminal card shows its status across the strip and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
 
 The strip checks the record version and schema revision before using the offered moves. A conflict requires a reload. Capacity, entry, exit and field errors remain visible in the command dialog so that the user can correct the input.
 

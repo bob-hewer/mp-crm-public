@@ -65,7 +65,9 @@ export function CardStages<T extends StageAction>({ dark, t, locale, graph, choi
   }))
   const date = new Intl.DateTimeFormat(locale, { timeZone: history?.timeZone, dateStyle: 'medium', timeStyle: 'medium' })
   return <>
-    <div className="flex min-w-0 flex-wrap justify-end gap-2 empty:hidden">
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <ButtonControl label={t('visits')} iconOnly leading={<IconHistory />} className="me-auto"
+        appearance={{ ...small, variant: 'ghost' }} disabled={!history} onClick={() => setOpen(true)} />
       {ended ? !!reopen.length && <ActionMenu label={t('reopen')} appearance={action} items={reopen}
         trigger={<ButtonControl label={t('reopen')} trailing={<IconChevronDown />} appearance={small} disabled={locked} />} /> :
         (['cancel', 'complete'] as const).map(kind => {
@@ -77,8 +79,6 @@ export function CardStages<T extends StageAction>({ dark, t, locale, graph, choi
         })}
     </div>
     <div className="flex min-w-0 items-center gap-2" ref={track}>
-      <ButtonControl label={t('visits')} iconOnly iconSize="md" leading={<IconHistory />} appearance={action}
-        disabled={!history} onClick={() => setOpen(true)} />
       {ended ? <strong role="status" className="h-7.5 min-w-0 flex-1 truncate rounded-md px-5 py-1.25 text-center text-[13px]/5 font-semibold"
         style={paint(option(stage)?.color) ?? paint(kind === 'success' ? '#16a34a' : '#e11d48')}>
         {name(stage)}</strong> :

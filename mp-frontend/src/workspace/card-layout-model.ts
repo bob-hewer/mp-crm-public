@@ -65,6 +65,75 @@ export function startTab(layout: Layout) {
   return Math.max(0, layout.findIndex(tab => tab.start))
 }
 
+type Service = typeof import('../ui/card/CardBody').activityTabs[number]
+export type LayoutTab = { id: string; index: number; name: string; service?: Service }
+
+// Keep page indices for field placements. Standalone activity pages determine
+// the order of service tabs. Legacy layouts can embed a service in a regular
+// page or omit it entirely. Those tabs appear once, after the authored pages.
+export function layoutTabs(layout: Layout, services: readonly Service[], enabled: Record<Service, boolean>,
+  t: (key: string) => string) {
+  const tabs: LayoutTab[] = []
+  const pending = new Set(services.filter(id => enabled[id]))
+  layout.forEach((page, index) => {
+    const first = page.groups.find(group => group.widget !== 'comments' && !services.some(id => id === group.widget))
+    if (first) {
+      tabs.push({ id: String(index), index, name: layoutTitle(page, t) || t(first.widget === 'fields' ? 'details' : first.widget) })
+      return
+    }
+    if (page.groups.length !== 1) return
+    const service = services.find(id => id === page.groups[0].widget)
+    if (service && pending.delete(service)) tabs.push({ id: service, index, name: t(service), service })
+  })
+  let index = layout.length
+  for (const service of pending) tabs.push({ id: service, index: index++, name: t(service), service })
+  return tabs
+}
+
+// Add a position for each implicit tab only when an edit needs its index.
+// Hidden pages and the docked discussion retain their original contents.
+export function orderedLayout(layout: Layout, tabs: LayoutTab[]) {
+  const next = structuredClone(layout)
+  for (const tab of tabs) {
+    if (tab.service && tab.index >= layout.length) next.push({ title: '', groups: [blank(0, tab.service)] })
+  }
+  return next
+}
+
+export function moveLayoutTab(layout: Layout, tabs: LayoutTab[], keys: string[], id: string, position: number, pinned: boolean) {
+  const source = tabs.find(tab => tab.id === id)
+  const target = tabs[position + Number(pinned)]
+  if (!source || !target || source === target || position < 0 || pinned && source.index === 0) return
+  const next = orderedLayout(layout, tabs)
+  const order = next.map((_, i) => keys[i] ?? String(i))
+  move(order, source.index, target.index)
+  move(next, source.index, target.index)
+  return { layout: next, keys: order, active: source.service ?? String(target.index) }
+}
+
+// Removing a tab keeps its sections on the first remaining custom tab.
+export function removeLayoutTab(layout: Layout, tabs: LayoutTab[], index: number, pinned: boolean) {
+  const source = tabs.find(tab => !tab.service && tab.index === index)
+  const destination = tabs.find(tab => !tab.service && tab.index !== index)
+  if (!source || !destination || pinned && index === 0) return
+  const next = structuredClone(layout)
+  const target = next[destination.index]
+  const [removed] = next.splice(index, 1)
+  if (removed.start) target.start = true
+  const [first] = removed.groups
+  const empty = !removed.sections && removed.groups.length === 1 && first.widget === 'fields' &&
+    !first.rows.length && !first.title && !first.titleKey && !first.linearBlock
+  if (!empty) {
+    const targetSections = target.sections ??= sections(target)
+    const offset = targetSections.length
+    targetSections.push(...sections(removed))
+    for (const group of removed.groups) {
+      target.groups.push({ ...group, section: offset + (group.section ?? 0) })
+    }
+  }
+  return { layout: next, index: next.indexOf(target) }
+}
+
 // A tab published before section settings existed has a single unnamed two-column surface.
 export function sections(tab: Layout[number]): LayoutSection[] {
   return tab.sections ?? [{ title: '', columns: 2 }]
@@ -187,14 +256,14 @@ export function swapFields(layout: Layout, from: FieldLocation, to: FieldLocatio
   const second = groups[to.group]
   const a = from.field
   const b = to.field
-  if (first !== second) {
-    const left = first.settings?.[a]
-    const right = second.settings?.[b]
-    setPlacement(first, a)
-    setPlacement(second, b)
-    setPlacement(first, b, right)
-    setPlacement(second, a, left)
-  }
+  // Width belongs to the slot. Swapping different-sized fields must not
+  // overflow one row or leave a hole in the other.
+  const left = first.settings?.[a]
+  const right = second.settings?.[b]
+  setPlacement(first, a)
+  setPlacement(second, b)
+  setPlacement(first, b, { ...right, units: left?.units })
+  setPlacement(second, a, { ...left, units: right?.units })
   for (const widget of new Set([first, second])) {
     widget.rows = widget.rows.map(row => row.map(name => name === a ? b : name === b ? a : name))
   }
@@ -206,23 +275,36 @@ export function publishable(layout: Layout, schema: Schema) {
   return fields.length <= 1000 && !!parseLayout(layout, fields, schema)
 }
 
-// A compact card is four 160px columns, an expanded one eight. Placements
-// without dimensions share unused space until the first manual resize.
+// Reserve one column for each neighbour, including when a layout prepared
+// on an expanded card is opened on a compact one.
 export function rowWidths(group: LayoutGroup, names: string[], capacity: number) {
-  let remaining = capacity
+  let remaining = Math.max(0, capacity - names.length)
   let automatic = 0
-  for (const name of names) {
+  const widths = names.map(name => {
     const units = group.settings?.[name]?.units
-    if (units) remaining -= units
-    else automatic++
-  }
-  return names.map(name => {
-    const units = group.settings?.[name]?.units
-    if (units) return Math.min(capacity, units)
-    const share = Math.max(1, Math.ceil(remaining / automatic--))
-    remaining -= share
-    return share
+    if (!units) {
+      automatic++
+      return
+    }
+    const extra = Math.min(remaining, units - 1)
+    remaining -= extra
+    return 1 + extra
   })
+  return widths.map(width => {
+    if (width) return width
+    const share = Math.ceil(remaining / automatic--)
+    remaining -= share
+    return 1 + share
+  })
+}
+
+// Materialize the other tiles before a field leaves. Otherwise automatic
+// neighbours expand to fill its slot, making a return drop impossible.
+export function keepRowWidths(group: LayoutGroup, name: string, capacity: number) {
+  const row = group.rows.find(row => row.includes(name))
+  if (!row || row.length < 2) return
+  const widths = rowWidths(group, row, capacity)
+  row.forEach((key, i) => setPlacement(group, key, { ...group.settings?.[key], units: widths[i] }))
 }
 
 export type RowLocation = Location & { row: number }
@@ -234,7 +316,7 @@ export function canDropInRow(layout: Layout, from: FieldLocation, to: RowLocatio
     ((page.groups[from.group].section ?? 0) === (dest.section ?? 0) || !sectionFields(page, dest.section ?? 0).has(from.field))
 }
 
-export function dropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema, free: number) {
+export function dropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema, free: number, capacity = 4) {
   if (!canDropInRow(layout, from, to, schema) || free < 1) return
   const next = structuredClone(layout)
   const groups = next[to.tab].groups
@@ -242,11 +324,13 @@ export function dropInRow(layout: Layout, from: FieldLocation, to: RowLocation, 
   const dest = groups[to.group]
   const row = source.rows.find(row => row.includes(from.field))
   if (!row) return
+  keepRowWidths(source, from.field, capacity)
   const options = source.settings?.[from.field]
-  // Keep the source row as a drop target, including when moving its last tile.
   row.splice(row.indexOf(from.field), 1)
   setPlacement(source, from.field)
   dest.rows[to.row].push(from.field)
+  // Resolve the target before removing a preceding row in the same group.
+  if (!row.length) source.rows.splice(source.rows.indexOf(row), 1)
   setPlacement(dest, from.field, { ...options, units: Math.min(free, options?.units ?? 2) })
   return next
 }

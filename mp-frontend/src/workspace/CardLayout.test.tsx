@@ -11,7 +11,7 @@ import type { RecordProjection, RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
-import { LayoutOptions } from './LayoutTools'
+import { LayoutTools } from './LayoutTools'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
@@ -33,7 +33,6 @@ const schema: Schema = {
 }
 const row = { object: schema.object, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', values: { title: 'Blue', author: 'K.' } }
 const compact = '/api/web/records/Album/layouts/compact'
-const detail = '/api/web/records/Album/layouts/detail'
 const analytics = {
   id: 'tracks', object: 'Track', title: 'Tracks', kind: 'metric', op: 'count', relationField: 'album',
   filter: { field: 'name', op: 'contains', value: 'Blue' },
@@ -60,6 +59,7 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
   </QueryClientProvider></I18nProvider>)
   return fetch
 }
+const command = async (name: string) => userEvent.click(await screen.findByRole('menuitem', { name }))
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 const fill = (name: string, value: string) => fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 afterEach(() => vi.unstubAllGlobals())
@@ -264,7 +264,8 @@ it('adds lazy service tabs to a field-only layout and hides a forbidden file tre
   expect(screen.getByRole('tab', { name: 'Intro' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
   await click('Layout settings')
-  expect(screen.getAllByRole('tab')).toHaveLength(1)
+  expect(screen.getAllByRole('tab')).toHaveLength(2)
+  expect(screen.getByRole('tab', { name: 'History' })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'Intro' })).toBeVisible()
 })
 
@@ -336,10 +337,9 @@ it('opens and edits a task list template independently from the common card and 
   await waitFor(() => expect(screen.queryByText('Note · Bluebird')).toBeNull())
   expect(screen.queryByRole('button', { name: 'Unlink' })).toBeNull()
   await click('Layout settings')
-  expect(await screen.findByText(/Task list template/)).toBeVisible()
-  await click('Widget 2')
+  await userEvent.click(document.querySelector('[data-widget=taskContexts] h3 button')!)
   fill('Widget name', 'Location')
-  await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('{Enter}')
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
   const [, write] = fetch.mock.calls.find(([url, init]) => url === path && init.method === 'PUT')!
@@ -452,8 +452,8 @@ it('keeps section order, field overrides and dependencies consistent across tab 
   expect(transferWidget(layout, alias, 0, 0)).toEqual(alias)
   removePlacement(tab.groups[0], 'title')
   const swapped = swapFields(layout, alias, author, model)!
-  expect(swapped[0].groups[0].settings).toEqual({ title: { title: 'Alias', units: 3 } })
-  expect(swapped[0].groups[1].settings).toBeUndefined()
+  expect(swapped[0].groups[0].settings).toEqual({ title: { title: 'Alias' } })
+  expect(swapped[0].groups[1].settings).toEqual({ author: { units: 3 } })
   expect(swapped[0].groups[0].rows).toEqual([['title']])
   expect(tab.groups[0].rows).toEqual([['author']])
   moveSection(tab, 1, 0)
@@ -501,7 +501,7 @@ it('rejects invalid section references, detached overrides, duplicate starts and
   expect(valid()).toEqual(layout)
 })
 
-it('drops a tile in available space without losing its label or removing the last source row', () => {
+it('drops a tile in available space and prunes the empty source row without losing its label', () => {
   const model = { ...schema, fields: { ...schema.fields, publisher: field('publisher') } }
   const layout: Layout = [{ title: 'Details', groups: [
     { ...blank(0), rows: [['author']], settings: { author: { title: 'Author', units: 3 } } },
@@ -511,7 +511,7 @@ it('drops a tile in available space without losing its label or removing the las
   const target = { tab: 0, group: 1, row: 0 }
   expect(dropInRow(layout, from, target, model, 0)).toBeUndefined()
   const next = dropInRow(layout, from, target, model, 2)!
-  expect(next[0].groups[0].rows).toEqual([[]])
+  expect(next[0].groups[0].rows).toEqual([])
   expect(next[0].groups[0].settings).toBeUndefined()
   expect(next[0].groups[1].rows).toEqual([['publisher', 'author']])
   expect(next[0].groups[1].settings).toEqual({ author: { title: 'Author', units: 2 }, publisher: { units: 2 } })
@@ -525,7 +525,7 @@ it('adds linear fields in new rows without exposing a manual row command', async
     : Response.json({ ...JSON.parse(String(init.body)), version: 6 }), true, row, model)
   await click('Layout settings')
   await click('Main block')
-  await click('Visible fields')
+  await command('Visible fields')
   await userEvent.click(await screen.findByRole('button', { name: 'publisher', pressed: false }))
   expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
   expect(document.querySelector('[data-layout-row="1"] [data-placement="publisher"]')).toBeVisible()
@@ -556,26 +556,32 @@ it('renders the same placements in edit mode, previews a new section and publish
   expect(screen.getByText('Blue').closest('[data-placement]')).toBe(fieldNode)
   expect(screen.queryByRole('dialog')).toBeNull()
   await click('Main block')
-  await click('Visible fields')
+  await command('Visible fields')
   expect(await screen.findByRole('button', { name: 'author', pressed: true })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'title', pressed: false })).toBeNull()
   expect(screen.queryByRole('textbox', { name: 'Section name' })).toBeNull()
   await userEvent.keyboard('{Escape}{Escape}')
-  await click('Tab 1')
-  await click('Add section')
-  await userEvent.click(screen.getByRole('button', { name: 'Section 2', expanded: false }))
+  await click('Add tab or section')
+  await command('Add section')
+  const container = document.querySelector<HTMLElement>('[data-layout-section="1"]')!
+  const section = within(container)
+  await userEvent.click(section.getByText('Section 2'))
   fill('Section name', 'Shipping')
+  await userEvent.keyboard('{Enter}')
   expect(screen.queryByRole('textbox', { name: 'Widget name' })).toBeNull()
-  await click('Visible fields')
-  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Visible fields' })).getByRole('button', { name: 'author' }))
+  await userEvent.click(container.querySelector('[data-layout-menu=section]')!)
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Expanded on open' })).toBeChecked()
+  expect(screen.queryByRole('spinbutton')).toBeNull()
+  await command('Visible fields')
+  await userEvent.click(within(await screen.findByRole('menu', { name: 'Visible fields' })).getByRole('button', { name: 'author' }))
   await userEvent.keyboard('{Escape}{Escape}')
-  const section = within(document.querySelector<HTMLElement>('[data-layout-section="1"]')!)
-  await userEvent.click(section.getByRole('button', { name: 'Field options author' }))
+  expect(section.queryByRole('button', { name: 'Field options author' })).toBeNull()
+  fireEvent.keyDown(container.querySelector('[data-placement-handle]')!, { key: 'F2' })
   fill('Field label on this card', 'Recipient')
-  await userEvent.keyboard('{Escape}')
+  await userEvent.keyboard('{Enter}')
   expect(fetch).toHaveBeenCalledTimes(1)
   await screen.findByText('Recipient')
-  const toggle = screen.getByRole('button', { name: 'Shipping' })
+  const toggle = screen.getByRole('button', { name: 'Shipping', expanded: true })
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await userEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -592,43 +598,26 @@ it('renders the same placements in edit mode, previews a new section and publish
   expect(body.content[0].sections[1].title).toBe('Shipping')
 })
 
-it('copies the other published variant into a preview without writing it, then discards the preview', async () => {
-  const source = describeLayout(schema)
-  source[0].title = 'Large'
-  const fetch = mount(url => url === detail ? response(source, 19) : new Response(null, { status: 404 }))
+it('adds a main block to a named imported page on demand and drops all layout changes on cancel', async () => {
+  const layout = [{ title: 'Overview', sections: [{ title: 'Original', columns: 1 }], groups: [blank(0)] }]
+  const fetch = mount(() => response(layout))
   await click('Layout settings')
-  await click('Tab 1')
-  await click('Copy from · Full card')
-  expect(await screen.findByRole('dialog', { name: 'Copy from' })).toHaveAccessibleDescription(/Replace the current preview/)
-  await click('Confirm')
-  await screen.findByRole('tab', { name: 'Large' })
-  await click('Cancel')
-  await screen.findByRole('tab', { name: 'Details' })
-  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[compact, 'GET'], [detail, 'GET']])
-})
-
-it('keeps unsaved layout options after cancelling a replacement or failing to load the other variant', async () => {
-  const fetch = mount(() => new Response(null, { status: 404 }))
-  await click('Layout settings')
-  await click('Tab 1')
-  fill('Tab name', 'Local preview')
-  await click('Copy from · Full card')
-  const replace = await screen.findByRole('dialog', { name: 'Copy from' })
-  await userEvent.click(within(replace).getByRole('button', { name: 'Cancel' }))
-  expect(await screen.findByRole('textbox', { name: 'Tab name' })).toHaveValue('Local preview')
-  await click('Copy from · Full card')
-  await click('Confirm')
-  expect(await screen.findByText('No compatible published layout for that card size.')).toBeVisible()
-  expect(screen.getByRole('textbox', { name: 'Tab name' })).toHaveValue('Local preview')
+  await click('Main block')
+  await command('Visible fields')
+  await userEvent.click(await screen.findByRole('button', { name: 'author', pressed: false }))
+  await userEvent.keyboard('{Escape}{Escape}')
+  expect(screen.getByText('K.').closest('[data-card-block="main"]')).toBeTruthy()
+  await userEvent.click(screen.getByText('Original'))
+  fill('Section name', 'Discard')
   await userEvent.keyboard('{Escape}')
-  expect(screen.getByRole('tab', { name: 'Local preview' })).toBeVisible()
+  expect(screen.getByText('Original')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Files' })).toBeVisible()
   await click('Cancel')
-  await screen.findByRole('tab', { name: 'Details' })
-  expect(screen.queryByRole('alert')).toBeNull()
-  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[compact, 'GET'], [detail, 'GET']])
+  expect(screen.queryByText('K.')).toBeNull()
+  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[compact, 'GET']])
 })
 
-it('resizes one tile by keyboard, preserves the neighbour and keeps the edit on conflict until cancelled', async () => {
+it('moves the boundary between two tiles and keeps the edit on conflict until cancelled', async () => {
   const model = { ...schema, fields: { ...schema.fields, publisher: field('publisher') } }
   const layout = describeLayout(model)
   layout[0].groups[0].style = 'tile'
@@ -643,9 +632,12 @@ it('resizes one tile by keyboard, preserves the neighbour and keeps the edit on 
   expect(screen.queryByRole('button', { name: 'Field options title' })).toBeNull()
   const grip = await screen.findByRole('separator', { name: 'Resize field author' })
   expect(grip).toHaveAttribute('aria-valuenow', '2')
-  expect(grip).toHaveAttribute('aria-valuemax', '2')
+  expect(grip).toHaveAttribute('aria-valuemax', '3')
   fireEvent.keyDown(grip, { key: 'ArrowRight' })
-  expect(grip).toHaveAttribute('aria-valuenow', '2')
+  expect(grip).toHaveAttribute('aria-valuenow', '3')
+  const neighbor = screen.getByRole('separator', { name: 'Resize field publisher' })
+  expect(neighbor).toHaveAttribute('aria-valuenow', '1')
+  fireEvent.keyDown(grip, { key: 'ArrowLeft' })
   fireEvent.keyDown(grip, { key: 'ArrowLeft' })
   expect(grip).toHaveAttribute('aria-valuenow', '1')
   await click('Save')
@@ -653,7 +645,7 @@ it('resizes one tile by keyboard, preserves the neighbour and keeps the edit on 
   const body = JSON.parse(String(fetch.mock.calls[1][1].body))
   expect(body.fields).toEqual(['author', 'publisher'])
   expect(body.content[0].groups[0].rows).toEqual([['author', 'publisher']])
-  expect(body.content[0].groups[0].settings).toEqual({ author: { units: 1 }, publisher: { units: 2 } })
+  expect(body.content[0].groups[0].settings).toEqual({ author: { units: 1 }, publisher: { units: 3 } })
   expect(screen.getByRole('separator', { name: 'Resize field author' })).toHaveAttribute('aria-valuenow', '1')
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   await click('Cancel')
@@ -702,7 +694,7 @@ it('falls back to the permitted fields without overwriting an unknown renderer',
   expect(screen.getByText('Blue')).toBeInTheDocument()
 })
 
-function editRelations(layout: Layout, group: number, relation: 'many' | 'parents', targets: string[], fieldName?: string) {
+async function editRelations(layout: Layout, group: number, relation: 'many' | 'parents', targets: string[], fieldName?: string) {
   const links = { ...field('tracks'), type: 'relation_many', multiple: true, relation, targets }
   const source = { ...schema, fields: {
     ...schema.fields, tracks: links, owner: { ...links, relation: 'one', multiple: false },
@@ -710,21 +702,20 @@ function editRelations(layout: Layout, group: number, relation: 'many' | 'parent
   } }
   let latest = layout
   const client = new QueryClient()
-  function Host({ group, fieldName }: { group: number; fieldName?: string }) {
+  function Host() {
     const [draft, update] = useState(layout)
-    return <LayoutOptions dark={false} schema={source} variant="compact" csrfToken="csrf" layout={draft}
-      location={{ tab: 0, group, row: fieldName ? 0 : undefined, field: fieldName }}
-      main={false} capacity={4} kind={fieldName ? 'field' : 'section'} close={() => {}}
+    return <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={draft}
+      location={{ tab: 0, group }} main={false} capacity={4} kind="section"
       onApply={next => { latest = next; update(next) }} />
   }
-  const show = (index: number, name?: string) =>
-    <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-      <Host group={index} fieldName={name} />
-    </QueryClientProvider></I18nProvider>
-  const view = render(show(group, fieldName))
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <Host />
+  </QueryClientProvider></I18nProvider>)
+  await click('Section')
+  if (fieldName) await command(fieldName)
   return {
     get groups() { return latest[0].groups },
-    openField: (index: number, name: string) => view.rerender(show(index, name)),
+    openField: async () => { await click('Section'); await command('tracks') },
   }
 }
 
@@ -1028,12 +1019,12 @@ it('lets an administrator add a related field without an imported column path', 
   vi.stubGlobal('fetch', fetch)
   const widget = { ...blank(0), rows: [['tracks']] }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: { columns: ['title'] } } })
-  const editor = editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
-  const source = await screen.findByRole('combobox', { name: 'Include columns from' })
+  const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  const source = await screen.findByRole('menuitem', { name: 'Include columns from' })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema'])
   await userEvent.click(source)
-  await userEvent.click(await screen.findByRole('option', { name: 'Artist' }))
-  await click('Columns')
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Artist' }))
+  await command('Columns')
   const columns = within(await screen.findByRole('dialog', { name: 'Columns' }))
   await userEvent.click(columns.getByRole('checkbox', { name: 'Artist · Fee' }))
   await userEvent.click(columns.getByRole('button', { name: 'Apply' }))
@@ -1049,16 +1040,16 @@ it('edits imported table columns independently and retains inaccessible paths, c
     filter: { field: 'title', op: 'eq', value: 'Debut' }, sort: [{ field: 'title', desc: true }],
   }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
-  const editor = editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
-  await click('Columns')
+  const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  await command('Columns')
   const compact = within(await screen.findByRole('dialog', { name: 'Columns' }))
   expect(compact.queryByText(/hidden/)).toBeNull()
   await userEvent.click(compact.getByRole('button', { name: 'Column settings · Artist · Fee' }))
   expect(compact.queryByRole('combobox', { name: 'Column total' })).toBeNull()
   fill('Width in pixels', '240')
   await userEvent.click(compact.getByRole('button', { name: 'Apply' }))
-  await userEvent.click(screen.getByRole('switch', { name: 'Expanded table' }))
-  await click('Columns')
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Expanded table' }))
+  await command('Columns')
   const expanded = within(await screen.findByRole('dialog', { name: 'Columns' }))
   await userEvent.click(expanded.getByRole('button', { name: 'Column settings · Artist · Name' }))
   expect(expanded.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('310')
@@ -1077,17 +1068,17 @@ it('applies filter and sort changes explicitly without pinning a default set of 
   const widget = { ...blank(0), rows: [['tracks']] }
   const filter = { field: 'title', op: 'eq', value: 'Debut' }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: { filter } } })
-  const editor = editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
-  await click('Filter')
+  const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  await command('Filter')
   const first = within(await screen.findByRole('dialog', { name: 'Filter' }))
   fireEvent.change(first.getByRole('textbox'), { target: { value: 'Cancelled' } })
   await userEvent.click(first.getByRole('button', { name: 'Cancel' }))
-  await click('Filter')
+  await command('Filter')
   const second = within(await screen.findByRole('dialog', { name: 'Filter' }))
   expect(second.getByRole('textbox')).toHaveValue('Debut')
   fireEvent.change(second.getByRole('textbox'), { target: { value: 'Single' } })
   await userEvent.click(second.getByRole('button', { name: 'Apply' }))
-  await click('Sort order')
+  await command('Sort order')
   const order = within(await screen.findByRole('dialog', { name: 'Sort order' }))
   await userEvent.click(order.getByRole('button', { name: 'Add field' }))
   await userEvent.click(order.getByRole('combobox', { name: 'Direction' }))
@@ -1107,9 +1098,9 @@ it.each(['denied', 'outdated'])('keeps imported widths when the related schema i
   const widget = { ...blank(0), rows: [['tracks']] }
   const settings = { columns: ['artist.balance', 'title'], widths: { 'artist.balance': 208, title: 144 } }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
-  const editor = editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
   await screen.findByText(/Some related fields could not be loaded/)
-  await click('Columns')
+  await command('Columns')
   const columns = within(await screen.findByRole('dialog', { name: 'Columns' }))
   expect(columns.queryByText(/balance|Fee/)).toBeNull()
   await userEvent.click(columns.getByRole('button', { name: 'Column settings · title' }))
@@ -1130,14 +1121,14 @@ it('adds an independent to-many table and keeps columns and widths per target th
   vi.stubGlobal('fetch', fetch)
   const existing = { ...blank(0), rows: [['tracks']] }
   setPlacement(existing, 'tracks', { title: 'Featured', relationView: 'tags' })
-  const editor = editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: 'Tracks', columns: 1 }],
+  const editor = await editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: 'Tracks', columns: 1 }],
     groups: [existing, { ...blank(1), rows: [['author']] }] }], 1, 'parents', ['Track', 'Recording'])
-  await click('Add to-many relation')
-  editor.openField(2, 'tracks')
-  const view = screen.getByRole('combobox', { name: 'Show related records as' })
-  expect(view).toHaveTextContent('Table')
-  await userEvent.click(screen.getByRole('switch', { name: 'Allow adding records' }))
-  await click('Columns')
+  await command('Add relation')
+  await click('tracks')
+  await editor.openField()
+  const view = await screen.findByRole('menuitem', { name: 'Show related records as' })
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' }))
+  await command('Columns')
   const settings = within(await screen.findByRole('dialog', { name: 'Columns' }))
   expect(settings.queryByRole('checkbox', { name: 'hidden' })).toBeNull()
   await userEvent.click(settings.getByRole('checkbox', { name: 'year' }))
@@ -1149,9 +1140,9 @@ it('adds an independent to-many table and keeps columns and widths per target th
   expect(settings.getByRole('button', { name: 'Apply' })).toBeDisabled()
   fill('Width in pixels', '211')
   await userEvent.click(settings.getByRole('button', { name: 'Apply' }))
-  await userEvent.click(screen.getByRole('combobox', { name: 'Related object' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Recording' }))
-  await click('Columns')
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Related object' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Recording' }))
+  await command('Columns')
   const second = within(await screen.findByRole('dialog', { name: 'Columns' }))
   await userEvent.click(second.getByRole('button', { name: 'Column settings · title' }))
   expect(second.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('')
@@ -1159,8 +1150,8 @@ it('adds an independent to-many table and keeps columns and widths per target th
   await userEvent.click(second.getByRole('button', { name: 'Apply' }))
   for (const option of ['List', 'Tags', 'Table']) {
     await userEvent.click(view)
-    await userEvent.click(await screen.findByRole('option', { name: option }))
-    expect(screen.getByRole('switch', { name: 'Allow adding records' })).not.toBeChecked()
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: option }))
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' })).not.toBeChecked()
   }
   const { groups } = editor
   expect(groups[0]).toEqual(existing)
@@ -1177,14 +1168,14 @@ it('moves a local relation into a table and retries loading columns without losi
   vi.stubGlobal('fetch', fetch)
   const existing = { ...blank(0), rows: [['tracks'], ['author']] }
   setPlacement(existing, 'tracks', { title: 'Favorites', allowAdd: false })
-  const editor = editRelations([{ title: 'Music', groups: [existing] }], 0, 'many', ['Track'])
-  await userEvent.click(await screen.findByRole('combobox', { name: 'To-many relation' }))
-  expect(screen.queryByRole('option', { name: /owner|hidden/ })).toBeNull()
-  await userEvent.click(await screen.findByRole('option', { name: /tracks.*Move/i }))
-  await click('Add to-many relation')
-  editor.openField(1, 'tracks')
-  await click('Retry')
-  await click('Columns')
+  const editor = await editRelations([{ title: 'Music', groups: [existing] }], 0, 'many', ['Track'])
+  await command('Add relation')
+  const choices = within(await screen.findByRole('dialog', { name: 'Add relation' }))
+  expect(choices.queryByRole('button', { name: /owner|hidden/ })).toBeNull()
+  await userEvent.click(choices.getByRole('button', { name: /tracks.*Move/i }))
+  await editor.openField()
+  await command('Retry')
+  await command('Columns')
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('button', { name: 'Cancel' }))
   const { groups } = editor
   expect(groups[0].rows).toEqual([['author']])
@@ -1194,11 +1185,12 @@ it('moves a local relation into a table and retries loading columns without losi
 
 it('uses the empty group of a new section for a to-many table without adding an empty row above it', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ ...schema, object: 'Track' }))
-  const editor = editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: '', columns: 1 }],
+  const editor = await editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: '', columns: 1 }],
     groups: [{ ...blank(0), rows: [['author']] }, { ...blank(1), rows: [[]] }] }], 1, 'many', ['Track'])
-  await click('Add to-many relation')
-  editor.openField(1, 'tracks')
-  await screen.findByRole('button', { name: 'Columns' })
+  await command('Add relation')
+  await click('tracks')
+  await editor.openField()
+  await screen.findByRole('menuitem', { name: 'Columns' })
   const { groups } = editor
   expect(groups).toHaveLength(2)
   expect(groups[1]).toMatchObject({ section: 1, widget: 'relations', hideTitle: true, rows: [['tracks']] })

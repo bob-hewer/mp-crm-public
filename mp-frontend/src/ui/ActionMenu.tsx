@@ -21,7 +21,7 @@ export function commandGroups(...groups: Command[][]): Command[] {
     index === 0 ? group : [{ ...group[0], separatorBefore: true }, ...group.slice(1)])
 }
 
-export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel }: {
+export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel, finalFocus }: {
   label: string
   items: readonly Command[]
   pendingLabel?: string
@@ -29,6 +29,7 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
   trigger?: ReactElement
   placement?: Pick<Menu.Positioner.Props, 'side' | 'align'>
   onOpenChange?: (open: boolean) => void
+  finalFocus?: Menu.Popup.Props['finalFocus']
   className?: string
 }) {
   const portal = useContext(ControlPortalContext)
@@ -42,7 +43,7 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
       } />
       <Menu.Portal container={portal}>
         <Menu.Positioner align="end" {...placement} sideOffset={4} className="z-30">
-          <Menu.Popup className={pendingLabel ? 'sr-only' : `${popup} outline-none`}>
+          <Menu.Popup finalFocus={finalFocus} className={pendingLabel ? 'sr-only' : `${popup} outline-none`}>
             {pendingLabel ? <span role="status">{pendingLabel}</span> : items.map(item => (
               <Fragment key={item.id}>
                 {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}

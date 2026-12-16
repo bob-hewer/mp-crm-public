@@ -16,8 +16,9 @@ import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { display, type CatalogItem } from './schema'
 
-export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss }: Screen & {
+export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss, beforeStart }: Screen & {
   row: RecordRow; operation: 'delete' | 'archive' | 'restore'; done: () => void
+  beforeStart?: (proceed: () => void) => void
   /** A host that already received an explicit command mounts the confirmation directly. */
   onDismiss?: () => void
 }) {
@@ -85,11 +86,15 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     submit.reset()
     onDismiss?.()
   }
+  function start() {
+    submit.reset()
+    preview.mutate(undefined)
+  }
   return <>
     {onDismiss
       ? preview.isPending && <ShellLoading>{t('loading')}</ShellLoading>
       : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
-        disabled={preview.isPending || submit.isPending} onClick={() => { submit.reset(); preview.mutate(undefined) }} />}
+        disabled={preview.isPending || submit.isPending} onClick={() => beforeStart ? beforeStart(start) : start()} />}
     {correcting && <Modal open onClose={cancel} title={t('restore')}>
       <FieldSet usage="admin" locale={i18n.locale}>
         <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {
