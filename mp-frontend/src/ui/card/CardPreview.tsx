@@ -10,7 +10,8 @@ import { FieldSet } from '../field-presentation'
 import { usePreviewTheme } from '../preview-theme'
 import { assignSelf, CardPreviewBody, cardPeople, initialBody, type CardBodyValue } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
-import { CardEditor, CardStages, CardTitle, type Stage } from './CardFields'
+import { CardEditor, CardTitle } from './CardFields'
+import { StageSample, type Stage } from './StageSample'
 import { CardHeader } from './CardHeader'
 import { CardPriority, type Priority } from './CardPriority'
 import { CardSettings } from './CardSettings'
@@ -55,15 +56,15 @@ function examples(t: CardLabels) {
   })
 }
 
-export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled = false }: {
-  modal?: boolean; initialIndex?: 0 | 1 | 2; priorityEnabled?: boolean
+export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled = false, showStages = false }: {
+  modal?: boolean; initialIndex?: 0 | 1 | 2; priorityEnabled?: boolean; showStages?: boolean
 }) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
   const t = useCardLabels(locale)
   const portal = useRef<HTMLDivElement>(null)
-  const [layout, setLayout] = useState({ ...initialCardLayout, modal })
+  const [layout, setLayout] = useState({ ...initialCardLayout, modal, showStages })
   const [settings, toggleSettings] = useState(() => !modal && matchMedia('(min-width: 1090px)').matches)
   const [open, setOpen] = useState(true)
   const [expanded, setExpanded] = useState(false)
@@ -164,7 +165,7 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
           priority={!layout.priorityInHeader && priority} />
         <CardPreviewBody key={samples[index]} tasks={tasks} graph={graph} layout={layout} locale={locale} dark={dark} task={task}
           discussion={{ messages: row.comments, composer }} value={draft.body} onChange={body => edit({ body })}
-          stages={layout.showStages && <CardStages dark={dark} t={t} value={draft.stage} onChange={stage => edit({ stage })} />}
+          stages={layout.showStages && <StageSample dark={dark} locale={locale} value={draft.stage} onChange={stage => edit({ stage })} />}
           tags={layout.showTags ? control => <CardTags control={control} locale={locale} dark={dark} value={draft.tags} onCreate={createTag}
             options={[...tags.map(id => ({ id, name: t(id) })), ...extraTags]} onChange={tags => edit({ tags })} /> : null}
           editor={layout.showEditor && <CardEditor {...context} value={draft.description ?? description}

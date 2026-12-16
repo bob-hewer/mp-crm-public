@@ -25,6 +25,7 @@ export type CatalogItem = z.infer<typeof catalog>['items'][number]
 
 const field = z.object({
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
+  calculated: z.boolean().optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
@@ -47,7 +48,8 @@ export const recordSchema = z.object({
   }).optional(),
   pipelines: z.object({
     key: z.string(), field: z.string(), label: z.string(), selector: z.string().optional(),
-    stages: z.string().array(), start: z.string(),
+    stages: z.string().array(), start: z.string(), success: z.string().optional(), failure: z.string().optional(),
+    startActions: z.string().array().optional(), completeLabel: z.string().optional(), cancelLabel: z.string().optional(),
   }).array().optional(),
   fields: z.record(z.string(), field),
 })
@@ -189,6 +191,7 @@ export const group = z.strictObject({
   widget: z.enum(['fields', 'comments', 'history', 'tasks', 'taskContexts', 'files', 'relations', 'recordActions', 'resources', 'analytics']),
   analytics: cardAnalytics.safeExtend({ object: objectKey }).optional(),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
+  linearBlock: z.literal(true).optional(),
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
 const section = z.strictObject({
@@ -241,6 +244,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
     const placed = Array.from({ length: count }, () => new Set<string>())
     for (const item of tab.groups) {
       const section = placed[item.section ?? 0]
+      if (item.linearBlock && (item.widget !== 'fields' || item.style !== 'linear')) return
       if (!section || (item.widget === 'analytics') !== !!item.analytics) return
       if ((item.widget === 'resources' || item.widget === 'taskContexts') && schema.object !== 'Task') return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
@@ -282,12 +286,6 @@ export function describeLayout(schema: Schema): Layout {
     ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
     ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
     ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))])
-}
-
-export function stageWindow(stages: string[], current: string, width: number) {
-  const count = Math.max(1, Math.floor((width - 88) / 132))
-  const start = Math.max(0, Math.min(stages.indexOf(current) - Math.floor((count - 1) / 2), stages.length - count))
-  return stages.slice(start, start + count)
 }
 
 export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compact' | 'detail' | 'layoutEditor' | 'inlineEditable' | 'copyable') {

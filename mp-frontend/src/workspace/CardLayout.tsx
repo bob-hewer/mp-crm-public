@@ -1,6 +1,6 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { IconLayoutDashboard } from '@tabler/icons-react'
+import { IconGripVertical } from '@tabler/icons-react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -15,7 +15,6 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Alert } from '../ui/feedback/Feedback'
 import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
 import { FieldLayoutGroup, FieldSet } from '../ui/field-presentation'
-import { MoreButton } from '../ui/MoreButton'
 import { RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
@@ -24,15 +23,20 @@ import {
   describeLayout, disabledPriorityKey, fieldVisible, isAuditField, label, layoutFields, parseLayout, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
-  CardSectionsContext, canSwap, eligible, layoutPath, layoutQuery, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
-  swapFields, type Location, type WorkingCopy,
+  CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTitle, move, placementId,
+  publication, publishable, rowWidths, sectionGroups, sections, setPlacement, startTab,
+  swapFields, type FieldLocation, type Location, type WorkingCopy,
 } from './card-layout-model'
 import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
 import { useMemberCreation, type MemberPatch } from './useMemberCreation'
 import { Choice } from './BuilderFields'
 import { usePipelineLabels } from './pipeline-labels'
-import { LayoutDialog } from './LayoutDialog'
-import { LayoutLayer } from './LayoutLayer'
+import { DraftPipelineStrip } from './PipelineStrip'
+import { appendField, canAppend, cleanRows, isTileRow, prepareLayout, tiles } from './layout-rows'
+import { LayoutPosition, moveLayoutPosition } from './LayoutPosition'
+import { LayoutTools, type LayoutToolsProps } from './LayoutTools'
+import { useLayoutCommands } from './layout-commands'
+import { LayoutLayer, LayoutSpace } from './LayoutLayer'
 import { Activity } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 import { useTaskContexts } from './task-context-model'
@@ -80,8 +84,8 @@ export function CardLayout(props: Props) {
   const [revealedFields, revealFields] = useState('')
   const [discussionDenied, denyDiscussion] = useState<string>()
   const [filesDenied, denyFiles] = useState<string>()
-  const [location, inspect] = useState<Location>()
-  const [selected, select] = useState<Location>()
+  const [tabKeys, setTabKeys] = useState<string[]>([])
+  const [dragging, setDragging] = useState<FieldLocation>()
   const [copy, change] = useState<WorkingCopy>()
   const canvas = useRef<HTMLDivElement>(null)
   const moved = useRef<string | undefined>(undefined)
@@ -111,25 +115,18 @@ export function CardLayout(props: Props) {
   const selectedTemplate = current.data?.template
   const path = layoutPath(schema, variant, selectedTemplate)
   function end() {
-    inspect(undefined)
-    select(undefined)
     configure(false)
     change(undefined)
+    setDragging(undefined)
     switchTab(undefined)
   }
   const publish = useMutation({
     ...quiet,
     onMutate: () => props.publishing?.(true),
     onSettled: () => props.publishing?.(false),
-    mutationFn: async (content: Layout | null) => {
+    mutationFn: async (content: Layout) => {
       if (!admin || !copy) throw new RecordRequestError(403)
       await client.cancelQueries({ queryKey })
-      if (!content) {
-        if (!copy.version) throw new RecordRequestError(409)
-        await request(path + '?version=' + copy.version, { method: 'DELETE', csrfToken })
-        if (variant === 'create' || selectedTemplate) return readLayout(schema, variant, new AbortController().signal, cardVariant)
-        return { version: 0, layout: describeLayout(schema) }
-      }
       const fields = layoutFields(content)
       const normalized = parseLayout(content, fields, schema)
       if (!normalized) throw new Error('Invalid layout')
@@ -145,13 +142,13 @@ export function CardLayout(props: Props) {
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   // The selector is create-only. Imported layouts can predate this
   // field and the chosen graph, not a free stage choice, supplies its start.
-  const primary = !version ? schema.pipelines?.[0] : undefined
-  const selector = primary?.selector
+  const primary = schema.pipelines?.[0]
+  const selector = !version ? primary?.selector : undefined
   const canChoose = selector && schema.fields[selector]?.create && fieldVisible(schema.fields[selector], 'create') &&
     row.ruleStates?.[selector]?.visible !== false
   const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
-    if (selector && (name === selector || name === primary?.field)) return false
+    if (name === selector || name === primary?.field) return false
     const field = schema.fields[name]
     return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
   }
@@ -170,6 +167,28 @@ export function CardLayout(props: Props) {
     dismiss(undefined)
     switchTab(undefined)
   }, [errors])
+  const valid = !copy || publishable(copy.layout, schema)
+  useLayoutCommands(editing || admin && !current.isError && current.data?.layout ? {
+    editing, disabled: !!props.disabled || !editing && current.isFetching || publish.isPending,
+    canSave: admin && !!copy && valid,
+    start() {
+      if (!admin || !current.data?.layout) return
+      publish.reset()
+      previewPage(String(index))
+      setPreview(state)
+      const draft = prepareLayout(current.data.layout, main)
+      // Keep the primary group pinned when a tab gets a name or a sibling.
+      if (main) draft[0].sections ??= sections(draft[0])
+      setTabKeys(draft.map((_, i) => String(i)))
+      change({ layout: draft, version: current.data.version })
+      configure(true)
+    },
+    cancel() {
+      end()
+      if (publish.isError) void current.refetch()
+    },
+    save() { if (copy && valid && admin) publish.mutate(copy.layout) },
+  } : undefined)
   if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
   if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -186,10 +205,6 @@ export function CardLayout(props: Props) {
   const showThread = !!version && !inlineThread && (discussionDenied !== row.id || !!props.focusComments)
   const enabled = { tasks: !!props.tasksEnabled, files: filesDenied !== row.id, history: props.historyEnabled !== false }
   const services = !editing && version ? activityTabs.filter(id => enabled[id]) : []
-  function open(target: Location) {
-    select(target)
-    inspect(target)
-  }
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
   const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key))) ||
     group.widget === 'resources' && taskRequests.some(key => invalid.has(key))
@@ -238,6 +253,44 @@ export function CardLayout(props: Props) {
   const main = first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed &&
     (firstSection ? !first.section && !layoutTitle(firstSection, t) && !firstSection.collapsed :
       !layoutTitle(layout[0], t) && layout[0].groups.length === 1 && first.style === 'linear')
+  const capacity = expanded ? 8 : 4
+  function apply(next: Layout, page: number) {
+    if (!copy || publish.isPending) return
+    if (layout.length !== next.length) setTabKeys(next.map((_, i) => String(i)))
+    change({ ...copy, layout: next })
+    if (page !== index) previewPage(String(page))
+  }
+  function moveTab(id: string, position: number) {
+    // The pinned primary block must remain the first group on the first page.
+    // Resolve the visible destination past any docked discussion page.
+    const from = Number(id)
+    const to = pages[position + Number(main)]?.index
+    if (position < 0 || to === undefined || from === to || main && from === 0) return
+    const next = structuredClone(layout)
+    const keys = [...tabKeys]
+    move(keys, from, to)
+    move(next, from, to)
+    setTabKeys(keys)
+    apply(next, to)
+  }
+  function tools(kind: LayoutToolsProps['kind'], location: Location, caption: string, className?: string,
+    dimensions?: LayoutToolsProps['dimensions']) {
+    return editing && copy && <LayoutTools dark={dark} csrfToken={csrfToken} schema={schema}
+      key={kind + ':' + location.tab} className={className} caption={caption} kind={kind}
+      location={location} layout={layout} main={main} variant={variant} addSection={addSection} capacity={capacity} dimensions={dimensions}
+      templates={selectedTemplate ? templates : undefined} onApply={(next, page) =>
+        apply(next, main && location.tab === 0 && location.group === 0 && kind !== 'tab' ? index : page)} />
+  }
+  function addSection() {
+    const next = structuredClone(layout)
+    const page = next[index]
+    const parts = page.sections ??= sections(page)
+    const number = parts.push({ title: t('section') + ' ' + (parts.length + 1), columns: 2 }) - 1
+    page.groups.push(tiles(number))
+    apply(next, index)
+    requestAnimationFrame(() => canvas.current?.querySelector<HTMLElement>('[data-layout-section="' + number + '"]')
+      ?.scrollIntoView({ block: 'nearest' }))
+  }
   const tagField = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
@@ -250,7 +303,7 @@ export function CardLayout(props: Props) {
   }
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
-  function renderField(name: string, cell?: { tab: number; group: number; row: number; resizable: boolean },
+  function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: { units: number; max: number; names: string[]; widths: number[] } },
     slot?: 'main' | 'tags' | 'editor' | 'audit', heading?: RecordInputProps['relationSection']) {
     const group = cell && layout[cell.tab].groups[cell.group]
     const definition = schema.fields[name]
@@ -261,11 +314,16 @@ export function CardLayout(props: Props) {
       object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
       fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
     }, labels)
-    const linear = slot === 'main' && !isAuditField(name) && (options?.style ?? group?.style) === 'linear'
-    const style = group && linear ?
-      { '--spacing-field-label': (options?.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
+    const linear = (slot === 'main' || group?.linearBlock) && !isAuditField(name) && (options?.style ?? group?.style) === 'linear'
+    const dimensions = cell?.dimensions
+    const style = {
+      ...(group && linear ? { '--spacing-field-label': (options?.labelWidth ?? group.labelWidth) + 'px' } : {}),
+      ...(dimensions ? { '--tile-width': 'var(--layout-preview-width,' +
+        (options?.units ? dimensions.units * (metrics.width / 4) + 'px' : 100 * dimensions.units / capacity + '%') + ')' } : {}),
+    } as CSSProperties
     const placement = cell && { tab: cell.tab, group: cell.group, row: cell.row, field: name }
-    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)} className="relative min-w-0" style={style}>
+    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
+      className={'group/placement relative min-w-0 has-[[data-popup-open]]:inset-ring has-[[data-popup-open]]:inset-ring-accent ' + (dimensions ? 'w-full max-w-full @min-[480px]/widget:w-(--tile-width)' : '')} style={style}>
       <CardFieldSlot inert={editing} layout={!cell && !slot ? 'title' : linear ? 'linear' : 'tile'}>
         <FieldSet copy={copyLabels}>
           <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
@@ -278,21 +336,22 @@ export function CardLayout(props: Props) {
             field={writable || !version ? field : { ...field, update: false }} {...feedback} />
         </FieldSet>
       </CardFieldSlot>
-      {editing && copy && placement && group && placement.tab === index && eligible(schema, group, name) &&
+      {editing && copy && placement && group && eligible(schema, group, name) &&
         <LayoutLayer dark={dark} caption={label(name, field)} accepts={source => canSwap(layout, source, placement, schema)}
-          selected={selected?.tab === index && selected.group === placement.group && selected.field === name}
-          location={placement} inspect={open} units={options?.units ?? 1}
-          resize={cell?.resizable ? units => {
+          location={placement} units={dimensions?.units ?? 1} maxUnits={dimensions?.max ?? 1}
+          resize={dimensions ? units => {
             const next = structuredClone(layout)
-            setPlacement(next[index].groups[placement.group], name, { ...options, units })
-            change({ ...copy, layout: next })
-          } : undefined} />}
+            const item = next[placement.tab].groups[placement.group]
+            dimensions.names.forEach((key, i) => setPlacement(item, key, {
+              ...item.settings?.[key], units: key === name ? units : dimensions.widths[i],
+            }))
+            apply(next, index)
+          } : undefined}>
+          {tools('field', placement, t('placement') + ' ' + label(name, field),
+            'absolute end-7 top-0 z-10 bg-surface! opacity-0 group-hover/placement:opacity-100 ' +
+            'group-focus-within/placement:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100', dimensions)}
+        </LayoutLayer>}
     </div>
-  }
-  function rowOptions(g: number, r: number, names: string[]) {
-    return editing && <MoreButton className="absolute start-5 top-0 z-10 h-control-md w-5 rounded-md bg-surface! opacity-60 hover:opacity-100"
-      aria-label={t('row') + ' ' + (r + 1) + ' ' + names.map(key => label(key, schema.fields[key])).join(', ')}
-      onClick={() => open({ tab: index, group: g, row: r })} />
   }
   const fields: ReactNode[] = []
   const details: ReactNode[] = []
@@ -300,10 +359,7 @@ export function CardLayout(props: Props) {
   const tags = tagField && row.ruleStates?.[tagField]?.visible !== false &&
     renderField(tagField, undefined, 'tags')
   function specialRow(key: string, r: number, slot: 'editor' | 'audit') {
-    return <div key={key} className="relative min-w-0">
-      {renderField(key, { tab: 0, group: 0, row: r, resizable: false }, slot)}
-      {index === 0 && rowOptions(0, r, [key])}
-    </div>
+    return renderField(key, { tab: 0, group: 0, row: r }, slot)
   }
   if (main) {
     for (const [r, keys] of first.rows.entries()) {
@@ -322,18 +378,39 @@ export function CardLayout(props: Props) {
   function fieldRow(page: number, g: number, r: number, names: string[], heading?: RecordInputProps['relationSection']) {
     const group = layout[page].groups[g]
     const primary = main && group === first
-    const tracks = names.map(name => 'minmax(0,' + (group.settings?.[name]?.units ?? 1) + 'fr)').join(' ')
-    return <div key={r} className="@container/widget relative w-full min-w-0">
-      <div className="grid min-w-0 grid-cols-1 items-start @lg/widget:grid-cols-(--field-columns)"
-        style={{ '--field-columns': tracks } as CSSProperties}>
-        {names.map(name => renderField(name, { tab: page, group: g, row: r, resizable: names.length > 1 }, primary ? 'main' : undefined, heading))}
+    const widths = rowWidths(group, names, capacity)
+    const free = Math.max(0, capacity - widths.reduce((a, b) => a + b, 0))
+    const location = { tab: page, group: g, row: r }
+    return <div key={r} data-layout-row={r} className="group/row @container/widget relative w-full min-w-0">
+      {editing && <LayoutPosition kind={!primary && isTileRow(group) ? 'widget' : 'row'} main={main} layout={layout} location={location}>
+        <button type="button" aria-label={t('move') + ' ' + t('row') + ' ' + (r + 1)}
+          className="absolute start-0 top-1/2 z-10 hidden w-3 -translate-y-1/2 text-muted opacity-0 data-[layout-position]:flex
+            group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
+          <IconGripVertical aria-hidden className="h-5 w-3" />
+        </button>
+      </LayoutPosition>}
+      <div className={'flex min-w-0 flex-wrap items-start @min-[480px]/widget:flex-nowrap ' + (editing ? 'rounded-md inset-ring inset-ring-control-border' : '')}>
+        {names.map((name, i) => renderField(name, { ...location,
+          dimensions: { units: widths[i], max: widths[i] + free, names, widths },
+        }, primary ? 'main' : undefined, heading))}
+        {editing && free > 0 && names.length < 4 && <LayoutSpace location={location} free={free}
+          accepts={source => canDropInRow(layout, source, location, schema)}>
+          {dragging && <span className="pointer-events-none truncate text-xs text-muted">{t('dropField')}</span>}
+        </LayoutSpace>}
       </div>
-      {index === page && rowOptions(g, r, names)}
     </div>
   }
+  function nextRow(page: number, group: number, block: boolean) {
+    const target = { tab: page, group, row: layout[page].groups[group].rows.length }
+    if (!dragging || !canAppend(layout, dragging, target, schema)) return
+    return <LayoutSpace location={target} free={capacity} append={block ? 'block' : 'section'}
+      accepts={source => canAppend(layout, source, target, schema)}>
+      {t('dropField')}
+    </LayoutSpace>
+  }
   function visibleWidget(group: Layout[number]['groups'][number]) {
-    if (editing) return true
-    if (activityWidget(group.widget)) return false
+    if (editing) return !main || group !== first || details.length > 0
+    if (activityWidget(group.widget) || isTileRow(group) && !group.rows.some(row => row.length)) return false
     if (main && group === first) return details.length > 0
     // An imported section can consist entirely of tags and priority.
     return !group.rows.some(keys => keys.some(outsideBody)) || group.rows.some(keys => keys.some(visibleBodyField))
@@ -361,17 +438,18 @@ export function CardLayout(props: Props) {
         disclosure={disclosure('audit', schema.object !== 'Task', Array.from(invalid).some(isAuditField))}>
         <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">{details}</div>
       </CardSection> : group.widget === 'fields' || group.widget === 'relations' ?
-      <FieldSet layout="tile" usage="card">
+      <FieldSet layout={group.linearBlock ? 'linear' : 'tile'} usage="card">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {group.rows.map((keys, r) => {
             const fields = keys.filter(visibleBodyField)
             return fields.length ? fieldRow(index, g, r, fields, relation ? section ?? heading : undefined) : null
           })}
+          {group.linearBlock && nextRow(index, g, true)}
         </FieldLayoutGroup>
       </FieldSet> : group.widget === 'resources' ? <div inert={editing} className="grid min-w-0 gap-2 p-1">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {taskRequests.map((name, r) => visible(name) && !tab.groups.some(item => item.rows.some(row => row.includes(name))) &&
-            renderField(name, { tab: index, group: g, row: r, resizable: false }))}
+            renderField(name, { tab: index, group: g, row: r }))}
         </FieldLayoutGroup>
         {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <TaskResources dark={dark} csrfToken={csrfToken} task={{ ...row, version }}
@@ -392,9 +470,12 @@ export function CardLayout(props: Props) {
     const hasHeader = widgetTitle || tableHeading && section || main && group === first
     return <section key={g} data-widget={group.widget} className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
       (hasHeader ? '' : 'p-1.25 ') +
-      span + (editing && selected?.tab === index && selected.group === g ? ' ring-accent ring-1' : '')}>
-      {editing && <MoreButton aria-label={t('widget') + ' ' + (g + 1)}
-        className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!" onClick={() => open({ tab: index, group: g })} />}
+      span + (editing ? ' ring-divider ring-1' : '')}>
+      {editing && !(main && group === first) && !isTileRow(group) && <div className="absolute end-16 top-0 z-10 flex items-center gap-1 rounded bg-surface text-xs text-muted">
+        {tools('widget', { tab: index, group: g }, t('widget') + ' ' + (g + 1))}
+      </div>}
+      {editing && isTileRow(group) && !group.rows.length && !dragging &&
+        <div className="flex min-h-control-md items-center px-2 text-sm text-muted">{t('emptySection')}</div>}
       {heading && !tableHeading ? <CardSection {...heading} dark={dark}>
         <div className="p-1.25">{content}</div>
       </CardSection> : content}
@@ -407,45 +488,71 @@ export function CardLayout(props: Props) {
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(preferences.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void preferences.reload()} />
     </div>}
-    <DragDropProvider sensors={sensors} onCollision={pointerCollisions} onDragEnd={({ canceled, operation: { source, target, activatorEvent } }) => {
-      if (!copy || canceled || !target || !source || source.id === target.id) return
-      const next = swapFields(copy.layout, source.data.location, target.data.location, schema)
-      if (!next) return
-      if (activatorEvent instanceof KeyboardEvent) moved.current = placementId({ ...target.data.location, field: source.data.location.field })
-      change({ ...copy, layout: next })
+    {editing && (publish.isError || !valid) && <Alert dark={dark} tone="error"
+      title={publish.isError ? problem(publish.error) : t('layoutInvalid')} />}
+    <DragDropProvider sensors={sensors} onCollision={pointerCollisions}
+      onDragStart={({ operation }) => setDragging(operation.source?.data.location)}
+      onDragEnd={({ canceled, operation: { source, target, activatorEvent } }) => {
+        setDragging(undefined)
+        if (!copy || canceled || !target || !source || source.id === target.id) return
+        if (source.data.position) {
+          const next = moveLayoutPosition(copy.layout, source.data.position, target.data.position, main)
+          if (next) apply(next, index)
+          return
+        }
+        const from: FieldLocation = source.data.location
+        const to = target.data.location
+        const next = target.data.append ? appendField(layout, from, to, schema, main, target.data.append === 'block')
+          : target.data.free !== undefined ? dropInRow(layout, from, to, schema, target.data.free)
+            : swapFields(layout, from, to, schema)
+        if (!next) return
+        const section = layout[to.tab].groups[to.group].section ?? 0
+        if (target.data.free !== undefined) cleanRows(next[to.tab], main && to.tab === 0)
+        if (activatorEvent instanceof KeyboardEvent) {
+          const group = sectionGroups(next[to.tab], section).find(g => next[to.tab].groups[g].rows.some(row => row.includes(from.field)))
+          if (group !== undefined) moved.current = placementId({ tab: to.tab, group, field: from.field })
+        }
+        apply(next, index)
     }}>
+      {editing && main && <div className="absolute end-8 top-1 z-10 flex items-center gap-1 rounded bg-surface px-1 text-xs text-muted">
+        {tools('main', { tab: 0, group: 0 }, t('mainBlock'))}
+        {t('mainBlock')}
+        {selectedTemplate && <span> · {t('taskTemplate')}</span>}
+      </div>}
       {title && <CardTitleFrame layout={metrics} heading={heading}>
         {renderField(title)}
       </CardTitleFrame>}
-      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={canChoose && chosenPipeline && schema.pipelines
-        ? <div className="p-3" inert={editing || props.disabled}>
-          <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
+      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={!version && chosenPipeline
+        ? <div inert={editing || props.disabled}>
+          {canChoose && schema.pipelines && <div className="p-3">
+            <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
             display={key => schema.pipelines?.find(item => item.key === key)?.label ?? key}
             change={key => props.onChange?.({ [selector]: key })} />
+          </div>}
+          {schema.fields[chosenPipeline.field] && fieldVisible(schema.fields[chosenPipeline.field], 'create') &&
+            row.ruleStates?.[chosenPipeline.field]?.visible !== false &&
+            <DraftPipelineStrip dark={dark} schema={schema} graph={chosenPipeline} />}
         </div> : props.stages} tags={tags} editor={editor}
         active={activeId} select={switchTab} commentsLabel={card('comments')}
         commentsDisclosure={disclosure('comments', true, !!props.focusComments)}
         comments={showThread && <>
-          {editing && dock >= 0 && <MoreButton className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
-            aria-label={t('widget') + ' · ' + card('comments')} onClick={() => open({ tab: dock, group: 0 })} />}
           <div className="flex min-h-0 flex-col" inert={editing}>
             <Activity {...props} id={row.id} widget="comments"
               onDiscussionDenied={denied => denyDiscussion(denied ? row.id : undefined)} />
           </div>
         </>}
-        commands={admin && current.data.layout && <div className="absolute end-0 top-0 z-10 rounded-md bg-surface">
-          {editing ? <MoreButton className="h-control-md w-7" aria-label={t('layoutOptions')} onClick={() => open({ tab: index, group: 0 })} /> :
-            <ButtonControl label={t('layout')} appearance={action} iconOnly leading={<IconLayoutDashboard />}
-              disabled={props.disabled || current.isFetching}
-              className={version && props.disabled ? 'data-disabled:opacity-100!' : undefined}
-              onClick={() => { publish.reset(); setPreview(state); change({ layout, version: current.data.version }); configure(true) }} />}
-        </div>}
+        reorder={editing ? { first: Number(main), keys: tabKeys, moveTab } : undefined}
+        commands={tools('tab', { tab: index, group: 0 }, t('tab') + ' ' + (index + 1), 'text-current!')}
         tabs={[...pages.map(({ id, name }) => ({
           id, name,
           content: id === activeId && <>
             {sections(tab).map((section, s) => {
               const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
-              if (!groups.length) return null
+              if (!groups.length) return editing && main && index === 0 && s === 0 ?
+                <div key={s} className="flex items-center gap-1 px-1 text-xs text-muted">
+                  {tools('section', { tab: index, group: 0 }, t('section') + ' 1')}
+                  {t('section')} 1
+                </div> : null
               // Only a table that owns the whole section can put its commands
               // beside the section disclosure. Shared sections keep local toolbars.
               const group = tab.groups[groups[0]]
@@ -456,10 +563,12 @@ export function CardLayout(props: Props) {
                 disclosure: disclosure(index + '.section.' + s, !section.collapsed, groups.some(g => revealWidget(tab.groups[g]))) } : undefined
               const content = <div className={'grid min-w-0 grid-cols-1 items-start gap-1.25 ' + columns[section.columns]}>
                 {groups.map(g => renderWidget(g, section.columns, relation ? heading : undefined))}
+                {nextRow(index, groups[0], false)}
               </div>
               return <div key={s} data-layout-section={s} className="relative min-w-0">
-                {editing && <MoreButton className="absolute end-8 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
-                  aria-label={t('section') + ' ' + (s + 1)} onClick={() => open({ tab: index, group: groups[0] })} />}
+                {editing && <div className="absolute end-24 top-0 z-20 flex items-center gap-1 rounded bg-surface text-xs text-muted">
+                  {tools('section', { tab: index, group: groups[0] }, t('section') + ' ' + (s + 1))}
+                </div>}
                 {heading && !table ? <CardSection {...heading} dark={dark}>{content}</CardSection> : content}
               </div>
             })}
@@ -470,19 +579,11 @@ export function CardLayout(props: Props) {
             <Activity {...props} id={row.id} widget={id} onFilesDenied={denyFiles} />
           </div>,
         }))]}>
-        {fields.length > 0 && <FieldSet layout="linear" usage="card">
-          <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}</FieldLayoutGroup>
+        {(fields.length > 0 || main && dragging) && <FieldSet layout="linear" usage="card">
+          <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}{nextRow(0, 0, true)}</FieldLayoutGroup>
         </FieldSet>}
       </CardBody>
     </DragDropProvider>
     {creation.dialog}
-    {admin && editing && copy && location && <LayoutDialog {...props} variant={variant} version={copy.version} layout={layout} location={location}
-      templates={selectedTemplate ? templates : undefined}
-      onApply={(layout, tab) => { setPreview({}); change({ ...copy, layout }); switchTab(String(tab)); inspect(undefined) }}
-      onClose={() => inspect(undefined)} onDiscard={() => {
-        end()
-        if (publish.isError) void current.refetch()
-      }} onPublish={layout => publish.mutate(layout)}
-      busy={publish.isPending} error={publish.isError ? problem(publish.error) : undefined} />}
   </div>
 }

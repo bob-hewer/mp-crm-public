@@ -8,6 +8,7 @@ import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
+import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
 import { listModel, listProjection } from './list-model'
@@ -1228,14 +1229,14 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
       editing={editing} configure={configure} writable={false} issues={[]} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <FieldSet locale="en" usage="card"><Editor /></FieldSet>
+    <FieldSet locale="en" usage="card"><LayoutCommandsProvider><LayoutSettings /><LayoutActions dark={false} /><Editor /></LayoutCommandsProvider></FieldSet>
   </QueryClientProvider></I18nProvider>)
   const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
-  await click('Card layout')
+  await click('Layout settings')
   await click('Field options photo')
   await click('Remove photo')
   expect(gallery.sent).toHaveLength(1)
-  await click('Publish layout')
+  await click('Save')
   await waitFor(() => expect(gallery.sent).toHaveLength(2))
   expect(gallery.sent[1]).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false } })
   gallery.page(2, 'First', '', 2, image)

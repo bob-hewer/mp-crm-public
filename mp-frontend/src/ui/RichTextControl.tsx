@@ -1,10 +1,11 @@
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react'
+import { DragHandle } from '@tiptap/extension-drag-handle-react'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { exitSuggestion } from '@tiptap/suggestion'
 import { useBlockMenu, type BlockLabels } from './RichTextBlocks'
 import StarterKit from '@tiptap/starter-kit'
 import {
-  IconArrowBackUp, IconArrowForwardUp, IconBlockquote, IconBold, IconCode, IconH2,
+  IconArrowBackUp, IconArrowForwardUp, IconBlockquote, IconBold, IconCode, IconGripVertical, IconH2,
   IconItalic, IconLink, IconList, IconListNumbers, IconStrikethrough, IconUnderline,
 } from '@tabler/icons-react'
 import { useEffect, useRef } from 'react'
@@ -12,7 +13,6 @@ import { ButtonControl, ToggleControl } from './ActionControls'
 import type { FieldControl } from './CrmField'
 import { controlProps } from './control-appearance'
 import { Hint } from './Hint'
-import { CopyFieldValue } from './FieldActions'
 import { useFieldContent } from './field-presentation'
 import { useFieldSession } from './field-edit'
 
@@ -99,7 +99,9 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
   onValueChange: (value: RichTextValue) => void
 }) {
   const session = useFieldSession()
-  const frame = controlProps(appearance, 'input')
+  const frame = controlProps(appearance, 'input', 'normal')
+  const editing = !disabled && session?.editing
+  const handleVisible = useRef(false)
   const local = useRef(value)
   const blocks = useBlockMenu(t)
   const editor = useEditor({
@@ -120,8 +122,9 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
     editorProps: { attributes: {
       ...blocks.attributes,
       role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', 'data-field-enter': '',
-      class: (fillHeight ? 'h-full min-h-0 px-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
-        'overflow-auto py-1 wrap-anywhere whitespace-pre-wrap outline-none ' +
+      ...(editing && { 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }),
+      class: (fillHeight ? 'h-full min-h-0 pe-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
+        'overflow-auto py-1 ps-5 wrap-anywhere whitespace-pre-wrap outline-none ' +
         documentClasses,
     } },
     onUpdate: ({ editor }) => {
@@ -129,8 +132,13 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       onValueChange(local.current)
     },
   })
-  const text = useEditorState({ editor, selector: ({ editor }) => editor?.getText({ blockSeparator: '\n' }) ?? '' })
-  const copy = useFieldContent({ filled: !!text })
+  const filled = useEditorState({ editor, selector: ({ editor }) => !!editor && !editor.isEmpty })
+  useFieldContent({ filled: !!filled })
+  // Tiptap positions the handle beside the scrollable document. A scroll can
+  // put another block under the pointer without firing a new mousemove.
+  function hideHandle() {
+    if (editing && handleVisible.current) editor?.commands.setMeta('hideDragHandle', true)
+  }
   useEffect(() => {
     editor?.setEditable(!disabled, false)
   }, [editor, disabled])
@@ -145,12 +153,18 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
     <div className={`${frame.className} ${fillHeight ? 'h-full! min-h-0!' : 'h-auto!'} w-full min-w-0 flex-col items-stretch! gap-0!`}
       data-disabled={disabled ? '' : undefined} style={frame.style}>
       {/* TaskItem renders native checkboxes inside the editable document. */}
-      <fieldset disabled={disabled} className={`flex min-w-0 items-start gap-1 ${fillHeight ? 'min-h-0 flex-1' : ''}`}>
-        <EditorContent editor={editor} className={`min-w-0 flex-1 ${fillHeight ? 'h-full' : ''}`} />
-        {copy && text && <CopyFieldValue value={text} labels={copy} />}
+      <fieldset disabled={disabled} onScrollCapture={hideHandle} onMouseLeave={hideHandle}
+        className={`flex min-w-0 items-start ${fillHeight ? 'min-h-0 flex-1' : ''}`}>
+        <EditorContent editor={editor} className={`relative min-w-0 flex-1 overflow-hidden ${fillHeight ? 'h-full' : ''}`} />
+        {editor && editing && <DragHandle editor={editor} onNodeChange={({ node }) => { handleVisible.current = !!node }}>
+          <span tabIndex={-1} role="img" aria-label={t('moveBlock')}
+            className="flex size-5 cursor-grab items-center justify-center rounded text-muted hover:bg-elevated hover:text-content active:cursor-grabbing">
+            <IconGripVertical aria-hidden className="pointer-events-none size-icon-sm" />
+          </span>
+        </DragHandle>}
       </fieldset>
       {blocks.popup}
-      {editor && !disabled && session?.editing && <Formatting editor={editor} dark={appearance.dark} t={t} />}
+      {editor && editing && <Formatting editor={editor} dark={appearance.dark} t={t} />}
     </div>
   )
 }

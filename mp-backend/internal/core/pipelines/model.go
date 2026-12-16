@@ -26,15 +26,16 @@ type Limits struct {
 }
 
 type Model struct {
-	Key, Selector, Label string
-	Alternatives         []*Model
-	StageOrder           []string
+	Key, Selector, Label       string
+	CompleteLabel, CancelLabel string
+	Alternatives               []*Model
+	StageOrder                 []string
 	Limits
-	Field       string
-	Assignee    string
-	Start       string
-	Stages      map[string]Stage
-	Transitions []Transition
+	Field                   string
+	Assignee                string
+	Start, Success, Failure string
+	Stages                  map[string]Stage
+	Transitions             []Transition
 }
 
 type Stage struct {
@@ -96,8 +97,9 @@ func (m *Model) VisitKey(key string) string {
 }
 
 type definition struct {
-	Key, Selector, Label string
-	Alternatives         []definition
+	Key, Selector, Label       string
+	CompleteLabel, CancelLabel string
+	Alternatives               []definition
 	Limits
 	Field, Assignee string
 	Stages          []struct {
@@ -200,6 +202,10 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		return nil, errors.New("assignee must be a single User relation")
 	}
 	m := &Model{Key: def.Key, Selector: def.Selector, Limits: def.Limits, Field: def.Field, Assignee: def.Assignee, Stages: map[string]Stage{}}
+	m.CompleteLabel, m.CancelLabel = strings.TrimSpace(def.CompleteLabel), strings.TrimSpace(def.CancelLabel)
+	if def.CompleteLabel != "" && m.CompleteLabel == "" || def.CancelLabel != "" && m.CancelLabel == "" {
+		return nil, errors.New("empty pipeline action label")
+	}
 	if m.PerAssignee > 0 && m.Assignee == "" {
 		return nil, errors.New("missing assignee field")
 	}
@@ -223,8 +229,13 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if err != nil {
 			return nil, fmt.Errorf("stage %q: %w", s.Key, err)
 		}
-		if s.Kind == "start" {
+		switch s.Kind {
+		case "start":
 			m.Start = s.Key
+		case "success":
+			m.Success = s.Key
+		case "failure":
+			m.Failure = s.Key
 		}
 		kinds[s.Kind]++
 		m.Stages[s.Key] = stage

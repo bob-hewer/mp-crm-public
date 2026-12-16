@@ -18,6 +18,7 @@ const transition = z.strictObject({
   from: z.string(), to: z.string(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
 })
 const alternative = z.strictObject({
+  completeLabel: z.string().optional(), cancelLabel: z.string().optional(),
   key: z.string(), assignee: z.string().optional(), ...limits, stages: stage.array(), transitions: transition.array(),
 })
 const graph = alternative.extend({

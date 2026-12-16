@@ -15,13 +15,15 @@ import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 
-type Props = Pick<Screen, 'dark' | 'csrfToken'> & { current?: string; items: CatalogItem[] }
+type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
+  current?: string; items: CatalogItem[]; requestLeave?: (proceed: () => void) => void
+}
 type Match = { object: string; id: string; title: string }
 type Selection = { title: string; groups: Map<string, Match[]>; note?: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
-export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
+export function WorkspaceSearch({ dark, csrfToken, current, items, requestLeave = proceed => proceed() }: Props) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
   const labels = useMemo(() => searchLabels(locale), [locale])
   const subject = useSubject()
@@ -65,7 +67,7 @@ export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
     <SearchCombobox locale={locale} dark={dark} current={current}
       pendingLabel={pending ? t('loading') : undefined}
       query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
-      onSelect={row => void navigate(path(row), { state: entry })}
+      onSelect={row => requestLeave(() => void navigate(path(row), { state: entry }))}
       onAll={(scope, search, rows) => {
         const name = current ? scope === 'current' ? objectLabel(current) : labels('others') : labels('everywhere')
         const groups = new Map<string, Match[]>()

@@ -31,11 +31,13 @@ test('Tiptap formats only while editing, accepts paragraphs, commits on blur and
   await expect(field.getByRole('button', { name: 'Очистить' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
-  const copy = field.locator('.control-frame').getByRole('button', { name: 'Копировать значение' })
-  await copy.click()
+  await editor.hover()
   await expect(field).toHaveAttribute('data-field-mode', 'view')
   await expect(toolbar).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Take one\nTake two')
+  await expect(field.locator('.control-frame').getByRole('button')).toHaveCount(0)
+  await editor.press('Control+a')
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Take one\n\nTake two')
 })
 
 async function photo(page: Page, width: number) {

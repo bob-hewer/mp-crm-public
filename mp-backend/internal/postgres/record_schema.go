@@ -102,7 +102,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 		}
 	}
-	t.describePipelines(&view)
+	t.describePipelines(&view, canWrite)
 	if !partial && t.actor.KeyID == "" {
 		t.describeObjectViews(&view)
 	}
@@ -118,7 +118,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 }
 
 // Expose the public stage choices, never private transition guards or effects.
-func (t *recordTx) describePipelines(view *records.RecordSchema) {
+func (t *recordTx) describePipelines(view *records.RecordSchema, canWrite bool) {
 	m := t.pipelines[view.Object]
 	if m == nil || !t.cat.ObjectSetting(view.Object, "/settings/pipeline").Visible {
 		return
@@ -153,7 +153,19 @@ func (t *recordTx) describePipelines(view *records.RecordSchema) {
 		} else if label == "" {
 			label = graph.Key
 		}
-		view.Pipelines = append(view.Pipelines, records.PipelineDescription{Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder, Start: graph.Start})
+		description := records.PipelineDescription{
+			Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder,
+			Start: graph.Start, Success: graph.Success, Failure: graph.Failure,
+			CompleteLabel: graph.CompleteLabel, CancelLabel: graph.CancelLabel,
+		}
+		// A draft has no row scope yet. Preview only potential destinations,
+		// using the same permissions as the object-wide list of actions.
+		if canWrite {
+			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.AnyScope) {
+				description.StartActions = append(description.StartActions, action.To)
+			}
+		}
+		view.Pipelines = append(view.Pipelines, description)
 	}
 }
 
@@ -221,6 +233,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
 	out.Type, out.Component, out.Relation = f.Type, ft.Component, ft.Relation
+	// Browser cards can request a preview even for an ordinary column with
+	// a server-only formula. Source and dependency disclosure stay separate.
+	out.Calculated = t.actor.KeyID == "" && t.cat.HasComputation(object, key)
 	if f.Type == "rich_text" {
 		out.Document = document.Describe()
 	}

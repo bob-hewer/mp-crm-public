@@ -122,7 +122,9 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"key": "seller", "name": "Seller", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	reader := discussionMember(t, repo, admin, "proposal.reader")
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"key": "seller", "name": "Seller",
+		"users": []any{map[string]any{"id": actor.SubjectID}, map[string]any{"id": reader.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +136,19 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := repo.RecordSchema(ctx, actor, "Proposal")
-	if _, leaked := view.Fields["privateFormula"]; err != nil || leaked || view.Fields["derived"].Program != nil || view.Fields["publicFormula"].Create {
+	if _, leaked := view.Fields["privateFormula"]; err != nil || leaked || view.Fields["derived"].Program != nil ||
+		view.Fields["publicFormula"].Create || view.Fields["publicFormula"].Calculated {
 		t.Fatal("formula disclosure", err, view.Fields)
+	}
+	browser, err := repo.RecordSchema(ctx, reader, "Proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	formula := browser.Fields["publicFormula"]
+	if _, leaked := browser.Fields["privateFormula"]; leaked || !formula.Calculated || formula.Program != nil ||
+		formula.Settings["formula"] != nil || formula.Create || formula.Update || browser.Fields["count"].Calculated ||
+		!browser.Fields["derived"].Calculated || browser.Fields["derived"].Program != nil {
+		t.Fatal("incorrect browser calculation hints", browser.Fields)
 	}
 	n := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": "Private"}}
 	preview, err := repo.ProjectDraft(ctx, actor, n, nil, nil)
@@ -149,8 +162,15 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	if err != nil || row.Values["restricted"] != nil || row.Values["secret"] != nil || row.Values["count"] != int64(2) || row.Values["privateFormula"] != int64(6) {
 		t.Fatal(row, err)
 	}
+	change := records.Node{Object: n.Object, ID: n.ID, Version: row.Version, Values: map[string]any{"count": 4}}
+	check, err := repo.ValidateEdits(ctx, admin, change, nil, nil)
+	if err != nil || check.Version != row.Version || len(check.Preview) != 1 ||
+		check.Preview[0].Values["privateFormula"] != int64(12) || check.Preview[0].Values["total"] != "8" {
+		t.Fatal("saved record preview", check, err)
+	}
 	visible, err := repo.Get(ctx, actor, n.Object, n.ID)
-	if _, leaked := visible.Values["privateFormula"]; err != nil || leaked || visible.Values["conditional"] != int64(5) {
+	if _, leaked := visible.Values["privateFormula"]; err != nil || leaked || visible.Values["conditional"] != int64(5) ||
+		visible.Values["count"] != int64(2) || visible.Version != row.Version {
 		t.Fatal("hidden formula result", visible, err)
 	}
 }

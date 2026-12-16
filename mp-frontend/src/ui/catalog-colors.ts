@@ -15,3 +15,15 @@ export function colorAccent(value?: string): string | undefined {
   if (!value) return
   return /^#[0-9a-f]{6}$/i.test(value) ? value : accents.get(value)
 }
+
+// Theme roles follow the current palette. For explicit sRGB colors compute the readable foreground.
+export function paint(value: string | undefined) {
+  const accent = colorAccent(value)
+  if (!value || !accent) return
+  if (!value.startsWith('#')) return { backgroundColor: accent, color: 'var(--color-content)' }
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const s = Number.parseInt(value.slice(i, i + 2), 16) / 255
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return { backgroundColor: value, color: r * .2126 + g * .7152 + b * .0722 > .179 ? '#000' : '#fff' }
+}

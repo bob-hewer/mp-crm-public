@@ -79,9 +79,17 @@ it('creates an independent pipeline on the same status field and preserves the p
   })
   fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '3' } })
+  const complete = screen.getByRole('textbox', { name: '“Complete” button label' })
+  fireEvent.change(complete, { target: { value: 'A'.repeat(121) } })
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  fireEvent.change(complete, { target: { value: ' Resolve ' } })
+  fireEvent.change(screen.getByRole('textbox', { name: '“Cancel” button label' }), { target: { value: 'Decline' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  expect(readGraph(current(), 'support')).toMatchObject({ wip: 3, field: 'stage', selector: 'pipeline' })
+  expect(readGraph(current(), 'support')).toMatchObject({
+    wip: 3, field: 'stage', selector: 'pipeline', completeLabel: 'Resolve', cancelLabel: 'Decline',
+  })
   expect(readGraph(current(), 'main')).toMatchObject({ ...original, selector: 'pipeline' })
+  expect(readGraph(current(), 'main')).not.toHaveProperty('completeLabel')
   expect(readGraph(current(), 'main')).not.toHaveProperty('label')
   expect(readGraph(current(), 'main')?.wip).toBeUndefined()
   expect(screen.getByRole('button', { name: 'Disable all pipelines' })).toBeVisible()

@@ -396,7 +396,7 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
   await page.route('**/api/web/admin/metadata/preview', route => {
     const doc = route.request().postDataJSON().objects.Deal
     expect(doc.settings.pipeline).toMatchObject({ ...graph, key: 'main', selector: 'pipeline',
-      alternatives: [{ key: 'service', assignee: 'assignee' }] })
+      alternatives: [{ key: 'service', assignee: 'assignee', completeLabel: 'Выполнить', cancelLabel: 'Отклонить' }] })
     expect(doc.settings.pipeline).not.toHaveProperty('label')
     expect(doc.fields.pipeline.settings).toMatchObject({
       defaultValue: 'main', options: [{ key: 'main', label: 'Продажи' }, { key: 'service', label: 'Сервис' }],
@@ -418,6 +418,10 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
   await dialog.getByRole('textbox', { name: 'Ключ пайплайна' }).fill('service')
   await dialog.getByRole('button', { name: 'Применить' }).click()
   await expect(page.getByRole('heading', { name: 'Сервис' })).toBeVisible()
+  await page.getByRole('button', { name: 'Настройки пайплайна' }).click()
+  await dialog.getByRole('textbox', { name: 'Подпись кнопки «Завершить»' }).fill('Выполнить')
+  await dialog.getByRole('textbox', { name: 'Подпись кнопки «Отмена»' }).fill('Отклонить')
+  await dialog.getByRole('button', { name: 'Применить' }).click()
   await page.getByRole('button', { name: 'Пайплайны', exact: true }).click()
   await expect(page.getByRole('row', { name: /Сервис.*service/ })).toBeVisible()
   await page.getByRole('row', { name: /Продажи.*main/ }).press('Enter')

@@ -47,12 +47,17 @@ type ViewDefaults struct {
 }
 
 type PipelineDescription struct {
-	Key      string   `json:"key"`
-	Label    string   `json:"label"`
-	Selector string   `json:"selector,omitempty"`
-	Field    string   `json:"field"`
-	Stages   []string `json:"stages"`
-	Start    string   `json:"start"`
+	Key           string   `json:"key"`
+	Label         string   `json:"label"`
+	Selector      string   `json:"selector,omitempty"`
+	Field         string   `json:"field"`
+	Stages        []string `json:"stages"`
+	Start         string   `json:"start"`
+	Success       string   `json:"success"`
+	Failure       string   `json:"failure"`
+	StartActions  []string `json:"startActions,omitempty"`
+	CompleteLabel string   `json:"completeLabel,omitempty"`
+	CancelLabel   string   `json:"cancelLabel,omitempty"`
 }
 
 type FieldDescription struct {
@@ -68,6 +73,7 @@ type FieldDescription struct {
 	Settings    map[string]json.RawMessage   `json:"settings,omitempty"`
 	Rules       map[string][]json.RawMessage `json:"rules,omitempty"`
 	OptionRules []OptionRuleDescription      `json:"optionRules,omitempty"`
+	Calculated  bool                         `json:"calculated,omitempty"`
 	Program     *formula.Program             `json:"program,omitempty"`
 }
 type OptionRuleDescription struct {

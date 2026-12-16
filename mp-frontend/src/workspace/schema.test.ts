@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
+import { arrows, elapsed, stageWindow } from '../ui/card/card-stages'
 import {
-  catalog, describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes, stageWindow,
+  catalog, describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes,
   translateCatalog, translateSchema,
 } from './schema'
 
@@ -168,15 +169,18 @@ it('centres active arrows without losing reachable stages at the edges', () => {
   const steps = ['a', 'b', 'c', 'd', 'e']
   expect(stageWindow(steps, 'a', 500)).toEqual(['a', 'b', 'c'])
   expect(stageWindow(steps, 'd', 500)).toEqual(['c', 'd', 'e'])
+  expect(stageWindow(steps, 'c', 300)).toEqual(['c', 'd'])
   expect(stageWindow(steps, 'c', 170)).toEqual(['c'])
 })
 
-it('uses actual visits and only available branches, separating terminal actions', async () => {
-  const { arrows, elapsed } = await import('./pipeline')
-  expect(arrows('work', [{ stage: 'work' }, { stage: 'new' }, { stage: 'review' }], [
-    { to: 'new', kind: 'move' }, { to: 'a', kind: 'move' }, { to: 'b', kind: 'move' },
+it('uses authored order for earlier stages and available branches, separating terminal actions', () => {
+  const graph = { stages: ['new', 'won', 'work', 'lost', 'a', 'b', 'review'], success: 'won', failure: 'lost' }
+  expect(arrows('work', graph, [
+    { to: 'new', kind: 'move' }, { to: 'b', kind: 'move' }, { to: 'a', kind: 'move' },
     { to: 'won', kind: 'complete' }, { to: 'lost', kind: 'cancel' },
-  ])).toEqual(['review', 'new', 'work', 'a', 'b'])
+  ])).toEqual(['new', 'work', 'a', 'b'])
+  expect(arrows('work', graph, [])).toEqual(['new', 'work'])
+  expect(arrows('new', graph, [{ to: 'work', kind: 'move' }])).toEqual(['new', 'work'])
   expect(elapsed(90010)).toBe('25:00:10')
 })
 

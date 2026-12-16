@@ -48,6 +48,7 @@
   "strike": "Strikethrough",
   "code": "Code",
   "insertBlock": "Insert block",
+  "moveBlock": "Move block",
   "paragraph": "Paragraph",
   "taskList": "Task list",
   "codeBlock": "Code block",

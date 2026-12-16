@@ -38,6 +38,7 @@ import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
+import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -79,7 +80,9 @@ const defaultIcons = new Map<string, Icon>([
 const iconFor = (item: CatalogItem) => catalogGlyph(item.icon) ?? defaultIcons.get(item.object) ?? IconTable
 const pluralName = (item: CatalogItem) => item.pluralLabel || item.label || item.object
 
-function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> & { account: ReturnType<typeof useAccount>; close: () => void }) {
+function AccountMenu({ appearance, account, close, onSignOut }: Pick<Props, 'appearance'> & {
+  account: ReturnType<typeof useAccount>; close: () => void; onSignOut: () => void
+}) {
   const { dark } = appearance
   const { i18n, input } = useLabels(dark)
   const labels = useShellLabels(appearance.locale)
@@ -91,13 +94,14 @@ function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> &
         onClick={() => void profile.refetch()} />
     </> : profile.data ? <span className="truncate font-semibold text-content">{profile.data.name || profile.data.login}</span>
       : <ShellLoading>{i18n._('auth.profileLoading')}</ShellLoading>}
-    <AccountActions t={labels} dark={dark} profile={
+    <AccountActions t={labels} dark={dark} profile={<>
       <Link to="/crm/profile" className={profileAction} onClick={close}>
         <IconUser className="size-icon-md" />{labels('profile')}
       </Link>
-    } preferences={<InterfaceSettings {...appearance} />}
+      <LayoutSettings close={close} />
+    </>} preferences={<InterfaceSettings {...appearance} />}
       error={logout.isError && <Alert tone="error" dark={dark} title={i18n._('auth.signOutFailed')} />}
-      pending={logout.isPending} onSignOut={() => logout.mutate()} />
+      pending={logout.isPending} onSignOut={onSignOut} />
   </>
 }
 
@@ -139,6 +143,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const account = useAccount(session)
   const profile = account.failed ? undefined : account.profile.data
   const avatar = useProfileAvatar(subjectId, !!profile)
+  const accountAvatar = { src: profile && avatar.data?.value?.image.small, initials: profile ? avatarInitials(profile.name || profile.login) : '' }
   const requestLeave = useRef<(proceed: () => void) => void>(null)
   const backgroundLeave = useRef<(proceed: () => void) => void>(null)
   useSessionCheck()
@@ -239,9 +244,17 @@ function WorkspaceContent({ session, appearance }: Props) {
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
 
-  function go(path: string, entry?: ReturnType<typeof cardEntry>) {
+  function leaveCard(proceed: () => void) {
+    if (requestLeave.current) requestLeave.current(proceed)
+    else proceed()
+  }
+  function visit(path: string, entry?: ReturnType<typeof cardEntry>) {
     closeOverlay()
-    if ('/crm' + path !== pathname + search + hash) switchPage(() => navigate('/crm' + path, { state: entry }))
+    switchPage(() => navigate('/crm' + path, { state: entry }))
+  }
+  function go(path: string, entry?: ReturnType<typeof cardEntry>) {
+    if ('/crm' + path === pathname + search + hash) closeOverlay()
+    else leaveCard(() => visit(path, entry))
   }
   const area: Area = settings ? 'settings' : trash ? 'trash' : selected
   function resolve(area: Area, target: z.infer<typeof destination>) {
@@ -276,9 +289,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     else if (target) go('/' + target)
   }
   function open(name: string, id: string) {
-    const show = () => go('/' + name + '/record/' + id, linkedCard(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
-    if (requestLeave.current) requestLeave.current(show)
-    else show()
+    go('/' + name + '/record/' + id, linkedCard(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
   }
 
   const groups: ShellMenuGroup[] = []
@@ -396,7 +407,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         const { revision } = recordDraft.parse(result)
         recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
       }
-      if (openingKey.current === key) go('/' + name + '/draft/' + id,
+      if (openingKey.current === key) visit('/' + name + '/draft/' + id,
         category || object === 'tasks' || cards.length ? linkedCard(origin, location) : cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
@@ -417,9 +428,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected)) })
   const canCreate = !trash && createItem?.actions.includes('create')
   function startCreate(preset?: RecordValues) {
-    const proceed = () => void create(preset)
-    if (requestLeave.current) requestLeave.current(proceed)
-    else proceed()
+    leaveCard(() => void create(preset))
   }
   const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
     createLabel={category ? planning('newResource') : t('new')}
@@ -448,16 +457,18 @@ function WorkspaceContent({ session, appearance }: Props) {
     setMenuWidth(current => current === menu ? undefined : current)
   }
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
+    <LayoutCommandsProvider avatar={accountAvatar} suspended={switching}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
         setWidth,
       }}>
       <ShellHeader context={{ t: labels, dark }} trail={trail}
-        search={<WorkspaceSearch {...screen} items={items} current={createItem?.object} />}
+        search={<WorkspaceSearch {...screen} items={items} current={createItem?.object} requestLeave={leaveCard} />}
         notifications={<NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />}
-        avatar={{ src: profile && avatar.data?.value?.image.small, initials: profile ? avatarInitials(profile.name || profile.login) : '' }}
-        account={close => <AccountMenu account={account} appearance={appearance} close={close} />} />
+        actions={<LayoutActions dark={dark} />} avatar={accountAvatar}
+        account={close => <AccountMenu account={account} appearance={appearance} close={close}
+          onSignOut={() => leaveCard(() => account.logout.mutate())} />} />
       {inTasks && taskNavigation.content}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}
       {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
@@ -569,6 +580,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         })}
       </div>
     </ShellLayout>
+    </LayoutCommandsProvider>
   </FieldSet></PreferencesContext.Provider>
 }
 
@@ -630,7 +642,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
-  const editor = opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled}
+  const editor = opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled} covered={covered}
     requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
     previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
     canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}

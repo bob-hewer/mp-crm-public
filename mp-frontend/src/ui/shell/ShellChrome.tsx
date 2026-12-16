@@ -131,10 +131,11 @@ export const profileAction = 'flex cursor-pointer items-center gap-2 crm-link'
 
 export type Crumb = { id: string; label: string; select?: () => void }
 
-export function ShellHeader({ context, trail, search, notifications, avatar, account }: {
+export function ShellHeader({ context, trail, search, actions, notifications, avatar, account }: {
   context: Pick<ShellContext, 't' | 'dark'>
   trail: Crumb[]
   search: ReactNode
+  actions?: ReactNode
   notifications: ReactNode
   avatar?: AvatarValue
   account: (close: () => void) => ReactNode
@@ -143,7 +144,9 @@ export function ShellHeader({ context, trail, search, notifications, avatar, acc
     <header data-shell="header" className="relative flex h-(--shell-header) shrink-0 items-center gap-1 border-b-(length:--shell-border) border-divider bg-(--shell-header-bg) px-(--shell-header-gutter) text-(color:--shell-header-text)
       [--header-control:min(var(--shell-header-button),max(1.75rem,16cqw))] [--header-glyph:min(var(--shell-header-icon),max(1rem,10cqw))]
       @max-sm:px-[min(var(--shell-header-gutter),6cqw)] @max-[12rem]:gap-0.5 @max-[12rem]:pb-5
-      @max-[12rem]:[--header-control:min(1.75rem,var(--shell-header)-var(--shell-border)-1.25rem)]">
+      @max-[12rem]:[--header-control:min(1.75rem,var(--shell-header)-var(--shell-border)-1.25rem)]
+      @max-xs:has-[[data-shell=commands]:not(:empty)]:justify-center
+      @max-xs:has-[[data-shell=commands]:not(:empty)]:[&>:not([data-shell=commands])]:hidden">
       <div className="relative flex min-w-0 flex-1 items-center justify-between gap-2 @max-[12rem]:static @max-[12rem]:justify-end">
         <Breadcrumbs aria-label={context.t('breadcrumbs')} items={trail}
           onAction={id => trail.find(crumb => crumb.id === id)?.select?.()}
@@ -162,6 +165,7 @@ export function ShellHeader({ context, trail, search, notifications, avatar, acc
         </Breadcrumbs>
         {search}
       </div>
+      {actions && <div data-shell="commands" className="shrink-0 empty:hidden">{actions}</div>}
       {notifications}
       <ShellAction action="account" avatar={avatar} t={context.t}>{account}</ShellAction>
     </header>

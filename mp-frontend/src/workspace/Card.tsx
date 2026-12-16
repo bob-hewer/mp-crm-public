@@ -28,6 +28,8 @@ import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
+import { useCalculationPreview } from './useCalculationPreview'
+import { LayoutActions, LayoutCommandHost } from './layout-commands'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import { useCardDisplay, useCardRelations } from './useCardRelations'
 import { detachedMembers, type MemberPatch } from './useMemberCreation'
@@ -37,6 +39,7 @@ import { fieldVisible, label, priorityKey } from './schema'
 
 type Props = Screen & {
   tasksEnabled?: boolean
+  covered?: boolean
   opening: ReturnType<typeof recordOpening>
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
@@ -52,8 +55,10 @@ export function Card(props: Props) {
   const { cardWidth } = useContext(PreferencesContext)
   const [resized, resize] = useState<number>()
   const width = resized ?? cardWidth ?? initialCardLayout.width
-  return <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} opening={opening} card={labels}
-    expanded={expanded} expand={expand} width={width} resize={resize} />
+  return <LayoutCommandHost.Provider value={props.covered ? 'covered' : opening.mode === 'dialog' ? 'dialog' : 'panel'}>
+    <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} opening={opening} card={labels}
+      expanded={expanded} expand={expand} width={width} resize={resize} />
+  </LayoutCommandHost.Provider>
 }
 
 type Timing = ReturnType<typeof useTaskHeader>
@@ -186,7 +191,7 @@ function CardSession(props: Props & {
   useImperativeHandle(props.requestLeave, () => requestLeave)
   useDraftGuard(unsaved || blocked)
   useEffect(() => {
-    if (!unsaved && !blocked) return
+    if (props.covered || !unsaved && !blocked) return
     const guard = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || panel.current?.contains(event.target) ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
@@ -204,7 +209,7 @@ function CardSession(props: Props & {
     }
     document.addEventListener('click', guard, true)
     return () => document.removeEventListener('click', guard, true)
-  }, [unsaved, blocked])
+  }, [unsaved, blocked, props.covered])
   const current = server.data
   const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
   const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits } } : snapshot
@@ -214,6 +219,10 @@ function CardSession(props: Props & {
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
   const disabled = blocked || invalidInput || editing
+  const calculations = useCalculationPreview({
+    schema, csrfToken, draft: draft ? current : undefined, edits, record: snapshot,
+    enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
+  })
   const change = (values: RecordValues) => {
     save.reset()
     // Let the server decide whether this category offers a work mode
@@ -230,7 +239,7 @@ function CardSession(props: Props & {
     stages={snapshot && !draft && <div inert={editing || pending} className="empty:hidden">
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
-    row={{ ...projected, object }} version={snapshot?.version} revision={current?.revision}
+    row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} issues={inputIssues}
@@ -246,10 +255,10 @@ function CardSession(props: Props & {
     else onClose()
   })
   const actions = <>
-    {draft && current && <>
+    {draft && current && !editing && <>
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
       <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
-        onClick={blocked || editing ? undefined : () => confirmDiscard(true)} />
+        onClick={blocked ? undefined : () => confirmDiscard(true)} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => save.mutate('create')} />
@@ -266,6 +275,7 @@ function CardSession(props: Props & {
       <div className="contents" inert={checking || blocked}>
         <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'} done={onClose} />
       </div>}
+    {modal && <LayoutActions dark={dark} />}
   </>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
@@ -304,6 +314,7 @@ function CardSession(props: Props & {
     layout={layout} onResize={props.resize} expanded={expanded}>
     <FieldSet usage="card" locale={locale}>
       {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
+        previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]

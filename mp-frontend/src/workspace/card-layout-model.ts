@@ -118,7 +118,7 @@ export function transferWidget(layout: Layout, from: Location, tab: number, sect
 
 export function eligible(schema: Schema, widget: LayoutGroup, name: string) {
   const field = schema.fields[name]
-  return name !== schema.titleField && !!field && fieldVisible(field, 'layoutEditor') &&
+  return name !== schema.titleField && name !== schema.tagField && name !== schema.pipelines?.[0]?.field && !!field && fieldVisible(field, 'layoutEditor') &&
     (widget.widget === 'fields' || widget.widget === 'relations' && !!field.relation)
 }
 
@@ -132,7 +132,8 @@ export function setPlacement(widget: LayoutGroup, name: string, setting?: Placem
 }
 
 export function removePlacement(widget: LayoutGroup, name: string) {
-  widget.rows = widget.rows.map(row => row.filter(key => key !== name)).filter(row => row.length)
+  widget.rows = widget.rows.filter(row => row.length !== 1 || row[0] !== name)
+    .map(row => row.filter(key => key !== name))
   setPlacement(widget, name)
 }
 
@@ -142,18 +143,19 @@ export function removePlacement(widget: LayoutGroup, name: string) {
 export function placeField(layout: Layout, target: Location, name: string, newRow: boolean): Location {
   const group = layout[target.tab].groups[target.group]
   const current = group.rows[target.row ?? group.rows.length - 1]
-  const before = current && group.rows.indexOf(current)
   let settings: Placement | undefined
   for (const widget of layout[target.tab].groups) {
     if ((widget.section ?? 0) !== (group.section ?? 0)) continue
-    if (!widget.rows.some(row => row.includes(name))) continue
+    const source = widget.rows.find(row => row.includes(name))
+    if (!source) continue
     settings = widget.settings?.[name]
-    removePlacement(widget, name)
+    source.splice(source.indexOf(name), 1)
+    if (!source.length && source !== current) widget.rows.splice(widget.rows.indexOf(source), 1)
+    setPlacement(widget, name)
     break
   }
-  const neighbor = current?.find(key => key !== name)
-  const row = neighbor ? group.rows.findIndex(keys => keys.includes(neighbor)) : before ?? group.rows.length - 1
-  const next = newRow ? Math.min(row + 1, group.rows.length) : row
+  const row = current ? group.rows.indexOf(current) : group.rows.length - 1
+  const next = newRow || row < 0 ? row + 1 : row
   if (newRow || !group.rows[next]) group.rows.splice(next, 0, [name])
   else group.rows[next].push(name)
   setPlacement(group, name, settings)
@@ -202,4 +204,49 @@ export function swapFields(layout: Layout, from: FieldLocation, to: FieldLocatio
 export function publishable(layout: Layout, schema: Schema) {
   const fields = layoutFields(layout)
   return fields.length <= 1000 && !!parseLayout(layout, fields, schema)
+}
+
+// A compact card is four 160px columns, an expanded one eight. Placements
+// without dimensions share unused space until the first manual resize.
+export function rowWidths(group: LayoutGroup, names: string[], capacity: number) {
+  let remaining = capacity
+  let automatic = 0
+  for (const name of names) {
+    const units = group.settings?.[name]?.units
+    if (units) remaining -= units
+    else automatic++
+  }
+  return names.map(name => {
+    const units = group.settings?.[name]?.units
+    if (units) return Math.min(capacity, units)
+    const share = Math.max(1, Math.ceil(remaining / automatic--))
+    remaining -= share
+    return share
+  })
+}
+
+export type RowLocation = Location & { row: number }
+export function canDropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema) {
+  const page = layout[to.tab]
+  const dest = page.groups[to.group]
+  return from.tab === to.tab && eligible(schema, dest, from.field) &&
+    !dest.rows[to.row].includes(from.field) && dest.rows[to.row].length < 4 &&
+    ((page.groups[from.group].section ?? 0) === (dest.section ?? 0) || !sectionFields(page, dest.section ?? 0).has(from.field))
+}
+
+export function dropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema, free: number) {
+  if (!canDropInRow(layout, from, to, schema) || free < 1) return
+  const next = structuredClone(layout)
+  const groups = next[to.tab].groups
+  const source = groups[from.group]
+  const dest = groups[to.group]
+  const row = source.rows.find(row => row.includes(from.field))
+  if (!row) return
+  const options = source.settings?.[from.field]
+  // Keep the source row as a drop target, including when moving its last tile.
+  row.splice(row.indexOf(from.field), 1)
+  setPlacement(source, from.field)
+  dest.rows[to.row].push(from.field)
+  setPlacement(dest, from.field, { ...options, units: Math.min(free, options?.units ?? 2) })
+  return next
 }

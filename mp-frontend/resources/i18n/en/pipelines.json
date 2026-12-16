@@ -29,6 +29,8 @@
   "graph": "Graph",
   "stages": "Stages",
   "transitions": "Transitions",
+  "completeLabel": "“Complete” button label",
+  "cancelLabel": "“Cancel” button label",
   "settings": "Pipeline settings",
   "addStage": "Add stage",
   "addEdge": "Add transition",

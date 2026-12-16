@@ -1,5 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import type { CSSProperties, ReactNode } from 'react'
+import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { CardMain } from './CardFrame'
 import { CardSection, type SectionDisclosure } from './CardSection'
@@ -42,12 +43,13 @@ type Props = {
   active: string
   select: (id: string) => void
   commands?: ReactNode
+  reorder?: { first: number; keys: string[]; moveTab: (id: string, index: number) => void }
   commentsLabel: string
   commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands,
+export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, reorder,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -55,6 +57,16 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
   // scroll independently so the fields above them stay reachable.
   const scroll = docked ? 'min-h-0 overflow-y-auto' : 'shrink-0'
   const thread = docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
+  const headers = <ViewTabList label={label} variant="pill" tone={layout.tabTone} dark={dark} reveal={active}>
+    {tabs.map(({ id, name, count }, index) => {
+      const props = { value: id, name, active: active === id, actions: commands,
+        description: count === undefined ? undefined : String(count),
+        badge: count === undefined ? undefined : <span aria-hidden className="tabular-nums">{count}</span> }
+      return reorder && index >= reorder.first ?
+        <SortableViewTab key={reorder.keys[Number(id)]} {...props} index={index - reorder.first} moveTab={reorder.moveTab} /> :
+        <ViewTab key={id} {...props} />
+    })}
+  </ViewTabList>
   return (
     <div className={`@container flex min-h-0 min-w-0 flex-1 flex-col ${docked ? '' : 'overflow-y-auto'}`}
       style={{ gap }} data-card-body="">
@@ -70,14 +82,7 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
         </CardMain>
         {tabs.length ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
-          <div className={commands ? 'relative pe-10' : 'contents'}>
-            {commands}
-            <ViewTabList label={label} variant="pill" tone={layout.tabTone} dark={dark}>
-              {tabs.map(({ id, name, count }) => <ViewTab key={id} value={id} name={name} active={active === id}
-                description={count === undefined ? undefined : String(count)}
-                badge={count === undefined ? undefined : <span aria-hidden className="tabular-nums">{count}</span>} />)}
-            </ViewTabList>
-          </div>
+          {reorder ? <SortableViewTabs moveTab={reorder.moveTab}>{headers}</SortableViewTabs> : headers}
           {tabs.map(({ id, keepMounted, content, surface }) => <Tabs.Panel key={id} value={id} keepMounted={keepMounted}
             className={surface ? 'rounded-lg bg-surface' : 'grid grid-cols-1 *:rounded-lg *:bg-surface' +
               (commands ? '' : ' *:overflow-clip')} style={{ gap }}>

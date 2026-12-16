@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -18,7 +18,7 @@ function Location() {
 
 const trigger = () => screen.getByRole('button', { name: 'Search' })
 
-async function mount(response: (init: RequestInit) => Response | Promise<Response>) {
+async function mount(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/search')
     expect(init.method).toBe('POST')
@@ -29,7 +29,7 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
   const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
-      <WorkspaceSearch dark={false} csrfToken="csrf" items={items} current="Album" />
+      <WorkspaceSearch dark={false} csrfToken="csrf" items={items} current="Album" requestLeave={requestLeave} />
       <button>Outside</button>
       <Location />
     </MemoryRouter>
@@ -74,8 +74,9 @@ it.each(['Albums', 'Other objects'])('previews five matches per group and shows 
 
 it('opens a server result by keyboard in the header and cancels an obsolete query', async () => {
   const hit = match('Artist', 2)
+  const leave = vi.fn<(proceed: () => void) => void>()
   const { mock, change, box } = await mount(init => JSON.parse(String(init.body)).search === 'old'
-    ? new Promise<Response>(() => {}) : Response.json({ items: [hit] }))
+    ? new Promise<Response>(() => {}) : Response.json({ items: [hit] }), leave)
   change('old')
   await waitFor(() => expect(mock).toHaveBeenCalledOnce())
   const pending = screen.getByText('Loading…')
@@ -87,6 +88,9 @@ it('opens a server result by keyboard in the header and cancels an obsolete quer
   expect(mock.mock.calls[0][1].signal?.aborted).toBe(true)
   expect(box).toHaveFocus()
   await userEvent.keyboard('{Enter}')
+  expect(leave).toHaveBeenCalledOnce()
+  expect(screen.getByText('/')).toBeVisible()
+  act(() => leave.mock.calls[0][0]())
   expect(await screen.findByText('/crm/Artist/record/' + hit.row.id)).toBeVisible()
 })
 

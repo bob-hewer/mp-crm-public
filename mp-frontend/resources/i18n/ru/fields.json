@@ -48,6 +48,7 @@
   "strike": "Зачёркнутый",
   "code": "Код",
   "insertBlock": "Вставить блок",
+  "moveBlock": "Переместить блок",
   "paragraph": "Абзац",
   "taskList": "Список задач",
   "codeBlock": "Блок кода",

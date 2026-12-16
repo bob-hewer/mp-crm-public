@@ -55,7 +55,7 @@ For a create-only value, allow changes while editing a creation draft. After the
 
 | Action | Position and behavior |
 | --- | --- |
-| Copy a value | Offer a trailing action in card view mode when a copyable value is present. Keep the action inside text and rich text controls. In text and contact collections, copy the individual row. |
+| Copy a value | Offer a trailing action in card view mode when a copyable value is present. Keep the action inside text inputs. In text and contact collections, copy the individual row. Rich text uses native selection and copying. |
 | Copy a title | Place one neutral icon button immediately after the title. Confirm a successful clipboard write with a check mark and a tooltip. Preserve focus and the editing mode. |
 | Open, call, email or clear | Use trailing controls with localized names. Only offer safe destinations. Offer the ghost clear action on editable text. Keep rich text free of a clear action. Validate required values before submitting. |
 | Remove an item | Use the tag's removal action or a separate row button. Preserve all remaining values and pending edits. |
@@ -119,7 +119,7 @@ Use the [relation response](RECORDS.md#relation-labels-and-navigation) for each 
 
 | Field | Reading and editing |
 | --- | --- |
-| `rich_text` | Render the [versioned document](FIELD_VALUES_GO.md#versioned-documents) using its supported nodes and marks. Keep editor commands out of a read-only placement. Explain any lossy conversion before replacing content. |
+| `rich_text` | Render the [versioned document](FIELD_VALUES_GO.md#versioned-documents) using its supported nodes and marks. Keep the field surface unchanged on hover and leave the document free of controls in view mode. Show formatting and [block movement](CLIENT_RUNTIME.md#crm-fields) only while editing. Explain any lossy conversion before replacing content. |
 | `image` | Respect the field's avatar or cover role. Use the prepared size requested for the placement, retain the original only where access allows it and surface [image validation failures](GO_IMAGES.md#limits-and-failure-handling) on the field. |
 | `attachments` | Show the authorized file entries with download and removal actions where permitted. Keep pending uploads and errors visible. Attach the returned file identities through the [record operation](GO_ATTACHMENTS.md#stage-a-file). |
 

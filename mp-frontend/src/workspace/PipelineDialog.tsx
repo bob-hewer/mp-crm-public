@@ -98,15 +98,23 @@ function Settings(props: Props) {
   const { dark, graph, definition, onChange, close } = props
   const { t, locale } = usePipelineLabels(dark)
   const available = userFields(definition)
+  const [complete, setComplete] = useState(graph.completeLabel ?? '')
+  const [cancel, setCancel] = useState(graph.cancelLabel ?? '')
   const [assignee, select] = useState(graph.assignee ?? defaultAssignee(definition))
   const { valid, values, controls } = useLimits(dark, graph, assignee)
   const issue = !assignee && graph.stages.some(item => item.perAssignee)
   const names = fieldNames(props, locale)
   const apply = () => {
-    onChange(writeGraph(definition, { ...graph, ...values, assignee }))
+    onChange(writeGraph(definition, { ...graph, ...values, assignee,
+      completeLabel: complete.trim() || undefined, cancelLabel: cancel.trim() || undefined }))
     close()
   }
-  return <Editor {...props} title={t('settings')} apply={valid && !issue ? apply : undefined}>
+  const tooLong = (label: string) => [...label.trim()].length > 120 ? t('invalidPipelineName') : undefined
+  return <Editor {...props} title={t('settings')} apply={valid && !issue && !tooLong(complete) && !tooLong(cancel) ? apply : undefined}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <TextEntry dark={dark} label={t('completeLabel')} required={false} value={complete} change={setComplete} issue={tooLong(complete)} />
+      <TextEntry dark={dark} label={t('cancelLabel')} required={false} value={cancel} change={setCancel} issue={tooLong(cancel)} />
+    </div>
     {available.length > 0 && <Choice dark={dark} label={t('assignee')} value={assignee ?? '$none'} items={['$none', ...available]}
       display={key => key === '$none' ? t('none') : names[key] ?? key} change={key => select(key === '$none' ? undefined : key)} />}
     <p className="text-sm text-muted">{t(available.length ? 'assigneeHint' : 'createAssignee')}</p>
