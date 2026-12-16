@@ -3,6 +3,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TextEntry } from './BuilderFields'
 import { keyPageSize, useIntegrationDirectory, useSubscriptions } from './integration-directory'
 import { useIntegrationLabels } from './Memberships'
@@ -48,7 +49,7 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
     {current.isError ? <>
       <Alert dark={dark} tone="error" title={problem(current.error)} />
       <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} />
-    </> : waiting ? !invalid && <p role="status">{t('loading')}</p> : <>
+    </> : waiting ? !invalid && <ShellLoading>{t('loading')}</ShellLoading> : <>
       {!options.length && <p>{text(key ? 'emptyWebhooks' : 'none')}</p>}
       {options.map(item => <div key={item.id} className="grid min-w-0 gap-1">
         <ButtonControl label={item.label} className="whitespace-normal! wrap-anywhere" appearance={action}

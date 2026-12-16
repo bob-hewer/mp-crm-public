@@ -10,6 +10,7 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingDialog } from './BookingDialog'
 import { Lifecycle } from './Trash'
 import { relatedRows } from './booking-model'
@@ -119,7 +120,7 @@ function Workload({ row, dark, csrfToken, week: { days, zone }, move }: Props & 
     {slots.isError ? <>
       <Alert dark={dark} tone="error" title={problem(slots.error)} />
       <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void slots.refetch()} />
-    </> : slots.isPending ? <p role="status">{t('loading')}</p> : <>
+    </> : slots.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
       <RecordList readOnly data={load} rowId={item => item.date.toISOString()} label={t('load')} emptyLabel={t('unseen')}>
         {({ date, hours, fraction }) => <div className="flex flex-1 items-center gap-2 text-sm tabular-nums">
           <span className="w-28">{label.format(date)}</span>
@@ -171,7 +172,7 @@ function Hours(props: HoursProps) {
     <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)}
       onClick={() => { if (schema.isError) void schema.refetch(); else void result.refetch() }} />
   </>
-  if (!schema.data || !result.data) return <p role="status">{t('loading')}</p>
+  if (!schema.data || !result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   return <WeekEditor {...props} {...result.data} schema={schema.data} refresh={() => void result.refetch()} />
 }
 

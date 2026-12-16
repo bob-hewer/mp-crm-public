@@ -34,6 +34,7 @@ import {
 } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import type { CatalogOption } from '../ui/catalog-model'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
 
@@ -119,7 +120,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
           </div>}
         </header>
         {result.isError ? <Failure error={result.error} dark={dark} reload={reload} /> :
-          !data ? <p role="status">{t('loading')}</p> :
+          !data ? <ShellLoading>{t('loading')}</ShellLoading> :
           denied ? <Alert dark={dark} tone="error" title={t('denied')} /> :
           creating ? <Editor {...props} key={generation} data={data} source={{}} reload={reload} onDirty={setDirty} /> :
           !selected ? <BuilderCatalog canManage={canManage} dark={dark} objects={data.objects} select={select}
@@ -131,7 +132,7 @@ export function Builder({ admin = true, canManage = true, ...rest }: Props) {
             <CatalogDirectory dark={dark} data={data} tags={tags.data}
               open={id => id === 'new' ? setAddingCatalog(true) : pick(id)} canManage={canManage} />
             {tags.isError && <Failure error={tags.error} dark={dark} reload={() => void tags.refetch()} />}
-            {tags.isPending && <p role="status">{t('loading')}</p>}
+            {tags.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
             {tagList && tags.data && <TagOptions dark={dark} csrfToken={props.csrfToken} data={tags.data} editable={canTransfer}
               onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
               reload={() => leave(() => { closeCatalog(); void tags.refetch() })} />}
@@ -254,13 +255,13 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
         {(tab === 'fields' || tab === 'relations') && <PublishedFields fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
           dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} relations={tab === 'relations'} />}
       </div> : source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
-        !source.data ? <p role="status">{t('loading')}</p> :
+        !source.data ? <ShellLoading>{t('loading')}</ShellLoading> :
           <Editor {...props} source={source.data} tab={tab} />}
     </Tabs.Panel>
     {admin && <Tabs.Panel value="permissions">
       {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :
         acl.data ? <Permissions {...props} base={acl.data} /> :
-          access && <p role="status">{t('loading')}</p>}
+          access && <ShellLoading>{t('loading')}</ShellLoading>}
     </Tabs.Panel>}
   </Tabs.Root>
 }

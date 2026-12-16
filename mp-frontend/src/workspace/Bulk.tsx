@@ -7,6 +7,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Choice } from './BuilderFields'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { label, type CatalogItem } from './schema'
 import { useLabels, type Screen } from './runtime'
@@ -50,7 +51,7 @@ export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, sele
   const dialog = <Modal open={!select.isIdle} onClose={() => { if (!apply.isPending) select.reset() }} title={t('bulk')}>
     <FieldSet usage="admin">
       <div className="grid w-96 max-w-full gap-3 p-3">
-        {select.isPending && <p role="status">{t('loading')}</p>}
+        {select.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
         {select.data && <>
           <h2 className="font-semibold">{t('selected')} · {select.data.count}</h2>
           {select.data.count > 200 ? <Alert tone="warning" dark={dark} title={t('tooMany')} /> :

@@ -9,6 +9,7 @@ import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
 import { Alert } from '../ui/feedback/Feedback'
 import { useFieldContent } from '../ui/field-presentation'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { RecordInputProps } from './RecordInput'
 import { quiet, useLabels, useSubject } from './runtime'
 import { collectionLimit } from './schema'
@@ -27,9 +28,13 @@ export function Download({ id, name, dark, onRemove, pending = false }: {
   // a successful metadata lookup for this exact file.
   const filename = name || (result.isSuccess && result.data.id === id ? result.data.name : undefined)
   const download = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']('downloadFile')
-  return <AttachmentRow dark={dark} name={filename || (result.isPending ? t('loading') : problem(result.error))}
-    download={filename ? { label: download, source: '/api/web/' + path } : undefined}
-    remove={onRemove && { label: t('remove'), disabled: pending, onClick: onRemove }} />
+  const resolving = !filename && result.isPending
+  return <>
+    {resolving && <ShellLoading>{t('loading')}</ShellLoading>}
+    <AttachmentRow dark={dark} name={filename || (resolving ? '' : problem(result.error))}
+      download={filename ? { label: download, source: '/api/web/' + path } : undefined}
+      remove={onRemove && { label: t('remove'), disabled: pending, onClick: onRemove }} />
+  </>
 }
 
 type Value = RecordValues[string]
@@ -84,7 +89,7 @@ export function RecordFile(props: RecordInputProps & { control: FieldControl; ed
     {editable && <AttachmentControl {...control} multiple={multiple} maxItems={maxItems} storedCount={list.length}
       value={[]} label={t('upload')} disabled={control.disabled || upload.isPending}
       removeLabel={t('remove')} onValueChange={files => upload.mutate(files)} />}
-    {upload.isPending && <span role="status">{t('uploading')}</span>}
+    {upload.isPending && <ShellLoading>{t('uploading')}</ShellLoading>}
     {upload.isError && <Alert tone="error" dark={dark} title={problem(upload.error)} />}
   </div>
 }

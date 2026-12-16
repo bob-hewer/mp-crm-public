@@ -7,6 +7,7 @@ import { request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog } from './Actions'
 import { PreferencesContext } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -130,7 +131,7 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
           {list.hasNextPage && <ButtonControl label={w('more')} appearance={action} disabled={busy}
             onClick={() => void list.fetchNextPage()} />}
         </>}
-        {busy && <p role="status">{t('loading')}</p>}
+        {busy && <ShellLoading>{t('loading')}</ShellLoading>}
       </div>
     </div>
     {confirm && <ConfirmWorkflowCancel dark={dark} close={() => ask(false)} cancel={() => control.mutate('cancel')} />}

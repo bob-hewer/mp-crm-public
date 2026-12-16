@@ -93,6 +93,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- [Workspace navigation](docs/architecture/RECORD_VIEWS.md#connected-workspace) keeps the table background in place during object changes. Pending reads no longer flash loading labels. Dashboard widgets open at their measured positions.
+- [Table row menus](docs/architecture/TABLES.md#row-actions) take less space between the checkbox and title. Hover the row or use keyboard focus to reveal the menu. Touch screens keep it visible.
 - [ZIP v1 migration](docs/architecture/GO_LEGACY_IMPORT.md) preserves cancelled task outcomes and history, booking sources and resource sections on older task cards. A task with a reservation now offers management of that booking instead of creating a duplicate.
 - Expanded [related records](docs/architecture/LAYOUTS.md) restore personal table columns and the configured order of table, Kanban and calendar views. Switching views keeps the search and filters within the saved links.
 

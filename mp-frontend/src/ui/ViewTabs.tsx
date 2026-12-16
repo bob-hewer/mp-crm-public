@@ -60,8 +60,9 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
-export function ViewTabList({ ref, label, add, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+export function ViewTabList({ ref, barRef, label, add, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
   ref?: Ref<HTMLDivElement>
+  barRef?: Ref<HTMLDivElement>
   label: string
   variant?: Variant
   tone?: 'primary' | 'neutral'
@@ -101,7 +102,7 @@ export function ViewTabList({ ref, label, add, reveal, tools, endActions, childr
   const narrowBar = endActions ? '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0' : ''
   const narrowTabs = endActions ? '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]' : ''
   return (
-    <div {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${narrowBar}
+    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${narrowBar}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
       ${pill ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) border-b border-divider bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
       <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}

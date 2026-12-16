@@ -153,7 +153,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
     </div>}
-    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
+    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
     <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
@@ -220,7 +220,7 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
   return <>
     {result.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
       className="self-start" onClick={() => void result.fetchNextPage()} />}
-    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
+    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />

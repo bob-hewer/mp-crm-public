@@ -7,6 +7,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { activity, dataset, pipelineGroups, quantity, scopedGroups, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
@@ -93,7 +94,7 @@ function ScopedAggregate(props: Props & { summary?: Summary }) {
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const data = result.data
   const { groups } = data
   if (groups.some(group => group.keys.length !== (metric ? Number(!!by) : dimensions.length) ||
@@ -124,7 +125,7 @@ function Aggregate(props: Props & { summary: Summary }) {
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const { groups } = result.data
   if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
     return <LoadError dark={dark} error={undefined} reload={reload} />
@@ -160,7 +161,7 @@ function Rows(props: Props) {
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
-  if (!pages) return <p role="status">{t('loading')}</p>
+  if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const rows = pages.flatMap(page => page.records.items)
   const value = (row: RecordRow, field: string) => row.ruleStates?.[field]?.visible === false ? '' :
     display(schema.fields[field], row.values, field)
@@ -196,7 +197,7 @@ function Activity(props: Props) {
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
-  if (!pages) return <p role="status">{t('loading')}</p>
+  if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const entries = pages.flatMap(page => page.activity.items)
   return <>
     <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>

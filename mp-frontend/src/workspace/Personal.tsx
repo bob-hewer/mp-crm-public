@@ -20,6 +20,7 @@ import type { ShellLabels } from '../ui/shell/shell-labels'
 import { Tag } from '../ui/Tag'
 import { Hint } from '../ui/Hint'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { cardEntry, PreferencesContext } from './preferences'
 import { categories, useFavorites, useInbox, useInboxHead, useStar, type Reference } from './personal-data'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
@@ -208,7 +209,7 @@ function Favorites({ dark, close, csrfToken }: Panel) {
   const list = useFavorites()
   const items = list.data?.pages.flatMap(page => page.items) ?? []
   if (list.isError) return <Failure dark={dark} error={list.error} retry={() => void list.refetch()} />
-  if (list.isPending) return <p role="status">{t('loading')}</p>
+  if (list.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   return <div className="grid min-w-0 gap-2">
     {write.isError && <Alert dark={dark} tone="error" title={problem(write.error)} />}
     <RecordList readOnly label={t('favorites')} emptyLabel={t('noFavorites')} data={items} rowId={item => item.object + '/' + item.recordId}>
@@ -248,7 +249,7 @@ function Inbox({ dark, csrfToken, close }: Panel) {
     </div>
     {acknowledge.isError && <Alert dark={dark} tone="error" title={problem(acknowledge.error)} />}
     {read.isError ? <Failure dark={dark} error={read.error} retry={() => void read.refetch()} /> :
-      read.isPending ? <p role="status">{t('loading')}</p> : <>
+      read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
         <RecordList readOnly label={t('notifications')} emptyLabel={t('empty')} data={items} rowId={item => item.id}>
           {item => <>
             <div className="min-w-0 flex-1">

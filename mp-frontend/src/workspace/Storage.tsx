@@ -8,6 +8,7 @@ import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { RecordList } from '../ui/records/RecordList'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { quiet, type Screen } from './runtime'
 
@@ -241,7 +242,7 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
         </>}
       </div>
       {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
-      {(read.isFetching || check.isFetching) && <p role="status">{t('loading')}</p>}
+      {(read.isFetching || check.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
       {assignments.map(value => <Purpose {...props} canManage={canManage} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
         connections={connections} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
       {canRead && <section>

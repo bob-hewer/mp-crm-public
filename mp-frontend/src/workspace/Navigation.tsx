@@ -8,6 +8,7 @@ import { Modal } from '../ui/Modal'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { buildEntries, canNest, linkTarget, moveEntry, navigationDocument, removeEntry, type NavigationEntry } from './navigation-model'
 import { objectIcons } from './object-icons'
@@ -32,7 +33,7 @@ export function Navigation(props: Props) {
     <Alert dark={dark} tone="error" title={problem(read.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
   </div>
-  if (!read.data) return <p role="status">{t('loading')}</p>
+  if (!read.data) return <ShellLoading>{t('loading')}</ShellLoading>
   if (!read.data.canManage) return <Alert dark={dark} tone="error" title={t('denied')} />
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)" aria-label={text('title')}>

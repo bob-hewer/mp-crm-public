@@ -11,6 +11,7 @@ import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
 import { textClasses } from './ui/typography'
+import { ShellLoading } from './ui/shell/ShellLoading'
 import { IAMError, previewInvitation, readAuth, register, resetPassword, signIn } from './iam'
 import type { RegistrationProfile } from './iam-registration'
 
@@ -157,7 +158,7 @@ export function App() {
           {appearance.failed && <Alert tone="warning" dark={dark} title={i18n._('auth.preferencesUnavailable')} />}
           <Routes>
             <Route path="/crm/:object?/:section?/:key?" element={
-              <Suspense fallback={<p role="status">{i18n._('crm.loading')}</p>}>
+              <Suspense fallback={<ShellLoading>{i18n._('crm.loading')}</ShellLoading>}>
                 <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
               </Suspense>
             } />

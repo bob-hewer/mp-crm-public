@@ -28,6 +28,7 @@ import type { ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { ListLine, RecordPriority } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
+import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion } from './task-completion'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
@@ -114,7 +115,7 @@ function selection(props: Props, row: RecordRow, title: string) {
 function checkbox(props: Props, row: RecordRow, title: string, pending = false) {
   const pick = selection(props, row, title)
   if (!pick) return
-  return <div className="relative z-1 flex w-control-md shrink-0 justify-center">
+  return <div className="relative z-1 flex w-control-md max-w-full shrink-0 justify-center">
     <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: props.dark }} label={title} checked={pick.checked} disabled={pending || pick.disabled}
       onCheckedChange={pick.onChange}>{false}</CheckboxControl>
   </div>
@@ -306,12 +307,13 @@ function useRowActions(props: Props) {
       if (props.canDelete && allowed.includes('delete')) {
         commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
       }
-      if (!commands.length) {
-        const info = loading ? t('loading') : rights.isError ? problem(rights.error) :
+      if (!loading && !commands.length) {
+        const info = rights.isError ? problem(rights.error) :
           grant && grant.version !== version ? t('conflict') : t('noRowActions')
         commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
       }
-      return <ActionMenu label={name} items={commands} appearance={action} placement={{ side: 'right', align: 'start' }}
+      return <ActionMenu label={name} items={commands} appearance={action} pendingLabel={loading ? t('loading') : undefined}
+        placement={{ side: 'right', align: 'start' }}
         trigger={<MoreButton aria-label={name} disabled={!!remove} />}
         onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
           current?.id === id ? undefined : current)} />
@@ -336,8 +338,11 @@ function Table(props: Props) {
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
+    const element = area.current!
+    // Mount the header before the first paint. ResizeObserver handles subsequent changes.
+    resize(element.clientHeight)
     const observer = new ResizeObserver(([entry]) => resize(Math.floor(entry.contentRect.height)))
-    observer.observe(area.current!)
+    observer.observe(element)
     return () => observer.disconnect()
   }, [])
   const title = titleKey(schema)
@@ -347,7 +352,7 @@ function Table(props: Props) {
     return { id, header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
       sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <TableSurface>
     {error}
     {dialog}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
@@ -380,7 +385,7 @@ function Table(props: Props) {
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}
     </div>
-  </div>
+  </TableSurface>
 }
 
 function pinOrder(layout: ColumnLayout, id: string) {

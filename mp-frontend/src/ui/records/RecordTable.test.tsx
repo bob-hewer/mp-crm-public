@@ -107,7 +107,7 @@ it('reserves the leading controls before sizing pinned fields, totals and the la
     }
     expect(screen.getByRole('separator', { name: 'Resize title' })).toHaveAttribute('aria-valuemin', String(width))
   }
-  check(60)
+  check(36)
   rerender(table(false))
   check(28)
 })

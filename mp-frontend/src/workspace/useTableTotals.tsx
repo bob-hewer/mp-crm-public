@@ -42,9 +42,11 @@ export function useTableTotals({ schema, fields, totals, criteria, dark, csrfTok
   const cells = new Map<string, string>()
   for (const [index, { column, field, op, unit }] of plan.entries()) {
     const raw = groups?.[0].values[index]
-    const value = raw === undefined ? t('loading') :
-      formatMeasure(raw, unit, i18n.locale, op === 'count' ? undefined : schema.fields[column], field, display)
-    cells.set(column, t('total.' + op) + ' · ' + value)
+    const operation = t('total.' + op)
+    cells.set(column, raw === undefined ? operation : operation + ' · ' +
+      formatMeasure(raw, unit, i18n.locale, op === 'count' ? undefined : schema.fields[column], field, display))
   }
-  return { footer: { label: t('tableTotals'), cells } }
+  // Label the pending summary once, including when a virtual column is off screen.
+  const label = groups ? t('tableTotals') : t('tableTotals') + ' · ' + t('loading')
+  return { footer: { label, cells } }
 }

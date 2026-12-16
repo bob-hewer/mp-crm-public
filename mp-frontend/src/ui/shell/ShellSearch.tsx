@@ -33,11 +33,12 @@ export function ShellSearch(props: Props<SearchRecord>) {
 
 // Each consumer supplies its own matches. Never filter a server response a second time.
 export function SearchCombobox<Row extends Match>({
-  locale, dark, current, records, objectLabel, onSelect, onAll, query, setQuery, empty, note,
+  locale, dark, current, records, objectLabel, onSelect, onAll, query, setQuery, empty, note, pendingLabel,
 }: Props<Row> & {
   query: string
   setQuery: (value: string) => void
   empty?: ReactNode
+  pendingLabel?: string
   note?: string
 }) {
   const t = useMemo(() => searchLabels(locale), [locale])
@@ -133,9 +134,9 @@ export function SearchCombobox<Row extends Match>({
       <Combobox.Portal container={portal}>
         <Combobox.Positioner side="bottom" align="end" sideOffset={6} className="z-20">
           <Combobox.Popup initialFocus={false}
-            className={`@container flex w-(--anchor-width) max-w-(--available-width) flex-col wrap-anywhere rounded-lg p-1
+            className={pendingLabel ? 'sr-only' : `@container flex w-(--anchor-width) max-w-(--available-width) flex-col wrap-anywhere rounded-lg p-1
               max-h-[min(var(--available-height),var(--shell-search-max-height))] ${popupSurface}`}>
-            <Combobox.Empty className="not-empty:p-2 text-sm text-muted">{empty ?? t('empty')}</Combobox.Empty>
+            <Combobox.Empty className="not-empty:p-2 text-sm text-muted">{pendingLabel ?? empty ?? t('empty')}</Combobox.Empty>
             <Combobox.Status className="not-empty:p-2 text-sm text-muted">{note}</Combobox.Status>
             <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain [--color-elevated:var(--shell-search-highlight)]">
               {(group: Group<Row>) => (

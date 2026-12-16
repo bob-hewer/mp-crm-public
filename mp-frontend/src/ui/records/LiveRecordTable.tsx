@@ -134,7 +134,8 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     next: pending || !live.nextCursor || !live.rows.length ? undefined : () =>
       setPosition({ criteria, offset: offset + live.rows.length, pages: [...pages, offset] }),
   } } : undefined
-  return <RecordTable label={label} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
+  const busy = status === 'idle' || status === 'connecting' || status === 'reconnecting' || status === 'ready' && pending
+  return <RecordTable label={label} busy={busy} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
     columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} lineCount={lineCount}
     selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}

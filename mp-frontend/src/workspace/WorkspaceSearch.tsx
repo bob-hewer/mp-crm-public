@@ -50,18 +50,19 @@ export function WorkspaceSearch({ dark, csrfToken, current, items }: Props) {
     const names = new Map(items.map(item => [item.object, item.label]))
     return (object: string) => names.get(object) || object
   }, [items])
-  const empty = invalid ? t('limit') :
-    !query || results.isPending ? t('loading') : results.isError ?
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Alert tone="error" dark={dark} title={problem(results.error)} />
-        <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
-          disabled={results.isFetching} onClick={() => void results.refetch()} />
-      </div> : undefined
+  const pending = !invalid && (!query || results.isPending)
+  const empty = invalid ? t('limit') : results.isError ?
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Alert tone="error" dark={dark} title={problem(results.error)} />
+      <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
+        disabled={results.isFetching} onClick={() => void results.refetch()} />
+    </div> : undefined
   const note = matches.length === limit ? t('narrow') : undefined
   const close = () => show(undefined)
 
   return <>
     <SearchCombobox locale={locale} dark={dark} current={current}
+      pendingLabel={pending ? t('loading') : undefined}
       query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
       onSelect={row => void navigate(path(row), { state: cardEntry('search') })}
       onAll={(scope, search, rows) => {

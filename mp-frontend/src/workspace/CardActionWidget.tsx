@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { usePublishedActions, useRecordAction, WorkflowDialog, type WorkflowSelection } from './Actions'
 import { LaunchButton } from './WorkflowButton'
 import { useLabels, type Screen } from './runtime'
@@ -15,7 +16,7 @@ export function CardActionWidget({ dark, csrfToken, schema, id, disabled }: Scre
     <Alert dark={dark} tone="error" title={problem(actions.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void actions.refetch()} />
   </>
-  if (!actions.data) return <p role="status">{t('loading')}</p>
+  if (!actions.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const visible = actions.data.filter(item => item.object === schema.object && item.scope === 'record')
   return <FieldSet usage="admin" layout="tile">
     <div className="flex flex-wrap gap-1">

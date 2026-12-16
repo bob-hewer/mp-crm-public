@@ -12,6 +12,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { optionKey } from '../ui/catalog-model'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import type { Definition } from './builder-model'
 import { PipelineDialog, type Selection } from './PipelineDialog'
@@ -171,7 +172,7 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
           <ViewTab key={key} value={key} icon={modes[key]} active={tab === key} name={t(key)} />)}
       </ViewTabList>
       <Tabs.Panel value="graph" className="min-w-0">
-        <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <PipelineCanvas dark={dark} graph={graph} name={name} color={color} stage={stage} edge={edge} />
         </Suspense>
       </Tabs.Panel>

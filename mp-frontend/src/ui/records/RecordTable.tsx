@@ -44,7 +44,7 @@ function TablePagination({ labels, dark, page, count }: {
 }) {
   const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'sm' } as const
   const format = useMemo(() => new Intl.NumberFormat(labels.locale).format, [labels])
-  return <nav aria-label={labels._('recordPages')}
+  return <nav data-record-pages="" aria-label={labels._('recordPages')}
     className="sticky left-0 flex w-full flex-wrap items-center justify-between gap-x-2 border-b border-record-divider bg-surface px-2 py-1 text-sm tabular-nums">
     <span aria-live="polite">{labels._('totalRecords')} <strong>{format(page.total)}</strong></span>
     <span className="ms-auto flex items-center gap-1">
@@ -107,7 +107,8 @@ function restoreHeaderFocus(element: Element | null) {
 
 type TableProps<T extends object> = {
   label: string
-  emptyLabel: string
+  emptyLabel: ReactNode
+  busy?: boolean
   data: T[]
   columns: RecordColumns<T>
   rowId: (record: T) => string
@@ -133,7 +134,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const [localSort, setSorting] = useState<SortingState>([])
   const [start, setStart] = useState({ offset: 0, criteria: viewport?.criteria })
@@ -164,8 +165,14 @@ export function RecordTable<T extends object>({
   const leaves = table.getAllLeafColumns()
   const groups = table.getHeaderGroups()
   // Leading controls never participate in the field projection, sort keys or drag positions.
-  const pickWidth = selectRow ? 32 : 0
-  const actionsWidth = rowActions ? 28 : 0
+  // Keep the ellipsis midway between the checkbox and the first field.
+  // Standalone actions such as unlink and archive need a full button width.
+  const paired = !!selectRow && !!rowActions
+  const pickWidth = paired ? 20 : selectRow ? 32 : 0
+  const actionsWidth = paired ? 16 : rowActions ? 28 : 0
+  const cellPadding = (index: number) => paired && index === 0 ? 'ps-0.5 pe-3' : 'px-3'
+  const menuVisibility = paired ? `[@media(hover:hover)]:*:opacity-0 group-hover/record:*:opacity-100
+    group-focus-visible/record:*:opacity-100 group-has-focus-visible/record:*:opacity-100 *:data-popup-open:opacity-100` : ''
   const inset = pickWidth + actionsWidth
   const leading = Number(!!selectRow) + Number(!!rowActions)
   const resize = useColumnResize(virtual, editColumns?.resize)
@@ -229,14 +236,14 @@ export function RecordTable<T extends object>({
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
 
   const content = (
-    <div ref={view.mount} className={`w-full min-w-0 overflow-auto ${pagination ? 'bg-transparent' : 'bg-surface'}`}
+    <div ref={view.mount} className={`w-full min-w-0 overflow-auto ${pagination || virtual?.pageOnly ? 'bg-transparent' : 'bg-surface'}`}
       tabIndex={virtual ? 0 : undefined} style={virtual ? { height: virtual.height } : undefined}
       onScroll={editable ? () => {
         const current = gesture.current
         if (current) track(current, current.x, current.y)
       } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
-      <table aria-label={label} aria-rowcount={virtual ? rowCount : undefined}
+      <table aria-label={label} aria-busy={busy} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length + leading : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
         className={`w-full min-w-full whitespace-nowrap border-y border-record-divider bg-surface ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
@@ -245,11 +252,11 @@ export function RecordTable<T extends object>({
           {groups.map((group, depth) => (
             <tr key={group.id}>
               {!depth && selectRow && <th scope="col" rowSpan={groups.length} aria-colindex={1}
-                className="sticky left-0 z-3 bg-record-header" style={{ width: pickWidth }}>
+                className="sticky left-0 z-3 bg-record-header" style={{ width: pickWidth, minWidth: pickWidth }}>
                 <div className="flex justify-center">{selectAll?.(data, virtual?.total ?? view.total)}</div>
               </th>}
               {!depth && rowActions && <th scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
-                className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth }} />}
+                className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }} />}
               {(view.columns ?? group.headers.map((_, i) => i)).map((slot, position) => {
                 if (typeof slot !== 'number') return <th key={'gap-' + position} aria-hidden style={{ width: slot.gap }} />
                 const header = group.headers[slot]
@@ -262,7 +269,7 @@ export function RecordTable<T extends object>({
                   onFocus: view.width ? () => view.setFocus({ column: column.id }) : undefined,
                   'aria-colindex': view.width ? slot + 1 + leading : undefined,
                   'aria-sort': sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined,
-                  className: `px-3 py-1 font-semibold ${alignment(column.id)} ${view.width ? 'truncate' : ''} ${view.styles?.[slot]?.position || preview?.from === slot ? 'bg-record-header' : editable ? 'relative' : ''}`,
+                  className: `${cellPadding(slot)} py-1 font-semibold ${alignment(column.id)} ${view.width ? 'truncate' : ''} ${view.styles?.[slot]?.position || preview?.from === slot ? 'bg-record-header' : editable ? 'relative' : ''}`,
                 }
                 const title = !header.isPlaceholder && (column.getCanSort() ?
                   <Button type="button" data-sort-column="" onClick={column.getToggleSortingHandler()}
@@ -314,7 +321,7 @@ export function RecordTable<T extends object>({
                   onRowOpen(row.original)
                 })}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
-                className={`border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
+                className={`group/record border-t border-record-divider bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
                 {selectRow && <td aria-colindex={1} className="sticky left-0 z-3 cursor-default"
                   onClick={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
@@ -323,7 +330,7 @@ export function RecordTable<T extends object>({
                 {rowActions && <td aria-colindex={leading} className="sticky z-3 cursor-default text-center" style={{ left: pickWidth }}
                   onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className="flex justify-center">{rowActions.render(row.original, data)}</div>
+                  <div className={`flex justify-center ${menuVisibility}`}>{rowActions.render(row.original, data)}</div>
                 </td>}
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
@@ -334,7 +341,7 @@ export function RecordTable<T extends object>({
                     <td key={cell.id} aria-colindex={view.width ? col + 1 + leading : undefined}
                       style={cellStyle(col)}
                       onFocus={virtual ? () => view.setFocus({ row: row.id, column: cell.column.id }) : undefined}
-                      className={`px-3 py-2 ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
+                      className={`${cellPadding(col)} py-2 ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
                       {wrap ? <div className={wrap + ' min-w-0 whitespace-normal wrap-anywhere'}>{content}</div> : content}
                     </td>
                   )
@@ -342,7 +349,7 @@ export function RecordTable<T extends object>({
               </tr>
             )
           })}
-          {!view.total && (
+          {!view.total && !!emptyLabel && (
             <tr><td className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</td></tr>
           )}
         </tbody>
@@ -354,7 +361,7 @@ export function RecordTable<T extends object>({
               const id = leaves[col].id
               const text = footer.cells.get(id)
               return <td key={id} aria-colindex={view.width ? col + 1 + leading : undefined} title={text} style={cellStyle(col)}
-                className="truncate bg-record-header px-3 py-2 font-semibold tabular-nums">{text}</td>
+                className={`truncate bg-record-header ${cellPadding(col)} py-2 font-semibold tabular-nums`}>{text}</td>
             })}
           </tr>
         </tfoot>}

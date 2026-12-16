@@ -9,6 +9,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { states } from './jobs-model'
 import { PreferencesContext } from './preferences'
@@ -86,7 +87,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   }
   return <>
     {onDismiss
-      ? preview.isPending && <span role="status" className="text-sm text-muted">{t('loading')}</span>
+      ? preview.isPending && <ShellLoading>{t('loading')}</ShellLoading>
       : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
         disabled={preview.isPending || submit.isPending} onClick={() => { submit.reset(); preview.mutate(undefined) }} />}
     {correcting && <Modal open onClose={cancel} title={t('restore')}>
@@ -235,7 +236,7 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
         confirm(undefined)
         purge.mutate(target)
       } }} />}
-    {purge.isPending && <p role="status">{t('loading')}</p>}
+    {purge.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
     {purge.isError && <Alert dark={dark} tone="error" title={purge.error instanceof RecordRequestError &&
       purge.error.code === 'record_in_use' ? t('trashInUse') : problem(purge.error)} />}
     {status.isError ? <>

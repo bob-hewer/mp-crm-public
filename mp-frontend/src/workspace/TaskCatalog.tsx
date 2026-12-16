@@ -8,6 +8,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordLabel } from '../ui/RelationPicker'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -51,7 +52,7 @@ function Picker({ object, dark, csrfToken, disabled, select }: Omit<Props, 'clos
     {records.isError ? <>
       <Alert dark={dark} tone="error" title={problem(records.error)} />
       <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void records.refetch()} />
-    </> : !records.data ? <p role="status">{t('loading')}</p> : <div className="grid min-w-0 gap-1" inert={disabled}>
+    </> : !records.data ? <ShellLoading>{t('loading')}</ShellLoading> : <div className="grid min-w-0 gap-1" inert={disabled}>
       <RecordList readOnly label={title} emptyLabel={t('empty')} data={records.data.pages.flatMap(page => page.items)} rowId={row => row.id}>
         {row => <RecordLine title={recordName(row)} layout="twoLines" onOpen={() => select(row)}
           status={null} amount={null} date={null} person={null} reference={null} detail={null} />}

@@ -13,6 +13,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog, type WorkflowSelection } from './Actions'
 import { Choice } from './BuilderFields'
 import { LaunchButton } from './WorkflowButton'
@@ -71,7 +72,7 @@ export function Workflows(props: Props) {
   return <FieldSet usage="admin" locale={i18n.locale}><DragDropProvider>
     <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (actionsOnly || !create && !key ? 'p-3 sm:p-5' : 'p-2')} aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
       {!readable && (key || actionsOnly && !creatable) ? <Alert tone="error" dark={dark} title={t('denied')} /> :
-        create && !actionsOnly && readable && names.isPending ? <p role="status">{t('loading')}</p> :
+        create && !actionsOnly && readable && names.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         create ? <Editor key={pipeline ? pipeline.object : 'create'} {...props} source={newDraft(
           pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
           !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
@@ -82,7 +83,7 @@ export function Workflows(props: Props) {
           <Link className="hover:underline" to={root}>{w('title')}</Link>
           <Alert tone="error" dark={dark} title={problem(draft.error)} />
           <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
-        </div> : !draft.data ? <p role="status">{t('loading')}</p> : <Editor key={'edit:' + key + ':' + readsGraph(props)} {...props} source={draft.data} />}
+        </div> : !draft.data ? <ShellLoading>{t('loading')}</ShellLoading> : <Editor key={'edit:' + key + ':' + readsGraph(props)} {...props} source={draft.data} />}
     </section>
   </DragDropProvider></FieldSet>
 }
@@ -121,7 +122,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
     <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
       disabled={current.isFetching} onClick={() => void current.refetch()} />
     {current.isError ? <Alert dark={dark} tone="error" title={problem(current.error)} /> :
-      current.isPending ? <p role="status">{t('loading')}</p> : !rows.length ? <p>{w(tasks ? 'noTasks' : 'noActions')}</p> :
+      current.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !rows.length ? <p>{w(tasks ? 'noTasks' : 'noActions')}</p> :
       rows.map(row => {
         const subject = 'task' in row ? row.task : row.action
         const object = items.find(item => item.object === subject.object)?.label || subject.object
@@ -203,7 +204,7 @@ function List(props: Props) {
     {list.isError && <Alert dark={dark} tone="error" title={problem(list.error)} />}
     {activate.error && <Alert dark={dark} tone="error" title={issue ? w('invalid') : problem(activate.error)}
       description={issue ? [activate.variables?.key, issue.node, issue.input].filter(Boolean).join(' · ') : undefined} />}
-    {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <p role="status">{t('loading')}</p> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
+    {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
         rowId={row => row.key} columns={columns} lineCount={2} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{w(actionsOnly ? list.hasNextPage ? 'noActionsPage' : 'noActions' : 'empty')}</p>}
@@ -386,7 +387,7 @@ function Editor(props: Props & { source: Draft }) {
         <p className="mt-3 text-xs text-muted">{w('canvas')}</p>
       </section>
       <div className="min-w-0 overflow-hidden rounded-lg border border-divider @max-[1100px]:h-[65dvh]">
-        <Suspense fallback={<p role="status">{t('loading')}</p>}>
+        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Canvas dark={dark} graph={definition} triggerType={launchSource} selected={selected} select={focusStep} connect={writable ? connect : undefined}
             insert={canInsert ? insert : undefined} />
         </Suspense>

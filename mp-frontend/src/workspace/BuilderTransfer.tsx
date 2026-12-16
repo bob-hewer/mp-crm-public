@@ -9,6 +9,7 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
@@ -208,7 +209,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
     {importing && <CrmField {...field} standalone widthUnits="full" fieldType="files" label={b('packageFile')}>
       {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
     </CrmField>}
-    {load.isPending && <p role="status">{t('loading')}</p>}
+    {load.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
     {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
       embedded={{ file: archive, dialog: !standalone, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
     {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}

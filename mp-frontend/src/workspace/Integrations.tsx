@@ -11,6 +11,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { RecordList } from '../ui/records/RecordList'
 import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { hook, hookPath, invalidName, keyInfo, keyPageSize, keyPath, useIntegrationDirectory, useSubscriptions } from './integration-directory'
 import { Memberships, useIntegrationCatalog, useIntegrationLabels } from './Memberships'
@@ -51,7 +52,7 @@ export function Integrations(props: Props & { admin: boolean; canRead: boolean; 
             onClick={() => show({ kind: 'create' })} />}
         </header>
         {canRead && (result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
-          result.isPending || term.trim() !== search ? !invalid && <p role="status">{t('loading')}</p> : <>
+          result.isPending || term.trim() !== search ? !invalid && <ShellLoading>{t('loading')}</ShellLoading> : <>
             <RecordList readOnly label={text('title')} emptyLabel={text('empty')} data={result.data.items} rowId={item => item.id}>
               {item => <article className="grid min-w-0 flex-1 grid-cols-1 gap-3 whitespace-normal">
               <header className="flex flex-wrap items-center justify-between gap-2">
@@ -231,7 +232,7 @@ function Webhooks({ dark, csrfToken, item, close }: Props & { item: Key; close: 
               values={events} change={change} disabled={save.isPending} />
             <p className="text-sm text-muted">{text('webhookHint')}</p>
           </> : <>
-            {result.isPending && <p role="status">{t('loading')}</p>}
+            {result.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
             {result.data && <RecordList readOnly label={text('webhooks')} emptyLabel={text('emptyWebhooks')}
               data={result.data.items} rowId={entry => entry.id}>
               {entry => <div className="grid min-w-0 flex-1 gap-2 whitespace-normal wrap-anywhere">

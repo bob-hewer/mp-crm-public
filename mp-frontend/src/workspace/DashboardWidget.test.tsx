@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
@@ -43,19 +44,43 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function showDashboard(client: QueryClient, onRender = () => {}) {
+  function Host() {
+    const preferences = useWorkspacePreferences(id, 'csrf')
+    return <Dashboard dark={false} csrfToken="csrf" items={[]} open={vi.fn()} preferences={preferences} />
+  }
+  return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <WorkspaceStorageContext value={workspaceStorage(id)}>
+      <Profiler id="dashboard" onRender={onRender}><Host /></Profiler>
+    </WorkspaceStorageContext>
+  </QueryClientProvider></I18nProvider>)
+}
+
+it.each(['cached', 'pending'])('places widgets at their measured position from the first render with %s preferences', async state => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1788)
+  const client = new QueryClient()
+  const tabs = [{ id: 'home', title: 'Overview', widgets: [{ ...base, x: 8 }] }]
+  const snapshot = { canManage: false, personal: { revision: 1, values: {} },
+    workspace: { revision: 1, formatVersion: 1, values: { dashboard: { tabs, startTab: 'home' } } } }
+  if (state === 'cached') client.setQueryData(['web', 'workspace', id], snapshot)
+  else vi.stubGlobal('fetch', async () => Response.json(snapshot))
+  const positions = new Set<string>()
+  showDashboard(client, () => {
+    const tile = document.querySelector<HTMLElement>('.react-grid-item')
+    if (tile) positions.add(tile.style.transform)
+  })
+  expect(await screen.findByRole('heading', { name: 'Deals' })).toBeVisible()
+  // The ninth column starts at 1200 px with 12 px gaps in a 1788 px grid.
+  expect([...positions]).toEqual([expect.stringMatching(/^translate\(1200px,/)])
+})
+
 it('restores a dashboard tab by ID and falls back to the start tab when it is removed', async () => {
   function show(names: string[]) {
     const client = new QueryClient()
     const tabs = names.map(title => ({ id: title, title, widgets: [] }))
     client.setQueryData(['web', 'workspace', id], { canManage: false, personal: { revision: 1, values: {} },
       workspace: { revision: 1, formatVersion: 1, values: { dashboard: { tabs, startTab: 'Overview' } } } })
-    function Host() {
-      const preferences = useWorkspacePreferences(id, 'csrf')
-      return <Dashboard dark={false} csrfToken="csrf" items={[]} open={vi.fn()} preferences={preferences} />
-    }
-    return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-      <WorkspaceStorageContext value={workspaceStorage(id)}><Host /></WorkspaceStorageContext>
-    </QueryClientProvider></I18nProvider>)
+    return showDashboard(client)
   }
   const first = show(['Overview', 'Studio'])
   fireEvent.click(await screen.findByRole('tab', { name: 'Studio' }))

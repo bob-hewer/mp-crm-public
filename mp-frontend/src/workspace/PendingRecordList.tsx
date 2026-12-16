@@ -1,0 +1,68 @@
+import { Tabs } from '@base-ui/react/tabs'
+import { IconTable } from '@tabler/icons-react'
+import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useLabels } from './runtime'
+
+const ListDimensions = createContext<RefObject<{ bar: number; table: number }> | null>(null)
+
+export function ListDimensionsProvider({ children }: { children: ReactNode }) {
+  const dimensions = useRef({ bar: 0, table: 0 })
+  return <ListDimensions value={dimensions}>{children}</ListDimensions>
+}
+
+// On narrow panes the actions can wrap onto a second line. Reserve that
+// space until the next object supplies its own actions.
+export function useViewBarHeight(pending = false) {
+  const dimensions = useContext(ListDimensions)
+  return useCallback((bar: HTMLDivElement | null) => {
+    if (!bar || !dimensions) return
+    if (pending) {
+      bar.style.minHeight = dimensions.current.bar + 'px'
+      return
+    }
+    return () => { dimensions.current.bar = bar.getBoundingClientRect().height }
+  }, [dimensions, pending])
+}
+
+// Only carry the painted height across a switch. A full table keeps its
+// background, while a short table leaves the unused area in the shell color.
+export function TableSurface({ children }: { children: ReactNode }) {
+  const dimensions = useContext(ListDimensions)
+  const mount = useCallback((pane: HTMLDivElement | null) => {
+    if (!pane || !dimensions) return
+    pane.style.setProperty('--previous-table-height', dimensions.current.table + 'px')
+    return () => {
+      const footer = pane.querySelector('[data-record-pages]')
+      if (!footer) return
+      const { top, bottom } = pane.getBoundingClientRect()
+      dimensions.current.table = Math.max(0, Math.min(bottom, footer.getBoundingClientRect().bottom) - top)
+    }
+  }, [dimensions])
+  return <div ref={mount} className="group/surface relative isolate flex min-h-0 flex-1 flex-col">
+    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full bg-surface
+      group-has-[[data-record-pages]]/surface:hidden" />
+    {children}
+  </div>
+}
+
+// Every record list offers Table. Keep the toolbar inert until this object's
+// schema and saved views determine the selection, columns and available commands.
+export function PendingRecordList({ createAction, dark }: { createAction?: ReactNode; dark: boolean }) {
+  const { t } = useLabels(dark)
+  const barRef = useViewBarHeight(true)
+  return <>
+    <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
+      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} endActions={createAction}>
+        <ViewTab value="table" name={t('table')} icon={IconTable} active />
+      </ViewTabList>
+    </Tabs.Root>
+    <div className="shell-inset flex min-h-0 flex-1 flex-col">
+      <TableSurface>
+        <div aria-hidden className="box-content h-control-sm border-b border-record-divider bg-record-header py-1" />
+        <ShellLoading>{t('loading')}</ShellLoading>
+      </TableSurface>
+    </div>
+  </>
+}

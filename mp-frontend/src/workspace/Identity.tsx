@@ -2,6 +2,7 @@ import { IconShield, IconUserCog, IconUsersGroup } from '@tabler/icons-react'
 import { lazy, Suspense, useState } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { AccountDialog } from './Accounts'
 import { Memberships } from './Memberships'
 import { type Screen, useLabels, useSubject } from './runtime'
@@ -34,7 +35,7 @@ export function IdentityActions({ schema, row, dark, csrfToken, disabled, admin,
       leading={<IconUserCog />} onClick={() => show('account')} />}
     {dialog === 'members' && <Memberships {...props} id={row.id} owner={object} readOnly={!admin} />}
     {dialog === 'account' && account && <AccountDialog {...props} selectedAccount={account} />}
-    {dialog === 'permissions' && roleKey && <Suspense fallback={<span role="status">{t('loading')}</span>}>
+    {dialog === 'permissions' && roleKey && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
       <RolePermissions {...props} key={String(admin)} id={row.id} title={title} roleKey={roleKey} readOnly={!admin} />
     </Suspense>}
   </>

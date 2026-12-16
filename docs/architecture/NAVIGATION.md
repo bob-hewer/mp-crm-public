@@ -4,7 +4,7 @@
 
 [React Router](../../mp-frontend/src/App.tsx) owns sign-in, registration, password reset, protected CRM routes and the fallback for unknown routes. For an authenticated user, `/` opens `/crm` directly. See [the client entry flow](CLIENT_RUNTIME.md#entry-and-navigation) for session discovery, internal return paths, invitations and recovery on temporary failure. The [route table](../../mp-frontend/README.md#connected-routes) lists the supported addresses.
 
-The CRM subtree is scoped to the signed-in subject. [Workspace](../../mp-frontend/src/workspace/Workspace.tsx) keeps the object page mounted while a card is open. The compact panel and the expanded card share a route.
+The CRM subtree is scoped to the signed-in subject. [Workspace](../../mp-frontend/src/workspace/Workspace.tsx) keeps the object page mounted while a card is open. The compact panel and the expanded card share a route. The workspace places one Suspense boundary below the header so React Router can keep the current page visible while a new screen module loads. During a menu transition the old page is inert, leaving the shell available to change destination. The [record list](RECORD_VIEWS.md#connected-workspace) has a separate boundary so its schema request can proceed in parallel with loading the list module.
 
 The application and [Storybook](#storybook-workspace) share the [section rail and header](../../mp-frontend/src/ui/shell/ShellChrome.tsx), [sidebar](../../mp-frontend/src/ui/shell/ShellSidebar.tsx), [search control](CLIENT_RUNTIME.md#search-favorites-and-notifications) and [view tabs](RECORD_VIEWS.md#connected-workspace). The connected workspace supplies session data and permitted actions. Sample identities, local view definitions and layout controls belong to the preview.
 

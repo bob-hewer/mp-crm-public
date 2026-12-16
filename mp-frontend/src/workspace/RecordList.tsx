@@ -34,6 +34,7 @@ import { initialAppearance, RecordListRows, type CheckedRows, type RowMode } fro
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { ColumnSettings, SearchDialog, SortDialog, ViewDialog, type ViewSubmission } from './RecordListDialogs'
+import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
 import { colorPlan } from './record-colors'
@@ -92,9 +93,9 @@ export function RecordList(props: Omit<Props, 'schema'> & { schema?: Screen['sch
     ...quiet, queryKey: ['crm', 'views', subject, item.object],
     queryFn: async ({ signal }) => views.parse(await request('records/' + item.object + '/views', { method: 'GET' }, signal)),
   })
-  if (!schema || result.isPending || props.preferences?.read.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
+  if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList createAction={props.createAction} dark={dark} />
   return <RecordViews key={item.object} {...props} schema={schema} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
 }
 
@@ -126,6 +127,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const { item, schema, csrfToken, dark, list, loading, reload } = props
   const { t, i18n, action, problem } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const barRef = useViewBarHeight()
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
   const personal = useViewSettings(item.object, props.preferences)
@@ -460,7 +462,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     </>
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList data-shell="views" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
+      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
         add={canCreate ? { label: t('addView'), disabled: saveDisabled, onClick: () => editor() } : undefined}>
         {tabKeys.map((key, index) => {
           const tab = saved.get(key)

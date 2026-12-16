@@ -15,6 +15,7 @@ import {
   EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions,
   type RelationRecord, type RelationTableSlot, type RelationValue,
 } from '../ui/RelationControl'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
@@ -349,7 +350,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   }
   function expandedView() {
     if (!schema || !membersOf) return null
-    if (workspace.isPending) return <p role="status">{t('loading')}</p>
+    if (workspace.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
     const group = tabs?.board?.groupBy ?? schema.views?.kanbanField ?? schema.pipelines?.[0]?.field ?? groups[0]
     if (mode === 'kanban' && groups.includes(group)) {
@@ -391,9 +392,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       }} />
     </>}
     {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
-      <Suspense fallback={<p role="status">{t('loading')}</p>}>{expandedView()}</Suspense>
+      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>{expandedView()}</Suspense>
     </div>}
-    {showTable && <RecordTable label={control.label} emptyLabel={t(view.pending ? 'loading' : 'empty')} data={data} columns={columns}
+    {showTable && <RecordTable label={control.label} emptyLabel={view.pending ? <ShellLoading>{t('loading')}</ShellLoading> : t('empty')} data={data} columns={columns}
       sort={view.sort} onSortChange={view.orderBy}
       footer={summary.footer}
       renderCell={({ member }, column, value) => {

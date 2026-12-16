@@ -189,12 +189,12 @@ export function Actions(props: Props) {
   }
   if (actions.error || inbox.error)
     commands.push({ id: 'retry-load', label: t('retry'), onClick: refresh })
-  if (!commands.length)
-    commands.push({ id: 'empty-menu', label: actions.isFetching || inbox.isFetching ? t('loading') : i18n._('flow.none'),
-      disabled: true, onClick: () => {} })
+  const pending = !commands.length && (actions.isFetching || inbox.isFetching)
+  if (!commands.length && !pending)
+    commands.push({ id: 'empty-menu', label: i18n._('flow.none'), disabled: true, onClick: () => {} })
   return <>
     {direct.feedback}
-    <ActionMenu label={title} items={commands} appearance={action}
+    <ActionMenu label={title} items={commands} appearance={action} pendingLabel={pending ? t('loading') : undefined}
       trigger={<ButtonControl iconOnly label={title} leading={<IconRoute />} appearance={action} onClick={refresh}
         onKeyDown={event => { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) refresh() }} />} />
     {picked && <WorkflowDialog {...props} picked={picked} close={() => pick(undefined)} />}

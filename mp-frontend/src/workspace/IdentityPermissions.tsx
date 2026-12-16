@@ -10,6 +10,7 @@ import { CheckboxControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Permissions, roleActions } from './BuilderAccess'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { caption, manager, policy, type Grant, type ObjectSummary } from './builder-model'
@@ -111,7 +112,7 @@ function RoleInspection({ id, roleKey, dark, object, choose }: Props & { object:
     },
   })
   if (result.isError) return <Failure dark={dark} error={result.error} reload={() => void result.refetch()} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const { definition, policies } = result.data
   const keys = Object.keys(policies).sort()
   const key = keys.includes(object) ? object : keys[0]
@@ -170,7 +171,7 @@ function RoleDefaults(props: Editor & { generation: number }) {
     queryFn: async ({ signal }) => roleView.parse(await request(path, { method: 'GET' }, signal)),
   })
   if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   return <TemplateForm {...props} base={result.data} path={path} />
 }
 
@@ -263,7 +264,7 @@ function RoleObjects(props: Editor & { generation: number; object: string; choos
     queryFn: async ({ signal }) => manager.parse(await request('admin/metadata', { method: 'GET' }, signal)),
   })
   if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const { objects, revision } = result.data
   const item = objects.find(item => item.key === object) ?? objects[0]
   if (!item) return <p>{i18n._('identity.empty')}</p>
@@ -288,6 +289,6 @@ function ObjectPolicy(props: Editor & { item: ObjectSummary; revision: string })
     },
   })
   if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   return <Permissions {...props} fixedRole={props.id} base={result.data} />
 }

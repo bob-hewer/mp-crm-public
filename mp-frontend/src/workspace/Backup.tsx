@@ -15,6 +15,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BackupWarnings, mergeWarnings, warningReport } from './BackupWarnings'
 import { TextEntry } from './BuilderFields'
 import { quiet, useLabels, type Screen } from './runtime'
@@ -347,7 +348,9 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
             { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
           ]} />}
         <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
-          {busy && !receipt && <span role="status">{apply.isPending ? b('applying') : preview.isPending ? b('previewing') : t('loading')}</span>}
+          {busy && !receipt && (apply.isPending || preview.isPending
+            ? <span role="status">{b(apply.isPending ? 'applying' : 'previewing')}</span>
+            : <ShellLoading>{t('loading')}</ShellLoading>)}
           {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
           {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
             onClick={embedded?.onReset ?? (() => changeFiles([]))} />

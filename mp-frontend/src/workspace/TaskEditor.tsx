@@ -5,6 +5,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
@@ -64,7 +65,7 @@ function TaskEditor({ edit, dark, csrfToken, close }: Props) {
   if (schema.isError || !schema.data) return <Modal title={title} open onClose={cancel}>
     <div className="grid gap-2 p-3">
       {schema.isError ? <><Alert dark={dark} tone="error" title={problem(schema.error)} />
-        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void schema.refetch()} /></> : <p role="status">{t('loading')}</p>}
+        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void schema.refetch()} /></> : <ShellLoading>{t('loading')}</ShellLoading>}
       {discard.isError && <Alert dark={dark} tone="error" title={problem(discard.error)} />}
       <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={cancel} disabled={discard.isPending} />
     </div>
@@ -207,7 +208,7 @@ function EditorForm(props: Props & Screen) {
     <Modal title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>
         <h2 className="font-semibold">{title}{edit.row && ' · ' + taskName(edit.row)}</h2>
-        {rights.isFetching ? <p role="status">{t('loading')}</p> : !authorized ?
+        {rights.isFetching ? <ShellLoading>{t('loading')}</ShellLoading> : !authorized ?
           <Alert dark={dark} tone="warning" title={t('denied')} /> : preview ?
           <TaskPlanReview schema={schema} preview={preview} source={id => source.id === id ? source.values : undefined} /> :
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">

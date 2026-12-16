@@ -38,6 +38,26 @@ async function open(other: (url: string, init: RequestInit) => Response) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('announces pending actions without showing a placeholder command', async () => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', async (url: string) => {
+    await pending
+    return Response.json({ items: url.endsWith('/actions') ? [action] : [] })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Actions dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(screen.getByRole('button', { name: 'Processes and tasks' }))
+  const status = await screen.findByRole('status')
+  expect(status).toHaveTextContent('Loading…')
+  expect(status.closest('.sr-only')).not.toBeNull()
+  expect(screen.queryByRole('menuitem')).toBeNull()
+  release()
+  expect(await screen.findByRole('menuitem', { name: 'Make offer' })).toBeVisible()
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
 it('requires a preview and sends typed input for a record action with a stable key on retry', async () => {
   const keys: (string | null)[] = []
   const mock = await open((url, init) => {

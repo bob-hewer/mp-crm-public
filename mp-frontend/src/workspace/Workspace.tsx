@@ -3,7 +3,7 @@ import {
   IconActivity, IconAdjustments, IconPlus, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -32,6 +32,7 @@ import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog } from './Accounts'
 import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
+import { ListDimensionsProvider, PendingRecordList } from './PendingRecordList'
 import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
@@ -86,7 +87,7 @@ function AccountMenu({ appearance, account, close }: Pick<Props, 'appearance'> &
       <ButtonControl label={i18n._('auth.retry')} appearance={input} disabled={profile.isFetching || logout.isPending}
         onClick={() => void profile.refetch()} />
     </> : profile.data ? <span className="truncate font-semibold text-content">{profile.data.name || profile.data.login}</span>
-      : <span role="status">{i18n._('auth.profileLoading')}</span>}
+      : <ShellLoading>{i18n._('auth.profileLoading')}</ShellLoading>}
     <AccountActions t={labels} dark={dark} profile={
       <Link to="/crm/profile" className={profileAction} onClick={close}>
         <IconUser className="size-icon-md" />{labels('profile')}
@@ -111,6 +112,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const { pathname, search, hash, state } = useLocation()
   const storage = useWorkspaceStorage()
   const navigate = useNavigate()
+  const [switching, switchPage] = useTransition()
   const client = useQueryClient()
   const { i18n, t, action, problem } = useLabels(dark)
   const labels = useShellLabels(locale)
@@ -210,7 +212,7 @@ function WorkspaceContent({ session, appearance }: Props) {
 
   function go(path: string, entry?: ReturnType<typeof cardEntry>) {
     closeOverlay()
-    if ('/crm' + path !== pathname + search + hash) void navigate('/crm' + path, { state: entry })
+    if ('/crm' + path !== pathname + search + hash) switchPage(() => navigate('/crm' + path, { state: entry }))
   }
   const area: Area = settings ? 'settings' : trash ? 'trash' : selected
   function resolve(area: Area, target: z.infer<typeof destination>) {
@@ -436,87 +438,83 @@ function WorkspaceContent({ session, appearance }: Props) {
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
       {!settings && !calendar && !inTasks && !trash && navigation.error && <Alert dark={dark} tone="error" title={navigation.error} />}
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
-      {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
-        <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
-        !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
-        !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
-        current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
-        trash && !section ? <TrashOverview dark={dark} items={trashItems} labels={labels} /> :
-        object === 'dashboard' && crmEnabled ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Dashboard {...screen} preferences={preferences} items={items} open={open}
-            emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
-              <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />
-              {admin && <ButtonControl label={i18n._('backup.title')} appearance={action} onClick={() => go('/backup')} />}
-            </div>} />
-        </Suspense> :
-        object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
-        object === 'workflows' && (!section || allowed('automations', 'read')) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Workflows {...screen} admin={admin} items={items} workflowKey={section}
-            canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
-            canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
-            canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
-            canEditAction={allowed('actions', 'update')} />
-        </Suspense> :
-        object === 'navigation' && admin ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Navigation dark={dark} preferences={preferences} items={crm} />
-        </Suspense> :
-        AdminScreen && object && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <AdminScreen {...screen} onRestored={onRestored} admin={admin}
-            canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}
-            canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
-              object === 'integrations' ? allowed('apiKeys', 'read') : admin}
-            canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
-              object === 'integrations' ? allowed('apiKeys', 'update') : admin} />
-        </Suspense> :
-        object === 'workflow-actions' && canVisit(object) ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <WorkflowActions {...screen} admin={admin} items={items} canRead={allowed('actions', 'read')}
-            canReadGraph={allowed('automations', 'read')}
-            canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} />
-        </Suspense> :
-        object === 'general' || object === 'preferences' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} />
-        </Suspense> :
-        object === 'settings' && canVisit(currentPage ?? 'settings') ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}><div className="flex-1 overflow-auto p-3">
-          <Builder key={section} {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
-            onPublished={async key => {
-              await client.invalidateQueries({ queryKey: ['crm'] })
-              if (key) go('/' + key)
-              else selectObject()
-            }} /></div></Suspense> :
-        object === 'tasks' && tasks ? <>
-          {lists.isError && <><Alert dark={dark} tone="error" title={problem(lists.error)} />
-            <ButtonControl label={t('retry')} appearance={action} onClick={() => void lists.refetch()} /></>}
-          <Tasks key={taskScope} {...screen} createAction={createAction} scope={taskScope} open={id => open('Task', id)} catalog={items} preferences={preferences} />
-        </> : calendar ? <>
-          {!!sourceErrors.length && <><Alert dark={dark} tone="error" title={problem(sourceErrors[0].error)} />
-            <ButtonControl label={t('retry')} appearance={action} onClick={() => sourceErrors.forEach(item => void item.refetch())} /></>}
-          <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-            {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
-              <WorkspaceCalendar {...screen} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
-                update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
-                reload={calendarPreferences.reload} />}
-          </Suspense>
-        </> :
-        categoryRoute ? categories.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-          categories.isError ? <><Alert dark={dark} tone="error" title={problem(categories.error)} />
-            <ButtonControl label={t('retry')} appearance={action} onClick={() => void categories.refetch()} /></> :
-          !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
-          <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-            <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
-              createAction={createAction} />
-          </Suspense> :
-        directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-        current && (showList || section === 'record') ?
-          <CardSectionsContext.Provider value={sectionPreferences}>
-            <ObjectPage key={current.object} tasksEnabled={!!tasks && (current.object === 'Task' || !!current.tasksEnabled)} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
-              createAction={createAction} requestLeave={requestLeave}
-              createInLane={canCreate && !opening ? startCreate : undefined}
-              preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
-          </CardSectionsContext.Provider> :
-        <div className="m-auto grid justify-items-center gap-3 text-muted">
-          <p>{object || section ? t('denied') : t('noObjects')}</p>
-          {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}
-        </div>}
+      {/* The router can keep the previous page painted while its replacement
+          loads. Only the shell should accept input during that interval. */}
+      <div className="contents" inert={switching} aria-busy={switching}>
+        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
+            <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
+            !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
+            !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
+            current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
+            trash && !section ? <TrashOverview dark={dark} items={trashItems} labels={labels} /> :
+            object === 'dashboard' && crmEnabled ?
+              <Dashboard {...screen} preferences={preferences} items={items} open={open}
+                emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
+                  <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />
+                  {admin && <ButtonControl label={i18n._('backup.title')} appearance={action} onClick={() => go('/backup')} />}
+                </div>} /> :
+            object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
+            object === 'workflows' && (!section || allowed('automations', 'read')) ?
+              <Workflows {...screen} admin={admin} items={items} workflowKey={section}
+                canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
+                canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
+                canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
+                canEditAction={allowed('actions', 'update')} /> :
+            object === 'navigation' && admin ?
+              <Navigation dark={dark} preferences={preferences} items={crm} /> :
+            AdminScreen && object && canVisit(object) ?
+              <AdminScreen {...screen} onRestored={onRestored} admin={admin}
+                canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}
+                canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
+                  object === 'integrations' ? allowed('apiKeys', 'read') : admin}
+                canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
+                  object === 'integrations' ? allowed('apiKeys', 'update') : admin} /> :
+            object === 'workflow-actions' && canVisit(object) ?
+              <WorkflowActions {...screen} admin={admin} items={items} canRead={allowed('actions', 'read')}
+                canReadGraph={allowed('automations', 'read')}
+                canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} /> :
+            object === 'general' || object === 'preferences' ?
+              <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} /> :
+            object === 'settings' && canVisit(currentPage ?? 'settings') ? <div className="flex-1 overflow-auto p-3">
+              <Builder key={section} {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                onPublished={async key => {
+                  await client.invalidateQueries({ queryKey: ['crm'] })
+                  if (key) go('/' + key)
+                  else selectObject()
+                }} /></div> :
+            object === 'tasks' && tasks ? <>
+              {lists.isError && <><Alert dark={dark} tone="error" title={problem(lists.error)} />
+                <ButtonControl label={t('retry')} appearance={action} onClick={() => void lists.refetch()} /></>}
+              <Tasks key={taskScope} {...screen} createAction={createAction} scope={taskScope} open={id => open('Task', id)} catalog={items} preferences={preferences} />
+            </> : calendar ? <>
+              {!!sourceErrors.length && <><Alert dark={dark} tone="error" title={problem(sourceErrors[0].error)} />
+                <ButtonControl label={t('retry')} appearance={action} onClick={() => sourceErrors.forEach(item => void item.refetch())} /></>}
+              {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
+                <WorkspaceCalendar {...screen} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
+                  update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
+                  reload={calendarPreferences.reload} />}
+            </> :
+            categoryRoute ? categories.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+              categories.isError ? <><Alert dark={dark} tone="error" title={problem(categories.error)} />
+                <ButtonControl label={t('retry')} appearance={action} onClick={() => void categories.refetch()} /></> :
+              !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
+              <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
+                createAction={createAction} /> :
+            directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            current && (showList || section === 'record') ?
+              <CardSectionsContext.Provider value={sectionPreferences}><ListDimensionsProvider>
+                <ObjectPage key={current.object} tasksEnabled={!!tasks && (current.object === 'Task' || !!current.tasksEnabled)} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
+                  createAction={createAction} requestLeave={requestLeave}
+                  createInLane={canCreate && !opening ? startCreate : undefined}
+                  preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
+              </ListDimensionsProvider></CardSectionsContext.Provider> :
+            <div className="m-auto grid justify-items-center gap-3 text-muted">
+              <p>{object || section ? t('denied') : t('noObjects')}</p>
+              {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}
+            </div>}
+        </Suspense>
+      </div>
     </ShellLayout>
   </FieldSet></PreferencesContext.Provider>
 }
@@ -576,7 +574,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
-      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+      <Suspense fallback={<PendingRecordList createAction={createAction} dark={dark} />}>
         {/* Restart the list on publication without discarding the card's local draft. */}
         <RecordList key={catalogRevision} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           createInLane={createInLane}

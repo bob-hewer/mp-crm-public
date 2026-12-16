@@ -5,6 +5,7 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { indexes } from './BuilderIndexes'
 import { computed, type Definition, type Publication } from './builder-model'
 import { run } from './jobs-model'
@@ -115,7 +116,7 @@ export function BuilderPlan({ id, dark, csrfToken, back, published }: {
     <h2 className="font-semibold">{op('schema_plan')}</h2>
     <CrmValue widthUnits="full" fieldType="text" label={op('id')} value={id} />
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {!job && status.isPending && <p role="status">{t('loading')}</p>}
+    {!job && status.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
     {job && !gone && <Alert dark={dark} tone={active ? 'info' : job.state === 'succeeded' ? 'success' : 'error'}
       title={op(job.state) + ' · ' + op('processed') + ' ' + job.processed.toLocaleString(i18n.locale)}
       description={active ? b('planPending') : job.state === 'succeeded' ? b('planPublished') :

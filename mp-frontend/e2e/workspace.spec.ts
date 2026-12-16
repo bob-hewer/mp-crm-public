@@ -17,7 +17,7 @@ test.beforeEach(async ({ page, iam }) => {
   iam.canManageTheme = true
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   let preview: unknown
-  const sockets = new Set<WebSocketRoute>()
+  const sockets = new Map<WebSocketRoute, number>()
   const visits = [{ stage: 'new', enteredAt: '2026-03-20T08:30:00Z', durationSeconds: 3781 }]
   const row = { id, version: 1, values: { name: 'First', stage: 'new' } }
   let layout: object | undefined
@@ -29,11 +29,12 @@ test.beforeEach(async ({ page, iam }) => {
       page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
   }
   await page.routeWebSocket('**/api/web/live', ws => {
-    sockets.add(ws)
-    let selection = 0
     ws.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
-      frame(ws, ++selection, selection === 1)
+      // Only a subscribed socket may receive updates, after its first ready frame.
+      const selection = (sockets.get(ws) ?? 0) + 1
+      sockets.set(ws, selection)
+      frame(ws, selection, selection === 1)
     })
     ws.onClose(() => sockets.delete(ws))
   })
@@ -82,7 +83,7 @@ test.beforeEach(async ({ page, iam }) => {
         expect(req.postDataJSON()).toEqual({ version: row.version, values: { name: 'Updated' } })
         row.values.name = 'Updated'
         row.version++
-        for (const ws of sockets) frame(ws, 1)
+        for (const [ws, selection] of sockets) frame(ws, selection)
         return send(row)
       case 'POST /' + id + '/transition-preview':
         expect(req.headers()['idempotency-key']).toBeUndefined()
@@ -102,7 +103,7 @@ test.beforeEach(async ({ page, iam }) => {
         row.values.stage = req.postDataJSON().to
         visits.unshift({ stage: row.values.stage, enteredAt: '2026-03-20T09:33:01Z', durationSeconds: 0 })
         row.version++
-        for (const ws of sockets) frame(ws, 1)
+        for (const [ws, selection] of sockets) frame(ws, selection)
         return send(row)
       default: return route.fallback()
     }
@@ -1333,14 +1334,34 @@ test('table actions check a window on demand and target one record independently
   await expect(cells.nth(3)).toHaveText('new')
   const fills = () => cells.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))
   await page.mouse.move(0, 0)
+  const box = (await cells.first().getByRole('checkbox').locator('span').first().boundingBox())!
+  const dots = (await firstMenu.boundingBox())!
+  const text = (await title.boundingBox())!
+  const gap = text.x - box.x - box.width
+  expect(gap).toBe(20)
+  expect(dots.x).toBeGreaterThanOrEqual(box.x + box.width)
+  expect(dots.x + dots.width).toBeLessThanOrEqual(text.x)
+  expect(dots.x + dots.width / 2).toBeCloseTo(text.x - gap / 2, 0)
+  await expect(firstMenu).toHaveCSS('opacity', '0')
   const idle = (await fills())[0]
   await title.hover()
+  await expect(firstMenu).toHaveCSS('opacity', '1')
+  await expect(otherMenu).toHaveCSS('opacity', '0')
+  expect((await title.boundingBox())!.x).toBe(text.x)
   await expect.poll(async () => (await fills())[0]).not.toBe(idle)
   await expect.poll(async () => new Set(await fills()).size).toBe(1)
   await firstMenu.hover()
   await expect.poll(async () => new Set(await fills()).size).toBe(1)
   await cells.first().hover()
   await expect(table.getByRole('row', { name: /First/ })).not.toHaveCSS('background-color', idle)
+  await page.mouse.move(0, 0)
+  await cells.first().getByRole('checkbox').focus()
+  await page.keyboard.press('Tab')
+  await expect(firstMenu).toBeFocused()
+  await expect(firstMenu).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Tab')
+  await expect(title).toBeFocused()
+  await expect(firstMenu).toHaveCSS('opacity', '1')
   const checked = table.getByRole('checkbox', { name: 'Other' })
   await checked.check()
   await expect(all).toHaveAttribute('aria-checked', 'mixed')
@@ -1365,6 +1386,8 @@ test('table actions check a window on demand and target one record independently
   await page.keyboard.press('Escape')
   await firstMenu.click()
   await expect(remove).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expect(firstMenu).toHaveCSS('opacity', '1')
   const trigger = (await firstMenu.boundingBox())!
   expect((await page.getByRole('menu').boundingBox())!.x).toBeGreaterThanOrEqual(trigger.x + trigger.width)
   await expect(page.getByRole('menuitem', { name: 'Process orders' })).toHaveCount(0)
@@ -1408,11 +1431,94 @@ test('opens authorized views in parallel with a slow schema and keeps the shell 
     await expect(page).toHaveURL('/crm/Order')
     await expect.poll(() => reads).toBe(1)
     expect(await before.evaluate(node => node.isConnected)).toBe(true)
-    await expect(page.getByTestId('work-area').getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('opacity', '1')
+    await expect(page.getByTestId('work-area').getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
     await expect(page.getByRole('tablist', { name: 'Views' })).toHaveCount(0)
   } finally { release() }
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
   expect(reads).toBe(1)
+})
+
+for (const width of [1280, 360]) test('switches objects without dropping the view bar or retaining the previous records at ' + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 720 })
+  const menu = page.locator('[data-shell=menu]')
+  const header = page.locator('[data-shell=header]')
+  const bar = page.locator('[data-shell=views]')
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions },
+    { object: 'Client', navigation: true, label: 'Clients', actions },
+  ] } }))
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/records/Client/schema', async route => {
+    await gate
+    await route.fulfill({ json: { ...schema, object: 'Client' } })
+  })
+  await page.route('**/api/web/records/Client/views', route => route.fulfill({ json: {
+    items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  let sendRows: (() => void) | undefined
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { object } = JSON.parse(String(message))
+      const send = () => socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items: [{ id, version: 1, values: { name: object === 'Order' ? 'Old order' : 'New client' } }],
+          order: [id], total: 1, nextCursor: '' } }))
+      if (object === 'Client') sendRows = send
+      else send()
+    })
+  })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/crm/Order')
+  const row = page.getByRole('row', { name: /Old order/ })
+  await expect(row).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const bounds = await bar.boundingBox()
+  const shell = await header.elementHandle()
+  const head = page.locator('thead')
+  const before = (await head.boundingBox())!
+  const surface = page.getByRole('table').locator('..')
+  const surfaceBox = await surface.boundingBox()
+  const background = await row.evaluate(element => getComputedStyle(element).backgroundColor)
+  const backdrop = page.locator('[data-table-backdrop]')
+  const footer = (await page.getByRole('navigation', { name: 'Record pages' }).boundingBox())!
+  const paintedHeight = footer.y + footer.height - before.y
+  const checkBackdrop = async () => {
+    await expect(backdrop).toHaveCSS('background-color', background)
+    expect(await backdrop.boundingBox()).toEqual({ ...before, width: surfaceBox!.width, height: paintedHeight })
+  }
+  const heading = await head.evaluate(element => getComputedStyle(element).backgroundColor)
+  try {
+    await menu.getByRole('button', { name: 'Clients' }).click()
+    await expect(header.getByRole('heading', { name: 'Clients' })).toBeVisible()
+    await expect(row).toHaveCount(0)
+    await expect(bar).toBeVisible()
+    expect(await bar.boundingBox()).toEqual(bounds)
+    const area = page.getByTestId('work-area')
+    await expect(area.getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
+    // The toolbar and column backdrop stay put even before the schema is available.
+    const color = await page.evaluate(({ x, y, height }) =>
+      getComputedStyle(document.elementFromPoint(x + 10, y + height / 2)!).backgroundColor, before)
+    expect(color).toBe(heading)
+    await checkBackdrop()
+  } finally { release() }
+  await expect.poll(() => !!sendRows).toBe(true)
+  await expect(bar.getByRole('tab', { name: 'Table' })).toBeVisible()
+  await expect(head).toContainText('Subject')
+  await expect(page.locator('tbody tr')).toHaveCount(0)
+  await expect(page.getByRole('table')).toHaveAttribute('aria-busy', 'true')
+  await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await checkBackdrop()
+  const mounted = await head.elementHandle()
+  sendRows!()
+  await expect(page.getByRole('row', { name: /New client/ })).toBeVisible()
+  await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(backdrop).toBeHidden()
+  await expect(page.getByRole('table')).not.toHaveAttribute('aria-busy', 'true')
+  expect(await mounted.evaluate(node => node.isConnected)).toBe(true)
+  expect(await head.boundingBox()).toEqual(before)
+  expect(await bar.boundingBox()).toEqual(bounds)
+  expect(await shell.evaluate(node => node.isConnected)).toBe(true)
 })
 
 test('switches named views without flashing loading or showing rows from another view', async ({ page }) => {
@@ -1445,12 +1551,12 @@ test('switches named views without flashing loading or showing rows from another
     tab.click()
     requestAnimationFrame(() => {
       const status = document.querySelector('[role=tabpanel] [role=status]')
-      resolve(status ? getComputedStyle(status).opacity : 'absent')
+      resolve(status ? getComputedStyle(status).clipPath : 'absent')
     })
   }))
-  expect(firstFrame).toBe('0')
+  expect(firstFrame).toBe('inset(50%)')
   const panel = page.getByRole('tabpanel', { name: 'Gallery' })
-  await expect(panel.getByRole('status')).toHaveCSS('opacity', '1')
+  await expect(panel.getByRole('status')).toHaveCSS('clip-path', 'inset(50%)')
   await expect(panel).not.toContainText('List row')
   expect(pageConnections).toBe(2)
   sendGallery!()
@@ -2303,6 +2409,8 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.locator('tbody tr')).toHaveCount(5)
   await expect(table.locator('tbody tr').first()).toContainText('Boris')
   await expect(table.locator('tfoot')).toContainText('Filled values · 5')
+  // The live total reserves all five rows before the cursor reads finish.
+  await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts).toEqual([true, false, false, false, false])
   const baseline = metrics
   await page.clock.fastForward(31000)
@@ -2314,6 +2422,7 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   publish(['people'])
   await expect(table.locator('tbody tr')).toHaveCount(4)
   await expect(table.locator('tfoot')).toContainText('Filled values · 4')
+  await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts.slice(5)).toEqual([true, false, false, false])
   expect(metrics).toBe(baseline + 1)
   await expect(table.getByText('Employer · Subject')).toHaveCount(0)

@@ -8,6 +8,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import {
   acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, publishable, readLayout, removePlacement, removeSection,
@@ -105,7 +106,7 @@ function FieldOptions({ dark, schema, csrfToken, name, widget, change }: Screen 
       {!available ? <p>{t('noFields')}</p> : source.isError ? <>
         <Alert dark={dark} tone="error" title={problem(source.error)} />
         <ButtonControl label={t('retry')} appearance={input} onClick={() => void source.refetch()} />
-      </> : !columns || columns.loading ? <p role="status">{t('loading')}</p> :
+      </> : !columns || columns.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
         <ButtonControl label={t(columns.available.length ? 'columns' : 'noFields')} appearance={input}
           disabled={!columns.available.length} onClick={() => configure('columns')} />}
       {!!columns?.links.length && source.data &&
@@ -331,7 +332,7 @@ export function LayoutDialog(props: Props) {
           {analytics && (catalog.isError ? <>
             <Alert dark={dark} tone="error" title={problem(catalog.error)} />
             <ButtonControl label={t('retry')} appearance={input} onClick={() => void catalog.refetch()} />
-          </> : !catalog.data ? <p role="status">{t('loading')}</p> :
+          </> : !catalog.data ? <ShellLoading>{t('loading')}</ShellLoading> :
             <WidgetSettings dark={dark} csrfToken={props.csrfToken} card={schema.object}
               items={catalog.data.items.filter(item => item.actions.includes('read'))}
               widget={analytics === 'edit' ? widget.analytics : undefined} close={() => configure(undefined)}

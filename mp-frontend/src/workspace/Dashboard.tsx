@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { IconGripVertical, IconStarFilled } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { GridLayout, noCompactor, useContainerWidth } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { z } from 'zod'
@@ -13,6 +13,7 @@ import { MoreButton } from '../ui/MoreButton'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSettings'
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
@@ -41,11 +42,16 @@ export function Dashboard(props: Props) {
   const [savedTab, rememberTab] = useWorkspaceState('dashboard.tab', z.string(), '')
   const [editor, edit] = useState<Editor>()
   const [dialog, show] = useState<Dialog>()
-  const { containerRef, width, mounted } = useContainerWidth()
+  const { containerRef, width, mounted, measureWidth } = useContainerWidth({ measureBeforeMount: true })
   useDraftGuard(!!editor || save.isPending)
   const data = read.data
+  // Preferences can arrive after the initial mount. Measure before the first
+  // paint so the grid never animates from its fallback width.
+  useLayoutEffect(() => {
+    if (data && !mounted) measureWidth()
+  }, [data, mounted, measureWidth])
   const close = () => show(undefined)
-  if (!data) return read.isPending ? <p role="status">{t('loading')}</p> : <>
+  if (!data) return read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
     <Alert dark={dark} tone="error" title={problem(read.error)} />
     <ButtonControl label={t('retry')} appearance={input} onClick={() => void read.refetch()} />
   </>
@@ -239,7 +245,7 @@ function Source({ items, dark, csrfToken, widget, open }: Props & { widget: Widg
       result.isError ? <>
         <Alert dark={dark} tone="warning" title={problem(result.error)} />
         <ButtonControl appearance={input} label={t('retry')} onClick={() => void result.refetch()} />
-      </> : !result.data ? <p role="status">{t('loading')}</p> :
+      </> : !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
       <DashboardWidget dark={dark} csrfToken={csrfToken} schema={result.data} widget={widget}
         criteria={{ filter: widget.filter, search: widget.search }} open={id => open(widget.object, id)} />}
   </div>

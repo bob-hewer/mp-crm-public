@@ -4,6 +4,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBuilderLabels } from './BuilderFields'
 import { manager, receipt, review, setting, sourceFor, type Definition } from './builder-model'
 import { useLimits } from './PipelineDialog'
@@ -45,7 +46,7 @@ export function BoardWip(props: Props) {
         {source.isError ? <>
           <Alert tone="error" dark={dark} title={missing ? t('missingPipeline') : problem(source.error)} />
           <ButtonControl label={t('reload')} appearance={dialogSecondary(dark)} onClick={() => { close(); refresh() }} />
-        </> : <p role="status">{t('loading')}</p>}
+        </> : <ShellLoading>{t('loading')}</ShellLoading>}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </FieldSet>

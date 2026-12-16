@@ -7,6 +7,7 @@ import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { MeasureSettings, SummarySettings } from './DashboardSummary'
 import { Filter } from './Filter'
@@ -125,7 +126,7 @@ export function WidgetSettings(props: EditorTarget & {
       {!available || source.isError ? <>
         <Alert dark={dark} tone="warning" title={available ? problem(source.error) : t('denied')} />
         {available && <ButtonControl appearance={input} label={t('retry')} onClick={() => void source.refetch()} />}
-      </> : !schema ? <p role="status">{t('loading')}</p> : <>
+      </> : !schema ? <ShellLoading>{t('loading')}</ShellLoading> : <>
         {card && (links.length ? <Choice dark={dark} label={t('analyticsRelation')} items={links.map(item => item.key)}
           value={relationField ?? ''} display={key => links.find(item => item.key === key)?.title ?? key}
           change={chooseRelation} /> : <Alert dark={dark} tone="warning" title={t('analyticsNoRelation')} />)}

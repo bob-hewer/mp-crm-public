@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { getRecord, request, type RecordProjection, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { useJobObjects, useRefreshJobs } from './jobs-model'
 import { OperationDialog, useOperations, type OperationsProps } from './Operations'
@@ -83,7 +84,7 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
   return <OperationDialog dark={dark} title={op('newJob')} pending={save.isPending} close={close}>
     {save.data ? <Alert dark={dark} tone="success" title={op('scheduled')} description={save.data.jobId} /> :
       catalog.isError ? <Alert dark={dark} tone="error" title={problem(catalog.error)} /> :
-      catalog.isPending ? <p role="status">{t('loading')}</p> : !catalog.data.length ? <p>{t('denied')}</p> :
+      catalog.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !catalog.data.length ? <p>{t('denied')}</p> :
       <div className="grid min-w-0 gap-3" inert={save.isPending}>
         <p className="text-sm text-muted">{op('jobHelp')}</p>
         <Choice dark={dark} label={op('object')} items={catalog.data.map(item => item.object)} value={object}
@@ -97,7 +98,7 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
           }} /> :
           <TextEntry dark={dark} label={op('recordId')} value={id} change={value => change(value.trim())}
             issue={id && !valid ? op('invalidId') : undefined} disabled={load.isPending} />}
-        {load.isPending && <p role="status">{t('loading')}</p>}
+        {load.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
         {!row && (byId || load.isError) && <ButtonControl label={op('load')} appearance={primary}
           disabled={load.isPending || !object || !valid} onClick={() => load.mutate(id)} />}
         {load.isError && <Alert dark={dark} tone="error" title={problem(load.error)} />}

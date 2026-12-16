@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { contextTargets, TaskContext } from './TaskCatalog'
 import { catalogQuery, quiet, useLabels, useSubject } from './runtime'
 import { updateTaskContext, type useTaskContexts } from './task-context-model'
@@ -27,7 +28,7 @@ export default function TaskLinks({ dark, csrfToken, query, pages, row, writable
     <Alert dark={dark} tone="error" title={problem(query.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void query.refetch()} />
   </>
-  if (!pages) return <p role="status">{t('loading')}</p>
+  if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const first = pages[0]
   const locked = pending || query.isPending
   return <div className="grid gap-1" inert={locked}>

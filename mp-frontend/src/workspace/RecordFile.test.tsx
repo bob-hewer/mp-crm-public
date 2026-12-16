@@ -11,7 +11,12 @@ afterEach(() => vi.unstubAllGlobals())
 it('stages a related node upload for a new record without claiming the root draft or a saved UUID', async () => {
   const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const file = 'ce9100b6-47f4-4d37-b6ee-000000000003'
-  const upload = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ id: file, name: 'child.txt' }))
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  const upload = vi.fn(async (_url: string, _init: RequestInit) => {
+    await pending
+    return Response.json({ id: file, name: 'child.txt' })
+  })
   vi.stubGlobal('fetch', upload)
   const onChange = vi.fn()
   const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -21,6 +26,10 @@ it('stages a related node upload for a new record without claiming the root draf
   </QueryClientProvider></I18nProvider>)
   const bytes = new File(['bytes'], 'child.txt')
   fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [bytes] } })
+  const status = await screen.findByText('Uploading file…')
+  expect(status).toHaveClass('sr-only')
+  expect(container.querySelector('input[type=file]')).toBeDisabled()
+  finish()
   await waitFor(() => expect(onChange).toHaveBeenCalledWith({ files: [file] }))
   const [url, init] = upload.mock.calls[0]
   expect(Object.fromEntries(new URL(url, location.origin).searchParams)).toEqual({ object: 'Entry', field: 'files', name: 'child.txt' })
@@ -65,6 +74,10 @@ it('allows authorized downloads without editing and omits the link and file ID a
         attributes: [{ key: 'files', role: 'value', kind: 'attachments', sortable: false }] }} />
   </QueryClientProvider></I18nProvider>)
   expect(container.querySelector('a')).toBeNull()
+  for (const status of screen.getAllByText('Loading…')) {
+    expect(status).toHaveAttribute('role', 'status')
+    expect(status).toHaveClass('sr-only')
+  }
   const link = await screen.findByLabelText('Download invoice.csv')
   expect(link).toHaveAttribute('href', '/api/web/attachments/' + allowed)
   expect(link).toHaveAttribute('download', 'invoice.csv')
