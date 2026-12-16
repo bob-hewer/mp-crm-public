@@ -104,7 +104,7 @@ func compileSchemaPlan(ctx context.Context, active, next *metadata.Catalog) (sch
 		return plan, err
 	}
 	for object, o := range next.Definitions().Objects {
-		if o.Archived() != prior.Objects[object].Archived() {
+		if o.Archived() != prior.Objects[object].Archived() || o.Deleted() != prior.Objects[object].Deleted() {
 			return plan, errSchemaUnsupported
 		}
 		for key, f := range o.Fields {

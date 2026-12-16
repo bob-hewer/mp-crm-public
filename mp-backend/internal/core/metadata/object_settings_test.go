@@ -121,6 +121,8 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		{"obsolete field switch", `{}`, `{"type":"short_text","settings":{"unique":true}}`, false},
 		{"wrong label type", `{"label":14}`, `{"type":"short_text"}`, false},
 		{"wrong description type", `{"description":false}`, `{"type":"short_text"}`, false},
+		{"custom title needs a field", `{"implicitName":false}`, `{"type":"short_text"}`, false},
+		{"implicit name needs a boolean", `{"implicitName":"false","titleField":"caption"}`, `{"type":"short_text"}`, false},
 		{"title must name a field", `{"titleField":"absent"}`, `{"type":"short_text"}`, false},
 		{"wrong title type", `{"titleField":true}`, `{"type":"short_text"}`, false},
 		{"numeric title", `{"titleField":"caption"}`, `{"type":"integer"}`, false},
@@ -141,6 +143,52 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCustomInitialTitle(t *testing.T) {
+	const caption = `"caption":{"type":"short_text","settings":{"label":"Caption","required":true}}`
+	const labels = `"translations":{"ru":{"fields":{"caption":"Заголовок"}}}`
+	const title = `"titleField":"caption"`
+	const settings = `"implicitName":false,` + title + "," + labels
+	const source = `{"settings":{` + settings + `},"fields":{` + caption + `}}`
+	factory, err := Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := factory.ManagerOverrides(resources.Factory(), nil, map[string]json.RawMessage{"Entry": json.RawMessage(source)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadObjects(resources.Factory(), nil, overrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TitleField("Entry") != "caption" || c.Translations("Entry")["ru"].Fields["caption"] != "Заголовок" {
+		t.Fatal("an explicit localized title must survive publication")
+	}
+	if _, _, ok := c.RecordField("Entry", "name"); ok {
+		t.Fatal("custom title also generated a name field")
+	}
+	if field, _, ok := c.RecordField("Entry", "caption"); !ok || string(field.Settings["required"]) != "true" {
+		t.Fatal("missing required title")
+	}
+	reloaded, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": source}))
+	if err != nil || c.Digest() != reloaded.Digest() {
+		t.Fatalf("reloading a custom title changed the catalog: %v", err)
+	}
+
+	// Older objects can have an implicit name even when their title is another field.
+	const legacy = `{"settings":{` + title + `},"fields":{` + caption + `}}`
+	const declared = `{"settings":{` + settings + `},"fields":{` + caption + `,"name":{"type":"short_text"}}}`
+	for _, document := range []string{legacy, declared} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": document}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := c.RecordField("Entry", "name"); !ok || c.TitleField("Entry") != "caption" {
+			t.Fatal("an existing name field was lost or replaced the chosen title")
+		}
 	}
 }
 

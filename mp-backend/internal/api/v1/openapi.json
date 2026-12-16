@@ -5026,7 +5026,7 @@
           },
           "pipelines": {
             "type": "array",
-            "description": "Visible stage choices in configuration order. The first entry is the default. Use selector only at creation.",
+            "description": "Visible pipelines in configuration order. The first entry is the default. A single pipeline without an authored key uses main. An empty label lets clients display a localized default name. Use selector only at creation.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -6642,7 +6642,7 @@
           },
           "pipeline": {
             "type": "string",
-            "description": "Immutable selector key for an object with multiple pipelines."
+            "description": "Pipeline key from the record schema, including the default key main for an unkeyed single pipeline."
           },
           "stage": {
             "type": "string",

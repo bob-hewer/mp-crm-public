@@ -14,7 +14,8 @@ import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf,
+  captionTarget, withFieldTranslation, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -62,6 +63,7 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
   const [removing, confirm] = useState<FieldSummary>()
   const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
     .filter(f => !setting(f, 'deleted')?.value && !draft.fields?.[f.key]?.settings?.deleted)
+    .map(field => ({ ...field, displayName: fieldCaption(item, field, i18n.locale, draft) }))
   const pipeline = objectValue(draft.settings?.pipeline)
   const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
     pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
@@ -81,7 +83,7 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
     const archive = b(setting(field, 'archived')?.value ? 'restoreField' : 'archiveField')
     const Archive = setting(field, 'archived')?.value ? IconArchiveOff : IconArchive
     const appearance = { ...action, variant: 'ghost' } as const
-    return <div className="flex justify-end gap-1">
+    return <div className="flex min-h-control-md justify-end gap-1">
       {allowed(field, 'archived') && <Hint content={archive} trigger={
         <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
           onClick={() => mark(field, 'archived')} />} />}
@@ -140,7 +142,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     return !/^\d+$/.test(limits[name]) || !Number.isSafeInteger(number) ||
       number < (constraints?.minimum ?? 0) || number > (constraints?.maximum ?? Number.MAX_SAFE_INTEGER)
   }
-  const label = typeof settings.label === 'string' ? settings.label : caption(field)
+  const [label, rename] = useState(() => caption(field))
+  const labelTarget = captionTarget(item, i18n.locale, key, true)
   const descriptor = fieldTypes.find(item => item.key === type)
   const choice = type === 'enum' || type === 'multi_enum'
   const sourceId = objectValue(settings.optionSource).catalogId
@@ -164,18 +167,24 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   function save() {
     if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
     const next = configured()
+    let objectSettings = draft.settings
+    if (label !== caption(field)) {
+      if (labelTarget === 'translation') {
+        objectSettings = withFieldTranslation(draft.settings ?? {}, i18n.locale, key, label.trim())
+      } else next.label = label.trim()
+    }
     if (edits && catalogId) editCatalog?.(catalogId, edits)
     if (edits && !catalogId) next.options = edits
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
-    update({ ...draft, fields, ...(relations && { relations }) })
+    update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }), ...(relations && { relations }) })
     close()
   }
   return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
     blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)}>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
-        {allows('label') ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
+        {allows('label') && labelTarget !== 'readonly' ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={rename}
           issue={!label.trim() ? b('missingName') : undefined} /> :
           <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
         <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />

@@ -162,7 +162,11 @@ func nodeAccess(p ManagerProtection) ManagerAccess {
 	return ManagerAccess{p.Visible, p.Visible && p.Open}
 }
 func (c *Catalog) ObjectAccess(object string) ManagerAccess {
-	return nodeAccess(c.definitions.Protection["objects/"+object])
+	access := nodeAccess(c.definitions.Protection["objects/"+object])
+	if c.ObjectDeleted(object) {
+		access.Open = false
+	}
+	return access
 }
 func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
 	f, ok := c.definitions.Objects[object].Fields[field]
@@ -198,6 +202,15 @@ func nodeSetting(p ManagerProtection, path string) SettingAccess {
 	return wholeProperty(p.Settings, path, nil)
 }
 func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
+	if c.ObjectDeleted(object) {
+		return SettingAccess{Visible: path == "/settings/deleted" && c.ObjectAccess(object).Visible}
+	}
+	if path == "/settings/deleted" {
+		if !c.InstanceObject(object) {
+			return SettingAccess{}
+		}
+		path = "/settings/archived"
+	}
 	if !validProperty("object", FieldType{}, pointerParts(path)) {
 		return SettingAccess{}
 	}
@@ -307,7 +320,7 @@ func (c *Catalog) AttributeUse(object, key string) UseAccess {
 }
 
 func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
-	if c.definitions.Objects[key].Archived() {
+	if c.definitions.Objects[key].Inactive() {
 		return ObjectUseAccess{}
 	}
 	use := c.objectPolicy(key)

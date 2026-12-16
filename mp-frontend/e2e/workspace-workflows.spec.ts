@@ -187,7 +187,7 @@ test('adds capacity to a chosen group and loads a one-off change by record name'
   const edit = page.getByRole('dialog', { name: 'Update one record' })
   await edit.getByRole('combobox', { name: 'Record' }).click()
   await page.getByRole('option', { name: 'Spring' }).click()
-  await expect(edit.getByLabel('name', { exact: true })).toHaveValue('Spring')
+  await expect(edit.getByLabel('Name', { exact: true })).toHaveValue('Spring')
   await expect(edit.getByRole('button', { name: 'Load record' })).toHaveCount(0)
 })
 

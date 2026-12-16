@@ -6,13 +6,11 @@ import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
-import { defaultAppearance } from '../ui/control-appearance'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { color, type ThemeTokens } from '../ui/order-theme'
-import { Tag } from '../ui/Tag'
+import { color } from '../ui/order-theme'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
@@ -29,6 +27,7 @@ import {
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { paint, type Edge } from './pipeline'
+import { StageBadge } from './RecordColors'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -170,10 +169,10 @@ export function Board(input: Props) {
   const { dark, schema } = input
   const defaults = schema.views
   const options = {
-    colorColumns: defaults?.kanbanColorColumns,
     boardTotal: defaults?.kanbanTotalField && defaults.kanbanTotalOperation ?
       { field: defaults.kanbanTotalField, op: defaults.kanbanTotalOperation } : undefined,
     ...input.options,
+    colorColumns: input.options?.colorColumns ?? defaults?.kanbanColorColumns,
   }
   const props = { ...input, options }
   const { i18n, b, t } = useBoardLabels(dark)
@@ -280,6 +279,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
+  const accents = new Map(groups.map(group => [group.value, paint(group.color)]))
+  const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
@@ -311,12 +312,8 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     const preset = props.createInLane && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const tone = props.options?.groupBy === groupBy ? props.options.laneColors?.find(item => item.key === stage)?.tone : undefined
-    const colored = props.options?.colorColumns !== false
-    const stageColor = colored && !tone ? paint(group.color) : undefined
-    // Imported RGB colors use the control accent. Choose the solid recipe
-    // by the ink contrast on that color, independently of the page theme.
-    const accent: ThemeTokens | undefined = stageColor && { '--color-control-accent': stageColor.backgroundColor }
-    const { border } = defaultAppearance
+    const stageColor = accents.get(stage)
+    const header = props.options?.colorColumns === false ? undefined : tone ? { backgroundColor: color(tone) } : stageColor
     // SQL emits no group for an empty lane. Keep null distinct from zero
     // for a nonempty selection whose measured values are unavailable.
     const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
@@ -326,10 +323,11 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
     const command = t('columnSettings') + ' · ' + group.label
     return {
       id: 'column-' + index, label: group.label, total: first.total, records,
-      color: colored && tone ? color(tone) : stageColor?.backgroundColor,
-      heading: stageColor ? <span style={accent}>
-        <Tag label={group.label} shape="badge" appearance={{ border, dark: stageColor.color === '#000', variant: 'solid', state: 'normal' }} />
-      </span> : <Tag label={group.label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: colored && tone || 'content' }} />,
+      color: header?.backgroundColor,
+      // The header switch also exists on imported boards. Pipeline stages
+      // remain identifiable by their field color when headers are neutral.
+      tint: stage !== null && pipelineStages.has(stage) ? (header ?? stageColor)?.backgroundColor : undefined,
+      heading: <StageBadge label={group.label} dark={dark} accent={header} />,
       summary: <span className="inline-flex max-w-full items-center gap-1">
         {preset && <ButtonControl label={t('new') + ' · ' + group.label} iconOnly leading={<IconPlus />}
           appearance={{ ...action, size: 'xs' }} onClick={() => props.createInLane?.(preset)} />}
@@ -345,6 +343,12 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
   })
   const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' : display(schema.fields[key], row.values, key)
   const name = (row: RecordRow) => title && value(row, title) || row.id
+  function status(row: RecordRow) {
+    const label = value(row, groupBy)
+    const key = row.values[groupBy]
+    const accent = typeof key === 'string' && accents.get(key)
+    return label && accent ? <StageBadge label={label} dark={dark} accent={accent} /> : label
+  }
   return <>
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
@@ -371,7 +375,7 @@ function Columns(props: Props & { groupBy: string; groups: Lane[]; extra: string
         }}>
         {row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
           reference={row.id.slice(0, 8)} subtitle={props.extra[0] && value(row, props.extra[0])}
-          summary={value(row, groupBy)}
+          summary={status(row)}
           footer={props.extra.slice(1).map(key => value(row, key)).filter(Boolean).join(' · ')} />}
       </RecordBoard>
     </div>

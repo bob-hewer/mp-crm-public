@@ -18,7 +18,16 @@ import (
 // publishes the resulting complete instance documents together through the
 // metadata manager. Unrelated archive sections have independent owners.
 func ConvertEntities(current *metadata.Catalog, sections map[string][]byte) (ImportDefinitions, error) {
-	return convertEntities(current, sections, false)
+	changes, err := convertEntities(current, sections, false)
+	if err != nil || changes.empty() {
+		return changes, err
+	}
+	// Selected definitions inherit v1's built-in labels even when the archive
+	// carries no installation overrides. Resolve them before splitting catalogs.
+	if err = translateObjects(current, changes.Objects, sections, true); err != nil {
+		return ImportDefinitions{}, err
+	}
+	return changes, nil
 }
 
 func convertEntities(current *metadata.Catalog, sections map[string][]byte, allCatalogs bool) (ImportDefinitions, error) {

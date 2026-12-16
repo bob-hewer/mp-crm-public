@@ -47,6 +47,34 @@ it('derives missing English option names from the key and keeps explicit transla
   expect(display(translateSchema(data, 'ru').fields.stage, { stage: 'inProgress' })).toBe('В работе')
 })
 
+it('projects translated selector captions onto all pipeline descriptions without mutating the response', () => {
+  const graph = { selector: 'route', field: 'stage', start: 'new', stages: ['new', 'done'] }
+  const data = recordSchema.parse({ revision: 'r', maxHops: 2, object: 'Order', fields: {
+    route: { ...field, attributes: [], type: 'enum', settings: { options: [
+      { key: 'main', label: 'Main pipeline', labels: { ru: 'Продажи', en: 'Sales' } },
+      { key: 'afterSales', label: 'Сопровождение', labels: { ru: 'Сопровождение' } },
+      'direct',
+    ] } },
+  }, pipelines: [
+    { ...graph, key: 'main', label: 'Main pipeline' },
+    { ...graph, key: 'afterSales', label: 'Сопровождение' },
+    { ...graph, key: 'direct', label: 'Direct orders' },
+  ] })
+  expect(translateSchema(data, 'ru').pipelines?.map(p => p.label)).toEqual(['Продажи', 'Сопровождение', 'Direct orders'])
+  expect(translateSchema(data, 'en').pipelines?.map(p => p.label)).toEqual(['Sales', 'After sales', 'Direct orders'])
+  expect(data.pipelines?.[0].label).toBe('Main pipeline')
+})
+
+it('localizes a single unnamed pipeline and leaves a custom pipeline name alone', () => {
+  const data = { revision: 'r', maxHops: 2, object: 'Order', fields: {}, pipelines: [
+    { field: 'stage', start: 'new', stages: ['new'], key: 'main', label: '' },
+  ] }
+  expect(translateSchema(data, 'ru').pipelines?.[0].label).toBe('Основной пайплайн')
+  expect(translateSchema(data, 'en').pipelines?.[0].label).toBe('Main pipeline')
+  data.pipelines[0].label = 'B2B'
+  expect(translateSchema(data, 'ru').pipelines?.[0].label).toBe('B2B')
+})
+
 it('localizes a resource category, its resources and work mode independently of user fields', () => {
   const items = [{ object: 'ResourceSection', actions: ['read'], navigation: true }]
   const catalog = translateCatalog({ revision: 'r', items }, 'ru')
@@ -187,6 +215,13 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'ru').fields.tags.settings?.label).toBe('Теги')
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'en').fields.tags.settings?.label).toBe('Tags')
   expect(translateSchema(tagged, 'ru').fields.tags.settings).toBeUndefined()
+  const generated = { ...tagged, fields: {
+    name: { ...field, settings: { label: 'Name' } },
+    status: { ...field, settings: { label: 'Status', translations: { ru: 'Состояние' } } },
+  } }
+  expect(translateSchema(generated, 'ru').fields.name.settings?.label).toBe('Название')
+  expect(translateSchema(generated, 'ru').fields.status.settings?.label).toBe('Состояние')
+  expect(translateSchema(generated, 'en').fields.name.settings?.label).toBe('Name')
 })
 
 it('localizes task priorities without replacing their calendar colors or custom labels', () => {

@@ -8,10 +8,10 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBuilderLabels } from './BuilderFields'
 import { manager, receipt, review, setting, sourceFor, type Definition } from './builder-model'
 import { useLimits } from './PipelineDialog'
-import { readGraph, terminal, writeGraph, type Graph } from './pipeline-editor'
+import { defaultAssignee, readGraph, terminal, writeGraph, type Graph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, type Screen, useSubject } from './runtime'
-import { options } from './schema'
+import { label, options } from './schema'
 
 type Props = Screen & { field: string; pipeline?: string; stage?: string; close: () => void; refresh: () => void }
 const path = 'admin/metadata'
@@ -62,14 +62,15 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
   const option = (key: string) => options(schema.fields[graph.field]).find(value => value.key === key)?.label ?? key
   const active = graph.stages.find(item => item.key === stage)
   const target = active ?? graph
-  const { controls, values, valid } = useLimits(dark, target, graph.assignee)
+  const assignee = graph.assignee ?? defaultAssignee(definition)
+  const { controls, values, valid } = useLimits(dark, target, assignee)
   const changed = values.wip !== target.wip || values.perAssignee !== target.perAssignee
   const preview = useMutation({
     ...quiet,
     mutationFn: async () => {
       const next = active ? { ...graph, stages: graph.stages.map(item => item === active ? { ...item, ...values } : item) }
         : { ...graph, ...values }
-      const body = { revision, objects: { [object]: writeGraph(definition, next) } }
+      const body = { revision, objects: { [object]: writeGraph(definition, values.perAssignee ? { ...next, assignee } : next) } }
       const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
       if (result.revision !== revision || !result.objects.some(item => item.key === object)) throw new RecordRequestError(409)
       return { body, candidate: result.candidate }
@@ -86,8 +87,8 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
   const busy = preview.isPending || publish.isPending
   const error = publish.error ?? preview.error
   const stale = error instanceof RecordRequestError && error.status === 409
-  const selected = schema.pipelines?.find(item => item.key === graph.key)
-  const title = [active ? t('laneLimit') : t('boardLimit'), selected?.label, active && option(active.key)].filter(Boolean).join(' · ')
+  const selected = schema.pipelines?.find(item => item.key === (graph.key ?? 'main'))
+  const title = [active ? t('laneLimit') : t('boardLimit'), selected && (selected.label || pipe.t('primary')), active && option(active.key)].filter(Boolean).join(' · ')
   const unlimited = t('noLimit')
   return <Modal open onClose={() => { if (!busy) close() }} title={title}>
     <FieldSet usage="admin" locale={i18n.locale}>
@@ -95,7 +96,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, stage, close,
         <h2 className="font-semibold">{title}</h2>
         <p className="text-sm text-muted">{t('limitScope')}</p>
         {!active && <p>{t('countedStages')} · {graph.stages.filter(item => !terminal(item)).map(item => option(item.key)).join(', ')}</p>}
-        {graph.assignee && <p>{pipe.t('assignee')} · {graph.assignee}</p>}
+        {assignee && <p>{pipe.t('assignee')} · {schema.fields[assignee] ? label(assignee, schema.fields[assignee]) : assignee}</p>}
         {preview.data ? <>
           <h3 className="font-semibold">{b('review')}</h3>
           <p>{pipe.t('wip')} · {target.wip ?? unlimited} → {values.wip ?? unlimited}</p>

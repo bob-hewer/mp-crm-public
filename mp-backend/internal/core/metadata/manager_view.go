@@ -109,6 +109,13 @@ func (c *Catalog) ManagerView() ManagerView {
 			Key: key, Instance: c.InstanceObject(key), Open: access.Open,
 			AddFields: access.Open && policy.AddFields, AddRelations: access.Open && policy.AddRelations,
 		}
+		if obj.Deleted() {
+			// A preview must identify the deletion. Subsequent reads need only
+			// the reserved key and its status, never the retained definition.
+			summary.Properties = []ManagerProperty{{Path: "/settings/deleted", Kind: "boolean", Value: json.RawMessage("true")}}
+			v.Objects = append(v.Objects, summary)
+			continue
+		}
 		if access.Open {
 			summary.Properties = c.objectProperties(key, obj, policy)
 		}

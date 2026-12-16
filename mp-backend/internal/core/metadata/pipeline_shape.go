@@ -26,7 +26,7 @@ func pipelineShape() SettingShape {
 	}
 	alternative := objectShape(graph, "key", "stages", "transitions")
 	return objectShape(members{
-		"field": key, "key": key, "selector": key, "alternatives": keyedArrayShape(alternative, 1, 29, "key"),
+		"field": key, "key": key, "label": {Kind: "text", MinLength: 1, MaxLength: 120}, "selector": key, "alternatives": keyedArrayShape(alternative, 1, 29, "key"),
 		"assignee": key, "wip": limit, "perAssignee": limit,
 		"stages": graph["stages"], "transitions": graph["transitions"],
 	}, "field", "stages", "transitions")

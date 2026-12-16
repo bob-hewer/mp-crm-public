@@ -34,9 +34,10 @@ function start() {
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Editor />
   </QueryClientProvider></I18nProvider>)
-  const button = screen.getByRole('button', { name: 'Enable pipeline' })
+  const button = screen.getByRole('button', { name: 'Add pipeline' })
   expect(button).toHaveClass('h-control-md')
   fireEvent.click(button)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   return () => change.mock.calls.at(-1)![0]
 }
 
@@ -60,26 +61,33 @@ it('edits the shared object draft without publishing, and discards cancelled sta
 
 it('creates an independent pipeline on the same status field and preserves the primary graph when editing limits', async () => {
   const current = start()
-  const original = readGraph(current())!
+  const { label, ...original } = readGraph(current())!
+  expect(label).toBe('Main pipeline')
+  fireEvent.click(screen.getByRole('button', { name: 'Pipelines' }))
+  expect(screen.getByRole('row', { name: /Main pipeline.*main/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Pipeline settings' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Add pipeline' }))
   const editor = within(screen.getByRole('dialog'))
-  fireEvent.change(editor.getByRole('textbox', { name: 'New pipeline name' }), { target: { value: 'Support' } })
+  expect(editor.getAllByRole('textbox')).toHaveLength(2)
+  fireEvent.change(editor.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'Support' } })
   fireEvent.change(editor.getByRole('textbox', { name: 'Pipeline key' }), { target: { value: 'main' } })
   expect(editor.getByRole('button', { name: 'Apply' })).toBeDisabled()
   fireEvent.change(editor.getByRole('textbox', { name: 'Pipeline key' }), { target: { value: 'support' } })
   fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
   expect(current().fields?.pipeline.settings).toMatchObject({
-    defaultValue: 'main', options: [{ key: 'main', label: 'Main' }, { key: 'support', label: 'Support' }],
+    defaultValue: 'main', options: [{ key: 'main', label: 'Main pipeline' }, { key: 'support', label: 'Support' }],
   })
   fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '3' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   expect(readGraph(current(), 'support')).toMatchObject({ wip: 3, field: 'stage', selector: 'pipeline' })
-  expect(readGraph(current(), 'main')).toMatchObject(original)
+  expect(readGraph(current(), 'main')).toMatchObject({ ...original, selector: 'pipeline' })
+  expect(readGraph(current(), 'main')).not.toHaveProperty('label')
   expect(readGraph(current(), 'main')?.wip).toBeUndefined()
   expect(screen.getByRole('button', { name: 'Disable all pipelines' })).toBeVisible()
-  await userEvent.click(screen.getByRole('combobox', { name: 'Pipeline' }))
-  await userEvent.click(screen.getByRole('option', { name: 'Main' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Pipelines' }))
+  expect(screen.getByRole('row', { name: /Support.*support/ })).toBeVisible()
+  await userEvent.click(screen.getByRole('row', { name: /Main pipeline.*main/ }))
   fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
   expect(screen.getByRole('button', { name: 'In progress' })).toBeVisible()
 })
@@ -152,7 +160,10 @@ it('publishes the same reviewed draft through the existing object builder, inclu
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Builder object="Order" dark={false} csrfToken="session" onPublished={published} />
   </QueryClientProvider></I18nProvider>)
-  fireEvent.click(await screen.findByRole('tab', { name: 'Pipeline' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Pipelines' }))
+  const row = await screen.findByRole('row', { name: /Main pipeline.*main/ })
+  expect(screen.queryByRole('button', { name: 'Pipeline settings' })).toBeNull()
+  fireEvent.keyDown(row, { key: 'Enter' })
   fireEvent.click(await screen.findByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '5' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
@@ -168,6 +179,46 @@ it('publishes the same reviewed draft through the existing object builder, inclu
   expect(calls.mock.calls.at(-1)?.[1].body).toBe(preview[1].body)
 })
 
+it('renames a published selector option through the same review while preserving option metadata and other graphs', async () => {
+  const revision = 'a'.repeat(64)
+  const candidate = 'b'.repeat(64)
+  const id = 'cfc047b3-2284-47de-be2a-86757f959940'
+  const option = { key: 'support', label: 'Support', color: 'lime', labels: { en: 'Support', ru: 'Поддержка' } }
+  const item = { key: 'Order', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/label', editable: true, value: 'Orders' }, { path: '/settings/pipeline', editable: true }] }
+  const graph = { stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
+  const pipeline = { ...graph, field: 'phase', key: 'sales', selector: 'flow', alternatives: [{ ...graph, key: 'support' }] }
+  const object = { settings: { label: 'Orders', pipeline }, fields: {
+    phase: { type: 'enum', settings: { options: ['new', 'won', 'lost'] } },
+    flow: { type: 'enum', settings: { defaultValue: 'sales', optionSource: { kind: 'catalog', catalogId: id } } },
+  } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ revision, objects: [item], fieldTypes: [], relationTargets: [],
+      optionCatalogs: { [id]: { name: 'Pipelines', options: ['sales', option] } } })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: object }, records: [],
+    })
+    return Response.json({ revision, candidate, objects: [item] })
+  })
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Builder object="Order" dark={false} csrfToken="session" onPublished={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Pipelines' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename pipeline · Support' }))
+  expect(screen.getByRole('textbox', { name: 'Pipeline key' })).toBeDisabled()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'Service' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(screen.getByRole('row', { name: /Service.*support/ })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await screen.findByRole('button', { name: 'Publish' })
+  expect(JSON.parse(String(calls.mock.calls.at(-1)![1].body))).toEqual({
+    revision, objects: { Order: object },
+    catalogOptions: { [id]: ['sales', { ...option, label: 'Service', labels: { ...option.labels, en: 'Service' } }] },
+  })
+})
+
 it('requires confirmation to disable a pipeline and keeps the original stage field and options', async () => {
   const current = start()
   const enabled = current()
@@ -177,7 +228,7 @@ it('requires confirmation to disable a pipeline and keeps the original stage fie
   fireEvent.click(within(warning).getByRole('button', { name: 'Disable pipeline' }))
   expect(current().settings).toEqual({ label: 'Order' })
   expect(current().fields).toEqual(enabled.fields)
-  expect(screen.getByRole('button', { name: 'Enable pipeline' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Add pipeline' })).toBeVisible()
 })
 
 it('allows activating stages from a shared list without copying it locally', async () => {
@@ -194,7 +245,8 @@ it('allows activating stages from a shared list without copying it locally', asy
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Editor />
   </QueryClientProvider></I18nProvider>)
-  fireEvent.click(screen.getByRole('button', { name: 'Enable pipeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add pipeline' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   const next = change.mock.calls[0][0]
   expect(next.fields).toEqual(source.fields)
   expect(next.settings).not.toHaveProperty('optionCatalogs')

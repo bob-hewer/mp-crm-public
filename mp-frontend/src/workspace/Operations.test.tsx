@@ -315,7 +315,7 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
   }
   await dialog.findByDisplayValue('Old')
   expect(dialog.getByRole('button', { name: 'Queue update' })).toBeDisabled()
-  fill('name', 'New')
+  fill('Name', 'New')
   if (deferred) await userEvent.type(dialog.getByRole('textbox', { name: /^Run at/ }), '122720271230')
   await click('Queue update')
   await dialog.findByRole('alert')

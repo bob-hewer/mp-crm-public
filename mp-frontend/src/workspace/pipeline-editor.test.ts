@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
-import type { Definition } from './builder-model'
+import type { Definition, Settings } from './builder-model'
 import {
-  activatePipeline, addPipeline, canLink, graphIssue, readGraph, removeStage, saveStage, stageOptions, writeGraph,
+  activatePipeline, addPipeline, canLink, defaultAssignee, graphIssue, pipelineRows, readGraph, removeStage, renamePipeline,
+  saveStage, stageOptions, writeGraph,
 } from './pipeline-editor'
 
 const labels = { stage: 'Stage', start: 'New', normal: 'Working', success: 'Won', failure: 'Lost' }
@@ -118,20 +119,76 @@ it('appends new stages to the published catalog without modifying existing entri
   expect(stageOptions(next, 'stage', catalogs).map(item => item.key)).toEqual(['open', 'done', 'cancelled', 'review', 'queue'])
 })
 
+it('keeps an unnamed imported pipeline localizable until renamed or promoted to a selector', () => {
+  const first = activatePipeline(existing, 'phase', labels)
+  const root = readGraph(first)!
+  expect(pipelineRows(root, [], 'ru')).toMatchObject([{ key: 'main', label: 'Основной пайплайн' }])
+  expect(pipelineRows(root, [], 'en')).toMatchObject([{ key: 'main', label: 'Main pipeline' }])
+  expect(readGraph(first, 'main')).toEqual(root)
+  expect(root).not.toHaveProperty('key')
+  expect(root).not.toHaveProperty('label')
+  expect(addPipeline(first, 'main', 'Duplicate', 'Pipeline')).toBe(first)
+  const promoted = addPipeline(first, 'deals', 'Deals', 'Pipeline')
+  expect(promoted.fields?.pipeline.settings?.options).toMatchObject([
+    { key: 'main', labels: { en: 'Main pipeline', ru: 'Основной пайплайн' } }, { key: 'deals', label: 'Deals' },
+  ])
+  const renamed = renamePipeline(first, 'main', 'Sales', 'en')
+  expect(readGraph(renamed)).toEqual({ ...root, key: 'main', label: 'Sales' })
+  expect(renamed.fields).toEqual(first.fields)
+})
+
+it('retains a custom primary key, assigns each new graph and stores names in its selector only', () => {
+  const source = { fields: { assignee: { type: 'relation' } }, relations: { assignee: { targets: ['User'] } } }
+  const sales = activatePipeline(source, undefined, { ...labels, pipeline: { key: 'sales', label: 'Sales' } })
+  const two = addPipeline(sales, 'main', 'Orders', 'Pipeline')
+  expect(readGraph(two)).toMatchObject({ key: 'sales', assignee: 'assignee', selector: 'pipeline' })
+  expect(readGraph(two)).not.toHaveProperty('label')
+  expect(readGraph(two, 'main')).toMatchObject({ key: 'main', assignee: 'assignee' })
+  expect(two.fields?.pipeline.settings).toEqual({
+    defaultValue: 'sales', label: 'Pipeline', options: [{ key: 'sales', label: 'Sales' }, { key: 'main', label: 'Orders' }],
+  })
+})
+
 it('adds another graph after publishing the selector, reusing free options even on a shared catalog', () => {
   const first = activatePipeline({}, undefined, labels)
-  const second = addPipeline(first, 'support', 'Support', 'Main', 'Pipeline')
+  const second = addPipeline(first, 'support', 'Support', 'Pipeline')
   const optionSource = { kind: 'catalog', catalogId: 'cd154423-9338-40e6-b2b9-699b44bdd092' }
   const settings = { label: 'Pipeline', optionSource, defaultValue: 'main' }
   const source = { ...second, fields: { ...second.fields, pipeline: { type: 'enum', settings } } }
   const options = ['main', 'support', 'orders', { key: 'old', label: 'Old', active: false }]
   const list = { name: 'Pipelines', options }
   const shared = { [optionSource.catalogId]: { ...list, multiUse: true } }
-  const reuse = addPipeline(source, 'orders', '', '', '', shared)
+  const reuse = addPipeline(source, 'orders', '', '', shared)
   expect(readGraph(reuse, 'orders')?.key).toBe('orders')
   expect(reuse.fields).toEqual(source.fields)
-  expect(addPipeline(source, 'old', '', '', '', shared)).toBe(source)
-  expect(addPipeline(source, 'quotes', 'Quotes', '', '', shared)).toBe(source)
-  const next = addPipeline(source, 'quotes', 'Quotes', '', '', { [optionSource.catalogId]: list })
+  expect(addPipeline(source, 'old', '', '', shared)).toBe(source)
+  expect(addPipeline(source, 'quotes', 'Quotes', '', shared)).toBe(source)
+  expect(renamePipeline(source, 'main', 'Changed', 'en', shared)).toBe(source)
+  const next = addPipeline(source, 'quotes', 'Quotes', '', { [optionSource.catalogId]: list })
   expect(next.fields?.pipeline.settings).toEqual({ ...settings, options: [...options, { key: 'quotes', label: 'Quotes' }] })
+})
+
+it('picks the real assignee relation without guessing unrelated links or accepting inactive fields', () => {
+  const link = { type: 'relation' }
+  const user = { targets: ['User'] }
+  const source = { fields: { assign: link, assignee: link, reviewer: link }, relations: { assign: user, assignee: user, reviewer: user } }
+  expect(defaultAssignee(source)).toBe('assignee')
+  expect(defaultAssignee({ ...source, fields: { assign: link, assignee: { ...link, settings: { archived: true } } } })).toBe('assign')
+  const locked: Settings[] = [{ systemManaged: true }, { editability: 'read_only_after_create' }]
+  for (const settings of locked) {
+    expect(defaultAssignee({ ...source, fields: { assign: link, assignee: { ...link, settings } } })).toBe('assign')
+  }
+  expect(defaultAssignee({ ...source, relations: { assignee: { targets: ['Group'] }, reviewer: user } })).toBeUndefined()
+})
+
+it('keeps the original and English stage names when editing the Russian translation', () => {
+  const queue = { key: 'queue', label: 'Queue', labels: { en: 'Queue', ru: 'Очередь' } }
+  const source: Definition = { fields: { phase: { type: 'enum', settings: { options: [queue, 'won', 'lost'] } } } }
+  const first = activatePipeline(source, 'phase', labels)
+  expect(stageOptions(first, 'phase', undefined, 'ru')[0].label).toBe('Очередь')
+  const graph = readGraph(first)!
+  const next = saveStage(first, graph, graph.stages[0], 'В очереди', '', 0, undefined, 'ru')
+  expect(next.fields?.phase.settings?.options).toEqual([
+    { ...queue, labels: { en: 'Queue', ru: 'В очереди' } }, 'won', 'lost',
+  ])
 })

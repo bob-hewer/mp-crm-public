@@ -12,11 +12,12 @@ import { Modal } from '../ui/Modal'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { useRoleOptions } from './builder-access'
 import { Choice, TextEntry } from './BuilderFields'
+import { definitionFieldCaption } from './builder-model'
 import { Conditions } from './BuilderConditions'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
-  canLink, kinds, pipelineOptions, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
+  canLink, defaultAssignee, kinds, pipelineOptions, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, useSubject } from './runtime'
@@ -84,29 +85,31 @@ export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: n
   }
 }
 
-function fieldNames({ definition, graph }: Props) {
+function fieldNames({ definition, graph, object }: Props, locale: string) {
   const names: Record<string, string> = {}
   for (const [key, { settings, type }] of Object.entries(definition.fields ?? {})) {
     if (key === graph.selector || settings?.archived || settings?.deleted || type === 'result') continue
-    names[key] = typeof settings?.label === 'string' ? settings.label : key
+    names[key] = definitionFieldCaption(object, definition, key, locale)
   }
   return names
 }
 
 function Settings(props: Props) {
   const { dark, graph, definition, onChange, close } = props
-  const { t } = usePipelineLabels(dark)
-  const [assignee, select] = useState(graph.assignee)
+  const { t, locale } = usePipelineLabels(dark)
+  const available = userFields(definition)
+  const [assignee, select] = useState(graph.assignee ?? defaultAssignee(definition))
   const { valid, values, controls } = useLimits(dark, graph, assignee)
   const issue = !assignee && graph.stages.some(item => item.perAssignee)
-  const names = fieldNames(props)
+  const names = fieldNames(props, locale)
   const apply = () => {
     onChange(writeGraph(definition, { ...graph, ...values, assignee }))
     close()
   }
   return <Editor {...props} title={t('settings')} apply={valid && !issue ? apply : undefined}>
-    <Choice dark={dark} label={t('assignee')} value={assignee ?? '$none'} items={['$none', ...userFields(definition)]}
-      display={key => key === '$none' ? t('none') : names[key] ?? key} change={key => select(key === '$none' ? undefined : key)} />
+    {available.length > 0 && <Choice dark={dark} label={t('assignee')} value={assignee ?? '$none'} items={['$none', ...available]}
+      display={key => key === '$none' ? t('none') : names[key] ?? key} change={key => select(key === '$none' ? undefined : key)} />}
+    <p className="text-sm text-muted">{t(available.length ? 'assigneeHint' : 'createAssignee')}</p>
     {controls}
     {issue && <Alert tone="error" dark={dark} title={t('missingAssignee')} />}
   </Editor>
@@ -129,8 +132,8 @@ type FormProps = Props & { schema?: Schema; error: ReactNode }
 
 function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) {
   const { dark, definition, graph, onChange, close } = props
-  const { t, action } = usePipelineLabels(dark)
-  const choices = stageOptions(definition, graph.field, props.catalogs)
+  const { t, action, locale } = usePipelineLabels(dark)
+  const choices = stageOptions(definition, graph.field, props.catalogs, locale)
   const { canAppend, locked } = pipelineOptions(definition, graph.field, props.catalogs)
   const available = choices.filter(option => option.active && !graph.stages.some(item => item.key === option.key))
   const existing = graph.stages.find(item => item.key === stageKey)
@@ -141,14 +144,16 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const [color, recolor] = useState(before?.color ?? '')
   const [position, move] = useState(existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2))
   const fixed = !existing && chosen === '$new' ? !canAppend : locked(existing?.key ?? chosen)
-  const { controls, values, valid } = useLimits(dark, stage, graph.assignee)
+  const assignee = graph.assignee ?? defaultAssignee(definition)
+  const { controls, values, valid } = useLimits(dark, stage, assignee)
   const key = stage.key.trim()
   const unique = !!existing || !graph.stages.some(item => item.key === key) &&
     (chosen !== '$new' || !choices.some(option => option.key === key))
   const validKey = !!existing || chosen !== '$new' || optionKey.test(key)
   const ok = valid && key && unique && validKey && name.trim() && [...name.trim()].length <= 120
   const apply = () => {
-    onChange(saveStage(definition, graph, { ...stage, key, ...values }, name.trim(), color, position, props.catalogs))
+    onChange(saveStage(definition, values.perAssignee ? { ...graph, assignee } : graph,
+      { ...stage, key, ...values }, name.trim(), color, position, props.catalogs, locale))
     close()
   }
   const remove = () => {
@@ -185,7 +190,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
       <ButtonControl label={t('clearColor')} appearance={action} onClick={() => recolor('')} disabled={!color} />
     </div>}
     {controls}
-    <Multiple dark={dark} label={t('required')} names={fieldNames(props)} limit={200}
+    <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={stage.required} change={required => update({ ...stage, required })} />
     {props.error}
     {(['entry', 'exit'] as const).map(key => <Conditions {...props} key={key} label={t(key)} value={stage[key]}
@@ -245,12 +250,12 @@ function Processes({ dark, object, value = [], change }: Pick<Props, 'dark' | 'o
 
 function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<Selection, { type: 'edge' }> }) {
   const { dark, definition, graph, onChange, close } = props
-  const { t } = usePipelineLabels(dark)
+  const { t, locale } = usePipelineLabels(dark)
   const existing = editing.index === undefined ? undefined : graph.transitions[editing.index]
   const [item, update] = useState(existing ?? { from: editing.from ?? '', to: editing.to ?? '' })
   const [effects, setEffects] = useState<DraftEffect[]>(() =>
     existing?.effects?.map(effect => ({ id: crypto.randomUUID(), effect })) ?? [])
-  const names = new Map(stageOptions(definition, graph.field, props.catalogs).map(option => [option.key, option.label]))
+  const names = new Map(stageOptions(definition, graph.field, props.catalogs, locale).map(option => [option.key, option.label]))
   const keys = graph.stages.map(stage => stage.key)
   const validEdge = canLink(graph, item.from, item.to, editing.index)
   const validEffects = effects.every(({ effect, issue }) => !issue && effect.field && (effect.kind !== 'set' || effect.value != null))
@@ -272,11 +277,11 @@ function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<
           change={value => update({ ...item, [key]: value })} />)}
     </div>
     {item.from && item.to && !validEdge && <Alert dark={dark} tone="error" title={t('invalidEdge')} />}
-    <Multiple dark={dark} label={t('required')} names={fieldNames(props)} limit={200}
+    <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={item.required} change={required => update({ ...item, required })} />
     <Roles {...props} value={item.roles} change={roles => update({ ...item, roles })} />
     <Processes {...props} value={item.hooks} change={hooks => update({ ...item, hooks })} />
     {props.error}
-    <PipelineEffects {...props} effects={effects} change={setEffects} names={fieldNames(props)} />
+    <PipelineEffects {...props} effects={effects} change={setEffects} names={fieldNames(props, locale)} />
   </Editor>
 }

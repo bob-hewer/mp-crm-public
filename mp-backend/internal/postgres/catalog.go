@@ -77,10 +77,10 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 }
 
 // A metadata update grant allows authoring definitions. Only a live human
-// administrator can change the set of fields requiring protected access.
+// administrator can delete objects or change protected field access.
 // Check the effective catalog even when a full document omits a previous flag.
 func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal, active, next *metadata.Catalog) error {
-	if next.HasSameProtectedFields(active) {
+	if next.HasSameAdminSettings(active) {
 		return nil
 	}
 	return lockAdministrator(ctx, tx, actor, records.ErrForbidden)

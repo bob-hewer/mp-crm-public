@@ -1,10 +1,11 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board } from './Boards'
+import { RecordColors } from './RecordColors'
 import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
 import { shareableSettings } from './record-view-settings'
@@ -234,6 +235,74 @@ it('projects color dependencies once without exposing them as card details, and 
   expect(card).not.toHaveTextContent('Acme')
   expect(card).not.toHaveTextContent('urgent')
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'flag'])
+})
+
+it.each([
+  { defaults: undefined, columns: undefined, colored: true },
+  { defaults: false, columns: undefined, colored: false },
+  { defaults: false, columns: true, colored: true },
+  { defaults: true, columns: false, colored: false },
+])('uses catalog colors for visible statuses independently of column settings $defaults/$columns', async ({ defaults, columns, colored }) => {
+  const phase = { ...schema.fields.phase, settings: {
+    optionSource: { kind: 'catalog', catalogId: id },
+    options: [{ key: 'new', label: 'New', color: '#FBEAAC' }, { key: 'done', label: 'Done', color: '#19355A' }],
+  } }
+  const model = { ...schema, fields: { ...schema.fields, phase }, views: { kanbanColorColumns: defaults },
+    pipelines: [{ field: 'phase', key: '', label: 'Sales', stages: ['new', 'done'], start: 'new' }] }
+  const hidden = { ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', ruleStates: { phase: { visible: false } } }
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row, hidden], total: 2 }, { items: [], total: 0 }] }),
+    { schema: model, fixedPipeline: true, options: { groupBy: 'phase', boardPipeline: '', colorColumns: columns } })
+  const lane = await screen.findByRole('region', { name: 'New' })
+  const [shown, suppressed] = within(lane).getAllByRole('article')
+  const badge = within(shown).getByText('New').closest<HTMLElement>('.tag-frame')
+  expect(badge?.style.getPropertyValue('--color-control-accent')).toBe('#FBEAAC')
+  expect(badge?.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-black)')
+  expect(shown).not.toHaveAttribute('style')
+  expect(suppressed).not.toHaveTextContent('New')
+  expect(suppressed.querySelector('.tag-frame')).toBeNull()
+  expect(lane.style.borderTopColor).toBe(colored ? '#FBEAAC' : '')
+  expect(lane.style.getPropertyValue('--color-record-lane')).toContain('#FBEAAC')
+  const heading = within(lane).getByRole('heading', { name: 'New' })
+  expect(heading.querySelector<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')).toBe(colored ? '#FBEAAC' : '')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
+})
+
+it('leaves non-stage columns neutral when their colors are disabled, even with a saved lane override', async () => {
+  const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
+  mount(Board, () => ({ scope, boardVersion: 1, columns: [{ items: [row], total: 1 }] }),
+    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: {
+      groupBy: 'phase', hidden: [null], colorColumns: false, boardOrder: 'manual',
+      laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '200' } }],
+    } })
+  const lane = await screen.findByRole('region', { name: 'New' })
+  expect(lane.style.borderTopColor).toBe('')
+  expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
+  const badge = within(lane).getByRole('article').querySelector<HTMLElement>('.tag-frame')
+  expect(badge?.style.getPropertyValue('--color-control-accent')).toBe('#19355A')
+  expect(badge?.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-white)')
+})
+
+it('previews the inherited option color instead of selecting a palette override until the user chooses one', async () => {
+  const user = userEvent.setup()
+  const apply = vi.fn()
+  const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
+  render(<I18nProvider i18n={createI18n(['en'])}>
+    <RecordColors {...props} schema={{ ...schema, fields: { ...schema.fields, phase } }} groupBy="phase" settings={{}}
+      views={[]} close={vi.fn()} apply={apply} />
+  </I18nProvider>)
+  const dialog = await screen.findByRole('dialog', { name: 'Kanban colors' })
+  await user.click(within(dialog).getByRole('button', { name: 'Customize column colors' }))
+  const override = await within(dialog).findByRole('button', { name: 'New · blue-500' })
+  const inherited = () => dialog.querySelector<HTMLElement>('.tag-frame')?.style.getPropertyValue('--color-control-accent')
+  expect(inherited()).toBe('#19355A')
+  expect(override).toHaveAttribute('aria-pressed', 'false')
+  await user.click(override)
+  expect(override).toHaveAttribute('aria-pressed', 'true')
+  await user.click(within(dialog).getByRole('button', { name: 'Use option color' }))
+  expect(inherited()).toBe('#19355A')
+  expect(override).toHaveAttribute('aria-pressed', 'false')
+  await user.click(within(dialog).getByRole('button', { name: 'Apply' }))
+  expect(apply).toHaveBeenCalledWith(expect.objectContaining({ laneColors: [] }))
 })
 
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {

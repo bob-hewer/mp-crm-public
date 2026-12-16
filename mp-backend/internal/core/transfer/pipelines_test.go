@@ -133,6 +133,10 @@ func TestLegacyPipelinePlacementsFollowConfiguredRoles(t *testing.T) {
 
 func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 	original := pipelineSections()
+	for _, section := range []string{"catalogs", "pipeline:Deal"} {
+		original[section] = bytes.Replace(original[section], []byte(`"key":"new","label":"New"`),
+			[]byte(`"key":"new","label":"New","color":"#19355A"`), 1)
+	}
 	sections := maps.Clone(original)
 	if err := preparePipelines(sections); err != nil {
 		t.Fatal(err)
@@ -147,8 +151,17 @@ func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 	if m == nil || m.Start != "new" || len(m.Stages) != 3 || len(m.Transitions) != 4 || m.Transitions[0].Required[0] != "name" || m.Transitions[0].Hooks[0] != workflowKey("11111111-1234-4123-a123-123456789020") {
 		t.Fatalf("invalid model: %+v", m)
 	}
+	if m.Key != "sale" || m.Label != "Sale" || m.Selector != "" || m.Select("") != m || m.VisitKey(m.Key) != "" {
+		t.Fatal("single pipeline identity or historical visit binding changed")
+	}
 	if _, _, ok := c.RecordField("Deal", "stageEnteredAt"); ok {
 		t.Fatal("generated entry column leaked")
+	}
+	status, _, ok := c.RecordField("Deal", "status")
+	var options []struct{ Key, Color string }
+	if !ok || json.Unmarshal(status.Settings["options"], &options) != nil || len(options) != 3 ||
+		options[0].Key != "new" || options[0].Color != "#19355A" {
+		t.Fatal("the shared stage color was lost from the record field", options)
 	}
 	for section, change := range map[string][2]string{
 		"entity:Deal":   {"enteredAt", "unmanaged"},
@@ -161,6 +174,30 @@ func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 		if err := preparePipelines(invalid); !errors.As(err, &field) || field.Code != "legacy_pipeline" {
 			t.Fatalf("did not reject %s: %v", section, err)
 		}
+	}
+}
+
+func TestLegacySinglePipelineIdentityFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		description, identity, key, label string
+	}{
+		{"missing identity", "", "main", ""},
+		{"invalid key", `"key":"old key","name":"  Продажи  ",`, "main", "Продажи"},
+		{"blank name", `"key":"sale","name":"  ",`, "sale", ""},
+		{"long name", `"key":"sale","name":"` + strings.Repeat("я", 121) + `",`, "sale", ""},
+	} {
+		t.Run(tc.description, func(t *testing.T) {
+			sections := pipelineSections()
+			sections["pipeline:Deal"] = bytes.Replace(sections["pipeline:Deal"], []byte(`"name":"Sale","key":"sale",`), []byte(tc.identity), 1)
+			c := publishPipelinePresentation(t, sections)
+			models, err := pipelines.Compile(c, c.Definitions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := models["Deal"]; m == nil || m.Key != tc.key || m.Label != tc.label || m.Selector != "" {
+				t.Fatal("single pipeline key and name should fall back independently")
+			}
+		})
 	}
 }
 

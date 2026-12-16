@@ -147,7 +147,10 @@ func (t *recordTx) describePipelines(view *records.RecordSchema) {
 	}
 	for _, graph := range m.Variants() {
 		label := labels[graph.Key]
-		if label == "" {
+		if m.Selector == "" {
+			// Leave an unnamed legacy pipeline localizable by the client.
+			label = graph.Label
+		} else if label == "" {
 			label = graph.Key
 		}
 		view.Pipelines = append(view.Pipelines, records.PipelineDescription{Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder, Start: graph.Start})

@@ -1,13 +1,16 @@
 import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
+import { defaultAppearance } from '../ui/control-appearance'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
+import { Tag } from '../ui/Tag'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice, Toggle } from './BuilderFields'
 import { boardLanes } from './board-model'
+import { paint } from './pipeline'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
 import type { Screen } from './runtime'
@@ -24,11 +27,25 @@ type Props = Screen & {
 }
 const defaultTone: Tone = { palette: 'blue', shade: '500' }
 
-function Swatch({ dark, tone, name, change }: {
-  dark: boolean; tone: Tone; name: string; change: (tone: Tone) => void
+export function StageBadge({ label, dark, accent }: {
+  label: string; dark: boolean; accent?: { backgroundColor: string; color?: string }
+}) {
+  const { border } = defaultAppearance
+  // Only explicit RGB values have known luminance. Palette variables depend
+  // on the active theme, so keep neutral text next to their color sample.
+  if (accent && (accent.color === '#000' || accent.color === '#fff')) {
+    return <Tag label={label} shape="badge" accent={accent.backgroundColor}
+      appearance={{ border, dark: accent.color === '#000', variant: 'solid', state: 'normal' }} />
+  }
+  return <Tag label={label} shape="badge" appearance={{ dark, border, variant: 'soft', tone: 'content' }}
+    leading={accent && <span className="block size-full rounded-full inset-ring inset-ring-current/20" style={{ backgroundColor: accent.backgroundColor }} />} />
+}
+
+function Swatch({ dark, tone, name, change, inherited }: {
+  dark: boolean; tone: Tone; name: string; change: (tone: Tone) => void; inherited?: ReactNode
 }) {
   const { t } = useLabels(dark)
-  return <ToneRow label={name} tone={tone} onChange={change}>
+  return <ToneRow label={name} tone={tone} onChange={change} inherited={inherited}>
     <div className="min-w-40 flex-1">
       <Choice dark={dark} label={t('palette')} value={tone.palette} items={buttonPalettes}
         change={key => {
@@ -82,6 +99,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, fixedPipe
               <Choice dark={dark} label={t('lane')} value={String(index)} items={groups.map((_, i) => String(i))}
                 display={key => groups[Number(key)].label} change={key => selectLane(Number(key))} />
               <Swatch dark={dark} name={item.label} tone={selected?.tone ?? defaultTone}
+                inherited={selected ? undefined : <StageBadge dark={dark} label={item.label} accent={paint(item.color)} />}
                 change={tone => update([...laneColors.filter(value => value.key !== item.value), { key: item.value, tone }])} />
               <ButtonControl label={t('useStageColor')} appearance={dialogSecondary(dark)} disabled={!selected}
                 onClick={() => update(laneColors.filter(value => value !== selected))} />

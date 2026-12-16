@@ -8,6 +8,26 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+func TestTransitionKeepsDeletedObjectKeysReserved(t *testing.T) {
+	receipt := func(doc string) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, doc).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	deleted := receipt(`{"settings":{"deleted":true}}`)
+	for _, previous := range [][]byte{receipt(`{}`), receipt(`{"settings":{"archived":true}}`)} {
+		if err := CheckTransition(previous, deleted); err != nil {
+			t.Fatalf("logical deletion requires no storage migration: %v", err)
+		}
+		if issue, ok := metadata.ObjectChangeIssue(CheckTransition(deleted, previous)); !ok || issue.Object != "Payment" || issue.Code != "reserved_name" {
+			t.Fatalf("restored a deleted object: %v", issue)
+		}
+	}
+}
+
 func TestTransitionRejectsNewerAndReinterpretedDefinitions(t *testing.T) {
 	c := loadCatalog(t, "")
 	base, err := json.Marshal(c.Definitions())

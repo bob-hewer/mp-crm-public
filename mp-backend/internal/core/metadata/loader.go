@@ -256,6 +256,8 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 	for name := range result.Objects {
 		if _, shipped := base.definitions["objects/"+name+".json"]; !shipped {
 			installationObjects[name] = true
+		} else if result.Objects[name].Deleted() {
+			return sourceDefinitions{}, AtObjectSource(name, AtSourcePath("/settings/deleted", ErrChangeForbidden))
 		}
 	}
 	factoryCatalogs, err := installFactoryCatalogs(&result, base.definitions)

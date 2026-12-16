@@ -1,6 +1,12 @@
 import { colorAccent } from '../ui/catalog-colors'
 import { z } from 'zod'
 import { recordRow, request, type RecordValues } from '../records'
+import en from '../../resources/i18n/en/pipelines.json'
+import ru from '../../resources/i18n/ru/pipelines.json'
+
+export function defaultPipelineLabel(locale: string) {
+  return locale === 'ru' ? ru.primary : en.primary
+}
 
 export const transition = z.object({
   kind: z.enum(['move', 'cancel', 'complete', 'reopen']), to: z.string(), from: z.string(), required: z.string().array().optional(),

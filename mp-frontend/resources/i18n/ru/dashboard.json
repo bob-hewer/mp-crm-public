@@ -1,7 +1,7 @@
 {
   "dashboard.currentRecord": "Текущая запись",
-  "dashboard.pipelineHistory": "История воронки",
-  "dashboard.pipeline": "Воронка",
+  "dashboard.pipelineHistory": "История пайплайна",
+  "dashboard.pipeline": "Пайплайн",
   "dashboard.stage": "Стадия назначения",
   "dashboard.allStages": "Все стадии",
   "dashboard.operation": "Показатель",
@@ -11,7 +11,7 @@
   "dashboard.seconds": "с",
   "dashboard.from": "Вход на стадию с (включительно)",
   "dashboard.to": "Вход на стадию до (исключая границу)",
-  "dashboard.invalidHistory": "Проверьте воронку, стадию и границы периода.",
+  "dashboard.invalidHistory": "Проверьте пайплайн, стадию и границы периода.",
   "dashboard.noHistory": "Нет данных об истории стадий.",
   "dashboard.partialHistory": "История стадий неполная. Учтены только известные посещения.",
   "dashboard.home": "Главная",

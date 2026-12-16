@@ -432,6 +432,22 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 	check(1)
 }
 
+func TestPipelineNamedSingleGraph(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(pipelineDeal, `"pipeline":{"field":"stage",`, `"pipeline":{"field":"stage","key":"sale","label":"Sales",`, 1)
+	r, _, actor := recordFixture(t, pipelineFiles(spec))
+	schema, err := r.RecordSchema(ctx, actor, "Deal")
+	if err != nil || len(schema.Pipelines) != 1 || schema.Pipelines[0].Label != "Sales" || schema.Pipelines[0].Key != "sale" ||
+		schema.Pipelines[0].Selector != "" {
+		t.Fatal(schema.Pipelines, err)
+	}
+	row := fCreate(t, r, actor, "Deal", map[string]any{"name": "First sale"})
+	state, err := r.Pipeline(ctx, actor, records.Ref{Object: "Deal", ID: row.ID}, 0)
+	if err != nil || state.Pipeline != "sale" {
+		t.Fatal(state, err)
+	}
+}
+
 func TestPipelineSelectionAndHistoryMetrics(t *testing.T) {
 	ctx := t.Context()
 	spec := strings.Replace(pipelineDeal, `"fields":{`, `"fields":{"flow":{"type":"enum","settings":{"defaultValue":"sale","options":[{"key":"sale","label":"Sales"},{"key":"support","label":"Support"}]}},`, 1)

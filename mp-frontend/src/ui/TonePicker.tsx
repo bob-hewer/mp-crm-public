@@ -28,18 +28,20 @@ export function TonePicker({ label, paletteLabel, tone, palettes, onChange }: Pr
   )
 }
 
-export function ToneRow({ label, tone, onChange, children }: RowProps & { children: ReactNode }) {
+export function ToneRow({ label, tone, onChange, children, inherited }: RowProps & { children: ReactNode; inherited?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
       <div className="me-auto w-32">
-        <div className="font-medium">{label}</div>
-        <div className="font-mono opacity-75">{colorName(tone)}</div>
+        {inherited ?? <>
+          <div className="font-medium">{label}</div>
+          <div className="font-mono opacity-75">{colorName(tone)}</div>
+        </>}
       </div>
       {children}
       <div role="group" aria-label={label} className="flex min-w-[250px] flex-1 gap-0.5">
         {shades.map(shade => {
           const candidate = { ...tone, shade }
-          const selected = shade === tone.shade
+          const selected = inherited === undefined && shade === tone.shade
           const light = shade === 'white' || Number(shade) <= 400
           return (
             <Hint key={shade} content={colorName(candidate)} trigger={

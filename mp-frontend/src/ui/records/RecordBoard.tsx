@@ -9,6 +9,7 @@ export type BoardColumn<T> = {
   id: string
   label: string
   color?: string
+  tint?: string
   heading: ReactNode
   summary?: ReactNode
   total?: number
@@ -60,11 +61,12 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width }: {
   return (
     <section ref={ref} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
+        ...column.tint && { '--color-record-lane': 'color-mix(in srgb, ' + column.tint + ' 12%, var(--color-elevated))' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
       className={`min-h-56 w-72 min-w-72 flex-1 rounded-lg p-2 ${colorTransition} ${isDropTarget
-        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
+        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : column.tint ? 'bg-(--color-record-lane)' : 'bg-elevated'}`}>
       <header className="mb-3 flex flex-wrap items-center gap-1.5 px-1 pt-1">
-        <h2>{column.heading}</h2>
+        <h2 className="min-w-0 max-w-full">{column.heading}</h2>
         <span className={`text-muted ${textClasses('small')}`}>{column.total ?? column.records.length}</span>
         <span className={`ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
       </header>

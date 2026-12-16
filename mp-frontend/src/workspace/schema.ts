@@ -9,6 +9,7 @@ import enTasks from '../../resources/i18n/en/tasks.json'
 import ruTasks from '../../resources/i18n/ru/tasks.json'
 import type { RecordValues } from '../records'
 import { cardAnalytics, totalOperation } from './dashboard-source'
+import { defaultPipelineLabel } from './pipeline'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
 export const catalog = z.object({
@@ -332,18 +333,39 @@ export function factoryFieldCaption(object: string, key: string, locale: string)
   return factoryCaptions(object, locale)?.field(key)
 }
 
+// The manager and record schema receive installation translations in different
+// places. Resolve them before applying any built-in caption or authored label.
+export function localizedFieldCaption(object: string, key: string, locale: string, label: unknown, translated: unknown, tags = false) {
+  if (typeof translated === 'string' && translated) return translated
+  const tasks = locale === 'ru' ? ruTasks : enTasks
+  if (tags) return tasks['tasks.field.tags']
+  const builtin = (language: string) => factoryFieldCaption(object, key, language) ??
+    (key === 'name' || key === 'status' ? (language === 'ru' ? ruTasks : enTasks)[`tasks.field.${key}`] : undefined)
+  if (!label || label === key || label === builtin('en') || label === builtin('ru')) return builtin(locale)
+}
+
+export function localizedObjectCaptions(item: Pick<CatalogItem, 'object' | 'label' | 'pluralLabel' | 'translations'>, locale: string) {
+  const labels = item.translations?.[locale]
+  const fallback = factoryCaptions(item.object, locale)
+  const label = labels?.label || item.label
+  const pluralLabel = labels?.pluralLabel || item.pluralLabel
+  if (fallback) return { label: label || fallback.label, pluralLabel: pluralLabel || label || fallback.pluralLabel }
+  return { label, pluralLabel }
+}
+
+export function translatedOptionLabel(option: NonNullable<FieldInfo['settings']>[string], locale: string) {
+  if (!option || typeof option !== 'object' || Array.isArray(option)) return
+  const labels = option.labels
+  if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return
+  const name = labels[locale]
+  if (typeof name === 'string' && name) return name
+  if (locale === 'en' && labels.ru && typeof option.key === 'string') return englishOptionName(option.key)
+}
+
 // Keep the source response in the query cache. A language switch can then
 // select new labels without replacing technical keys or refetching schemas.
 export function translateCatalog(data: z.infer<typeof catalog>, locale: string) {
-  return { ...data, items: data.items.map(item => {
-    const labels = item.translations?.[locale]
-    const fallback = factoryCaptions(item.object, locale)
-    if (fallback) {
-      const label = labels?.label || item.label
-      return { ...item, label: label || fallback.label, pluralLabel: labels?.pluralLabel || item.pluralLabel || label || fallback.pluralLabel }
-    }
-    return labels ? { ...item, ...labels } : item
-  }) }
+  return { ...data, items: data.items.map(item => ({ ...item, ...localizedObjectCaptions(item, locale) })) }
 }
 
 export function translateSchema(data: Schema, locale: string): Schema {
@@ -351,9 +373,7 @@ export function translateSchema(data: Schema, locale: string): Schema {
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
-    const label = typeof translated === 'string' ? translated :
-      key === data.tagField ? (locale === 'ru' ? ruTasks : enTasks)['tasks.field.tags'] :
-        !field.settings?.label ? factoryFieldCaption(data.object, key, locale) : undefined
+    const label = localizedFieldCaption(data.object, key, locale, field.settings?.label, translated, key === data.tagField)
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
     if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
       const text = locale === 'ru' ? ruPlanning : enPlanning
@@ -367,11 +387,8 @@ export function translateSchema(data: Schema, locale: string): Schema {
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
         if (option && typeof option === 'object' && !Array.isArray(option)) {
-          const labels = option.labels
-          const name = labels && typeof labels === 'object' && !Array.isArray(labels) && labels[locale]
-          if (typeof name === 'string' && name) return { ...option, label: name }
-          if (locale === 'en' && labels && typeof labels === 'object' && !Array.isArray(labels) &&
-            labels.ru && typeof option.key === 'string') return { ...option, label: englishOptionName(option.key) }
+          const name = translatedOptionLabel(option, locale)
+          if (name) return { ...option, label: name }
         }
         if (!task && !resourceKind) return option
         const key = typeof option === 'string' ? option :
@@ -386,5 +403,16 @@ export function translateSchema(data: Schema, locale: string): Schema {
       fields[key] = { ...field, settings: { ...fields[key].settings, options } }
     }
   }
-  return { ...data, fields }
+  if (!data.pipelines?.length) return { ...data, fields }
+  // All variants share the selector. A bare option key has no caption of its
+  // own, so it must not replace a name already supplied by the pipeline.
+  const selector = data.pipelines[0].selector
+  const captions = new Map(selector && fields[selector]
+    ? options(fields[selector]).map(item => [item.key, item.label]) : [])
+  const pipelines = data.pipelines.map(graph => {
+    const translated = captions.get(graph.key)
+    if (translated && translated !== graph.key) return { ...graph, label: translated }
+    return graph.label ? graph : { ...graph, label: graph.selector ? graph.key : defaultPipelineLabel(locale) }
+  })
+  return { ...data, fields, pipelines }
 }

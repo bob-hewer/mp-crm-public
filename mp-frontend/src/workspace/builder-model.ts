@@ -1,8 +1,12 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
+import enBuilder from '../../resources/i18n/en/builder.json'
+import ruBuilder from '../../resources/i18n/ru/builder.json'
+import enPipelines from '../../resources/i18n/en/pipelines.json'
+import ruPipelines from '../../resources/i18n/ru/pipelines.json'
 import { requestRaw, type RecordValues } from '../records'
-import { optionKey, type CatalogOption } from '../ui/catalog-model'
-import { factoryCaptions, factoryFieldCaption, objectKey, type FieldInfo } from './schema'
+import { englishOptionName, optionKey, type CatalogOption } from '../ui/catalog-model'
+import { factoryCaptions, factoryFieldCaption, localizedFieldCaption, localizedObjectCaptions, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
   path: z.string(), editable: z.boolean(), value: z.json().optional(),
@@ -41,6 +45,11 @@ export const manager = z.object({
       attributes: z.object({ suffix: z.string(), role: z.string().optional(), kind: z.string(), storage: z.string() }).array(),
     }).optional(),
   }).array(),
+}).transform(data => {
+  // Keep the key reserved even though neither manager tab lists deleted objects.
+  const deletedKeys = data.objects.filter(item => setting(item, 'deleted')?.value === true).map(item => item.key)
+  return { ...data, objects: data.objects.filter(item => setting(item, 'deleted')?.value !== true),
+    ...deletedKeys.length && { deletedKeys } }
 })
 export const review = z.object({ revision, candidate: revision, objects: managerObject.array() })
 export const receipt = z.object({ revision })
@@ -124,6 +133,87 @@ export function priorityCatalog(list?: Manager['optionCatalogs'][string]) {
   return list?.factoryObject === 'Task' && list.factoryField === 'priority'
 }
 
+export function translation(settings: Settings | undefined, locale: string) {
+  return objectValue(objectValue(settings?.translations)[locale])
+}
+
+export function withTranslation(settings: Settings, locale: string, key: string, value: Settings[string] | undefined) {
+  const next = withSetting(translation(settings, locale), key, value)
+  const messages = withSetting(objectValue(settings.translations), locale, Object.keys(next).length ? next : undefined)
+  return withSetting(settings, 'translations', Object.keys(messages).length ? messages : undefined)
+}
+
+export function withFieldTranslation(settings: Settings, locale: string, key: string, label: string) {
+  const fields = withSetting(objectValue(translation(settings, locale).fields), key, label)
+  return withTranslation(settings, locale, 'fields', Object.keys(fields).length ? fields : undefined)
+}
+
+// Use the published projection so clearing the input while typing cannot
+// switch a translated caption back to the underlying English label.
+export function captionTarget(item: ObjectSummary | undefined, locale: string, key: string, field = false) {
+  const property = setting(item, 'translations')
+  const current = objectValue(objectValue(property?.value)[locale])
+  const explicit = Object.hasOwn(field ? objectValue(current.fields) : current, key)
+  if (!property?.editable) return explicit ? 'readonly' : 'base'
+  return locale === 'ru' || explicit ? 'translation' : 'base'
+}
+
+function text(value: Settings[string] | undefined) {
+  return typeof value === 'string' ? value : undefined
+}
+
+function generatedCaptions(locale: string) {
+  const b = locale === 'ru' ? ruBuilder : enBuilder
+  const pipeline = locale === 'ru' ? ruPipelines : enPipelines
+  return {
+    scheduleStart: b['builder.scheduleStartField'], scheduleEnd: b['builder.scheduleEndField'],
+    scheduleDuration: b['builder.scheduleDurationField'], scheduleAllDay: b['builder.scheduleAllDayField'],
+    scheduleDeadline: b['builder.taskDeadlineField'], priority: b['builder.priorityEnabled'], stage: pipeline.stage, pipeline: pipeline.title,
+  }
+}
+
+const generatedNames = { en: generatedCaptions('en'), ru: generatedCaptions('ru') }
+type GeneratedField = keyof typeof generatedNames.en
+
+export function fieldCaption(item: ObjectSummary, field: FieldSummary, locale: string, draft?: Definition) {
+  const key = field.key
+  const property = setting(field, 'label')
+  const label = text(property?.editable ? draft?.fields?.[key]?.settings?.label ?? property.value : property?.value)
+  const messages = setting(item, 'translations')
+  const translations = messages?.editable ? draft?.settings?.translations ?? messages.value : messages?.value
+  const translated = objectValue(objectValue(objectValue(translations)[locale]).fields)[key]
+  return resolveCaption(item.key, key, locale, label, translated)
+}
+
+export function definitionFieldCaption(object: string, definition: Definition, key: string, locale: string) {
+  const translated = objectValue(translation(definition.settings, locale).fields)[key]
+  return resolveCaption(object, key, locale, text(definition.fields?.[key]?.settings?.label), translated)
+}
+
+function resolveCaption(object: string, key: string, locale: string, label: string | undefined, translated: unknown) {
+  const name = localizedFieldCaption(object, key, locale, label, translated, key === 'tags')
+  if (name) return name
+  if (Object.hasOwn(generatedNames.en, key)) {
+    const base = key as GeneratedField
+    if (!label || label === key || label === generatedNames.en[base] || label === generatedNames.ru[base]) {
+      return generatedNames[locale === 'ru' ? 'ru' : 'en'][base]
+    }
+  }
+  return label || key
+}
+
+export function managerObjectCaptions(item: ObjectSummary, locale: string) {
+  const translated = objectValue(objectValue(setting(item, 'translations')?.value)[locale])
+  const labels = localizedObjectCaptions({
+    object: item.key, label: text(setting(item, 'label')?.value), pluralLabel: text(setting(item, 'pluralLabel')?.value),
+    translations: { [locale]: { label: text(translated.label), pluralLabel: text(translated.pluralLabel) } },
+  }, locale)
+  return {
+    ...item, displayName: labels.label, displayPlural: labels.pluralLabel,
+    fields: item.fields?.map(field => ({ ...field, displayName: fieldCaption(item, field, locale) })),
+  }
+}
+
 // These captions only decorate the visible manager summary. Never insert a
 // translated default into the authored definition sent for publication.
 export function managerCaptions(data: Manager, locale: string): Manager {
@@ -136,15 +226,15 @@ export function managerCaptions(data: Manager, locale: string): Manager {
     }
     return [id, { ...list, displayName }]
   }))
-  return { ...data, optionCatalogs, objects: data.objects.map(item => ({
-    ...item, fallback: factoryCaptions(item.key, locale)?.label,
-    fields: item.fields?.map(field => ({ ...field, fallback: factoryFieldCaption(item.key, field.key, locale) })),
-  })) }
+  return { ...data, optionCatalogs, objects: data.objects.map(item => managerObjectCaptions(item, locale)) }
 }
 
-export function caption(item: FieldSummary & { fallback?: string }) {
-  const label = setting(item, 'label')?.value
-  return typeof label === 'string' && label ? label : item.fallback || item.key
+export function caption(item: FieldSummary & { displayName?: string }) {
+  return item.displayName || text(setting(item, 'label')?.value) || item.key
+}
+
+export function pluralCaption(item: ObjectSummary & { displayPlural?: string }) {
+  return item.displayPlural || caption(item)
 }
 
 // Two independently imported lists may have the same name. Only disambiguate their display labels.
@@ -240,13 +330,41 @@ export function newField() {
     settings: {} as Settings,
   }
 }
-export type DraftField = ReturnType<typeof newField>
+export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField }
+export type NewTitle = { key: string; label?: string }
 
-export function conditionChoices(source: Definition, fields: DraftField[]) {
+export function titleName(title: NewTitle, locale: string) {
+  return title.label ?? (locale === 'ru' ? ruBuilder['builder.defaultTitle'] : englishOptionName(title.key))
+}
+
+// Keep localized labels in the editor. Only the publication document needs
+// the English base label and the matching installation overrides.
+export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added: DraftField[], locale: string, title?: DraftField) {
+  if (title) {
+    const key = title.key
+    doc.settings.titleField = key
+    if (key !== 'name') doc.settings.implicitName = false
+    if (locale === 'ru') {
+      doc.settings = withFieldTranslation(doc.settings, locale, key, title.label.trim())
+      doc.fields[key].settings = { ...doc.fields[key].settings, label: englishOptionName(key) }
+    }
+  }
+  for (const { key, automaticName, label } of added) {
+    const settings = doc.fields[key]?.settings
+    if (!automaticName || !settings) continue
+    const english = generatedNames.en[automaticName]
+    const russian = generatedNames.ru[automaticName]
+    settings.label = locale === 'ru' ? english : label.trim()
+    doc.settings = withFieldTranslation(doc.settings, 'ru', key, locale === 'ru' ? label.trim() : russian)
+  }
+}
+
+export function conditionChoices(source: Definition, fields: DraftField[], item: ObjectSummary | undefined, locale: string) {
   const result = new Map<string, string>()
   for (const [key, { type, settings }] of Object.entries(source.fields ?? {})) {
     if (type !== 'boolean' || settings?.archived || settings?.deleted) continue
-    result.set(key, typeof settings?.label === 'string' ? settings.label : key)
+    const field = item?.fields?.find(field => field.key === key)
+    result.set(key, field && item ? fieldCaption(item, field, locale, source) : typeof settings?.label === 'string' ? settings.label : key)
   }
   for (const { type, key, label } of fields) {
     if (type === 'boolean' && key) result.set(key, label || key)

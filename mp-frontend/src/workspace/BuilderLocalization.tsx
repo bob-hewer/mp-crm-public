@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { filterCatalog } from './BuilderCatalog'
-import { caption, objectValue, setting, withSetting, type Definition, type ObjectSummary, type Settings } from './builder-model'
+import { caption, objectValue, setting, translation, withTranslation, withFieldTranslation, type Definition, type ObjectSummary, type Settings } from './builder-model'
 
 function translated(value?: Settings[string]) {
   return typeof value === 'string' ? value : ''
@@ -38,13 +38,10 @@ export function BuilderLocalization({ dark, item, draft, update }: {
   const { b, i18n } = useBuilderLabels(dark)
   const [locale, select] = useState(i18n.locale)
   const [query, search] = useState('')
-  const translations = objectValue(draft.settings?.translations)
-  const current = objectValue(translations[locale])
+  const current = translation(draft.settings, locale)
   const fields = objectValue(current.fields)
   const set = (key: string, value?: Settings[string]) => {
-    const next = withSetting(current, key, value)
-    const messages = withSetting(translations, locale, Object.keys(next).length ? next : undefined)
-    update({ ...draft, settings: withSetting(draft.settings ?? {}, 'translations', Object.keys(messages).length ? messages : undefined) })
+    update({ ...draft, settings: withTranslation(draft.settings ?? {}, locale, key, value) })
   }
   const eligible = (item.fields ?? []).filter(field => field.open && setting(field, 'label') &&
     !setting(field, 'archived')?.value && !setting(field, 'deleted')?.value)
@@ -63,8 +60,7 @@ export function BuilderLocalization({ dark, item, draft, update }: {
         text.toLocaleLowerCase(locale).includes(query.trim().toLocaleLowerCase(locale)))).map(field =>
         <TextEntry key={field.key} dark={dark} label={caption(field) + ' · ' + field.key}
           value={translated(fields[field.key])} required={false} change={text => {
-            const next = withSetting(fields, field.key, text)
-            set('fields', Object.keys(next).length ? next : undefined)
+            update({ ...draft, settings: withFieldTranslation(draft.settings ?? {}, locale, field.key, text) })
           }} />)}
     </div>
   </>

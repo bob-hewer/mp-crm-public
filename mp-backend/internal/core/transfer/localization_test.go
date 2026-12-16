@@ -151,3 +151,71 @@ func TestLegacyCalendarCaptions(t *testing.T) {
 		t.Fatal(err, b.Warnings)
 	}
 }
+
+func TestLegacySelectedCaptionsWithoutOverrides(t *testing.T) {
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	sections := map[string][]byte{
+		"entity:Contact": []byte(`{"key":"Contact","formatVersion":2,"titleField":"name",
+			"fields":{"name":{"type":"short_text"},"from":{"type":"datetime"},"due":{"type":"datetime"}},
+			"ui":{"schedule":{"mapping":{"startField":"from"}},"taskDeadlineField":"due"}}`),
+	}
+	candidate := publishEntities(t, current, files, sections)
+	ru := candidate.Translations("Contact")["ru"]
+	if ru.Label != "Контакт" || ru.Fields["name"] != "Имя" || ru.Fields["from"] != "Начало" || ru.Fields["due"] != "Крайний срок" {
+		t.Fatal(ru)
+	}
+}
+
+func TestRestoreArchiveManagerCaptions(t *testing.T) {
+	files := fstest.MapFS{}
+	current := entityCatalog(t, files)
+	sections := pipelineSections()
+	owner := records.NewID()
+	sections["access"] = []byte(`{}`)
+	sections["records:User"] = entityJSON(map[string]any{
+		owner: map[string]any{"identity": map[string]string{"id": owner}, "relations": map[string]any{},
+			"values": map[string]any{"isSystemAdministrator": true, "record_id": owner}},
+	})
+	entity, err := sectionRows(sections, "entity:Deal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := property(entity, "fields")
+	fields["begin"] = map[string]string{"type": "datetime"}
+	fields["due"] = map[string]string{"type": "datetime"}
+	entity["ui"] = map[string]any{"schedule": map[string]any{"mapping": map[string]string{"startField": "begin"}}, "taskDeadlineField": "due"}
+	sections["entity:Deal"] = entityJSON(entity)
+	sections["translations"] = []byte(`{
+		"en":{"entities":{"Deal":{"singular":"Deal","fields":{"name":"Name","status":"Status"}}}},
+		"ru":{"entities":{"Deal":{"singular":"Сделка","plural":"Сделки","fields":{"name":"Название","status":"Этап"}}}}
+	}`)
+	archive := Archive{sections: sections}
+	plan, err := archive.prepareRestore(current, records.NewID())
+	if err != nil {
+		t.Fatal(err, records.ValidationIssues(err))
+	}
+	candidate := publishDefinitions(t, current, files, plan.ImportDefinitions)
+	for _, object := range candidate.ManagerView().Objects {
+		if object.Key != "Deal" {
+			continue
+		}
+		for _, prop := range object.Properties {
+			if prop.Path != "/settings/translations" {
+				continue
+			}
+			var labels map[string]metadata.Translation
+			if err := json.Unmarshal(prop.Value, &labels); err != nil {
+				t.Fatal(err)
+			}
+			ru := labels["ru"]
+			if ru.Label != "Сделка" || ru.PluralLabel != "Сделки" || ru.Fields["name"] != "Название" ||
+				ru.Fields["status"] != "Этап" || ru.Fields["begin"] != "Начало" || ru.Fields["due"] != "Крайний срок" ||
+				labels["en"].Label != "Deal" || labels["en"].Fields["status"] != "Status" {
+				t.Fatal(labels)
+			}
+			return
+		}
+	}
+	t.Fatal("restored captions absent from manager")
+}

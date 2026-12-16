@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { objectValue, relation, type Definition, type Manager, type Settings } from './builder-model'
-import { options } from './schema'
+import { defaultPipelineLabel } from './pipeline'
+import { options, translatedOptionLabel } from './schema'
 
 export const kinds = ['start', 'normal', 'success', 'failure'] as const
 const limits = { wip: z.int().optional(), perAssignee: z.int().optional() }
@@ -19,19 +21,36 @@ const alternative = z.strictObject({
   key: z.string(), assignee: z.string().optional(), ...limits, stages: stage.array(), transitions: transition.array(),
 })
 const graph = alternative.extend({
-  field: z.string(), key: z.string().optional(), selector: z.string().optional(), alternatives: alternative.array().optional(),
+  field: z.string(), key: z.string().optional(), label: z.string().optional(),
+  selector: z.string().optional(), alternatives: alternative.array().optional(),
 })
 export type Graph = z.infer<typeof graph>
 export type Stage = z.infer<typeof stage>
 export type Effect = z.infer<typeof effect>
 export type Transition = z.infer<typeof transition>
-type Labels = Record<typeof kinds[number] | 'stage', string>
+type Labels = Record<typeof kinds[number] | 'stage', string> & { pipeline?: { key: string; label: string } }
 
-export function readGraph(source: Definition, key?: string): Graph | undefined {
-  const root = graph.safeParse(source.settings?.pipeline).data
-  if (!root || !key || root.key === key) return root
+// Older single graphs have no authored identity. Keep their display name
+// localizable until the user renames them or adds a selector.
+export function pipelineRows(root: Graph | undefined, choices: CatalogOption[], locale: string) {
+  if (!root) return []
+  const names = new Map(choices.map(option => [option.key, optionLabel(option, locale)]))
+  return [root, ...(root.alternatives ?? [])].map(item => {
+    const key = item.key || 'main'
+    const label = root.selector ? names.get(key) || key : root.label || defaultPipelineLabel(locale)
+    return { key, label, stages: item.stages.length, transitions: item.transitions.length }
+  })
+}
+export type PipelineRow = ReturnType<typeof pipelineRows>[number]
+
+function selectGraph(root: Graph | undefined, key?: string): Graph | undefined {
+  if (!root || !key || (root.key || 'main') === key) return root
   const selected = root.alternatives?.find(other => other.key === key)
   return selected && { ...selected, field: root.field, selector: root.selector }
+}
+
+export function readGraph(source: Definition, key?: string): Graph | undefined {
+  return selectGraph(graph.safeParse(source.settings?.pipeline).data, key)
 }
 
 export function writeGraph(source: Definition, next: Graph): Definition {
@@ -41,7 +60,7 @@ export function writeGraph(source: Definition, next: Graph): Definition {
   if (root?.alternatives && next.key && next.key !== root.key) {
     // Replace just the selected graph. The shared fields and primary
     // graph stay at the root of the authored pipeline setting.
-    const { field, selector, alternatives, ...body } = next
+    const { field, selector, alternatives, label, ...body } = next
     next = { ...root, alternatives: root.alternatives.map(other =>
       other.key === body.key ? { ...body, key: other.key } : other) }
   }
@@ -49,21 +68,36 @@ export function writeGraph(source: Definition, next: Graph): Definition {
   return { ...source, settings: { ...source.settings, pipeline } }
 }
 
-export function addPipeline(source: Definition, key: string, label: string, primary: string, selectorLabel: string, catalogs?: Catalogs) {
+export function renamePipeline(source: Definition, key: string, label: string, locale: string, catalogs?: Catalogs) {
   const root = readGraph(source)
-  if (!root || root.key === key || root.alternatives?.some(item => item.key === key)) return source
+  if (!root || !selectGraph(root, key)) return source
+  if (!root.selector) return writeGraph(source, { ...root, key, label })
+  const field = source.fields?.[root.selector]
+  const { values, editable } = pipelineOptions(source, root.selector, catalogs)
+  if (!field || !editable) return source
+  const options = values.map(value => {
+    if (choiceKey(value) !== key) return value
+    return renameOption(value, key, label, locale)
+  })
+  return { ...source, fields: { ...source.fields, [root.selector]: { ...field, settings: { ...field.settings, options } } } }
+}
+
+export function addPipeline(source: Definition, key: string, label: string, selectorLabel: string, catalogs?: Catalogs) {
+  const root = readGraph(source)
+  if (!root || selectGraph(root, key)) return source
   let selector = root.selector ?? 'pipeline'
   if (!root.selector) {
     for (let i = 2; source.fields?.[selector]; i++) selector = 'pipeline' + i
   }
-  const first = root.key ?? 'main'
+  const first = root.key || 'main'
   const field = source.fields?.[selector]
   const { values, canAppend } = pipelineOptions(source, selector, catalogs)
   const choice = stageOptions(source, selector, catalogs).find(item => item.key === key)
   if (root.selector && (choice ? !choice.active : !canAppend)) return source
   let fields = source.fields
   if (!choice) {
-    const options = root.selector ? values : [{ key: first, label: primary }]
+    const options = root.selector ? values : [{ key: first, label: root.label || defaultPipelineLabel('en'),
+      ...!root.label && { labels: { ru: defaultPipelineLabel('ru'), en: defaultPipelineLabel('en') } } }]
     const settings = { ...field?.settings, label: field?.settings?.label ?? selectorLabel,
       defaultValue: first, options: [...options, { key, label }] }
     fields = { ...fields, [selector]: { ...field, type: 'enum', settings } }
@@ -75,7 +109,8 @@ export function addPipeline(source: Definition, key: string, label: string, prim
   if (!start) return source
   const transitions = stages.filter(terminal).map(stage => ({ from: start.key, to: stage.key }))
   return writeGraph({ ...source, fields }, {
-    ...root, selector, key: first, alternatives: [...(root.alternatives ?? []), { key, stages, transitions }],
+    ...root, selector, key: first, label: undefined,
+    alternatives: [...(root.alternatives ?? []), { key, assignee: defaultAssignee(source), stages, transitions }],
   })
 }
 
@@ -95,13 +130,24 @@ export function pipelineOptions(source: Definition, key: string, catalogs?: Cata
   const values = Array.isArray(settings?.options) ? settings.options : list?.options ?? []
   const editable = linked ? !!list && !list.multiUse && !list.readOnly : Array.isArray(settings?.options)
   return {
-    values, linked, canAppend: editable && values.length < 1000,
+    values, linked, editable, canAppend: editable && values.length < 1000,
     locked: (id: string) => !editable || !!list?.options.some(value => choiceKey(value) === id),
   }
 }
 
-export function stageOptions(source: Definition, key: string, available?: Catalogs) {
-  const settings = { options: pipelineOptions(source, key, available).values }
+function renameOption(value: Settings[string], key: string, label: string, locale?: string) {
+  const option = objectValue(value)
+  if (!locale || !option.labels) return { ...option, key, label }
+  const labels = { ...objectValue(option.labels), [locale]: label }
+  return { ...option, key, label: locale === 'en' ? label : option.label ?? label, labels }
+}
+
+export function stageOptions(source: Definition, key: string, available?: Catalogs, locale?: string) {
+  const { values } = pipelineOptions(source, key, available)
+  const settings = { options: values.map(value => {
+    const label = locale && translatedOptionLabel(value, locale)
+    return label ? { ...objectValue(value), label } : value
+  }) }
   return options({ type: 'enum', settings, create: false, update: false, multiple: false, attributes: [] })
 }
 
@@ -117,9 +163,17 @@ export function eligibleFields(source: Definition, available?: Catalogs) {
 export function userFields(source: Definition) {
   return Object.entries(source.fields ?? {}).flatMap(([key, { type, settings }]) => {
     const target = relation.safeParse(source.relations?.[key]).data
-    return type === 'relation' && !settings?.archived && !settings?.deleted && !target?.inverseOf &&
+    return type === 'relation' && !settings?.archived && !settings?.deleted && !settings?.systemManaged &&
+      (!settings?.editability || settings.editability === 'editable') && !target?.inverseOf &&
       target?.targets.length === 1 && target.targets[0] === 'User' ? [key] : []
   })
+}
+
+// The imported assignee lives under Relations. Other User links can
+// represent completely different roles and require an explicit choice.
+export function defaultAssignee(source: Definition) {
+  const available = userFields(source)
+  return ['assignee', 'assign'].find(key => available.includes(key))
 }
 
 export function activatePipeline(source: Definition, field: string | undefined, labels: Labels, fieldOnly = false, available?: Catalogs) {
@@ -143,10 +197,11 @@ export function activatePipeline(source: Definition, field: string | undefined, 
       index === keys.length - 2 ? 'success' : 'normal',
   }))
   const transitions = keys.slice(0, -2).flatMap((from, i) => [{ from, to: keys[i + 1] }, { from, to: keys[keys.length - 1] }])
-  return writeGraph(source, { field, stages, transitions })
+  return writeGraph(source, { ...labels.pipeline, field, assignee: defaultAssignee(source), stages, transitions })
 }
 
-export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number, catalogs?: Catalogs) {
+export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number,
+  catalogs?: Catalogs, locale?: string) {
   const current = pipeline.stages.find(item => item.key === stage.key)
   const stages = pipeline.stages.filter(item => item !== current).map(item =>
     stage.kind !== 'normal' && item.kind === stage.kind ? { ...item, kind: current?.kind ?? 'normal' } : item)
@@ -156,13 +211,13 @@ export function saveStage(source: Definition, pipeline: Graph, stage: Stage, lab
   const settings = { ...field?.settings }
   const { values, canAppend, locked } = pipelineOptions(source, pipeline.field, catalogs)
   const index = values.findIndex(value => choiceKey(value) === stage.key)
-  const before = stageOptions(source, pipeline.field, catalogs).find(option => option.key === stage.key)
+  const before = stageOptions(source, pipeline.field, catalogs, locale).find(option => option.key === stage.key)
   if (!current && (before ? !before.active : !canAppend)) return source
   if (!locked(stage.key)) {
     const previous = values[index]
     if (!before || before.label !== label || (before.color ?? '') !== color) {
-      const updated = { ...(previous && !Array.isArray(previous) && typeof previous === 'object' ? previous : {}),
-        key: stage.key, label }
+      const updated = before?.label === label && typeof previous === 'object'
+        ? { ...objectValue(previous) } : renameOption(previous, stage.key, label, locale)
       if ('color' in updated) delete updated.color
       const options = [...values]
       options[index < 0 ? options.length : index] = { ...updated, ...(color && { color }) }

@@ -10,7 +10,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { usePreviewTheme } from '../ui/preview-theme'
 import { FieldEditor } from './BuilderFields'
 import { BuilderSettings } from './BuilderSettings'
-import { creationTypes, fieldProblem, newField, type Definition, type DraftField, type Manager } from './builder-model'
+import { creationTypes, fieldProblem, newField, type Definition, type DraftField, type Manager, type NewTitle } from './builder-model'
 
 const stage = '93150104-6193-4f82-9161-211792306466'
 const systemPriority = '32560892-a992-4ae3-96d2-5e7745fa0788'
@@ -36,6 +36,7 @@ function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en';
   const [fields, addFields] = useState<DraftField[]>([])
   const [name, rename] = useState(locale === 'ru' ? 'Заказ' : 'Order')
   const [key, setKey] = useState('Order')
+  const [firstTitle, setTitle] = useState<NewTitle>({ key: 'name' })
   const [open, show] = useState(true)
   const [field, save] = useState<DraftField>()
   const [catalogs, setCatalogs] = useState<Manager['optionCatalogs']>(() => ({
@@ -53,7 +54,8 @@ function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en';
       <ControlPortalContext.Provider value={portal}><FieldSet usage="admin" locale={locale}>
         <div className="mx-auto max-w-[960px]">
           {screen === 'settings' ? <BuilderSettings dark={dark} object={key} name={name} setKey={setKey} setName={rename}
-            draft={draft} update={update} fields={fields} addFields={addFields} catalogs={catalogs} allowed={allowed} checked={false} /> :
+            firstTitle={firstTitle} setTitle={setTitle} draft={draft} update={update} fields={fields} addFields={addFields}
+            catalogs={catalogs} allowed={allowed} checked={false} /> :
             <ButtonControl label={title} appearance={dialogSecondary(dark)} onClick={() => show(true)} />}
           {screen !== 'settings' && open && <FieldEditor key={screen} dark={dark} title={title} csrfToken="" fieldTypes={fieldTypes}
             types={creationTypes(fieldTypes, false)} initial={field ?? { ...newField(), type: screen }}

@@ -53,6 +53,9 @@ func CheckTransition(previous, next []byte) error {
 		if !ok {
 			return migrationRequired(key, fmt.Errorf("removing object %s requires a migration", key))
 		}
+		if old.Deleted() && !updated.Deleted() {
+			return metadata.AtObjectSource(key, metadata.InvalidSetting("reserved_name", nil, metadata.ErrInvalidChange))
+		}
 		if err := stableSettings(key, "", old.Settings, updated.Settings, nil); err != nil {
 			return fmt.Errorf("object %s: %w", key, err)
 		}
@@ -182,7 +185,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			// The SQL planner checks existing rows while installing each key.
 			continue
 		}
-		if ft == nil && key == "archived" {
+		if ft == nil && (key == "archived" || key == "deleted") {
 			continue
 		}
 		if ft == nil && key == "titleField" {

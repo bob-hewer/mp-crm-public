@@ -42,7 +42,9 @@ Effects target distinct writable fields. A `set` effect supplies a non-null `val
 
 ## Offer several pipelines
 
-The original single graph remains the primary one. To add alternatives, set the primary `key`, name a second fixed-option enum in `selector` and supply up to 29 `alternatives` in the same `settings.pipeline`. Each alternative has its own key, stages, transitions and optional assignee and limits. It inherits only the stage field and selector. The following setting uses `flow` with options `sales` (the default) and `support`, and the four stage options in the preceding example.
+A single graph accepts an optional `key` using the enum option key format and an optional `label` of up to 120 characters. The compiled key defaults to `main`. An absent label stays empty in the record schema so each client can supply the localized **Main pipeline** caption. Changing the name preserves the key. A multi-pipeline object uses labels from its selector options, including translations, as the sole source of names.
+
+The original single graph remains the primary one. To add alternatives, retain its effective `key`, move its label into the corresponding selector option, name a second fixed-option enum in `selector` and supply up to 29 `alternatives` in the same `settings.pipeline`. Each alternative has its own key, stages, transitions and optional assignee and limits. It inherits only the stage field and selector. The following setting uses `flow` with options `sales` (the default) and `support`, and the four stage options in the preceding example.
 
 ```json
 {
@@ -57,17 +59,19 @@ The original single graph remains the primary one. To add alternatives, set the 
 }
 ```
 
-In the builder, **Add pipeline** creates the selector when needed. The new graph starts with the primary start and two terminal options and direct edges to each outcome. It has no inherited workflow calls or effects. Use the pipeline picker to edit its rules before publishing. Changing a shared stage label or color affects all graphs that use the same option. Keys identify the graphs, independently of display names.
+In the builder, **Add pipeline** asks only for the new name and key. It creates the selector when needed, copying the first graph’s existing identity and supplying both default translations for an unnamed graph. The new graph starts with the primary start and two terminal options and direct edges to each outcome. It has no inherited workflow calls or effects. Open its row in the directory to edit its rules before publishing. Changing a shared stage label or color affects all graphs that use the same option. Keys identify the graphs, independently of display names.
 
-The [record schema](../../mp-backend/internal/postgres/record_schema.go) lists visible choices in `pipelines` with the primary graph first. Each choice includes `key`, `label`, `field`, `start`, ordered `stages` and, on multi-pipeline objects, `selector`. A single graph has an empty key. A create form offers the selector even when its layout predates the new field. API clients pass the selected key in the selector field at creation and omit the stage to let the writer assign the matching start. Existing records without a selection follow the primary graph. Include both that key and a null selector when filtering its records. A pipeline cannot be reassigned by editing a saved record. This keeps the applicable rules and visit history unambiguous. Publication checks every stored stage against the selected graph, including archived records.
+The [record schema](../../mp-backend/internal/postgres/record_schema.go) lists visible choices in `pipelines` with the primary graph first. Each choice includes `key`, `label`, `field`, `start`, ordered `stages` and, on multi-pipeline objects, `selector`. The public key identifies even a single graph. Internally the primary graph retains its original empty visit key, so existing visit history remains continuous when another graph is added. A create form offers the selector even when its layout predates the new field. API clients pass the selected key in the selector field at creation and omit the stage to let the writer assign the matching start. Existing records without a selection follow the primary graph. Include both that key and a null selector when filtering its records. A pipeline cannot be reassigned by editing a saved record. This keeps the applicable rules and visit history unambiguous. Publication checks every stored stage against the selected graph, including archived records.
 
 ## Edit a published object's pipeline
 
-The [object builder](../../mp-frontend/src/workspace/Builder.tsx) opens the Pipeline tab when the authored object permits changes to `settings.pipeline`. The [editor](../../mp-frontend/src/workspace/PipelineSettings.tsx) uses the builder's complete draft. Applying a dialog changes this draft only. Review and publish the object through the [metadata manager](GO_METADATA.md) to commit the graph and its enum together against the reviewed revision.
+The [object builder](../../mp-frontend/src/workspace/Builder.tsx) opens a [Pipelines directory](../../mp-frontend/src/workspace/BuilderPipelines.tsx) listing each graph’s name, API key and counts of stages and transitions. Open a row to edit its graph or use its rename command. The primary graph can be renamed before any alternative exists. Selector options owned by a shared or protected catalog retain the catalog’s editing rules. The [editor](../../mp-frontend/src/workspace/PipelineSettings.tsx) uses the builder's complete draft. Applying a dialog changes this draft only. Review and publish the object through the [metadata manager](GO_METADATA.md) to commit the graph and its enum together against the reviewed revision.
 
 On an empty object, create the field and the graph together or select a fixed enum. For an object with existing data, every card must already have an option in the graph, including cards in the trash. If no suitable field exists, add just the field, publish it, populate the records and then enable the pipeline. [Activation](../../mp-backend/internal/postgres/pipeline_store.go) rejects unmapped values and excess capacity. It never silently advances cards.
 
 The canvas, stage list and transition list edit the same graph. Select a node or arrow to edit it, or use the corresponding list with the keyboard. Connect the right handle of the source to the left handle of the target to draft a transition. A dashed arrow represents reopening. The browser arranges nodes with Dagre and keeps manual positions local to the diagram. Zoom, node positions and viewport changes do not affect the published definition.
+
+For per-user capacity the builder keeps any explicit assignee. When available, it proposes an eligible single User relation named `assignee` or `assign` and uses it for new graphs. These links appear under Relations. A graph without an eligible relation can still have an overall limit.
 
 Stage names and colors come from enum options. A shared catalog keeps ownership of its option metadata. Stage keys remain stable when labels change. Changing the start also updates an existing enum default. Removing a normal stage drops its incident transitions and retains its enum option. Move any cards still using that stage before publishing the removal. The editor warns about unreachable stages, duplicate edges and missing assignees. The server validates the complete graph, fields and current data.
 
@@ -111,7 +115,7 @@ An edge can list unique process keys in `hooks`. Publish each for the same objec
 
 ## Measure visits across records
 
-Use the [analytics endpoint](GO_PRESENTATION.md) with `pipelineMetric` in place of `measures` and `groupBy`. This example groups by the destination stage for visits that started in March in UTC. Use `kind: "metric"` for one aggregate. Omit `pipeline` for a single graph and supply its selector key on a multi-pipeline object. An optional `stage` limits the result to that stage.
+Use the [analytics endpoint](GO_PRESENTATION.md) with `pipelineMetric` in place of `measures` and `groupBy`. This example groups by the destination stage for visits that started in March in UTC. Use `kind: "metric"` for one aggregate. Supply the graph key in `pipeline`. A single graph also accepts an omitted key for existing reports. An optional `stage` limits the result to that stage.
 
 ```json
 {

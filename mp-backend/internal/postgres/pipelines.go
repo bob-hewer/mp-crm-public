@@ -98,12 +98,12 @@ func (t *recordTx) currentStage(ref records.Ref) (pipelines.State, metadata.RowS
 	plan := t.baseSelection(ref.Object)
 	needed := d.RequiredScopes("read") | d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate")
 	scope := t.scopeExpr(ref.Object, d, needed, &plan.args)
-	selector := "''::text"
+	selector := addArg(&plan.args, m.Key) + "::text"
 	if m.Selector != "" {
 		if !records.ReadableField(t.cat, t.actor, ref.Object, m.Selector) {
 			return state, 0, records.ErrForbidden
 		}
-		selector = "coalesce(o." + attr(m.Selector) + "," + addArg(&plan.args, m.Key) + ")"
+		selector = "coalesce(o." + attr(m.Selector) + "," + selector + ")"
 	}
 	stmt := "SELECT l.version,o." + attr(m.Field) + "," + selector + "," + scope + plan.tables + plan.from + " AND o.id=" + addArg(&plan.args, ref.ID)
 	var mask metadata.RowScopes

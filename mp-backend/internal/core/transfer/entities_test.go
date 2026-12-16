@@ -195,9 +195,6 @@ func TestImportedFieldCatalogNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = translateObjects(current, changes.Objects, sections, true); err != nil {
-		t.Fatal(err)
-	}
 	inline := map[string]json.RawMessage{"Order": changes.Objects["Order"]}
 	next := publishDefinitions(t, current, files, changes)
 	list := next.Definitions().OptionCatalogs[metadata.FieldCatalogID("Order", "status")]

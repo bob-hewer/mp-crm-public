@@ -176,6 +176,9 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 	for _, k := range slices.Sorted(maps.Keys(submitted.Settings)) {
 		raw := submitted.Settings[k]
 		if factoryObject {
+			if k == "deleted" {
+				return AtSourcePath("/settings/deleted", ErrChangeForbidden)
+			}
 			if _, standard := baseObjectSettings[k]; !standard && before.Settings[k] == nil {
 				_, declared := d.Protection["objects/"+object].Settings["/settings/"+escapePointer(k)]
 				if !declared {
@@ -252,6 +255,11 @@ func ObjectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) 
 // ManagerOverrides resolves submitted group identities against the active
 // revision, independently of any unaccepted changes on disk.
 func (c *Catalog) ManagerOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	for _, key := range slices.Sorted(maps.Keys(objects)) {
+		if c.ObjectDeleted(key) {
+			return nil, AtObjectSource(key, InvalidSetting("reserved_name", nil, ErrInvalidChange))
+		}
+	}
 	return objectOverrides(factory, custom, objects, c)
 }
 
@@ -262,6 +270,9 @@ func objectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage, 
 	}
 	out := map[string]json.RawMessage{}
 	for object, raw := range objects {
+		if active != nil && candidate.Objects[object].Deleted() && !active.ObjectSetting(object, "/settings/deleted").Editable {
+			return nil, AtObjectSource(object, AtSourcePath("/settings/deleted", ErrChangeForbidden))
+		}
 		out[object], err = encodeOverride(object, candidate.overrides[object], raw, active)
 		if err != nil {
 			return nil, err
