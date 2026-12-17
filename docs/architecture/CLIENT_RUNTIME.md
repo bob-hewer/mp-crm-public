@@ -406,6 +406,8 @@ The composer follows the [Go discussion contract](GO_COLLABORATION.md#discussion
 
 The [activity widgets](../../mp-frontend/src/workspace/Activity.tsx) fetch the authorized file tree and [history](GO_HISTORY.md#browser-history) independently. Opening a comment folder keeps the root record identity. History filters for field, action and author apply together and stay active on older pages. Resolve author and mention labels only for identities supplied by the server, with an authorized User read when visible.
 
+History passes the action and each changed field separately to the [card body](../../mp-frontend/src/ui/card/CardBody.tsx). It compares the visible values from the authorized snapshots and formats each pair with the field presenter. The field label opens a disclosure keyed by event and field. The values mount only while that change is expanded and wrap within the panel, including long descriptions. Opening a change requires no additional history request.
+
 ### Libraries available to features
 
 The [package manifest](../../mp-frontend/package.json) records direct versions. The [pnpm lockfile](../../mp-frontend/pnpm-lock.yaml) pins the dependency tree. The following libraries have consumers in the client or its examples.

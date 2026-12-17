@@ -206,6 +206,40 @@ it('refreshes service counts on a new record version and never carries a count i
   expect(calls).toHaveBeenCalledTimes(7)
 })
 
+it('reveals each changed field independently and keeps both description versions intact', async () => {
+  const description = { ...name, type: 'rich_text', settings: { label: 'Description' },
+    attributes: [{ key: 'description', role: 'value', kind: 'json', sortable: false }] }
+  const doc = (text: string) => ({ schemaVersion: 1, doc: {
+    type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  } })
+  const before = 'Before ' + 'a'.repeat(500)
+  const after = 'After ' + 'b'.repeat(500)
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{
+    eventId: 1, at: createdAt, action: 'update',
+    before: { name: 'Monday', description: doc(before) }, after: { name: 'Tuesday', description: doc(after) },
+  }] }))
+  mount(<Activity {...props} schema={{ ...schema, descriptionField: 'description', fields: { name, description } }} widget="history" />)
+  const entry = within(await screen.findByRole('listitem'))
+  expect(entry.getByText('Changed')).toBeVisible()
+  expect(entry.getByRole('time')).toHaveAttribute('datetime', new Date(createdAt).toISOString())
+  const title = entry.getByRole('button', { name: 'Subject', expanded: false })
+  const body = entry.getByRole('button', { name: 'Description', expanded: false })
+  expect(entry.queryByText(/Monday|Before|After/)).toBeNull()
+  body.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(body).toHaveAttribute('aria-expanded', 'true')
+  expect(entry.getByText(before + ' → ' + after)).toBeVisible()
+  expect(entry.queryByText(/Monday/)).toBeNull()
+  await userEvent.click(title)
+  expect(entry.getByText('Monday → Tuesday')).toBeVisible()
+  expect(entry.getByText(before + ' → ' + after)).toBeVisible()
+  body.focus()
+  await userEvent.keyboard(' ')
+  expect(body).toHaveAttribute('aria-expanded', 'false')
+  expect(entry.queryByText(/Before|After/)).toBeNull()
+  expect(entry.getByText('Monday → Tuesday')).toBeVisible()
+})
+
 it('preserves the field filter when paging the projected history', async () => {
   const paths: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
@@ -219,7 +253,9 @@ it('preserves the field filter when paging the projected history', async () => {
     }], nextBefore: 3 })
   })
   mount(<Activity {...props} widget="history" />)
-  expect(await screen.findByRole('listitem')).toHaveTextContent('Subject · Monday → Tuesday')
+  const first = within(await screen.findByRole('listitem'))
+  await userEvent.click(first.getByRole('button', { name: 'Subject', expanded: false }))
+  expect(first.getByText('Monday → Tuesday')).toBeVisible()
   const filter = screen.getByRole('button', { name: 'Filter' })
   expect(filter).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(filter)
@@ -229,8 +265,10 @@ it('preserves the field filter when paging the projected history', async () => {
   expect(filter).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(await screen.findByRole('button', { name: 'More' }))
   await waitFor(() => expect(paths).toContain(root + '/history?field=name&before=3'))
-  expect(await screen.findByText(/Subject · Sunday → Monday/)).toBeVisible()
-  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
+  const older = within(screen.getAllByRole('listitem')[1])
+  await userEvent.click(older.getByRole('button', { name: 'Subject', expanded: false }))
+  expect(older.getByText('Sunday → Monday')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
   expect(screen.queryByRole('listitem')).toBeNull()

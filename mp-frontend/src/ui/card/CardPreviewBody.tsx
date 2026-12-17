@@ -146,7 +146,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
     files: { name: t('attachments'), count: graph.count, keepMounted: true,
       content: <CardFiles entries={graph.entries} t={t} dark={dark} locale={locale} /> },
     history: layout.historyTab && { name: t('history'), count: history.length,
-      content: <div className="pt-3"><Activity date={date} items={history} /></div> },
+      content: <div className="pt-3"><Activity date={date} items={history} dark={dark} /></div> },
   }
   const details = (
     <Section {...section} title={t('info')} expanded={!task}>

@@ -1,5 +1,5 @@
 import { animate } from 'motion'
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { verticalScrollRanges } from '../wheel-scroll'
 
 type ElementRef = RefObject<HTMLDivElement | null>
@@ -22,12 +22,14 @@ type ScrollLayout = {
 }
 
 export function useDescriptionScroll({ view, area, strip, gap, minimum }: ScrollLayout) {
+  const reveal = useRef<() => void>(undefined)
   useLayoutEffect(() => {
     const viewport = view.current
     const description = area?.current
     const main = description?.parentElement
     const tabs = strip?.current
-    if (!description || !viewport || !main) return
+    const panels = tabs?.parentElement
+    if (!viewport) return
 
     let before = 0
     let available = 0
@@ -37,6 +39,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     let slide: { target: number; stop: () => void } | undefined
 
     const fit = (position: number) => {
+      if (!description) return
       // The reading path gives the editor just the space freed by upper
       // fields. Returning to the first field always restores the fitted size.
       const capacity = available + Math.min(shortcut?.start ?? position, before)
@@ -55,6 +58,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       }
     }
     const measure = () => {
+      if (!description || !main) return
       const block = main.getBoundingClientRect()
       const box = description.getBoundingClientRect()
       const upper = Math.round(box.top - block.top - inset)
@@ -71,9 +75,82 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       const position = viewport.scrollTop
       if (shortcut && !slide && position <= shortcut.start) shortcut = undefined
       fit(position)
+      if (panels) {
+        // A shorter tab must not make the browser clamp scrollTop and push
+        // the strip down. Keep only the space currently visible below it.
+        const top = Math.max(0, panels.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        const height = position ? Math.max(0, viewport.clientHeight - top) : 0
+        const minHeight = height ? height + 'px' : ''
+        if (panels.style.minHeight !== minHeight) panels.style.minHeight = minHeight
+      }
     }
 
-    const documentScroller = () => description.querySelector<HTMLElement>('[data-description-text]')
+    const move = (target: number, smooth: boolean) => {
+      const position = viewport.scrollTop
+      if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        viewport.scrollTop = target
+        scrolled()
+        return
+      }
+      const motion = animate(0, 1, {
+        duration: 0.16, ease: 'easeOut',
+        onUpdate(progress) {
+          if (!slide) return
+          viewport.scrollTop = position + (slide.target - position) * progress
+          fit(viewport.scrollTop)
+        },
+        onComplete() {
+          slide = undefined
+          scrolled()
+        },
+      })
+      slide = { target, stop: () => motion.stop() }
+    }
+
+    // Only an explicit tab activation requests a reveal. Let React commit
+    // the selected panel, then include any content that finishes loading.
+    let frame = 0
+    let following = false
+    const revealPanel = () => {
+      frame = 0
+      if (!panels) return
+      const box = panels.getBoundingClientRect()
+      const top = viewport.getBoundingClientRect().top
+      // Fit the last item when possible. A taller panel starts at its first
+      // item, with the tab strip pinned just under the record title.
+      const distance = Math.min(box.top - top, box.bottom - top - viewport.clientHeight)
+      if (distance < 0.5) return
+      const position = viewport.scrollTop
+      const target = Math.round(position + distance)
+      if (slide?.target === target) return
+      slide?.stop()
+      slide = undefined
+      if (description && !shortcut && position <= before) {
+        shortcut = { start: position, height: description.clientHeight }
+      }
+      move(target, true)
+    }
+    const queueReveal = () => {
+      if (following && !frame) frame = requestAnimationFrame(revealPanel)
+    }
+    const content = new ResizeObserver(queueReveal)
+    reveal.current = () => {
+      if (!panels) return
+      following = true
+      content.observe(panels)
+      queueReveal()
+    }
+    function cancelReveal() {
+      if (!following) return
+      following = false
+      content.disconnect()
+      cancelAnimationFrame(frame)
+      frame = 0
+      slide?.stop()
+      slide = undefined
+    }
+
+    const documentScroller = () => description?.querySelector<HTMLElement>('[data-description-text]')
     const readBy = (text: HTMLElement, delta: number) => {
       // Spend the same delta across boundaries. Large wheel steps and
       // trackpad momentum can cross several stages in one event.
@@ -95,7 +172,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
 
     // Growing the editor transfers distance from the document to the card.
     // Count each pixel once, including text already read before a tab shortcut.
-    verticalScrollRanges.set(viewport, {
+    if (description) verticalScrollRanges.set(viewport, {
       read() {
         const text = documentScroller()
         const read = text?.scrollTop ?? 0
@@ -103,6 +180,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
         return { top: viewport.scrollTop + read, height: viewport.scrollHeight + extra }
       },
       scrollBy(delta) {
+        cancelReveal()
         const text = documentScroller()
         if (!text) return viewport.scrollBy(0, delta)
         if (shortcut) {
@@ -131,7 +209,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       // gesture to the card even when the editor moves under the pointer.
       const enter = !shortcut && delta > 0 && tabs?.contains(event.target) && position <= before &&
         position < viewport.scrollHeight - viewport.clientHeight
-      if (enter) shortcut = { start: position, height: description.clientHeight }
+      if (enter && description) shortcut = { start: position, height: description.clientHeight }
       if (shortcut) {
         event.preventDefault()
         const step = Math.min(200, Math.round(viewport.clientHeight * 0.28))
@@ -147,24 +225,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
           slide = undefined
         }
         const target = snapBack ? shortcut.start : position + (enter ? Math.max(delta, step) : delta)
-        if ((!enter && !snapBack) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          viewport.scrollTop = target
-          scrolled()
-          return
-        }
-        const motion = animate(0, 1, {
-          duration: 0.16, ease: 'easeOut',
-          onUpdate(progress) {
-            if (!slide) return
-            viewport.scrollTop = position + (slide.target - position) * progress
-            fit(viewport.scrollTop)
-          },
-          onComplete() {
-            slide = undefined
-            scrolled()
-          },
-        })
-        slide = { target, stop: () => motion.stop() }
+        move(target, !!enter || snapBack)
         return
       }
       if (position > before && delta > 0) {
@@ -182,18 +243,30 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     measure()
     const observer = new ResizeObserver(measure)
     for (const element of [viewport, main, description, tabs]) if (element) observer.observe(element)
-    viewport.dataset.scrollGroupY = ''
+    if (description) {
+      viewport.dataset.scrollGroupY = ''
+      viewport.addEventListener('wheel', wheel, { passive: false })
+    }
     viewport.addEventListener('scroll', scrolled)
-    viewport.addEventListener('wheel', wheel, { passive: false })
+    viewport.addEventListener('wheel', cancelReveal, { capture: true, passive: true })
+    viewport.addEventListener('pointerdown', cancelReveal, true)
+    viewport.addEventListener('keydown', cancelReveal, true)
     return () => {
+      reveal.current = undefined
+      cancelReveal()
       slide?.stop()
       observer.disconnect()
+      panels?.style.removeProperty('min-height')
+      viewport.removeEventListener('wheel', cancelReveal, true)
+      viewport.removeEventListener('pointerdown', cancelReveal, true)
+      viewport.removeEventListener('keydown', cancelReveal, true)
       verticalScrollRanges.delete(viewport)
       delete viewport.dataset.scrollGroupY
       viewport.removeEventListener('scroll', scrolled)
       viewport.removeEventListener('wheel', wheel)
-      description.style.removeProperty('--description-limit')
-      description.style.removeProperty('margin-block-start')
+      description?.style.removeProperty('--description-limit')
+      description?.style.removeProperty('margin-block-start')
     }
   }, [view, area, strip, gap, minimum])
+  return () => reveal.current?.()
 }

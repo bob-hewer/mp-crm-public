@@ -3888,7 +3888,10 @@ test('comments retry the same submission and history shows both values in the ca
   await card.getByRole('tab', { name: 'History' }).click()
   const history = card.getByRole('tabpanel', { name: 'History' })
   const change = history.getByRole('listitem')
-  await expect(change).toContainText('Subject · Initial → First')
+  await expect(change.getByRole('button', { name: 'Subject', expanded: false })).toBeVisible()
+  await expect(change).not.toContainText('Initial')
+  await change.getByRole('button', { name: 'Subject' }).click()
+  await expect(change).toContainText('Initial → First')
   await expect(change.getByText('Pat Lane')).toBeVisible()
   await expect(change.getByText('PL', { exact: true })).toBeVisible()
   const filter = history.getByRole('button', { name: 'Filter' })
@@ -5179,13 +5182,14 @@ async function cardWithDescription(page: Page, { paragraphs = 0, calculated = fa
   let layout: object | undefined
   if (paragraphs) {
     // Keep enough content below the tabs to scroll past the first section.
-    const sections = Array.from({ length: 14 }, (_, i) => ({ title: i ? 'Section ' + i : '', columns: 1 }))
-    layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
-      title: 'Main', sections, groups: sections.map((_, section) => ({
-        section, title: '', widget: 'fields', style: section ? 'tile' : 'linear', labelWidth: 160, width: 'full',
-        rows: section ? [['stage']] : [['name'], ['stage']],
+    const tab = (title: string, count: number, main = false) => ({
+      title, sections: Array.from({ length: count }, (_, i) => ({ title: main && !i ? '' : 'Section ' + i, columns: 1 })),
+      groups: Array.from({ length: count }, (_, section) => ({
+        section, title: '', widget: 'fields', style: main && !section ? 'linear' : 'tile', labelWidth: 160, width: 'full',
+        rows: main && !section ? [['name'], ['stage']] : [['stage']],
       })),
-    }] }
+    })
+    layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [tab('Main', 14, true), tab('Details', 3)] }
   }
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
   await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [] } }))
@@ -5424,6 +5428,129 @@ test('card description shares one continuous draggable thumb with the outer view
   expect(await inText()).toBe(0)
 })
 
+// Sample in the page so polling cannot miss intermediate frames. Wait for
+// the input itself even when the card should stay still.
+async function cardTabPositions(card: Locator, event: 'wheel' | 'click', act: () => Promise<void>) {
+  const motion = await card.evaluateHandle((root, event) => {
+    const tabs = root.querySelector('[role=tablist]')!
+    const trace = { positions: [] as number[], settled: false }
+    function sample() {
+      const { positions } = trace
+      positions.push(tabs.getBoundingClientRect().top)
+      if (positions.length >= 4 && positions.at(-1) === positions.at(-3)) trace.settled = true
+      else requestAnimationFrame(sample)
+    }
+    root.addEventListener(event, () => requestAnimationFrame(sample), { once: true, capture: true })
+    return trace
+  }, event)
+  await act()
+  await expect.poll(() => motion.evaluate(trace => trace.settled)).toBe(true)
+  const { positions } = await motion.jsonValue()
+  await motion.dispose()
+  return positions
+}
+
+test('clicking the active card tab smoothly reveals the start of a long panel without toggling it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { card, main } = await cardWithDescription(page, { paragraphs: 75 })
+  const editor = main.locator('[data-description-text]')
+  await expect(editor.locator(':scope > p')).toHaveCount(75)
+  const tab = card.getByRole('tab', { name: 'Main', exact: true })
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  const sections = card.getByRole('tabpanel').locator('[data-layout-section]')
+  await expect(sections.first()).not.toBeInViewport()
+  const top = (await card.locator('[data-card-scroll]').boundingBox())!.y
+  const tabs = card.getByRole('tablist')
+  const start = (await tabs.boundingBox())!.y
+  const click = () => cardTabPositions(card, 'click', () => tab.click())
+  const positions = await click()
+  const pinned = (await tabs.boundingBox())!
+  expect(positions.some(y => y < start && y > pinned.y)).toBe(true)
+  expect(Math.abs(pinned.y - top)).toBeLessThanOrEqual(6)
+  await expect(sections.first()).toBeInViewport({ ratio: 1 })
+  expect((await sections.first().boundingBox())!.y).toBeGreaterThanOrEqual(pinned.y + pinned.height)
+  await expect(sections.last()).not.toBeInViewport()
+  expect(await editor.evaluate(el => el.scrollTop)).toBe(0)
+  expect((await click()).every(y => y === pinned.y)).toBe(true)
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(sections.first()).toBeInViewport({ ratio: 1 })
+
+  // Switch after scrolling past the first section, not just at the pinning point.
+  await page.mouse.wheel(0, 320)
+  await expect(sections.first()).not.toBeInViewport()
+  expect((await tabs.boundingBox())!.y).toBe(pinned.y)
+
+  // Keep the strip fixed on a shorter tab, with unused space below its last row.
+  const details = card.getByRole('tab', { name: 'Details', exact: true })
+  const switched = await cardTabPositions(card, 'click', () => details.click())
+  expect(switched.every(y => y === pinned.y)).toBe(true)
+  const panel = card.getByRole('tabpanel', { name: 'Details' })
+  await expect(panel).toBeInViewport({ ratio: 1 })
+  const box = (await panel.boundingBox())!
+  expect(box.y + box.height).toBeLessThan((await card.locator('[data-card-block=comments]').boundingBox())!.y - 50)
+  await page.mouse.wheel(0, -1800)
+  await expect.poll(async () => (await tabs.boundingBox())!.y).toBe(start)
+})
+
+test('switching card tabs reveals the entire short panel above the discussion', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { card, main } = await cardWithDescription(page, { paragraphs: 75 })
+  const editor = main.locator('[data-description-text]')
+  await expect(editor.locator(':scope > p')).toHaveCount(75)
+  const details = card.getByRole('tab', { name: 'Details', exact: true })
+  await expect(details).toHaveAttribute('aria-selected', 'false')
+  const start = (await card.getByRole('tablist').boundingBox())!.y
+  const positions = await cardTabPositions(card, 'click', () => details.click())
+  await expect(details).toHaveAttribute('aria-selected', 'true')
+  const panel = card.getByRole('tabpanel')
+  await expect(panel.locator('[data-layout-section]')).toHaveCount(3)
+  await expect(panel).toBeInViewport({ ratio: 1 })
+  const end = (await card.getByRole('tablist').boundingBox())!.y
+  expect(positions.some(y => y < start && y > end)).toBe(true)
+  expect(end).toBeGreaterThan((await card.locator('[data-card-scroll]').boundingBox())!.y + 6)
+  expect(await editor.evaluate(el => el.scrollTop)).toBe(0)
+})
+
+test('card history reveals late entries with long descriptions folded independently', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const before = 'Previous ' + 'a'.repeat(700)
+  const after = 'Revised ' + 'b'.repeat(700)
+  const doc = (text: string) => ({ schemaVersion: 1, doc: {
+    type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  } })
+  let load!: () => void
+  const ready = new Promise<void>(resolve => { load = resolve })
+  await page.route('**/api/web/records/Order/' + id + '/history*', async route => {
+    await ready
+    return route.fulfill({ json: { items: [2, 1].map(eventId => ({
+      eventId, at: '2026-03-20T08:30:00Z', action: 'update',
+      before: { name: 'Initial', description: doc(before) }, after: { name: 'First', description: doc(after) },
+    })) } })
+  })
+  const { card, main } = await cardWithDescription(page, { paragraphs: 75 })
+  await expect(main.locator('[data-description-text] > p')).toHaveCount(75)
+  const tab = card.getByRole('tab', { name: 'History', exact: true })
+  await cardTabPositions(card, 'click', () => tab.click())
+  const panel = card.getByRole('tabpanel', { name: 'History' })
+  load()
+  const entries = panel.getByRole('listitem')
+  await expect(entries).toHaveCount(2)
+  await expect(panel).toBeInViewport({ ratio: 1 })
+  await expect(panel.getByRole('button', { name: 'Description', expanded: false })).toHaveCount(2)
+  await expect(panel).not.toContainText(before)
+  const entry = entries.first()
+  const description = entry.getByRole('button', { name: 'Description' })
+  await description.click()
+  await expect(entry).toContainText(before + ' → ' + after)
+  await expect(entry.getByRole('button', { name: 'Subject', expanded: false })).toBeVisible()
+  await expect(entries.last()).not.toContainText(after)
+  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await description.click()
+  await expect(entry).not.toContainText(after)
+  await expect(entries.last()).toBeInViewport({ ratio: 1 })
+})
+
 test('long card description scrolls from fields through text to sticky tabs and skips text from tabs', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -5513,27 +5640,7 @@ test('long card description scrolls from fields through text to sticky tabs and 
   await page.mouse.wheel(0, -Math.ceil(start.first - returning.first + start.editor - start.top + step))
   await expect.poll(measure).toEqual(start)
 
-  // Sample the strip in the page so polling cannot miss intermediate frames.
-  // Wait for the wheel event itself even when the card should stay still.
-  const wheel = async (delta: number) => {
-    const motion = await card.evaluateHandle(root => {
-      const tabs = root.querySelector('[role=tablist]')!
-      const trace = { positions: [] as number[], settled: false }
-      function sample() {
-        const { positions } = trace
-        positions.push(tabs.getBoundingClientRect().top)
-        if (positions.length >= 4 && positions.at(-1) === positions.at(-3)) trace.settled = true
-        else requestAnimationFrame(sample)
-      }
-      root.addEventListener('wheel', () => requestAnimationFrame(sample), { once: true, capture: true })
-      return trace
-    })
-    await page.mouse.wheel(0, delta)
-    await expect.poll(() => motion.evaluate(trace => trace.settled)).toBe(true)
-    const { positions } = await motion.jsonValue()
-    await motion.dispose()
-    return positions
-  }
+  const wheel = (delta: number) => cardTabPositions(card, 'wheel', () => page.mouse.wheel(0, delta))
   await area.hover()
   await wheel(-start.height)
   expect(await measure()).toEqual(start)

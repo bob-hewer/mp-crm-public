@@ -56,10 +56,11 @@ type ViewTabProps = {
   description?: string
   actions?: ReactNode
   dragging?: boolean
+  onClick?: () => void
   onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
 }
 
-export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onKeyDownCapture }: ViewTabProps) {
+export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onClick, onKeyDownCapture }: ViewTabProps) {
   const sortable = dragging !== undefined
   const variant = useContext(TabVariant)
   const pill = variant !== 'underline'
@@ -78,7 +79,7 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
       className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? 'rounded-md' : ''} ${mode}
         ${moving} ${active ? selected : idle}`}>
       <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
-        <Tabs.Tab value={value} aria-label={name} aria-description={description}
+        <Tabs.Tab value={value} onClick={onClick} aria-label={name} aria-description={description}
           aria-keyshortcuts={sortable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
           onFocus={event => {
             // A pointer press may become a drag. Wait for the click to select.

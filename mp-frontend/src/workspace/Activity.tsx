@@ -126,15 +126,17 @@ function History({ schema, id, dark, csrfToken }: Props) {
       <ButtonControl label={t('retry')} appearance={button} disabled={list.isFetching} onClick={() => void list.refetch()} />
     </>}
     {list.isSuccess && (!items.length ? <p>{t('empty')}</p> : <CardActivity
+      dark={dark}
       date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
       items={items.map(item => {
-        const lines = [t(eventLabels[item.action])]
+        const changes = []
         for (const [name, field] of Object.entries(schema.fields)) {
           if (display(field, item.before, name) === display(field, item.after, name)) continue
-          lines.push(label(name, field) + ' · ' + formatValue(field, item.before, name) + ' → ' + formatValue(field, item.after, name))
+          changes.push({ name, label: label(name, field),
+            before: formatValue(field, item.before, name), after: formatValue(field, item.after, name) })
         }
         return {
-          eventId: item.eventId, at: Date.parse(item.at), text: lines.join('\n'),
+          eventId: item.eventId, at: Date.parse(item.at), text: t(eventLabels[item.action]), changes,
           author: item.actorId && <Actor dark={dark} id={item.actorId} fallback={p('person')} />,
         }
       })} />)}

@@ -1,22 +1,40 @@
+import { Collapsible } from '@base-ui/react/collapsible'
 import { Tabs } from '@base-ui/react/tabs'
+import { IconChevronRight } from '@tabler/icons-react'
 import { useRef, type CSSProperties, type ReactNode } from 'react'
+import { ButtonControl } from '../ActionControls'
+import { defaultAppearance } from '../control-appearance'
 import { useDescriptionScroll } from './useDescriptionScroll'
 import { CardTabs, type CardTab, type CardTabControls } from './CardTabs'
 import { CardMain } from './CardFrame'
 import { CardSection, type SectionDisclosure } from './CardSection'
 import type { CardLayout } from './card-layout'
 
-export function Activity({ items, date }: {
-  items: { eventId: number; at: number; author?: ReactNode; text: string }[]
+type FieldChange = { name: string; label: string; before: string; after: string }
+
+export function Activity({ items, date, dark }: {
+  items: { eventId: number; at: number; author?: ReactNode; text: string; changes?: FieldChange[] }[]
   date: (instant: number) => string
+  dark: boolean
 }) {
+  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
   return <ol className="grid gap-2 px-2 pb-3 text-sm">
-    {items.map(({ eventId, author, at, text }) => <li key={eventId}>
+    {items.map(({ eventId, author, at, text, changes }) => <li key={eventId} className="min-w-0">
       <div className="flex flex-wrap items-center gap-x-2">
         {author && <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">{author}</span>}
         <time className="text-xs text-muted" dateTime={new Date(at).toISOString()}>{date(at)}</time>
       </div>
-      <p className="ms-7 whitespace-pre-wrap wrap-anywhere">{text}</p>
+      <div className="ms-7 flex flex-wrap items-center gap-x-1 wrap-anywhere">
+        <span>{text}</span>
+        {changes?.map(({ name, label, before, after }) => <Collapsible.Root key={name} className="contents">
+          <Collapsible.Trigger render={
+            <ButtonControl label={label} appearance={appearance} iconSize="xs"
+              className="group/change h-auto! min-h-control-sm max-w-full text-start whitespace-normal!"
+              leading={<IconChevronRight className="group-aria-expanded/change:rotate-90" />} />
+          } />
+          <Collapsible.Panel className="min-w-0 basis-full whitespace-pre-wrap">{before} → {after}</Collapsible.Panel>
+        </Collapsible.Root>)}
+      </div>
     </li>)}
   </ol>
 }
@@ -51,7 +69,7 @@ export function CardBody({ layout, dark, locale, label, stages, tags, checklist,
   const description = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const hasTabs = tabs.length > 0 || !!tabMenu
-  useDescriptionScroll({
+  const revealTab = useDescriptionScroll({
     view: docked ? scrollArea : body, area: editor ? description : null, strip: hasTabs ? strip : null,
     gap, minimum: layout.editorHeight,
   })
@@ -78,9 +96,9 @@ export function CardBody({ layout, dark, locale, label, stages, tags, checklist,
           {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
         {hasTabs ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
-          className="grid grid-cols-1" style={{ gap }}>
+          className="grid grid-cols-1 content-start" style={{ gap }}>
           <div ref={strip} className="sticky top-0 z-10 min-w-0 bg-page">
-            <CardTabs dark={dark} locale={locale} label={label} tabs={tabs} active={active} select={select}
+            <CardTabs dark={dark} locale={locale} label={label} tabs={tabs} active={active} select={select} reveal={revealTab}
               tabMenu={tabMenu} reorderTabs={reorderTabs} tone={layout.tabTone} />
           </div>
           {tabs.map(({ id, keepMounted, content, surface }) => <Tabs.Panel key={id} value={id} keepMounted={keepMounted}

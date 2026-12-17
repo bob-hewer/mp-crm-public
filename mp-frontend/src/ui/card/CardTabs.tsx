@@ -33,7 +33,8 @@ export type CardTabControls = {
   reorderTabs?: (ids: string[]) => void
 }
 
-export function CardTabs({ dark, locale, label, active, tabs, select, tone, tabMenu, reorderTabs }: CardTabControls & {
+export function CardTabs({ dark, locale, label, active, tabs, select, reveal, tone, tabMenu, reorderTabs }: CardTabControls & {
+  reveal: () => void
   tabs: CardTab[]
   tone: CardLayout['tabTone']
 }) {
@@ -51,7 +52,7 @@ export function CardTabs({ dark, locale, label, active, tabs, select, tone, tabM
   const [draft, setDraft] = useState<{ id: string; name: string }>()
   const selected = tabs.find(tab => tab.id === active)
   const { visible, moveTab, overflow } = viewTabLayout({
-    active, select, reorder: reorderTabs, overflowLabel: t('otherTabs'),
+    active, select: id => { select(id); reveal() }, reorder: reorderTabs, overflowLabel: t('otherTabs'),
     items: tabs.map(({ id, name, count }) => ({
       value: id, name, description: count == null ? undefined : String(count),
       badge: count === undefined ? undefined : <span aria-hidden className="min-w-[1ch] tabular-nums">{count}</span>,
@@ -87,9 +88,9 @@ export function CardTabs({ dark, locale, label, active, tabs, select, tone, tabM
     menu={items.length ? { label: t('tabOptions'), items, finalFocus: () => editor.current ?? true } : undefined}
     reveal={active} overflow={overflow}>
     {visible.map((tab, index) => reorderTabs
-      ? <SortableViewTab key={tab.value} {...tab} active={active === tab.value} actions={editing}
+      ? <SortableViewTab key={tab.value} {...tab} onClick={reveal} active={active === tab.value} actions={editing}
           index={index} moveTab={moveTab} />
-      : <ViewTab key={tab.value} {...tab} active={active === tab.value} actions={editing} />)}
+      : <ViewTab key={tab.value} {...tab} onClick={reveal} active={active === tab.value} actions={editing} />)}
   </ViewTabList>
   return <div className="min-w-0 [--shell-tab-gutter:0px] [--shell-tab-bg:var(--color-page)]">
     {reorderTabs ? <SortableViewTabs moveTab={moveTab}>{headers}</SortableViewTabs> : headers}
