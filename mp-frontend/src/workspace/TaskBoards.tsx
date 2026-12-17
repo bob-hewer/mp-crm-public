@@ -1,5 +1,5 @@
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSettings } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import {
@@ -17,7 +17,7 @@ import { Choice, TextEntry } from './BuilderFields'
 import { Board, ColumnMenu, LoadError, useBoardLabels } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
-import { capabilities, quiet, useSubject, type Screen } from './runtime'
+import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import type { WeekStart } from './task-lists'
@@ -26,6 +26,7 @@ import type { ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
 import { canPlanTaskField, editableTaskField, taskPlan, taskSections } from './task-model'
 import { taskOrder } from './task-order'
+import { useTaskRights } from './task-rights'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -196,20 +197,7 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   const assigned = tasks.data?.pages ?? []
   const unassigned = !backlog || !expanded ? [] : free.data?.pages ?? []
   const item = catalog.find(entry => entry.object === 'Task')
-  const rights = useQueries({ queries: item?.actions.includes('update') ? [...assigned, ...unassigned].map(page => {
-    const ids = page.items.map(row => row.id)
-    return {
-      ...quiet, enabled: ids.length > 0, queryKey: ['crm', 'rights', 'Task', schema.revision, ids, page.items.map(row => row.version)],
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const result = capabilities.parse(await request('records/Task/capabilities', {
-          method: 'POST', csrfToken, body: { ids },
-        }, signal))
-        if (result.revision !== schema.revision) throw new RecordRequestError(409)
-        return result.items
-      },
-    }
-  }) : [] })
-  const grants = new Map(rights.flatMap(page => page.isError ? [] : page.data ?? []).map(row => [row.id, row]))
+  const { rights, grants } = useTaskRights(item?.actions.includes('update') ? schema : undefined, [...assigned, ...unassigned], csrfToken)
   const records = new Map([...unassigned, ...assigned].flatMap(page => page.items).map(row => [row.id, row]))
   // The scoped query already identifies membership. A task may occur on both
   // pages during a concurrent move. Prefer the selected board in that case.

@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconRefresh, IconSettings, IconUsers } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues } from '../records'
@@ -12,7 +12,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordList } from '../ui/records/RecordList'
 import { Temporal } from 'temporal-polyfill'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
@@ -30,6 +30,7 @@ import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion } from './task-completion'
 import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
+import { useTaskRights } from './task-rights'
 import { useTaskPlan } from './task-plan'
 import { useWorkspaceState } from './workspace-state'
 
@@ -144,20 +145,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     }
     return { records, rows: [...records.values()], unseen }
   }, [result.data])
-  const rights = useQueries({ queries: descriptor && item?.actions.includes('update') ? pages.map(page => {
-    const ids = page.items.map(row => row.id)
-    return {
-      ...quiet, enabled: ids.length > 0, queryKey: ['crm', 'rights', 'Task', descriptor.revision, ids, page.items.map(row => row.version)],
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const result = capabilities.parse(await request('records/Task/capabilities', {
-          method: 'POST', csrfToken, body: { ids },
-        }, signal))
-        if (result.revision !== descriptor.revision) throw new RecordRequestError(409)
-        return result.items
-      },
-    }
-  }) : [] })
-  const grants = new Map(rights.flatMap(page => page.isError ? [] : page.data ?? []).map(row => [row.id, row]))
+  const { rights, grants } = useTaskRights(item?.actions.includes('update') ? descriptor : undefined, pages, csrfToken)
   const seen = useMutation({
     ...quiet,
     mutationFn: (row: RecordRow) => request('tasks/seen', { method: 'POST', csrfToken, body: { id: row.id, version: row.version } }),

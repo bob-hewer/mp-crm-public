@@ -1,9 +1,13 @@
+import type { Locator } from '@playwright/test'
+import type { NavigationEntry } from '../src/workspace/navigation-model'
 import { expect, test } from './iam'
+import { openUserMenu } from './user-menu'
 
 test.use({ locale: 'en-US' })
 
-test('a shared menu publishes folders, keeps new objects and remembers a personal collapse', async ({ page, iam }) => {
+test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  iam.canManageTheme = true
   const record = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 1, values: { name: 'One' } }
   const snapshot = {
     workspace: { revision: 1, formatVersion: 1, values: { defaultCountry: 'RU' } as Record<string, unknown> },
@@ -11,9 +15,6 @@ test('a shared menu publishes folders, keeps new objects and remembers a persona
   }
   const writes: string[] = []
   let published = false
-  await page.route('**/api/web/theme', route => route.fulfill({ json: {
-    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
-  } }))
   await page.route(/\/api\/web\/(admin\/)?workspace(\/preferences)?$/, route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: snapshot })
@@ -23,10 +24,17 @@ test('a shared menu publishes folders, keeps new objects and remembers a persona
     writes.push(path)
     if (path === '/api/web/admin/workspace') {
       expect(data).toMatchObject({ formatVersion: 1, revision: 1, values: { defaultCountry: 'RU' } })
-      const folder = data.values.navigation.find((row: { kind: string }) => row.kind === 'folder')
-      expect(folder).toMatchObject({ label: 'Sales', parentId: null })
-      expect(data.values.navigation).toContainEqual({ kind: 'object', id: 'object-Order', objectKey: 'Order', parentId: folder.id })
-      expect(data.values.navigation).toHaveLength(2)
+      const entries: NavigationEntry[] = data.values.navigation
+      const folder = entries.find(row => row.kind === 'folder')
+      expect(entries.filter(row => row.parentId === null)).toMatchObject([
+        { kind: 'section', label: 'Reports' },
+        { kind: 'folder', label: 'Sales' },
+        { kind: 'separator', id: expect.any(String) },
+        { kind: 'object', objectKey: 'Customer' },
+      ])
+      expect(entries.filter(row => row.parentId !== null)).toEqual([
+        { kind: 'object', id: 'object-Order', objectKey: 'Order', parentId: folder?.id },
+      ])
       snapshot.workspace = { ...data, revision: 2 }
       published = true
     } else {
@@ -46,7 +54,7 @@ test('a shared menu publishes folders, keeps new objects and remembers a persona
   await page.route(/\/api\/web\/records(\/.*)?$/, route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/web/records') return route.fulfill({ json: { revision: 'r',
-      items: [...(published ? ['Invoice'] : []), 'Order', 'User'].map(object => ({
+      items: [...(published ? ['Invoice'] : []), 'Order', 'Customer', 'User'].map(object => ({
         object, actions: ['read'], navigation: object !== 'User',
       })),
     } })
@@ -60,28 +68,134 @@ test('a shared menu publishes folders, keeps new objects and remembers a persona
     } })
     return route.fallback()
   })
-  await page.goto('/crm/navigation')
-  await page.getByRole('button', { name: 'Add folder', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: /Menu label/ }).fill('Sales')
-  await dialog.getByRole('button', { name: 'Apply' }).click()
-  await page.getByRole('button', { name: 'Edit · Order' }).click()
-  await dialog.getByRole('combobox', { name: 'Folder' }).click()
-  await page.getByRole('option', { name: 'Sales' }).click()
-  await dialog.getByRole('button', { name: 'Apply' }).click()
-  expect(writes).toEqual([])
-  await page.getByRole('button', { name: 'Save menu' }).click()
-  await expect(page.getByText('Menu saved')).toBeVisible()
   await page.goto('/crm/Order')
   const menu = page.locator('[data-shell=menu]')
-  const folder = menu.getByRole('button', { name: 'Sales' })
+  const logo = menu.locator('[data-shell=logo]')
+  const button = (name: string) => menu.getByRole('button', { name, exact: true })
+  const command = (name: string) => page.getByRole('menuitem', { name, exact: true })
+  const objects = menu.getByRole('group', { name: 'Objects', exact: true })
+  const reports = menu.getByRole('group', { name: 'Reports', exact: true })
+  const order = button('Order')
+  const folder = button('Sales')
+  const add = button('Add · Objects')
+  const more = button('More · Order')
+  const shown = (action: Locator) => action.evaluate(node => node.checkVisibility({ checkOpacity: true }))
+  const geometry = () => Promise.all([menu, objects.getByRole('heading'), order, button('Customer')].map(row => row.boundingBox()))
+  async function edit() {
+    const account = await openUserMenu(page)
+    await account.getByRole('button', { name: 'Layout settings' }).click()
+    await expect(logo.getByRole('button', { name: 'Cancel' })).toBeVisible()
+    await expect(page).toHaveURL(/\/crm\/Order$/)
+  }
+  async function addNamed(group: string, action: string, label: string) {
+    await button('Add · ' + group).click()
+    await command(action).click()
+    const dialog = page.getByRole('dialog', { name: action })
+    await dialog.getByRole('textbox', { name: /Menu label/ }).fill(label)
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+
+  await expect(order).toBeVisible()
+  await expect(menu.getByText('Administration', { exact: true })).toHaveCount(0)
+  await expect(button('Menu settings')).toHaveCount(0)
+  await expect(add).toHaveCount(0)
+  await page.evaluate(() => document.fonts.ready)
+  const initial = await geometry()
+  await edit()
+  await page.mouse.move(0, 0)
+  expect(await geometry()).toEqual(initial)
+  await expect.poll(() => shown(add)).toBe(false)
+  await expect.poll(() => shown(more)).toBe(false)
+  await objects.getByRole('heading').hover()
+  await expect.poll(() => shown(add)).toBe(true)
+  await order.hover()
+  await expect.poll(() => shown(add)).toBe(false)
+  await expect.poll(() => shown(more)).toBe(true)
+  expect(await geometry()).toEqual(initial)
+  await more.click()
+  await command('Remove from menu').click()
+  await expect(order).toHaveCount(0)
+  const caption = 'Folder with a very long title that should truncate'
+  await addNamed('Objects', 'Add folder', caption)
+  const trigger = button('More · ' + caption)
+  await button(caption).hover()
+  await trigger.click()
+  await command('Menu icon').hover()
+  const label = button(caption).locator('span').first()
+  expect((await label.boundingBox())!.x + (await label.boundingBox())!.width).toBeLessThanOrEqual((await trigger.boundingBox())!.x)
+  await command('Briefcase').click()
+  await expect(button(caption).locator('svg').first()).toHaveClass(/briefcase/)
+  await trigger.click()
+  await command('Rename').click()
+  const rename = page.getByRole('dialog', { name: 'Rename' })
+  await rename.getByRole('textbox', { name: /Menu label/ }).fill('Temporary')
+  await rename.getByRole('button', { name: 'Apply' }).click()
+  await button('More · Temporary').click()
+  await command('Delete').click()
+  await expect(button('Temporary')).toHaveCount(0)
+
+  await addNamed('Objects', 'Add section', 'Reports')
+  await addNamed('Reports', 'Add section', 'Archive')
+  const archive = menu.getByRole('heading', { name: 'Archive', exact: true })
+  await archive.dragTo(reports.getByRole('heading'), { steps: 12 })
+  await expect(menu.getByRole('heading')).toHaveText(['CRM', 'Objects', 'Archive', 'Reports'])
+  await logo.getByRole('button', { name: 'Cancel' }).click()
+  await expect(order).toBeVisible()
+  await expect(more).toHaveCount(0)
+  expect(writes).toEqual([])
+
+  await edit()
+  await addNamed('Objects', 'Add section', 'Reports')
+  await addNamed('Reports', 'Add folder', 'Sales')
+  await button('Add · Reports').click()
+  await command('Add separator').click()
+  await button('Add · Reports').click()
+  await command('Add object').hover()
+  await expect(command('Customer')).toBeVisible()
+  await expect(command('User')).toHaveCount(0)
+  await command('Customer').click()
+  await expect(reports.getByRole('button', { name: 'Customer', exact: true })).toBeVisible()
+  await expect(reports.getByRole('separator')).toBeVisible()
+
+  await order.dragTo(reports.getByRole('heading'), { steps: 12 })
+  await expect(reports.getByRole('button', { name: 'Order', exact: true })).toBeVisible()
+  await order.dragTo(folder, { steps: 12 })
   await expect(folder).toHaveAttribute('aria-expanded', 'true')
-  await expect(menu.getByRole('button', { name: 'Invoice' })).toBeVisible()
-  await expect(menu.getByRole('button', { name: 'User', exact: true })).toHaveCount(0)
+  await folder.click()
+  await expect(order).toHaveCount(0)
+  await page.mouse.move(0, 0)
+  await expect.poll(() => shown(button('More · Sales'))).toBe(false)
+  await expect.poll(() => shown(logo.getByRole('button', { name: 'Save' }))).toBe(false)
+  await expect(logo.locator('p')).toBeVisible()
+  await folder.hover()
+  await expect.poll(() => shown(button('More · Sales'))).toBe(true)
+  await expect(logo.locator('p')).not.toBeVisible()
+  await folder.click()
+  await expect(order).toBeVisible()
+  await order.dragTo(objects.getByRole('heading'), { steps: 12 })
+  await expect(objects.getByRole('button', { name: 'Order', exact: true })).toBeVisible()
+  await order.dragTo(folder, { steps: 12 })
+  await expect(reports.getByRole('button', { name: 'Order', exact: true })).toBeVisible()
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await folder.click()
+  await expect(order).toHaveCount(0)
+  await folder.click()
+  expect(writes).toEqual([])
+  await logo.getByRole('button', { name: 'Save' }).click()
+  await expect(add).toHaveCount(0)
+  await page.reload()
+  await expect(reports.getByRole('separator')).toBeVisible()
+  await expect(folder).toHaveAttribute('aria-expanded', 'true')
+  await expect(order).toBeVisible()
+  await expect(button('Invoice')).toBeVisible()
+  await expect(button('User')).toHaveCount(0)
+  await button('Collapse menu').click()
+  await expect(reports.getByRole('separator').locator('div')).toBeVisible()
+  await button('Expand menu').click()
   await folder.click()
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
   await page.reload()
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
-  await expect(menu.getByRole('button', { name: 'Order', exact: true })).toHaveCount(0)
+  await expect(order).toHaveCount(0)
   expect(writes).toEqual(['/api/web/admin/workspace', '/api/web/workspace/preferences'])
 })

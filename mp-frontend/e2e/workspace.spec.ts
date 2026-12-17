@@ -1195,6 +1195,9 @@ test('creation uses one draft across reload and switches to the saved card', asy
 })
 
 test('publish tabs with admin controls and show the result on a card', async ({ page }) => {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 0, values: {} },
+  } }))
   await page.setViewportSize(twoColumnViewport)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -1206,6 +1209,7 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   await card.getByRole('button', { name: 'Tab options' }).click()
   await page.getByRole('menuitem', { name: 'Layout settings' }).click()
   await expect(card.locator('[data-layout-menu=main]')).toBeVisible()
+  await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Add · Objects' })).toHaveCount(1)
   expect(await field.boundingBox()).toEqual(before)
   await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
@@ -2185,6 +2189,25 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   await page.setViewportSize(twoColumnViewport)
   const schema = await useHeadline(page)
   let stored: object | undefined
+  let attempts = 0
+  const workspace = { canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} },
+    personal: { revision: 0, values: {} } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
+  await page.route('**/api/web/admin/workspace', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(workspace.workspace.revision).toBe(1)
+    const update = route.request().postDataJSON()
+    expect(update.values.navigation).toMatchObject([{ kind: 'object', objectKey: 'Order' }, { kind: 'separator' }])
+    workspace.workspace = { ...update, revision: 2 }
+    return route.fulfill({ json: workspace })
+  })
+  const menu = page.locator('[data-shell=menu]')
+  const separator = menu.getByRole('group', { name: 'Objects' }).getByRole('separator')
+  async function addSeparator() {
+    await expect(menu.locator('[data-layout-actions]')).toHaveCount(0)
+    await menu.getByRole('button', { name: 'Add · Objects' }).click()
+    await page.getByRole('menuitem', { name: 'Add separator' }).click()
+  }
   await page.route(/\/api\/web\/records\/Order\/layouts\/(compact|detail)$/, route => {
     const request = route.request()
     expect(request.url()).toMatch(/\/layouts\/compact$/)
@@ -2197,6 +2220,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
     expect(body).toMatchObject({ version: 0, revision: 'r' })
     expect(body.content[0].title).toBe('Extended')
     expect(stored).toBeUndefined()
+    if (++attempts === 1) return route.fulfill({ status: 503 })
     stored = { ...body, version: 1 }
     return route.fulfill({ json: stored })
   })
@@ -2214,6 +2238,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
     await expect(tab(value)).toBeVisible()
   }
   await editLayout(page)
+  await addSeparator()
   const subject = card.getByRole('textbox', { name: 'Subject' })
   await subject.click()
   await expect(subject).toBeFocused()
@@ -2231,15 +2256,28 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   await resize('Expand')
   await expect(tab('Extended')).toBeVisible()
   expect(stored).toBeUndefined()
+  await expect(separator).toHaveCount(1)
+  expect(workspace.workspace.revision).toBe(1)
+  const save = card.locator('[data-layout-actions]').getByRole('button', { name: 'Save' })
+  await save.click()
+  await expect.poll(() => attempts).toBe(1)
+  await expect(save).toBeEnabled()
+  await expect(tab('Extended')).toBeVisible()
+  expect(workspace.workspace.revision).toBe(2)
   await finishLayout(page)
+  expect(attempts).toBe(2)
+  expect(workspace.workspace.revision).toBe(2)
   expect(stored).toBeDefined()
   await expect(tab('Extended')).toBeVisible()
   await editLayout(page)
+  await addSeparator()
   await rename('Temporary')
   await resize('Collapse')
   await expect(tab('Temporary')).toBeVisible()
   await rename('Temporary compact')
+  await expect(separator).toHaveCount(2)
   await finishLayout(page, 'Cancel')
+  await expect(separator).toHaveCount(1)
   await expect(tab('Extended')).toBeVisible()
   await resize('Expand')
   await expect(tab('Extended')).toBeVisible()

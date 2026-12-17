@@ -392,6 +392,83 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await expect(page.getByRole('menuitem', { name: 'Delete list' })).toHaveCount(0)
 })
 
+test('the task menu reorders writable lists by pointer and keyboard and keeps filters and CRM sources fixed', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const rows = [
+    { id: list, version: 3, values: { name: 'Research', private: true, position: 10 } },
+    { id: folder, version: 7, values: { name: 'Design', private: true, position: 20 } },
+    { id: previous, version: 2, values: { name: 'Sales', private: false, position: 10 } },
+    { id: member, version: 6, values: { name: 'Logistics', private: false, position: 20 } },
+  ]
+  const writes: string[] = []
+  let conflict = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+    { object: 'TaskList', navigation: false, serviceOnly: true, actions },
+    { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
+    { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/TaskList/*', route => {
+    const request = route.request()
+    const path = request.url().split('/').at(-1)!
+    if (path === 'schema') return route.fulfill({ json: { ...shared, object: 'TaskList', fields: {
+      name: field('name'), private: field('private', 'boolean'), position: field('position', 'integer'),
+    } } })
+    if (path === 'query') return route.fulfill({ json: { items: rows } })
+    if (path === 'capabilities') return route.fulfill({ json: { revision: 'r',
+      items: rows.map(({ id, version }) => ({ id, version, actions: id === previous ? ['read'] : actions })),
+    } })
+    const row = rows.find(item => item.id === path)!
+    expect(request.method()).toBe('PATCH')
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ version: row.version, values: { position: expect.any(Number) } })
+    writes.push(row.id)
+    if (conflict) return route.fulfill({ status: 409, json: { error: 'conflict' } })
+    row.values.position = request.postDataJSON().values.position
+    row.version++
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/tasks/all')
+  const menu = page.locator('[data-shell=menu]')
+  const button = (name: string) => menu.getByRole('button', { name, exact: true })
+  const personal = menu.getByRole('group', { name: 'Personal', exact: true }).getByRole('button', { name: /^(Research|Design)$/ })
+  const sharedLists = menu.getByRole('group', { name: 'Shared', exact: true }).getByRole('button', { name: /^(Sales|Logistics)$/ })
+  const design = button('Design')
+  await expect(design).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowUp/)
+  for (const name of ['Inbox', 'All tasks', 'Contracts', 'Orders', 'Sales']) {
+    await expect(button(name)).toBeVisible()
+    await expect(button(name)).not.toHaveAttribute('aria-keyshortcuts')
+  }
+  await expect(personal).toHaveText(['Research', 'Design'])
+  const from = (await design.boundingBox())!
+  const to = (await button('Research').boundingBox())!
+  await page.mouse.move(from.x + 45, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 45, to.y + 3, { steps: 12 })
+  await page.mouse.up()
+  await expect.poll(() => writes).toEqual([folder])
+  await expect(personal).toHaveText(['Design', 'Research'])
+  await expect(page).toHaveURL('/crm/tasks/all')
+  await page.reload()
+  await expect(design).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowDown/)
+  await expect(personal).toHaveText(['Design', 'Research'])
+  await design.press('Shift+ArrowDown')
+  await expect(personal).toHaveText(['Research', 'Design'])
+  await expect(button('Logistics')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowUp/)
+  await button('Logistics').press('Shift+ArrowUp')
+  await expect(sharedLists).toHaveText(['Logistics', 'Sales'])
+  await expect(button('Logistics')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowDown/)
+  conflict = true
+  await button('Logistics').press('Shift+ArrowDown')
+  await expect(page.getByRole('alert')).toContainText('The data has changed')
+  await expect(sharedLists).toHaveText(['Logistics', 'Sales'])
+  expect(writes).toEqual([folder, folder, member, member])
+  await expect(page).toHaveURL('/crm/tasks/all')
+})
+
 test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'

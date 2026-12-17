@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import {
-  IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
+  IconActivity, IconAdjustments, IconHome, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from 'react'
@@ -39,7 +39,7 @@ import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
-import { LayoutCommandsProvider, LayoutSettings } from './layout-commands'
+import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -66,7 +66,6 @@ const adminScreens = {
   jobs: lazy(async () => ({ default: (await import('./Jobs')).Jobs })),
   audit: lazy(async () => ({ default: (await import('./Audit')).Audit })),
 }
-const Navigation = lazy(async () => ({ default: (await import('./Navigation')).Navigation }))
 const Settings = lazy(async () => ({ default: (await import('./Settings')).Settings }))
 const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows')).WorkflowActions }))
 const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Workflows }))
@@ -222,7 +221,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     }
   }
   const isSetting = (key: string) => Object.hasOwn(adminScreens, key) ||
-    ['navigation', 'settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(key)
+    ['settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(key)
   const settings = isSetting(object ?? '')
   const setting = (key: string) => i18n._('settings.' + key)
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
@@ -230,7 +229,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
-    items.some(item => item.object === 'TaskList'), items, taskNavigation.crm)
+    items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
   const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
@@ -252,7 +251,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     return [{ schema: data, label: pluralName(item), color: item.color, icon: item.icon }]
   })
   const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
-  const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'), admin })
+  const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'),
+    enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark, expand: () => menu.setCollapsed(false) })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
 
@@ -329,7 +329,6 @@ function WorkspaceContent({ session, appearance }: Props) {
         { id: 'Role', label: setting('roles'), icon: IconShield },
       ]
       const administration: ShellMenuGroup['items'] = [
-        { id: 'navigation', label: i18n._('navigation.title'), icon: IconSitemap, select: () => go('/navigation') },
         { id: 'catalogs', label: setting('catalogs'), icon: IconBook2, select: () => go('/settings/catalogs') },
         { id: 'metadata', label: setting('metadata'), icon: IconDatabase, select: () => go('/settings/metadata') },
         { id: 'storage', label: setting('storage'), icon: IconServer, select: () => go('/storage') },
@@ -463,14 +462,14 @@ function WorkspaceContent({ session, appearance }: Props) {
     setMenuWidth(current => current === menu ? undefined : current)
   }
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
-    <LayoutCommandsProvider avatar={accountAvatar} suspended={switching}>
+    <LayoutCommandsProvider avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SearchProvider dark={dark} csrfToken={csrfToken} items={items} requestLeave={leaveCard}>
     <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
-        setWidth,
+        setWidth, toolbar: <LayoutActions dark={dark} sidebar />,
         account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
@@ -484,7 +483,11 @@ function WorkspaceContent({ session, appearance }: Props) {
           go(categoryPath(id))
         }} />}
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
-      {!settings && !calendar && !inTasks && !trash && navigation.error && <Alert dark={dark} tone="error" title={navigation.error} />}
+      {!settings && !calendar && !inTasks && !trash && navigation.error && <>
+        <Alert dark={dark} tone="error" title={navigation.error} />
+        {navigation.reload && <ButtonControl label={i18n._('navigation.reload')} appearance={action}
+          disabled={preferences.read.isFetching} onClick={navigation.reload} />}
+      </>}
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {/* The router can keep the previous page painted while its replacement
           loads. Only the shell should accept input during that interval. */}
@@ -510,8 +513,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
                 canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
                 canEditAction={allowed('actions', 'update')} /> :
-            object === 'navigation' && admin ?
-              <Navigation dark={dark} preferences={preferences} items={crm} /> :
+            object === 'navigation' ? <Navigate replace to="/crm" /> :
             AdminScreen && object && canVisit(object) ?
               <AdminScreen {...screen} onRestored={onRestored} admin={admin}
                 canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}

@@ -230,6 +230,16 @@
   }
 }
 
+/* The same condition controls the actions, caption width and disclosure.
+   A pointer click must not pin the editing UI after the mouse leaves. */
+@custom-variant menu-idle {
+  @media (hover: hover) {
+    [data-menu-slot]:not(:hover, :has(:focus-visible, [data-popup-open])) & {
+      @slot;
+    }
+  }
+}
+
 /* The selection boundary also covers popups portaled outside the app root. */
 @layer base {
   body { @apply cursor-default select-none; }
@@ -237,6 +247,7 @@
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
   }
+  :root:has([data-dnd-dragging][data-menu-slot]), :root:has([data-dnd-dragging][data-menu-slot]) *,
   :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
   :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
   :root[data-record-grabbing], :root[data-record-grabbing] * {

@@ -13,6 +13,7 @@ import { ControlPortalContext } from '../control-portal'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import type { ShellLabels } from './shell-labels'
 import { menuBounds, shellVariables, type ShellSettingsValue } from './shell-theme'
+import { MenuDrag, MenuSlot } from './ShellMenuDrag'
 import { ShellAction } from './ShellChrome'
 
 export type ShellMenuItem = {
@@ -24,11 +25,19 @@ export type ShellMenuItem = {
   checked?: boolean
   expanded?: boolean
   nested?: boolean
+  parentId?: string | null
+  layoutId?: string
+  separator?: boolean
+  draggable?: boolean
   disabled?: boolean
   actions?: ReactNode
 }
 export type ShellMenuGroup = {
   id?: string; label: string; items: readonly ShellMenuItem[]
+  actions?: ReactNode
+  fixed?: boolean
+  place?: (id: string, parent: string | null, before?: string) => void
+  move?: (id: string, index: number) => void
   add?: { label: string; onClick: () => void }
 }
 
@@ -36,6 +45,7 @@ type Props = {
   t: ShellLabels
   dark: boolean
   current?: string
+  toolbar?: ReactNode
   groups: readonly ShellMenuGroup[]
   account: { name: string; avatar?: AvatarValue; content: (close: () => void) => ReactNode }
   sizes: ShellSettingsValue['sizes']
@@ -45,7 +55,7 @@ type Props = {
 }
 
 export function ShellSidebar({
-  t, dark, current, groups, account, sizes, collapsed, setCollapsed, setWidth
+  t, dark, current, groups, toolbar, account, sizes, collapsed, setCollapsed, setWidth
 }: Props) {
   const menuId = useId()
   const [drag, setDrag] = useState<number>()
@@ -91,11 +101,14 @@ export function ShellSidebar({
         className="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize touch-none" />}>
       <aside data-shell="menu" id={menuId} aria-label={t('sidebar')}
         style={drag === undefined ? undefined : { width }}
-        className={`relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
+        className={`group/sidebar relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
           shadow-[4px_0_8px_-4px] ${dark ? 'shadow-black/25' : 'shadow-black/15'}
           ${compact ? 'w-(--shell-compact)' : 'w-(--shell-menu)'}`}>
-        <div data-shell="logo" className={`@container flex h-(--shell-rail) shrink-0 items-center ${compact ? 'flex-col justify-center' : 'justify-between gap-2 ps-5 pe-3'}`}>
-          <p className={`truncate leading-none font-extrabold tracking-tighter ${compact
+        <div data-shell="logo" className={`@container relative flex h-(--shell-rail) shrink-0 items-center ${compact ? 'flex-col justify-center' : 'justify-between gap-2 ps-5 pe-3'}`}>
+          {!compact && <div className="peer absolute start-5 z-10 opacity-0 group-hover/sidebar:opacity-100
+            group-has-focus-visible/sidebar:opacity-100 pointer-coarse:opacity-100">{toolbar}</div>}
+          <p className={`truncate leading-none group-hover/sidebar:peer-has-[button]:invisible
+            group-has-focus-visible/sidebar:peer-has-[button]:invisible pointer-coarse:peer-has-[button]:invisible font-extrabold tracking-tighter ${compact
             ? 'text-[length:min(var(--shell-logo-size),45cqw,calc(var(--shell-rail)-var(--shell-menu-button)-0.25rem))]'
             : 'text-[length:min(var(--shell-logo-size),calc((100cqw-var(--shell-menu-button)-0.5rem)/4))]'}`}>
             <span className="text-(color:--shell-logo)">{brand}</span><span className={compact ? 'sr-only' : undefined}>{t('brand').slice(brand.length)}</span>
@@ -108,10 +121,14 @@ export function ShellSidebar({
             </Button>
           } />
         </div>
-        <nav className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} aria-label={t('sidebar')}>
+        <MenuDrag groups={groups} compact={compact} className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} label={t('sidebar')}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
-            {!compact && <div className="group/section mb-1 flex min-h-6 items-center justify-between gap-1">
-              <h2 className="truncate px-2 text-xs font-semibold text-muted">{group.label}</h2>
+            {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1">
+              <h2 className={`truncate px-2 text-xs font-semibold text-muted ${group.actions
+                ? 'me-12 menu-idle:me-0' : ''}`}>{group.label}</h2>
+              {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
+                {group.actions}
+              </div>}
               {group.add && <Hint content={group.add.label} trigger={
                 <Button aria-label={group.add.label} onClick={group.add.onClick}
                   className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted opacity-0 hover:bg-(--shell-menu-hover)
@@ -119,9 +136,10 @@ export function ShellSidebar({
                   <IconPlus className="size-icon-sm" aria-hidden />
                 </Button>
               } />}
-            </div>}
+            </MenuSlot>}
             <div className={itemGroup}>
-              {group.items.map(({ id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled, actions }) => {
+              {group.items.map((row, index) => {
+                const { id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled, actions } = row
                 if (checked !== undefined) {
                   const check = { checked, onCheckedChange: select }
                   // The expanded wrapper and compact checkbox have different trigger nodes.
@@ -144,33 +162,45 @@ export function ShellSidebar({
                       </div>
                     )} />
                 }
-                const item = (
+                const movable = !compact && row.draggable && group.move
+                const item = row.separator ? <div role="separator" aria-label={label}
+                  className={`flex h-6 items-center px-2 ${nested && !compact ? 'ps-7' : ''}`}>
+                  <div className="w-full border-t border-current/20" />
+                </div> : (
                   <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
                     <Button aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
                       disabled={disabled}
+                      aria-keyshortcuts={movable ? 'Shift+ArrowUp Shift+ArrowDown' : undefined}
+                      onKeyDown={event => {
+                        if (!movable || !event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
+                        event.preventDefault()
+                        const offset = event.key === 'ArrowUp' ? -1 : 1
+                        const target = index + offset
+                        if (group.items[target]) movable(key, target)
+                      }}
                       className={`relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                        ${nested && !compact ? 'ps-7!' : ''} ${itemSize} ${actions && !compact ? 'pe-7!' : ''} ${key === current
+                        ${nested && !compact ? 'ps-7!' : ''} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${key === current
                         ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : 'hover:bg-(--shell-menu-hover)'}`}
                       onClick={select}>
                       <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />
-                      {!compact && <span className="truncate">{label}</span>}
+                      {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
+                        ? 'me-5 menu-idle:me-0' : ''}`}>{label}</span>}
                       {expanded !== undefined && <IconChevronDown aria-hidden
                         className={`shrink-0 motion-safe:transition-transform ${compact ? 'absolute end-0 bottom-0 size-3' : 'ms-auto size-icon-sm'}
-                          ${expanded ? '' : '-rotate-90'}`} />}
+                          ${actions && !compact ? 'invisible menu-idle:visible' : ''} ${expanded ? '' : '-rotate-90'}`} />}
                     </Button>
                   } />
                 )
-                return !actions || compact ? item : <div key={key} className="group/item relative min-w-0">
+                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'w-(--shell-menu-button) self-center' : ''}>
                   {item}
-                  <div className="absolute inset-y-0 end-1.5 flex items-center opacity-0 group-hover/item:opacity-100
-                    group-focus-within/item:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
+                  {actions && !compact && <div data-menu-actions="" className="absolute inset-y-0 end-1.5 flex items-center menu-idle:opacity-0">
                     {actions}
-                  </div>
-                </div>
+                  </div>}
+                </MenuSlot>
               })}
             </div>
           </div>)}
-        </nav>
+        </MenuDrag>
         <ShellAction action="account" t={t} avatar={account.avatar} sidebar={{ name: account.name, compact }}>
           {account.content}
         </ShellAction>
@@ -204,7 +234,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
   dark: boolean
   menu: ReturnType<typeof useShellMenu>
   rail: ReactNode
-  sidebar: Pick<Props, 't' | 'groups' | 'account' | 'current' | 'setWidth'>
+  sidebar: Pick<Props, 't' | 'groups' | 'account' | 'current' | 'setWidth' | 'toolbar'>
   tools?: ReactNode
   children: ReactNode
 }) {

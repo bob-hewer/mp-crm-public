@@ -10,6 +10,7 @@ import type { RecordRow, RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
 import { TaskGantt } from './TaskGantt'
 import { taskLineCompletion } from './task-completion'
+import { saveTaskListOrder } from './task-lists'
 import { useTaskPlan } from './task-plan'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
@@ -75,6 +76,85 @@ it('keeps built-in scopes usable when list loading fails and retries from the be
   expect(result.current.items[0].label).toBe('Входящие')
   await result.current.refetch()
   await waitFor(() => expect(result.current.items[6]).toEqual({ id: list, label: list, group: 'shared' }))
+})
+
+it('only enables list ordering in Tasks for the current writable versions and within one group', async () => {
+  const { wrapper, fetch } = setup()
+  const items = [
+    { id: first, version: 1, values: { position: null, private: true } },
+    { id: second, version: 2, values: { position: null, private: true } },
+    { id: list, version: 3, values: { position: 5, private: false } },
+  ]
+  fetch.mockResolvedValueOnce(Response.json({ items }))
+    .mockResolvedValueOnce(Response.json(listSchema))
+    .mockResolvedValueOnce(Response.json({ revision: 'r', items: [
+      { id: first, version: 1, actions: ['update'] }, { id: second, version: 1, actions: ['update'] },
+      { id: list, version: 3, actions: ['update'] },
+    ] }))
+  const { result, rerender } = renderHook(inTasks => useTaskLists(true, 'session', true, catalog, {}, inTasks),
+    { wrapper, initialProps: false })
+  await waitFor(() => expect(result.current.lists).toHaveLength(3))
+  expect(result.current.order('personal')).toBeUndefined()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  rerender(true)
+  await waitFor(() => expect(result.current.order('personal')?.canMove(first)).toBe(true))
+  const personal = result.current.order('personal')!
+  expect(personal.canMove(second)).toBe(false)
+  expect(personal.canMove(list)).toBe(false)
+  expect(personal.change(first, 1)).toBe('orderUnavailable')
+  expect(personal.change(list, 0)).toEqual([])
+  expect(personal.change(first, -1)).toEqual([])
+  expect(result.current.order('shared')).toBeUndefined()
+  expect(result.current.order('crm')).toBeUndefined()
+})
+
+it('spreads tied list positions without reversing peers and stops before the source on conflict', async () => {
+  const { wrapper, fetch } = setup()
+  const items = [first, second, list].map((id, i) => ({ id, version: i + 1, values: { position: 0, private: false } }))
+  fetch.mockResolvedValueOnce(Response.json({ items }))
+    .mockResolvedValueOnce(Response.json(listSchema))
+    .mockResolvedValueOnce(Response.json({ revision: 'r', items: items.map(row => ({ ...row, actions: ['update'] })) }))
+    .mockResolvedValueOnce(Response.json({ ...items[1], version: 3, values: { position: 29 } }))
+    .mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }))
+  const { result } = renderHook(() => useTaskLists(true, 'session', true, catalog, {}, true), { wrapper })
+  await waitFor(() => expect(result.current.order('shared')?.canMove(list)).toBe(true))
+  const changes = result.current.order('shared')!.change(list, 0)
+  if (typeof changes === 'string') throw Error(changes)
+  expect(changes).toEqual([
+    { id: second, version: 2, values: { position: 29 } },
+    { id: first, version: 1, values: { position: 19 } },
+    { id: list, version: 3, values: { position: 9 } },
+  ])
+  await expect(saveTaskListOrder(changes, 'session')).rejects.toMatchObject({ status: 409 })
+  expect(fetch.mock.calls.slice(3).map(([url, init]) => [url, init.method, JSON.parse(String(init.body))])).toEqual([
+    ['/api/web/records/TaskList/' + second, 'PATCH', { version: 2, values: { position: 29 } }],
+    ['/api/web/records/TaskList/' + first, 'PATCH', { version: 1, values: { position: 19 } }],
+  ])
+})
+
+it('pages list permissions and never treats a withheld position as an empty one', async () => {
+  const { wrapper, fetch } = setup()
+  const items = Array.from({ length: 201 }, (_, i) => ({
+    id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+    version: 1, values: { private: i === 0 || i === 1, ...(i !== 0 && { position: i }) },
+  }))
+  const batches: number[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/schema')) return Response.json(listSchema)
+    if (url.endsWith('/query')) return Response.json(JSON.parse(String(init.body)).cursor
+      ? { items: items.slice(200) } : { items: items.slice(0, 200), nextCursor: 'next' })
+    if (url.endsWith('/capabilities')) {
+      const ids: string[] = JSON.parse(String(init.body)).ids
+      batches.push(ids.length)
+      return Response.json({ revision: 'r', items: ids.map(id => ({ id, version: 1, actions: ['update'] })) })
+    }
+    throw Error(url)
+  })
+  const { result } = renderHook(() => useTaskLists(true, 'session', true, catalog, {}, true), { wrapper })
+  await waitFor(() => expect(result.current.order('shared')?.canMove(items[200].id)).toBe(true))
+  expect(result.current.order('personal')).toBeUndefined()
+  expect(result.current.lists).toHaveLength(201)
+  expect(batches).toEqual([200, 1])
 })
 
 it('loads the inbox in server order, opens cards by click or Enter and starts each scope at zero', async () => {
@@ -242,7 +322,7 @@ it('restores a task tab only after its schema is available and keeps the inbox o
   expect(await screen.findByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
 })
 const listSchema = { object: 'TaskList', revision: 'r', maxHops: 1, titleField: 'name', fields: {
-  name: field('name'), private: field('private', 'boolean'), board: relation('board', 'TaskBoard'),
+  name: field('name'), private: field('private', 'boolean'), board: relation('board', 'TaskBoard'), position: field('position', 'integer'),
   members: relation('members', 'User'), owner: relation('owner', 'User'),
   createdBy: relation('createdBy', 'User'),
 } }

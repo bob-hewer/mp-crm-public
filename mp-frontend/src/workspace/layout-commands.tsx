@@ -11,7 +11,7 @@ type Commands = {
   start: () => void
   editing: boolean
   cancel: () => void
-  save: () => void
+  save: () => void | Promise<boolean>
   disabled: boolean
   canSave: boolean
 }
@@ -20,19 +20,46 @@ type Commands = {
 export const LayoutCommandHost = createContext<'panel' | 'dialog' | 'covered'>('panel')
 type Active = Commands & { host: 'panel' | 'dialog' }
 const Register = createContext<((commands?: Active) => void) | undefined>(undefined)
-const Current = createContext<{ commands?: Active; avatar?: AvatarValue }>({})
+const Current = createContext<{ commands?: Active; avatar?: AvatarValue; sidebar?: boolean }>({})
 
-export function LayoutCommandsProvider({ children, avatar, suspended }: {
-  children: ReactNode; avatar?: AvatarValue; suspended?: boolean
+export function LayoutCommandsProvider({ children, avatar, suspended, navigation }: {
+  children: ReactNode; avatar?: AvatarValue; suspended?: boolean; navigation?: Commands & { setSaving: (value: boolean) => void }
 }) {
-  const [commands, register] = useState<Active>()
+  const [card, register] = useState<Active>()
+  const panel = card?.host === 'panel' ? card : undefined
+  // Opening a docked card from the list joins the same editing session.
+  // Linked dialogs have their own focus scope and independent save button.
+  useLayoutEffect(() => {
+    if (navigation?.editing && panel && !panel.editing && !panel.disabled && !navigation.disabled && !suspended) panel.start()
+  }, [navigation?.editing, navigation?.disabled, panel, suspended])
+  const commands: Active | undefined = suspended ? undefined : !navigation || card?.host === 'dialog' ? card : {
+    host: 'panel',
+    editing: navigation.editing || !!panel?.editing,
+    disabled: navigation.disabled || !!panel?.disabled,
+    canSave: navigation.canSave && (!panel?.editing || panel.canSave),
+    start() { navigation.start(); panel?.start() },
+    cancel() { navigation.cancel(); if (panel?.editing) panel.cancel() },
+    async save() {
+      navigation.setSaving(true)
+      try {
+        if (await navigation.save() === false) return false
+        if (panel?.editing && await panel.save() === false) return false
+        navigation.cancel()
+        return true
+      } finally {
+        navigation.setSaving(false)
+      }
+    },
+  }
+  const sidebar = !!commands?.editing && commands.host === 'panel' && !panel?.editing
   return <Register.Provider value={register}>
-    <Current.Provider value={{ commands: suspended ? undefined : commands, avatar }}>{children}</Current.Provider>
+    <Current.Provider value={{ commands, avatar, sidebar }}>{children}</Current.Provider>
   </Register.Provider>
 }
 
 export function useLayoutCommands(commands?: Commands) {
   const register = useContext(Register)
+  const active = useContext(Current).commands
   const host = useContext(LayoutCommandHost)
   // Only header state needs to propagate. Each click uses the latest committed
   // working copy even if a drag or rename left the button states unchanged.
@@ -49,6 +76,8 @@ export function useLayoutCommands(commands?: Commands) {
     })
     return () => register(undefined)
   }, [register, host, editing, disabled, canSave])
+  // The card tab menu and the account menu must start the same session.
+  return active?.host === host ? active : commands
 }
 
 export function LayoutSettings({ close }: { close?: () => void }) {
@@ -62,12 +91,12 @@ export function LayoutSettings({ close }: { close?: () => void }) {
   </Button>
 }
 
-export function LayoutActions({ dark }: { dark: boolean }) {
-  const { commands, avatar } = useContext(Current)
+export function LayoutActions({ dark, sidebar = false }: { dark: boolean; sidebar?: boolean }) {
+  const { commands, avatar, sidebar: inSidebar } = useContext(Current)
   const host = useContext(LayoutCommandHost)
   const { action, primary, i18n } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  if (!commands || commands.host !== host) return null
+  if (!commands || commands.host !== host || sidebar !== !!inSidebar) return null
   // The shell avatar is outside the dialog's focus scope.
   if (!commands.editing) return host === 'dialog' ? (
     <div className="flex [--header-control:var(--spacing-control-sm)] [--header-glyph:var(--spacing-icon-sm)]">

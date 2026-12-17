@@ -1,11 +1,14 @@
-import { useLingui } from '@lingui/react'
-import { IconAdjustments, IconFolderOpen, IconLink, type Icon } from '@tabler/icons-react'
+import { IconFolderOpen, IconLink, IconMinus, type Icon } from '@tabler/icons-react'
+import { createElement, useEffect, useState } from 'react'
 import { z } from 'zod'
 import type { ShellMenuGroup, ShellMenuItem } from '../ui/shell/ShellSidebar'
 import { colorAccent } from '../ui/catalog-colors'
-import { buildEntries, linkTarget, navigationDocument, type NavigationEntry } from './navigation-model'
+import { RecordRequestError } from '../records'
+import { NavigationActions } from './Navigation'
+import { buildEntries, linkTarget, moveEntry, navigationDocument, type NavigationEntry } from './navigation-model'
 import { objectIcons } from './object-icons'
-import type { useWorkspacePreferences } from './preferences'
+import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
+import { useLabels } from './runtime'
 import type { CatalogItem } from './schema'
 
 type Props = {
@@ -15,19 +18,92 @@ type Props = {
   go: (path: string) => void
   iconFor: (item: CatalogItem) => Icon
   label: string
-  admin: boolean
+  enabled: boolean
+  dark: boolean
+  expand: () => void
+}
+
+type Draft = {
+  base: WorkspaceSnapshot
+  rows: NavigationEntry[]
+  change?: 'edit' | 'reset'
+  folders: Record<string, boolean>
+}
+function parseNavigation(data?: WorkspaceSnapshot) {
+  const stored = data?.workspace.values.navigation
+  return navigationDocument.safeParse(stored === undefined ? [] : stored)
 }
 
 const disclosures = z.record(z.string(), z.boolean())
 
-export function useNavigation({ preferences, items, current, go, iconFor, label, admin }: Props) {
-  const { i18n } = useLingui()
+export function useNavigation({ preferences, items, current, go, iconFor, label, enabled, dark, expand }: Props) {
+  const { i18n, t, problem } = useLabels(dark)
   const { read, save } = preferences
   const data = read.data
-  const stored = data?.workspace.values.navigation
-  const parsed = navigationDocument.safeParse(stored === undefined ? [] : stored)
-  const entries = buildEntries(parsed.data ?? [], items)
+  const manage = enabled && data?.canManage
+  const parsed = parseNavigation(data)
+  const [copy, update] = useState<Draft>()
+  const [failure, fail] = useState<Error>()
+  const conflict = failure instanceof RecordRequestError && failure.status === 409
+  const draft = manage ? copy : undefined
+  const entries = buildEntries(draft?.rows ?? parsed.data ?? [], items)
   const folders = disclosures.safeParse(data?.personal.values.sidebarFolders ?? data?.workspace.values.sidebarFolders ?? {}).data ?? {}
+  const [saving, setSaving] = useState(false)
+  const disabled = saving || save.isPending || read.isFetching
+  const resetOnly = !!draft && !draft.change && !parseNavigation(draft.base).success
+  useEffect(() => {
+    if (data && !data.canManage) update(undefined)
+  }, [data])
+  useEffect(() => {
+    if (!copy?.change) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [copy?.change])
+
+  function start(base = data) {
+    if (!base?.canManage) return
+    const source = parseNavigation(base)
+    fail(undefined)
+    update({ base, rows: source.data ?? [], folders: {} })
+    expand()
+  }
+  function change(rows: NavigationEntry[], reset = false) {
+    update(previous => previous && { ...previous, rows, change: reset ? 'reset' : 'edit' })
+  }
+  function disclose(id: string, value: boolean) {
+    update(previous => previous && { ...previous, folders: { ...previous.folders, [id]: value } })
+  }
+  function place(id: string, parent: string | null, before?: string) {
+    const next = moveEntry(entries, id, parent, before)
+    if (next === entries) return
+    change(next)
+    if (parent) disclose(parent, true)
+  }
+  const commands = manage ? {
+    editing: !!draft, disabled, setSaving, canSave: !conflict,
+    start: () => start(),
+    cancel() { update(undefined); fail(undefined) },
+    async save() {
+      if (!draft?.change) return true
+      try {
+        const base = await save.mutateAsync({ base: draft.base, layer: 'workspace',
+          patch: { navigation: draft.change === 'reset' ? undefined : draft.rows } })
+        // A card write can still fail. A retry must not publish the menu twice.
+        update({ base, rows: draft.rows, folders: draft.folders })
+        fail(undefined)
+        return true
+      } catch (error) {
+        fail(error as Error)
+        return false
+      }
+    },
+  } : undefined
+  function actions(id: string) {
+    if (!draft || resetOnly && id !== 'objects') return
+    return createElement(NavigationActions, { dark, rows: entries, items, id, change, resetOnly,
+      reset: () => change(buildEntries([], items), true), disabled, openFolder: key => disclose(key, true) })
+  }
   const catalog = new Map(items.filter(item => item.navigation).map(item => [item.object, item]))
   const allowed = new Set(catalog.keys())
   const children = new Map<string, NavigationEntry[]>()
@@ -39,39 +115,50 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
   }
   const groups: ShellMenuGroup[] = []
   let first: CatalogItem | undefined
-  let group = { id: 'objects', label, items: [] as ShellMenuItem[] }
+  function section(id: string, title: string) {
+    return { id, label: title, items: [] as ShellMenuItem[], actions: actions(id),
+      fixed: id === 'objects', place: draft && !disabled && !resetOnly ? place : undefined }
+  }
+  let group = section('objects', label)
   function leaf(entry: NavigationEntry): ShellMenuItem[] {
-    const nested = !!entry.parentId
+    const common = { nested: !!entry.parentId, parentId: entry.parentId, layoutId: entry.id, actions: actions(entry.id) }
     if (entry.kind === 'object') {
       const item = catalog.get(entry.objectKey)
       if (!item || entry.hidden) return []
       first ??= item
-      return [{ id: item.object, nested, label: entry.label || item.pluralLabel || item.label || item.object,
+      return [{ ...common, id: item.object, label: entry.label || item.pluralLabel || item.label || item.object,
         icon: iconFor(item), color: colorAccent(item.color), select: () => go('/' + item.object) }]
     }
+    if (entry.kind === 'separator') return [{ ...common, id: entry.id, separator: true,
+      label: i18n._('navigation.separator'), icon: IconMinus, select: () => {} }]
     if (entry.kind !== 'link') return []
     const target = linkTarget(entry.target, allowed)
     if (!target) return []
-    return [{ id: entry.id, nested, label: entry.label, icon: IconLink, select: () => {
+    return [{ ...common, id: entry.id, label: entry.label, icon: IconLink, select: () => {
       if (target.path !== undefined) go(target.path)
       else if (target.external?.startsWith('http')) window.open(target.external, '_blank', 'noopener,noreferrer')
       else if (target.external) location.assign(target.external)
     } }]
   }
+  function finish() {
+    if (manage || group.items.some(item => !item.separator)) groups.push(group)
+  }
   for (const entry of entries) {
     if (entry.parentId) continue
     if (entry.kind === 'section') {
-      if (group.items.length) groups.push(group)
-      group = { id: entry.id, label: entry.label, items: [] }
+      finish()
+      group = section(entry.id, entry.label)
     } else if (entry.kind === 'folder') {
       const members = (children.get(entry.id) ?? []).flatMap(leaf)
-      if (!members.length) continue
-      const expanded = folders[entry.id] ?? members.some(item => item.id === current)
+      if (!manage && !members.some(row => !row.separator)) continue
+      const expanded = draft?.folders[entry.id] ?? folders[entry.id] ?? members.some(item => item.id === current)
       group.items.push({
-        id: entry.id, label: entry.label, icon: objectIcons.get(entry.icon) ?? IconFolderOpen, color: entry.color,
-        expanded, disabled: save.isPending || read.isFetching,
+        id: entry.id, layoutId: entry.id, actions: actions(entry.id), label: entry.label,
+        icon: objectIcons.get(entry.icon) ?? IconFolderOpen, color: entry.color,
+        expanded, disabled,
         select: () => {
-          if (!data || save.isPending || read.isFetching) return
+          if (!data || disabled) return
+          if (draft) return disclose(entry.id, !expanded)
           save.mutate({ base: data, layer: 'personal', patch: { sidebarFolders: { ...folders, [entry.id]: !expanded } } },
             { onError: () => { void read.refetch() } })
         },
@@ -79,11 +166,13 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
       if (expanded) group.items.push(...members)
     } else group.items.push(...leaf(entry))
   }
-  if (group.items.length) groups.push(group)
-  if (admin && data?.canManage) groups.push({ id: 'navigation', label: i18n._('settings.administration'), items: [
-    { id: 'navigation', label: i18n._('navigation.title'), icon: IconAdjustments, select: () => go('/navigation') },
-  ] })
-  const error = save.isError && save.variables.patch.sidebarFolders ? i18n._('navigation.personalError') :
-    !parsed.success && admin ? i18n._('navigation.invalid') : undefined
-  return { groups, first, error }
+  finish()
+  const error = draft && failure ? conflict ? t('conflict') : problem(failure) :
+    save.isError && save.variables.patch.sidebarFolders ? i18n._('navigation.personalError') :
+    (draft ? resetOnly : !parsed.success && manage) ? i18n._('navigation.invalid') : undefined
+  const reload = draft && conflict ? async () => {
+    const result = await read.refetch()
+    if (result.isSuccess) start(result.data)
+  } : undefined
+  return { groups, first, error, commands, reload }
 }

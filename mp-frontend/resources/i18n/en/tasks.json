@@ -167,6 +167,7 @@
   "tasks.listBoards": "List boards",
   "tasks.listResources": "Resources and booking",
   "tasks.listFolder": "Folder and order",
+  "tasks.listOrderUnavailable": "Could not reorder the lists. Try another position or check your permission to edit the neighboring lists.",
   "tasks.listDelete": "Delete list",
   "tasks.field.icon": "Icon",
   "tasks.field.color": "Color",

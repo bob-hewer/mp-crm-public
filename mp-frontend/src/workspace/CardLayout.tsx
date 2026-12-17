@@ -190,9 +190,9 @@ export function CardLayout(props: Props) {
       configure(true)
     },
     cancel: session.cancel,
-    save() { if (valid && admin) publish.mutate() },
+    save() { return valid && admin ? publish.mutateAsync().then(() => true, () => false) : Promise.resolve(false) },
   } : undefined
-  useLayoutCommands(layoutCommands)
+  const activeCommands = useLayoutCommands(layoutCommands)
   if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
   if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -267,9 +267,9 @@ export function CardLayout(props: Props) {
   const tabOptions = { layout, tabs: pages, selected, apply, pinned: main, initial: selected?.index === firstTab }
   const tabMenu = editing && copy ? layoutTabMenu(tabOptions, addSection, t, {
     add: addSpecial, relations: availableRelations(schema, tab).length > 0,
-  }) : layoutCommands && !mode ? { commands: [{
+  }) : layoutCommands && activeCommands && !mode ? { commands: [{
     id: 'layout', label: t('layoutSettings'), icon: <IconLayoutDashboard />,
-    disabled: layoutCommands.disabled, onClick: layoutCommands.start,
+    disabled: activeCommands.disabled, onClick: activeCommands.start,
   }] } : undefined
   function reorderTabs(ids: string[]) {
     if (!copy || publish.isPending) return

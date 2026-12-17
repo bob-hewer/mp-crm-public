@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Navigation } from './Navigation'
+import { LayoutCommandsProvider, LayoutActions, LayoutSettings } from './layout-commands'
 import { useNavigation } from './navigation'
 import { useWorkspacePreferences } from './preferences'
 
@@ -26,17 +26,27 @@ const snapshot = {
 function Workspace({ settings }: { settings: boolean }) {
   const preferences = useWorkspacePreferences('staff', 'csrf')
   const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
-    go: vi.fn(), label: 'Objects', admin: true })
-  if (settings) return <Navigation preferences={preferences} items={items} dark={false} />
-  return <>{menu.groups.flatMap(group => group.items.map(row =>
-    <button key={row.id} aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>))}</>
+    go: vi.fn(), label: 'Objects', enabled: true, dark: false, expand: vi.fn() })
+  return <LayoutCommandsProvider navigation={menu.commands}>
+    {settings && <><LayoutSettings /><LayoutActions dark={false} sidebar /></>}
+    {menu.error && <div role="alert">{menu.error}</div>}
+    {menu.reload && <button onClick={menu.reload}>Reload</button>}
+    {menu.groups.map(group => <section key={group.id}>
+      {group.actions}
+      {group.items.map(row => <div key={row.id}>
+        <button aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>{row.actions}
+      </div>)}
+    </section>)}
+  </LayoutCommandsProvider>
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(settings: boolean, admin = true, conflict = false) {
+function mount(settings: boolean, admin = true, conflict = false, stored: unknown = navigation) {
   const calls = vi.fn(async (_url: string, init: RequestInit) => {
-    if (init.method === 'GET') return Response.json({ ...snapshot, canManage: admin })
+    if (init.method === 'GET') return Response.json({ ...snapshot, canManage: admin, workspace: {
+      ...snapshot.workspace, values: { ...snapshot.workspace.values, navigation: stored },
+    } })
     if (conflict) return Response.json({ error: 'workspace_conflict' }, { status: 409 })
     const body = JSON.parse(String(init.body))
     const layer = settings ? 'workspace' : 'personal'
@@ -67,14 +77,13 @@ it('opens the current folder by default and stores a collapse only for this acco
 
 it('saves an explicit object placement without removing an inaccessible entry or another workspace setting', async () => {
   const calls = mount(true)
-  await click('Edit · Invoice')
-  const form = within(await screen.findByRole('dialog'))
-  await userEvent.click(form.getByRole('combobox', { name: 'Folder' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  await click('Layout settings')
+  await click('More · Invoice')
+  await userEvent.hover(await screen.findByRole('menuitem', { name: 'Move' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Sales' }))
   expect(calls).toHaveBeenCalledTimes(1)
-  await click('Save menu')
-  await screen.findByText('Menu saved')
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
   const [url, init] = calls.mock.calls[1]
   expect(url).toBe('/api/web/admin/workspace')
   expect(JSON.parse(String(init.body))).toEqual({ revision: 3, formatVersion: 1,
@@ -84,20 +93,42 @@ it('saves an explicit object placement without removing an inaccessible entry or
 
 it('keeps unsaved menu changes after a conflict and never silently overwrites the newer document', async () => {
   const calls = mount(true, true, true)
-  await click('Add folder')
+  await click('Layout settings')
+  await click('Add · Objects')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add folder' }))
   const form = within(await screen.findByRole('dialog'))
   await userEvent.type(form.getByRole('textbox', { name: /Menu label/ }), 'New folder')
   await userEvent.click(form.getByRole('button', { name: 'Apply' }))
-  await click('Save menu')
+  await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
-  expect(screen.getByRole('button', { name: 'Edit · New folder' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Save menu' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'More · New folder' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  await click('Reload')
+  await waitFor(() => expect(screen.queryByText('New folder')).toBeNull())
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('does not render a shared editor without the workspace grant', async () => {
   const calls = mount(true, false)
-  await screen.findByRole('alert')
-  expect(screen.queryByRole('button', { name: 'Add folder' })).toBeNull()
+  await screen.findByRole('button', { name: 'Invoice' })
+  expect(screen.queryByRole('button', { name: 'Layout settings' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Add · Objects' })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
+})
+
+it('only replaces an unknown document after explicit reset and Save', async () => {
+  const calls = mount(true, true, false, { unknown: true })
+  await click('Layout settings')
+  expect(screen.queryByRole('button', { name: 'More · Order' })).toBeNull()
+  await click('Add · Objects')
+  expect(screen.queryByRole('menuitem', { name: 'Add folder' })).toBeNull()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore default menu' }))
+  await click('Restore default menu')
+  expect(calls).toHaveBeenCalledTimes(1)
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    revision: 3, formatVersion: 1, values: { defaultCountry: 'RU' },
+  })
 })

@@ -16,12 +16,12 @@ import type { ShellMenuGroup } from '../ui/shell/ShellSidebar'
 import { RecordInput } from './RecordInput'
 import { Lifecycle } from './Trash'
 import { taskField } from './TaskPlanReview'
-import { taskSections } from './task-model'
+import { taskSections, type TaskChange } from './task-model'
 import { useTaskEditor } from './TaskEditor'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
-import { taskNavigation, weekStarts, type ListEntry, type useTaskLists } from './task-lists'
+import { saveTaskListOrder, taskNavigation, weekStarts, type ListEntry, type useTaskLists } from './task-lists'
 
 const filterIcons = new Map([
   ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck],
@@ -51,6 +51,17 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   const [target, setTarget] = useState<string>()
   const editor = useTaskEditor({ dark, csrfToken })
   const client = useQueryClient()
+  const [unavailable, setUnavailable] = useState(false)
+  const move = useMutation({
+    ...quiet, mutationFn: (changes: TaskChange[]) => saveTaskListOrder(changes, csrfToken),
+    onSettled: async (_, error) => {
+      // Another user may have changed a list while it was being dragged.
+      // Never retain an optimistic order or reuse stale versions on failure.
+      const queries = ['task-lists', 'task-list', 'task-catalog'].map(key => ['crm', key])
+      if (error) queries.push(['crm', 'rights', 'TaskList'])
+      await Promise.all(queries.map(queryKey => client.invalidateQueries({ queryKey })))
+    },
+  })
   const loadBoard = useMutation({
     ...quiet, mutationFn: (id: string) => getRecordFields('TaskBoard', id, taskSections.TaskBoard, csrfToken),
     onSuccess: row => editor.show({ object: 'TaskBoard', mode: 'TaskBoard', row }),
@@ -75,7 +86,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     )
     return actions.length ? menu(text('listActions') + ' · ' + entry.label, actions) : undefined
   }
-  function groups({ filters, lists: entries }: ReturnType<typeof useTaskLists>): ShellMenuGroup[] {
+  function groups({ filters, lists: entries, order }: ReturnType<typeof useTaskLists>): ShellMenuGroup[] {
     const result: ShellMenuGroup[] = [{
       id: 'task-filters', label: text('Task'),
       items: filters.map(({ id, label }) => ({ id, label, icon: filterIcons.get(id) ?? IconList,
@@ -87,12 +98,20 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     }]
     for (const group of ['personal', 'shared', 'crm'] as const) {
       const command = group === 'personal' ? 'createPersonal' : 'createShared'
+      const ranking = order(group)
       result.push({
         id: 'tasks-' + group, label: group === 'crm' ? labels('crm') : text(group + 'Lists'),
         add: group !== 'crm' && lists?.actions.includes('create') ?
           { label: text(command), onClick: () => show({ command }) } : undefined,
+        move: ranking && ((id, index) => {
+          if (move.isPending || !ranking.canMove(id)) return
+          const changes = ranking.change(id, index)
+          setUnavailable(typeof changes === 'string')
+          if (typeof changes !== 'string' && changes.length) move.mutate(changes)
+        }),
         items: entries.filter(item => item.group === group).map(entry => ({
           id: entry.id, label: entry.label, icon: catalogGlyph(entry.icon) ?? IconList, color: colorAccent(entry.color),
+          draggable: !move.isPending && ranking?.canMove(entry.id),
           select: () => go('/tasks/' + entry.id), actions: options(entry),
         })),
       })
@@ -108,6 +127,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   }
   const content = <>
     {!!navigation.failure && <Alert dark={dark} tone="error" title={problem(navigation.failure)} onClick={navigation.reload} />}
+    {unavailable || move.isError ? <Alert dark={dark} tone="error"
+      title={unavailable ? text('listOrderUnavailable') : problem(move.error)}
+      dismiss={{ label: t('close'), onClick: () => { setUnavailable(false); move.reset() } }} /> : null}
     {loadBoard.isError && <Alert dark={dark} tone="error" title={problem(loadBoard.error)} />}
     {editor.content}
     {dialog && <ListDialog key={dialog.command + dialog.entry?.id} dark={dark} csrfToken={csrfToken} edit={dialog}
