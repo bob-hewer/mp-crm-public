@@ -24,11 +24,12 @@ it('drops incompatible field bindings on disabled views and keeps the remaining 
 
 it('groups related field types and keeps contact channels and links out of Add field', () => {
   const keys = ['short_text', 'long_text', 'multi_phone', 'email', 'phone', 'multi_email', 'contact', 'multi_contact',
-    'relation', 'relation_many', 'parent', 'string_array', 'enum', 'multi_enum', 'url', 'multi_url']
+    'relation', 'relation_many', 'parent', 'string_array', 'checklist', 'enum', 'multi_enum', 'url', 'multi_url']
   const types = keys.map(key => ({ key, instanceOpen: true }))
-  expect(creationTypes(types, false)).toEqual(['short_text', 'string_array', 'long_text', 'email', 'multi_email',
+  expect(creationTypes(types, false)).toEqual(['short_text', 'string_array', 'checklist', 'long_text', 'email', 'multi_email',
     'phone', 'multi_phone', 'url', 'multi_url', 'enum', 'multi_enum'])
   expect(creationTypes(types, true)).toEqual(['relation', 'relation_many', 'parent'])
+  expect(creationTypes([{ key: 'checklist', instanceOpen: false }], false)).toEqual([])
 })
 
 it('offers standalone calendar dates and locks Calendar while Tasks is enabled', async () => {

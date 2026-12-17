@@ -90,6 +90,22 @@ export const documentClasses = '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,o
   '[&_li>label>input]:size-icon-xs [&_li>label>input]:accent-accent [&_li>div]:min-w-0 [&_li>div]:flex-1 ' +
   '[&_li[data-checked=true]>div>p]:text-muted [&_li[data-checked=true]>div>p]:line-through'
 
+const gripPosition = { placement: 'left' } as const
+
+// Keep the grip in the outer gutter for lists and quotes. Only its vertical
+// anchor follows the first line, even when a heading wraps or a list grows.
+function firstLine(block: Element) {
+  return { getBoundingClientRect() {
+    const box = block.getBoundingClientRect()
+    const line = block.querySelector('p,h1,h2,h3,h4,h5,h6,pre') ?? block
+    const style = getComputedStyle(line)
+    const height = parseFloat(style.lineHeight)
+    if (!height || height > box.height) return box
+    const top = line.getBoundingClientRect().top + parseFloat(style.paddingTop)
+    return new DOMRect(box.left, top, box.width, height)
+  } }
+}
+
 // Keep the document as structured data. This editing surface is for the
 // StarterKit subset used by the preview, never a lossy import of arbitrary HTML.
 export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription }: FieldControl & {
@@ -103,7 +119,7 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
   const frame = cardDescription ? undefined : controlProps(appearance, 'input', 'normal')
   const editing = !disabled && session?.editing
   const placeholder = cardDescription && !disabled ? t('descriptionPlaceholder') : undefined
-  const handleVisible = useRef(false)
+  const hoveredBlock = useRef<Element | null>(null)
   const local = useRef(value)
   const blocks = useBlockMenu(t)
   const editor = useEditor({
@@ -150,7 +166,7 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
   // Tiptap positions the handle beside the scrollable document. A scroll can
   // put another block under the pointer without firing a new mousemove.
   function hideHandle() {
-    if (editing && handleVisible.current) editor?.commands.setMeta('hideDragHandle', true)
+    if (editing && hoveredBlock.current) editor?.commands.setMeta('hideDragHandle', true)
   }
   useEffect(() => {
     editor?.setEditable(!disabled, false)
@@ -172,7 +188,12 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
         {placeholder && content?.blank && <span aria-hidden className="pointer-events-none absolute start-5 top-6 text-muted/70">
           {placeholder}
         </span>}
-        {editor && editing && <DragHandle editor={editor} onNodeChange={({ node }) => { handleVisible.current = !!node }}>
+        {editor && editing && <DragHandle editor={editor} computePositionConfig={gripPosition}
+          onNodeChange={({ node, pos }) => {
+            const block = node && editor.view.nodeDOM(pos)
+            hoveredBlock.current = block instanceof Element ? block : null
+          }}
+          getReferencedVirtualElement={() => hoveredBlock.current && firstLine(hoveredBlock.current)}>
           <span tabIndex={-1} role="img" aria-label={t('moveBlock')}
             className="flex size-5 cursor-grab items-center justify-center rounded text-muted hover:bg-elevated hover:text-content active:cursor-grabbing">
             <IconGripVertical aria-hidden className="pointer-events-none size-icon-sm" />

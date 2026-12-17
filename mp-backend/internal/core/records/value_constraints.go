@@ -212,6 +212,10 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 	if c.fieldType == "contact" || c.fieldType == "multi_contact" {
 		return value, nil
 	}
+	// A checklist may be empty, but each submitted item needs a caption.
+	if c.fieldType == "checklist" && a.Role == "text" && emptyAtom(value) {
+		return nil, issue(key, "required")
+	}
 	if a.Role != "value" {
 		return value, nil
 	}

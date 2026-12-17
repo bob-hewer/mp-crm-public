@@ -31,6 +31,7 @@ type Props = CardTabControls & {
   layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagHeight' | 'rowHeight'>
   stages?: ReactNode
   tags?: ReactNode
+  checklist?: ReactNode
   editor?: ReactNode
   afterEditor?: ReactNode
   children?: ReactNode
@@ -40,7 +41,7 @@ type Props = CardTabControls & {
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, locale, label, stages, tags, editor, afterEditor, children, tabs, active, select, tabMenu, reorderTabs,
+export function CardBody({ layout, dark, locale, label, stages, tags, checklist, editor, afterEditor, children, tabs, active, select, tabMenu, reorderTabs,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -54,6 +55,8 @@ export function CardBody({ layout, dark, locale, label, stages, tags, editor, af
       <div data-card-scroll="" className={`flex flex-col ${scroll}`} style={{ gap }}>
         <CardMain layout={layout}>
           {children}
+          {checklist && <div data-card-checklist="" className={`min-w-0 border-divider ${editor ? 'border-t-rule' : 'border-y-rule'}`}
+            style={{ marginInline: padding, paddingTop: gap }}>{checklist}</div>}
           {editor && <div data-card-description="" className="min-w-0 border-y-rule border-divider" style={{ marginInline: padding }}>{editor}</div>}
           {afterEditor}
           {tags && <div data-card-tags="" className="grid min-w-0 items-center px-inset-md" style={{

@@ -202,11 +202,13 @@ An expanded card fills the work area. Administrators must be able to configure t
 
 The pipeline field appears below the tags. A creation draft shows the starting stage and potential transitions before actions become available on the saved card. Arrows follow pipeline order, including earlier nonterminal stages, the current stage and permitted branches. After reopening, the arrows must reflect the configured order again. Only the terminal actions appear above the arrows on the right, with captions configurable per pipeline. A terminal stage fills the strip and exposes reopening where permitted. The clock opens the visit history with time spent at each stage.
 
-The rich text field keeps its background on hover. Formatting commands and the six-dot block handle appear only while editing. Users can move blocks with the pointer or keyboard.
+The rich text field keeps its background on hover. The empty description mentions the slash command menu. Formatting commands and the six-dot block handle appear only while editing. The handle aligns with the center of the first line of the block. Users can move blocks with the pointer or keyboard.
 
 The **Description** switch in object settings adds a [record description](architecture/GO_METADATA.md#record-description). It must create a stored `rich_text` field under the reserved key `description`. Users cannot add this key in the field manager. Turning the switch off must preserve existing values. Tasks include the field by default.
 
 The main card block must show the description above the tag row as an untitled writing area between two horizontal dividers. Its default height is 200 pixels. An authorized user can type on the first click. The editor stays in place while administrators move other fields above or below it.
+
+The field manager must offer [Checklist](architecture/FIELD_VALUES_GO.md#factory-types) as a distinct ordered collection. Enter in the bottom input adds an item and keeps focus there. Readers with edit access can toggle individual items directly in card view. A completed item uses a gray checkbox and gray struck-through text. Checklist rows have no copy action. The [primary checklist](architecture/LAYOUTS.md#card-document) has no visible heading and appears directly above the description. An empty editable checklist offers the first input immediately.
 
 A card with computed fields must preview calculated values while the user edits a supported input, including before blur and before saving a creation draft. Previewing a change must leave stored values and versions untouched. A response for older input must never replace a newer result.
 

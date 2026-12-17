@@ -99,6 +99,54 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 	}
 }
 
+func TestChecklistDefaultsAndUpdates(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Proposal.json": {Data: []byte(`{"fields":{"steps":{"type":"checklist","settings":{
+ "defaultValue":[{"text":"Review","checked":false},{"text":"Review","checked":false},{"text":"Sign","checked":false}]
+ }}}}`)},
+	})
+	schema, err := repo.RecordSchema(ctx, p, "Proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := schema.Fields["steps"]
+	attrs := map[string]string{}
+	for _, attribute := range field.Attributes {
+		attrs[attribute.Role] = attribute.Key
+	}
+	if field.Type != "checklist" || field.Component != "checklist" || !field.Multiple || !field.Create || !field.Update ||
+		!reflect.DeepEqual(attrs, map[string]string{"text": "stepsText", "checked": "stepsChecked"}) {
+		t.Fatalf("checklist schema: %+v", field)
+	}
+	steps := func(done bool) []any {
+		return []any{
+			map[string]any{"text": "Review", "checked": false},
+			map[string]any{"text": "Review", "checked": done},
+			map[string]any{"text": "Sign", "checked": false},
+		}
+	}
+	draft := records.Node{ID: records.NewID(), Object: "Proposal", Values: map[string]any{"name": "Offer"}}
+	preview, err := repo.ProjectDraft(ctx, p, draft, nil, nil)
+	if err != nil || len(preview.Preview) != 1 || !reflect.DeepEqual(preview.Preview[0].Values["steps"], steps(false)) {
+		t.Fatal(preview, err)
+	}
+	row, err := repo.Create(ctx, p, draft.Object, records.Change{ID: draft.ID, Values: draft.Values})
+	if err != nil || !reflect.DeepEqual(row.Values["steps"], steps(false)) {
+		t.Fatal(row, err)
+	}
+	for _, update := range []any{steps(true), steps(false), []any{}} {
+		_, err = repo.Update(ctx, p, draft.Object, draft.ID, records.Change{Version: row.Version, Values: map[string]any{"steps": update}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err = repo.Get(ctx, p, draft.Object, draft.ID)
+		if err != nil || !reflect.DeepEqual(row.Values["steps"], update) {
+			t.Fatal(row, err)
+		}
+	}
+}
+
 func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{

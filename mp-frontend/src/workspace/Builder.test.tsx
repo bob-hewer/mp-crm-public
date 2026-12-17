@@ -228,6 +228,44 @@ it('resolves a shared catalog default in the live field without copying the opti
   })
 })
 
+it('creates a checklist with an ordered default and keeps preview checkmarks local', async () => {
+  const user = userEvent.setup()
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
+    ...metadata, fieldTypes: [...metadata.fieldTypes, { key: 'checklist', instanceOpen: true,
+      properties: ['defaultValue', 'minItems', 'maxItems'].map(name => ({ path: '/settings/' + name, editable: true })),
+      composition: { collection: true, component: 'checklist', attributes: [
+        { role: 'text', suffix: 'Text', kind: 'text', storage: 'column' },
+        { role: 'checked', suffix: 'Checked', kind: 'boolean', storage: 'column' },
+      ] },
+    }],
+  }) : Response.json({ revision: candidate }), 'new')
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Preparation')
+  await input('Field key', 'preparation')
+  await user.click(screen.getByRole('combobox', { name: 'Field type' }))
+  await user.click(await screen.findByRole('option', { name: /Checklist/ }))
+  await input('Maximum items', '4')
+  await user.type(screen.getByRole('textbox', { name: 'Default value' }), 'Pack{Enter}Ship{Enter}')
+  await user.click(screen.getByRole('checkbox', { name: 'Pack' }))
+  await click('Try field')
+  const preview = within(screen.getByRole('region', { name: 'Try field' }))
+  expect(preview.getByRole('checkbox', { name: 'Pack' })).toBeChecked()
+  const ship = preview.getByRole('checkbox', { name: 'Ship' })
+  expect(ship).not.toBeChecked()
+  await user.click(ship)
+  expect(ship).toBeChecked()
+  await click('Apply changes')
+  await user.click(await screen.findByRole('button', { name: 'Save' }))
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields.preparation).toEqual({
+    type: 'checklist', settings: { label: 'Preparation', maxItems: 4, defaultValue: [
+      { text: 'Pack', checked: true }, { text: 'Ship', checked: false },
+    ] },
+  })
+})
+
 it('creates an object and its fields in one authenticated save', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata,
@@ -1965,8 +2003,10 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
 it('allows a new rollup to use a not-yet-published collection in the same object draft', () => {
   const initial = { type: 'rollup', object: 'Order', objects: [], local: ['name'],
     field: { key: 'total', open: true }, fieldTypes: [],
-    drafts: [{ ...newField(), type: 'relation_many', key: 'lines', target: 'Line' }] }
+    drafts: [{ ...newField(), type: 'relation_many', key: 'lines', target: 'Line' },
+      { ...newField(), type: 'checklist', key: 'preparation' }] }
   expect(calculationPaths(initial, '').paths).toEqual(['lines'])
+  expect(calculationPaths({ ...initial, type: 'expression' }, '').paths).not.toContain('preparation')
 })
 
 it('shows only manager values to a metadata reader and never requests the administrative source or ACL', async () => {

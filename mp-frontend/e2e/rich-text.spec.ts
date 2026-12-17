@@ -35,6 +35,23 @@ test('a card shows no hover fill or actions until editing, then dragging moves a
   await expect(grip).toHaveCount(0)
 })
 
+test('the drag grip stays centered on the first line of headings, paragraphs and lists', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 900 })
+  const editor = page.getByRole('textbox')
+  const grip = page.getByLabel('Переместить блок')
+  await editor.press('Control+Home')
+  for (const selector of [':scope > h2', ':scope > p', 'ul li p']) {
+    const line = editor.locator(selector).first()
+    await line.hover({ position: { x: 8, y: 8 } })
+    await expect(grip).toBeVisible()
+    const center = await line.evaluate(el => el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).lineHeight) / 2)
+    await expect.poll(async () => {
+      const box = (await grip.boundingBox())!
+      return Math.abs(box.y + box.height / 2 - center)
+    }).toBeLessThan(1)
+  }
+})
+
 test('keyboard moves preserve the focused block and support undo', async ({ page }) => {
   const editor = page.getByRole('textbox')
   await editor.press('Control+Home')

@@ -290,11 +290,19 @@ export function descriptionKey(schema: Schema) {
   if (field && !field.multiple && (field.component ?? field.type) === 'rich_text') return key
 }
 
+// Only the matching type and key designate the primary checklist. Other
+// checklists stay ordinary, named placements in the card editor.
+export function primaryChecklistKey(schema: Schema) {
+  const field = schema.fields.checklist
+  if (field?.multiple && field.type === 'checklist') return 'checklist'
+}
+
 export function describeLayout(schema: Schema): Layout {
   const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
   const description = descriptionKey(schema)
+  const checklist = primaryChecklistKey(schema)
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
-    name !== description && !(resources && taskRequests.includes(name)))
+    name !== description && name !== checklist && !(resources && taskRequests.includes(name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   const info = fields.filter(isAuditField)
   const primary: Layout[number] = { title: '', groups: [

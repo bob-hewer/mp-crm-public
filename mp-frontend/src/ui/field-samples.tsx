@@ -4,6 +4,7 @@ import { InputControl, type InputControlProps } from './ActionControls'
 import { CalendarControl } from './CalendarControl'
 import { calendarFormats, temporalIssue } from './calendar-values'
 import { ComboboxControl } from './ChoiceControls'
+import { ChecklistControl } from './ChecklistControl'
 import { CollectionControl } from './CollectionControl'
 import { Contact } from './Contact'
 import { displayContact, displayPhone, displayUrl, emptyContact, type ContactValue } from './contact-value'
@@ -28,7 +29,7 @@ export const sections = {
   calendarTools: ['time', 'dateRange', 'datetimeRange'],
   contacts: ['phone', 'email', 'url', 'contact'],
   links: ['enum', 'multi_enum'],
-  collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
+  collections: ['string_array', 'checklist', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
 export function staticValues(t: FieldLabels, locale: 'ru' | 'en') {
@@ -209,6 +210,12 @@ export function FieldSample({ fieldType, attachment = { multiple: true }, ...pro
     )
     case 'enum':
     case 'multi_enum': return <ChoiceSample {...control} t={t} multiple={fieldType === 'multi_enum'} />
+    case 'checklist': return (
+      <ChecklistControl {...control} clearLabel={clearLabel} addLabel={t('add')} removeLabel={t('remove')}
+        placeholder={t('addChecklistItem')} initial={[
+          { text: t('notesMix'), checked: true }, { text: t('notesDelivery'), checked: false },
+        ]} />
+    )
     case 'multi_contact': return (
       <CollectionControl {...entry} addLabel={t('add')} removeLabel={t('remove')} placeholder={t('addContactHint')}
         initial={[contact]} blank={emptyContact} display={displayContact} prepareItem={prepareContact} filled={row => !!row.value.trim()}>

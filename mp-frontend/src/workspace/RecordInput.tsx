@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import type { SectionDisclosure, SectionEdit } from '../ui/card/CardSection'
+import { checklist } from '../ui/checklist-value'
 import { contactList, displayContact, displayUrl } from '../ui/contact-value'
 import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -48,6 +49,11 @@ export type RecordInputProps = {
   onOpen?: (object: string, id: string) => void
 }
 
+export function canEditInput(field: FieldInfo, mode: RecordInputProps['mode'], editable?: boolean) {
+  const permitted = mode === 'create' || mode === 'createMember' ? field.create : field.update
+  return permitted && editable !== false && (mode !== 'saved' || fieldVisible(field, 'inlineEditable'))
+}
+
 export function RecordInput(props: RecordInputProps) {
   const { name, field, row, mode, issue } = props
   const { feedback } = useInputLabels()
@@ -57,8 +63,7 @@ export function RecordInput(props: RecordInputProps) {
   if (hints?.visible === false) return null
   const admin = mode === 'transition' || mode === 'admin' || mode === 'createMember'
   const kind = field.component ?? field.type
-  const editable = (mode === 'create' || mode === 'createMember' ? field.create : field.update) && hints?.editable !== false &&
-    (mode !== 'saved' || fieldVisible(field, 'inlineEditable'))
+  const editable = canEditInput(field, mode, hints?.editable)
   const required = mode === 'transition' || (hints?.required ?? field.settings?.required === true)
   const warning = props.warning ?? (row.warnings && fieldFeedback(row.warnings, {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
@@ -66,19 +71,22 @@ export function RecordInput(props: RecordInputProps) {
   const table = props.relationView === 'table'
   const description = props.cardDescription && kind === 'rich_text'
   const hideLabel = table || props.cardTitle || description || props.hideLabel
-  const shared = { copy: !description && fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
+  const copyable = !description && kind !== 'checklist' && fieldVisible(field, 'copyable')
+  const shared = { copy: copyable ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
     hideLabel, widthUnits: hideLabel ? 'full' as const : undefined }
-  const roles = kind === 'currency' ? ['value', 'currency'] :
+  const roles = kind === 'checklist' ? ['text', 'checked'] : kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
+  const readableControl = description || kind === 'checklist'
   const tags = props.cardTags && kind === 'multi_enum'
   const catalogId = (kind === 'enum' || kind === 'multi_enum') && !tags && writableCatalog(props)
   const relation = !!field.relation
   const hasIdentity = field.attributes.some(attr => attr.role === 'id') &&
     (!field.relation?.startsWith('parent') || field.attributes.some(attr => attr.role === 'type'))
-  const validItems = kind !== 'multi_contact' || row.values[name] == null || contactList.safeParse(row.values[name]).success
+  const itemSchema = kind === 'multi_contact' ? contactList : kind === 'checklist' ? checklist : undefined
+  const validItems = !itemSchema || row.values[name] == null || itemSchema.safeParse(row.values[name]).success
   const document = row.values[field.attributes[0]?.key]
   const Editor = kind === 'rich_text' && (document == null || editableDocument(document)) ? RecordDocument :
     kind === 'contact' ? RecordContact : collectionTypes.has(kind) ? RecordCollection :
@@ -107,8 +115,8 @@ export function RecordInput(props: RecordInputProps) {
     return <CrmValue {...shared} value={text} />
   }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
-    {files || tags || relation || ((editable || description) && complete && validItems && Editor)
-      ? <CrmField {...shared} dark={props.dark} required={required} disabled={description && !editable}>
+    {files || tags || relation || ((editable || readableControl) && complete && validItems && Editor)
+      ? <CrmField {...shared} dark={props.dark} required={required} disabled={readableControl && !editable}>
           {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
             : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />

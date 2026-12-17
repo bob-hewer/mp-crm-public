@@ -124,6 +124,38 @@ const described: Schema = { ...schema, descriptionField: 'description', tagField
 } }
 const album = { ...row, values: { ...row.values, description: null, publisher: 'Records', tags: [] } }
 
+it('pins the primary checklist in existing layouts and leaves other checklists configurable', async () => {
+  const checklist = { type: 'checklist', multiple: true, create: true, update: true, attributes: [
+    { key: 'checklistText', kind: 'text', role: 'text', sortable: false },
+    { key: 'checklistChecked', kind: 'boolean', role: 'checked', sortable: false },
+  ] }
+  const model = { ...described, fields: { ...described.fields, checklist, packing: { ...checklist,
+    attributes: checklist.attributes.map(attr => ({ ...attr, key: attr.key.replace('checklist', 'packing') })),
+  } } }
+  expect(layoutFields(describeLayout(model))).toContain('packing')
+  expect(layoutFields(describeLayout(model))).not.toContain('checklist')
+  const layout = describeLayout(schema)
+  const { show } = reader(layout, undefined, model, { ...album, values: {
+    ...album.values, checklist: [{ text: 'Call back', checked: true }], packing: [],
+  } })
+  for (const display of [{}, { expanded: true }, { draft: true }]) {
+    show(display)
+    expect(await screen.findByRole('checkbox', { name: 'Call back' })).toBeChecked()
+    expect(document.querySelector('[data-card-checklist] + [data-card-description]')).toBeTruthy()
+    expect(document.querySelectorAll('[data-placement=checklist]')).toHaveLength(1)
+  }
+  expect(layoutFields(layout)).toEqual(['author'])
+})
+
+it('leaves no extra divider for an empty read-only checklist', async () => {
+  const model = { ...described, fields: { ...described.fields,
+    checklist: { ...field('checklist'), type: 'checklist', multiple: true, update: false },
+  } }
+  reader(describeLayout(schema), undefined, model, { ...album, values: { ...album.values, checklist: [] } })
+  expect(await screen.findByRole('textbox', { name: 'description' })).toBeVisible()
+  expect(document.querySelector('[data-card-checklist]')).toBeNull()
+})
+
 it('adds the schema description to older compact, expanded and creation layouts before tags', async () => {
   const layout = describeLayout(schema)
   const { show } = reader(layout, undefined, described, album)

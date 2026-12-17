@@ -12,7 +12,8 @@ type Context = {
 }
 
 const primitives = new Set(['integer', 'decimal', 'date', 'datetime', 'uuid', 'boolean', 'text'])
-const collections = new Set(['multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array', 'multi_contact'])
+const compoundCollections = new Set(['multi_contact', 'checklist'])
+const collections = new Set(['multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array', ...compoundCollections])
 const counts = ['count', 'count_distinct']
 
 export function aggregateChoices(kind: string | undefined) {
@@ -83,7 +84,7 @@ export function calculationPaths(context: Context, path: string) {
       else if (!key.startsWith('parent')) {
         const collection = composition?.collection ?? collections.has(key)
         if (!composition) {
-          if (key !== 'multi_contact') add(draft.key, collection ? 'text' : undefined, collection, label)
+          if (!compoundCollections.has(key)) add(draft.key, collection ? 'text' : undefined, collection, label)
         } else if (!collection || composition.attributes.length === 1) {
           for (const attr of composition.attributes) {
             if (attr.storage === 'column') add(draft.key + attr.suffix, attr.kind, collection, attr.suffix ? draft.key + attr.suffix : label)

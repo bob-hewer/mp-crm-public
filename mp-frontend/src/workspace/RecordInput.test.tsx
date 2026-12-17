@@ -36,6 +36,53 @@ const office: FieldInfo = { type: 'contact', create: true, update: true, multipl
 const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
 const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
 
+const steps: FieldInfo = { type: 'checklist', create: true, update: true, multiple: true,
+  settings: { label: 'Steps' },
+  attributes: [
+    { key: 'stepsText', role: 'text', kind: 'text', sortable: false },
+    { key: 'stepsChecked', role: 'checked', kind: 'boolean', sortable: false },
+  ],
+}
+
+it('keeps checkmarks in a checklist draft, skips empty items and omits per-item copy', async () => {
+  const change = vi.fn()
+  const invalid = vi.fn()
+  const user = userEvent.setup()
+  const checked = { text: 'Call', checked: true }
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="steps" field={{ ...steps, settings: { ...steps.settings, maxItems: 2 } }}
+      row={{ ...row, values: { steps: [checked] } }} mode="create" onChange={change} onInvalid={invalid} />
+  </FieldSet>)
+  expect(screen.getByRole('checkbox', { name: 'Call' })).toBeChecked()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  const entry = screen.getByPlaceholderText('Add an item')
+  await user.type(entry, '    {Enter}')
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+  await user.type(entry, 'Email{Enter}')
+  expect(change).toHaveBeenLastCalledWith({ steps: [checked, { text: 'Email', checked: false }] })
+  await user.type(entry, 'Extra{Enter}')
+  expect(invalid).toHaveBeenLastCalledWith('steps', expect.any(String))
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+  await user.keyboard('{Escape}')
+  expect(invalid).toHaveBeenLastCalledWith('steps', undefined)
+  expect(entry).toHaveValue('')
+  await user.click(screen.getByRole('button', { name: 'Remove Steps 1' }))
+  expect(change).toHaveBeenLastCalledWith({ steps: [{ text: 'Email', checked: false }] })
+})
+
+it('preserves the checked state without offering mutation for a read-only checklist', () => {
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="steps" field={{ ...steps, update: false }} mode="saved"
+      row={{ ...row, values: { steps: [{ text: 'Call', checked: true }] } }} />
+  </FieldSet>)
+  const item = screen.getByRole('checkbox', { name: 'Call' })
+  expect(item).toBeChecked()
+  expect(item).toBeDisabled()
+  expect(screen.getByRole('textbox')).toBeDisabled()
+  expect(screen.queryByPlaceholderText('Add an item')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
 const description: FieldInfo = { type: 'rich_text', create: true, update: true, multiple: false,
   settings: { label: 'Description' },
   attributes: [{ key: 'body', role: 'value', kind: 'json', sortable: false }],
@@ -64,7 +111,7 @@ it('keeps the description editable without a caption or frame, commits on blur a
   expect(input).toHaveAttribute('contenteditable', 'true')
   expect(input.closest('.control-frame')).toBeNull()
   expect(screen.queryByText('Description')).toBeNull()
-  expect(screen.getByText('Write something…')).toBeVisible()
+  expect(screen.getByText('Write something or type / to choose a block')).toBeVisible()
   expect(screen.queryByRole('group', { name: 'Formatting' })).toBeNull()
   expect(screen.queryByLabelText('Move block')).toBeNull()
   const editor = 'editor' in input && input.editor
@@ -74,9 +121,9 @@ it('keeps the description editable without a caption or frame, commits on blur a
   expect(screen.getByRole('group', { name: 'Formatting' })).toBeVisible()
   expect(screen.getByLabelText('Move block')).toBeInTheDocument()
   act(() => { editor.commands.insertContent('Cancelled') })
-  expect(screen.queryByText('Write something…')).toBeNull()
+  expect(screen.queryByText('Write something or type / to choose a block')).toBeNull()
   fireEvent.keyDown(input, { key: 'Escape' })
-  expect(await screen.findByText('Write something…')).toBeVisible()
+  expect(await screen.findByText('Write something or type / to choose a block')).toBeVisible()
   expect(fetch).not.toHaveBeenCalled()
   act(() => {
     input.focus()

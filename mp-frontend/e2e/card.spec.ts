@@ -199,7 +199,7 @@ test('shows enum pills, multi-select tags, editor tools and stage controls', asy
   await editor.press('Control+a')
   await editor.press('Backspace')
   await expect(tools).toBeVisible()
-  const placeholder = description.getByText('Напишите что-нибудь…')
+  const placeholder = description.getByText('Напишите что-нибудь или нажмите / для выбора блока')
   await expect(placeholder).toBeVisible()
   const box = (await placeholder.boundingBox())!
   expect(box.y + box.height).toBeLessThanOrEqual((await tools.boundingBox())!.y)

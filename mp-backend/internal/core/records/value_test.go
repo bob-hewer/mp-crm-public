@@ -70,6 +70,66 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChecklistItems(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{
+			"steps":{"type":"checklist","settings":{"maxItems":3}},
+			"mandatory":{"type":"checklist","settings":{"required":true,"minItems":2}},
+			"locked":{"type":"checklist","settings":{"editability":"read_only_after_create"}}
+		}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(value any) (Input, error) {
+		return DecodeValuesFor(catalog, access.Principal{SubjectID: firstID}, Ref{"Note", firstID}, map[string]any{"steps": value}, false)
+	}
+	entry := func(text any, checked any) map[string]any {
+		return map[string]any{"text": text, "checked": checked}
+	}
+	list := []any{entry("Проверить", false), entry("Проверить", true), entry("Проверить", false)}
+	input, err := decode(list)
+	if err != nil || !reflect.DeepEqual(input.Columns["steps"], list) {
+		t.Fatal(input, err)
+	}
+	for _, empty := range []any{nil, []any{}} {
+		input, err := decode(empty)
+		if err != nil || !reflect.DeepEqual(input.Columns["steps"], []any{}) {
+			t.Fatal(input, err)
+		}
+	}
+	for count, code := range []string{"required", "min_items"} {
+		_, err := DecodeValues(catalog, access.Principal{}, "Note", map[string]any{"mandatory": list[:count]}, false)
+		if issues := ValidationIssues(err); len(issues) != 1 || issues[0].Code != code {
+			t.Errorf("%d items: wanted %s, got %+v", count, code, issues)
+		}
+	}
+	if _, err := DecodeValues(catalog, access.Principal{}, "Note", map[string]any{"locked": list}, false); !errors.Is(err, ErrForbidden) {
+		t.Fatal("updated a locked checklist", err)
+	}
+	for _, tc := range []struct {
+		value      any
+		code, path string
+	}{
+		{true, "expected_array", ""},
+		{[]any{"plain text"}, "invalid_item", "/steps/0"},
+		{[]any{map[string]any{"text": "a"}}, "invalid_item", "/steps/0"},
+		{[]any{map[string]any{"text": "a", "checked": true, "other": 1}}, "invalid_item", "/steps/0"},
+		{[]any{entry("a", nil)}, "missing_attribute", "/steps/0/checked"},
+		{[]any{entry("a", "false")}, "invalid_boolean", "/steps/0/checked"},
+		{[]any{entry(2, false)}, "invalid_text", "/steps/0/text"},
+		{[]any{list[0], entry(" \t", false)}, "required", "/steps/1/text"},
+		{append(list, list[0]), "max_items", ""},
+	} {
+		_, err := decode(tc.value)
+		issues := ValidationIssues(err)
+		if !errors.Is(err, ErrInvalid) || len(issues) != 1 || issues[0].Field != "steps" || issues[0].Code != tc.code || issues[0].Path != tc.path {
+			t.Errorf("%v: expected %s at %s, got %+v (%v)", tc.value, tc.code, tc.path, issues, err)
+		}
+	}
+}
+
 func TestIntegerBoundaryIsSharedByWritesReadsAndOperations(t *testing.T) {
 	c := valueCatalog(t)
 	p := access.Principal{}

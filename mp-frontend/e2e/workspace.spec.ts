@@ -5015,16 +5015,22 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   await expect(strip.locator('[aria-current=step]')).toHaveText('work')
 })
 
-test('fixed card description edits on the first click and lets fields cross the editor', async ({ page }) => {
+async function cardWithDescription(page: Page) {
   const base = await useHeadline(page)
   const model = { ...base, descriptionField: 'description', tagField: 'tags', fields: { ...base.fields,
+    checklist: { type: 'checklist', component: 'checklist', multiple: true, create: true, update: true,
+      settings: { label: 'Checklist' },
+      attributes: [
+        { key: 'checklistText', role: 'text', kind: 'text', sortable: false },
+        { key: 'checklistChecked', role: 'checked', kind: 'boolean', sortable: false },
+      ] },
     description: { type: 'rich_text', create: true, update: true, multiple: false,
       settings: { label: 'Description', presentation: { layoutEditor: false } },
       attributes: [{ key: 'description', role: 'value', kind: 'json', sortable: false }] },
     tags: { type: 'multi_enum', multiple: true, create: true, update: true,
       attributes: [{ key: 'tags', role: 'value', kind: 'json', sortable: false }] },
   } }
-  const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', description: null, tags: [] } }
+  const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', checklist: [], description: null, tags: [] } }
   await page.routeWebSocket('**/api/web/live', socket => {
     let count = 0
     socket.onMessage(message => {
@@ -5055,18 +5061,70 @@ test('fixed card description edits on the first click and lets fields cross the 
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   const main = card.locator('[data-card-block=main]')
+  return { row, card, main }
+}
+
+test('checklist rows commit on Enter and toggle independently in view mode', async ({ page }) => {
+  const { row, card, main } = await cardWithDescription(page)
+  const list = main.locator('[data-card-checklist]')
+  const entry = list.getByPlaceholder('Add an item')
+  await expect(entry).toBeVisible()
+  await expect(list.locator('[data-field-caption]')).toHaveCount(0)
+  await expect(main.locator('[data-card-checklist] + [data-card-description]')).toBeVisible()
+  await expect(list).toHaveCSS('border-top-width', '1px')
+  await expect(list).toHaveCSS('border-bottom-width', '0px')
+  for (const text of ['Send documents', 'Call back', 'Call back']) {
+    await entry.fill(text)
+    await entry.press('Enter')
+    await expect(entry).toBeFocused()
+    await expect(entry).toHaveValue('')
+  }
+  await card.getByRole('tab', { name: 'Main', exact: true }).click()
+  const checks = list.getByRole('checkbox')
+  await expect(checks).toHaveCount(3)
+  await list.getByRole('textbox').first().hover()
+  await expect(list.getByRole('button', { name: 'Copy value' })).toHaveCount(0)
+  await expect(list.locator('[data-field-mode=view]')).toBeVisible()
+  await checks.nth(1).click()
+  await expect(checks.nth(1)).toBeChecked()
+  await expect(checks.last()).not.toBeChecked()
+  const done = list.getByRole('textbox').nth(1)
+  await expect(done).toHaveCSS('text-decoration-line', 'line-through')
+  await expect(list.locator('[data-field-mode=view]')).toBeVisible()
+  await expect.poll(() => row.values.checklist).toEqual([
+    { text: 'Send documents', checked: false },
+    { text: 'Call back', checked: true },
+    { text: 'Call back', checked: false },
+  ])
+  await page.reload()
+  await expect(checks.nth(1)).toBeChecked()
+  const mark = checks.nth(1).locator(':scope > span').first()
+  await expect.poll(() => mark.evaluate(el => getComputedStyle(el).backgroundColor))
+    .toBe(await done.evaluate(el => getComputedStyle(el).color))
+  await checks.nth(1).press('Space')
+  await expect(checks.nth(1)).not.toBeChecked()
+  await expect(done).toHaveCSS('text-decoration-line', 'none')
+  await expect.poll(() => row.values.checklist).toEqual([
+    { text: 'Send documents', checked: false },
+    { text: 'Call back', checked: false },
+    { text: 'Call back', checked: false },
+  ])
+})
+
+test('fixed card description edits on the first click and lets fields cross the editor', async ({ page }) => {
+  const { card, main, row } = await cardWithDescription(page)
   const area = main.locator('[data-card-description]')
   const editor = area.getByRole('textbox')
   const paragraphs = editor.locator(':scope > p')
   const order = () => main.locator('[data-placement]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-placement')))
   await expect(editor).toHaveAttribute('contenteditable', 'true')
-  await expect(editor).toHaveAttribute('aria-placeholder', 'Write something…')
+  await expect(editor).toHaveAttribute('aria-placeholder', 'Write something or type / to choose a block')
   await expect(area.getByRole('group', { name: 'Formatting' })).toHaveCount(0)
   await expect(area.getByText('Description', { exact: true })).toHaveCount(0)
   await expect(area).toHaveCSS('border-top-width', '1px')
   await expect(area).toHaveCSS('border-bottom-width', '1px')
   expect((await area.boundingBox())!.height).toBe(202)
-  expect(await order()).toEqual(['name', 'stage', 'description', 'tags'])
+  expect(await order()).toEqual(['name', 'stage', 'checklist', 'description', 'tags'])
   await editor.click()
   await expect(area.getByRole('group', { name: 'Formatting' })).toBeVisible()
   await page.keyboard.insertText('First block')
@@ -5095,9 +5153,9 @@ test('fixed card description edits on the first click and lets fields cross the 
   await expect(slot).toHaveAttribute('data-drop-slot', 'true')
   await page.mouse.up()
   await expect(page.locator('[data-field-preview],[data-dnd-dropping],[data-new-row]')).toHaveCount(0)
-  expect(await order()).toEqual(['stage', 'description', 'name', 'tags'])
+  expect(await order()).toEqual(['stage', 'checklist', 'description', 'name', 'tags'])
   await finishLayout(page)
   await page.reload()
   await expect(paragraphs).toHaveText(['Second block', 'First block'])
-  expect(await order()).toEqual(['stage', 'description', 'name', 'tags'])
+  expect(await order()).toEqual(['stage', 'checklist', 'description', 'name', 'tags'])
 })

@@ -22,7 +22,7 @@ export function declaredMembers(field: FieldSummary, key: string) {
 }
 
 const defaultTypes = new Set(['short_text', 'long_text', 'rich_text', 'email', 'phone', 'url', 'boolean', 'integer',
-  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array'])
+  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array', 'checklist'])
 
 function exactInteger(value: string) {
   const num = Number(value)

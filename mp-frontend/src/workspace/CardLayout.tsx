@@ -15,12 +15,12 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Alert } from '../ui/feedback/Feedback'
 import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
 import { FieldLayoutGroup, FieldSet } from '../ui/field-presentation'
-import { RecordInput, type RecordInputProps } from './RecordInput'
+import { canEditInput, RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, label, priorityKey, taskRequests, type Layout,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -353,12 +353,18 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   }
   const tagField = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
   const description = descriptionKey(schema)
+  const checklist = primaryChecklistKey(schema)
+  const items = checklist && row.values[checklist]
+  const showChecklist = !!checklist && visible(checklist) && (
+    !!version && Array.isArray(items) && items.length > 0 ||
+    (!version || writable) && canEditInput(schema.fields[checklist], version ? 'saved' : 'create', row.ruleStates?.[checklist]?.editable)
+  )
   const showDescription = !!description && visible(description) && (!!version || schema.fields[description].create)
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
   function outsideBody(name: string) {
-    return name === tagField || name === priority || name === description
+    return name === tagField || name === priority || name === description || name === checklist
   }
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
@@ -371,7 +377,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
   function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
-    slot?: 'main' | 'tags' | 'editor', heading?: RecordInputProps['relationSection']) {
+    slot?: 'main' | 'tags' | 'editor' | 'checklist', heading?: RecordInputProps['relationSection']) {
     const group = cell && layout[cell.tab].groups[cell.group]
     const definition = schema.fields[name]
     const options = group?.settings?.[name]
@@ -399,7 +405,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
           <FieldSet copy={copyLabels}>
             <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
               cardDescription={slot === 'editor' && name === description}
-              hideLabel={slot === 'tags' || slot === 'editor' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
+              hideLabel={slot === 'tags' || slot === 'editor' || slot === 'checklist' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
               relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
               tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
               relationScope={mode ? undefined : scope}
@@ -656,7 +662,9 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
           {schema.fields[chosenPipeline.field] && fieldVisible(schema.fields[chosenPipeline.field], 'create') &&
             row.ruleStates?.[chosenPipeline.field]?.visible !== false &&
             <DraftPipelineStrip dark={dark} schema={schema} graph={chosenPipeline} />}
-        </div> : props.stages} tags={tags} editor={editor} afterEditor={showDescription && mainRows(afterEditor, 'after')}
+        </div> : props.stages} tags={tags}
+        checklist={showChecklist && renderField(checklist, undefined, 'checklist')}
+        editor={editor} afterEditor={showDescription && mainRows(afterEditor, 'after')}
         active={activeId} select={switchTab} commentsLabel={card('comments')}
         commentsDisclosure={disclosure('comments', true, !!props.focusComments)}
         comments={showThread && <>

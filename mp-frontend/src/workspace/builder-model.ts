@@ -305,7 +305,7 @@ export async function sourceFor(object: string, csrfToken: string, signal: Abort
   return source
 }
 
-export const fieldKinds = ['short_text', 'string_array', 'long_text', 'rich_text', 'integer', 'decimal', 'currency', 'boolean',
+export const fieldKinds = ['short_text', 'string_array', 'checklist', 'long_text', 'rich_text', 'integer', 'decimal', 'currency', 'boolean',
   'email', 'multi_email', 'phone', 'multi_phone', 'url', 'multi_url', 'date', 'datetime', 'duration', 'enum', 'multi_enum',
   'image', 'attachments', 'uuid', 'auto_number', 'expression', 'lookup', 'rollup', 'contact', 'multi_contact',
   'relation', 'relation_many', 'parent', 'parent_many'] as const

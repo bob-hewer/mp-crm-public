@@ -70,7 +70,7 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 }
 
 func TestCollectionsDoNotOfferWholeArrayUniqueness(t *testing.T) {
-	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "multi_contact", "attachments", "multi_enum", "multi_url"} {
+	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "checklist", "multi_contact", "attachments", "multi_enum", "multi_url"} {
 		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `"}}}`}))
 		if err != nil {
 			t.Fatal(err)

@@ -34,23 +34,27 @@ type Binding<T> = {
   local?: never
 }
 
-type CollectionProps<T> = FieldControl & Binding<T> & {
+export type CollectionEditorProps<T> = FieldControl & Binding<T> & {
   initial: readonly T[]
-  blank: T
-  filled: (item: T) => boolean
-  display?: (item: T) => string
   prepareItem?: (item: T, index: number) => PreparedDraft<T>
   addLabel: string
   clearLabel?: string
   placeholder?: string
   removeLabel: string
   checkCount?: (count: number) => string | undefined
-  children: (row: RowControl<T>, entryPreview?: boolean) => ReactNode
+}
+
+type CollectionProps<T> = CollectionEditorProps<T> & {
+  blank: T
+  filled: (item: T) => boolean
+  display?: (item: T) => string
+  readOnly?: boolean
+  children: (row: RowControl<T>, entryPreview?: boolean, commit?: (value: T) => void) => ReactNode
 }
 
 export function CollectionControl<T>({
   label, appearance, disabled, initial, blank, filled, display, prepareItem, addLabel, clearLabel, removeLabel, placeholder,
-  encode, field, readSaved, local, onValuesChange, checkCount, children,
+  encode, field, readSaved, local, onValuesChange, checkCount, readOnly, children,
 }: CollectionProps<T>) {
   const input = useRef<HTMLInputElement>(null)
   const session = useFieldSession()
@@ -113,29 +117,36 @@ export function CollectionControl<T>({
   }
 
   return (
-    <ControlGroup orientation="vertical" disabled={disabled} label={label} appearance={appearance}>
+    <ControlGroup orientation="vertical" disabled={disabled || readOnly} label={label} appearance={appearance}>
       {draft.rows.map(({ id, value }, index) => {
         const name = `${label} ${index + 1}`
         const text = display ? display(value) : typeof value === 'string' ? value : ''
+        function update(next: T) {
+          change({ ...draft, rows: draft.rows.map(row => row.id === id ? { id, value: next } : row) })
+        }
+        // An independent action such as a checkmark must save on activation,
+        // even if focus stays within the collection.
+        function commit(next: T) {
+          update(next)
+          session?.finish(true)
+        }
         return (
           <Field.Root key={id} data-field-controls="">
             <ControlGroup appearance={appearance} growIndex={0}>
               {children({
                 label: name, value,
                 endContent: copy && text ? <CopyFieldValue value={text} labels={copy} /> : undefined,
-                onValueChange: next => change({
-                  ...draft, rows: draft.rows.map(row => row.id === id ? { id, value: next } : row),
-                }),
-              })}
+                onValueChange: update,
+              }, false, commit)}
               {/* Enter editing on activation. Moving focus to the button on
                   pointer-down must not shift it before the click arrives. */}
-              <ButtonControl data-field-view="" label={`${removeLabel} ${name}`} appearance={action}
-                iconOnly leading={<IconX />} onClick={() => remove(id)} />
+              {!readOnly && <ButtonControl data-field-view="" label={`${removeLabel} ${name}`} appearance={action}
+                iconOnly leading={<IconX />} onClick={() => remove(id)} />}
             </ControlGroup>
           </Field.Root>
         )
       })}
-      <div data-field-controls="" data-field-enter="" onKeyDown={event => {
+      {!readOnly && <div data-field-controls="" data-field-enter="" onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement) || event.defaultPrevented ||
           event.nativeEvent.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
         event.preventDefault()
@@ -151,7 +162,7 @@ export function CollectionControl<T>({
           <ButtonControl data-field-view="" label={addLabel} appearance={action}
             iconOnly leading={<IconPlus />} onClick={add} />
         </ControlGroup>
-      </div>
+      </div>}
     </ControlGroup>
   )
 }

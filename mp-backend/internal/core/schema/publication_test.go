@@ -54,6 +54,7 @@ func TestPublishChecksDefaultsBeforeExecution(t *testing.T) {
 		`{"type":"currency","settings":{"defaultValue":{"value":"1","currency":"RUB","extra":false}}}`,
 		`{"type":"currency","settings":{"defaultValue":{"value":"1"}}}`,
 		`{"type":"multi_enum","settings":{"options":["a","b"],"defaultValue":["c"]}}`,
+		`{"type":"checklist","settings":{"defaultValue":[{"text":" ","checked":false}]}}`,
 		`{"type":"email","settings":{"defaultValue":"not an email"}}`,
 	} {
 		c := loadCatalog(t, `{"fields":{"value":`+field+`}}`)

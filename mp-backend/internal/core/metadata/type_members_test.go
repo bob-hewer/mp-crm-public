@@ -28,6 +28,7 @@ func TestFactoryPerTypeQueryAndRuleMembers(t *testing.T) {
 		{"rich_text", nil, []string{"visible", "required", "editable"}, false},
 		{"multi_url", nil, []string{"visible", "required", "editable"}, false},
 		{"string_array", nil, []string{"visible", "required", "editable"}, false},
+		{"checklist", nil, []string{"visible", "required", "editable"}, false},
 		{"image", nil, []string{"visible", "required", "editable"}, false},
 		{"attachments", nil, []string{"visible", "required", "editable"}, false},
 		{"expression", []string{"filter", "sort", "search"}, []string{"visible"}, false},
@@ -72,6 +73,32 @@ func TestFactoryPerTypeQueryAndRuleMembers(t *testing.T) {
 	if err != nil || again.Digest() != c.Digest() {
 		t.Fatal("lost restricted members on receipt replay", err)
 	}
+}
+
+func TestChecklistEditorSettings(t *testing.T) {
+	catalog, err := Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range catalog.ManagerView().FieldTypes {
+		if field.Key != "checklist" {
+			continue
+		}
+		if !field.InstanceOpen || field.Composition == nil || !field.Composition.Collection || field.Composition.Component != "checklist" {
+			t.Fatal("missing checklist composition")
+		}
+		editable := map[string]bool{}
+		for _, property := range field.Properties {
+			editable[property.Path] = property.Editable
+		}
+		for _, key := range []string{"minItems", "maxItems", "required", "editability", "presentation", "defaultValue"} {
+			if !editable["/settings/"+key] {
+				t.Errorf("missing checklist setting %s", key)
+			}
+		}
+		return
+	}
+	t.Fatal("checklist missing from the manager")
 }
 
 func TestSettingMemberValidationAndManagerDisclosure(t *testing.T) {

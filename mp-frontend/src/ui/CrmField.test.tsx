@@ -97,6 +97,17 @@ it('links the caption to its input and reserves the outline across focus changes
   expectFrame(true)
 })
 
+it('keeps the sample checklist visible when disabled and never offers row copying', () => {
+  render(<CrmField fieldType="checklist" label="Checklist" dark disabled>
+    {control => <FieldSample {...control} t={key => key} fieldType="checklist" />}
+  </CrmField>)
+  expect(screen.getByRole('checkbox', { name: 'notesMix' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'notesDelivery' })).not.toBeChecked()
+  expect(screen.getAllByRole('checkbox').every(item => item.matches(':disabled'))).toBe(true)
+  expect(screen.queryByPlaceholderText('addChecklistItem')).toBeNull()
+  expect(document.querySelector('[data-copy-field]')).toBeNull()
+})
+
 it.each([
   ['string_array', 'addRowHint'],
   ['multi_email', 'addEmailHint'], ['multi_url', 'addUrlHint'],

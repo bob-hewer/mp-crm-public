@@ -14,9 +14,14 @@ import { creationTypes, fieldProblem, newField, type Definition, type DraftField
 
 const stage = '93150104-6193-4f82-9161-211792306466'
 const systemPriority = '32560892-a992-4ae3-96d2-5e7745fa0788'
-const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum', 'multi_enum', 'boolean', 'datetime', 'duration', 'rich_text'].map(key => ({
+const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'checklist', 'enum', 'multi_enum', 'boolean', 'datetime', 'duration', 'rich_text'].map(key => ({
   key, instanceOpen: true,
+  ...(key === 'checklist' && { composition: { collection: true, component: key, attributes: [
+    { role: 'text', suffix: 'Text', kind: 'text', storage: 'column' },
+    { role: 'checked', suffix: 'Checked', kind: 'boolean', storage: 'column' },
+  ] } }),
   properties: ['description', 'required', 'protected', 'hidden', 'showInFeed', 'editability',
+    ...(key === 'checklist' ? ['minItems', 'maxItems', 'defaultValue'] : []),
     ...(['enum', 'multi_enum'].includes(key) ? ['allowCustomOptions', 'defaultValue'] : [])]
     .map(name => ({ path: '/settings/' + name, editable: true,
       ...(name === 'editability' && { declaration: { choices: ['editable', 'read_only', 'read_only_after_create', 'api_only'] } }) })),
@@ -27,7 +32,7 @@ const object: Definition = {
   fields: { stage: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: stage } } } },
 }
 
-function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en'; screen: 'settings' | 'enum' | 'multi_enum' }) {
+function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en'; screen: 'settings' | 'enum' | 'multi_enum' | 'checklist' }) {
   const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
   const i18n = useMemo(() => createI18n([locale]), [locale])
@@ -79,3 +84,4 @@ type Story = StoryObj<typeof meta>
 export const Settings: Story = {}
 export const Enum: Story = { args: { screen: 'enum' } }
 export const Multienum: Story = { args: { screen: 'multi_enum' } }
+export const Checklist: Story = { args: { screen: 'checklist' } }
