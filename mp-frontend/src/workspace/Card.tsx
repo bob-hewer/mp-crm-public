@@ -32,7 +32,7 @@ import { Favorite } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
-import { CardLayout } from './CardLayout'
+import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
 import { useCalculationPreview } from './useCalculationPreview'
 import { LayoutDraftsContext } from './layout-session'
 import { LayoutActions, LayoutCommandHost } from './layout-commands'
@@ -47,6 +47,7 @@ type Props = Screen & {
   tasksEnabled?: boolean
   covered?: boolean
   opening: ReturnType<typeof recordOpening>
+  rowVersion?: number
   defaultSize?: CardDefault & { error?: unknown }
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
@@ -56,7 +57,6 @@ export function Card(props: Props) {
   // Paging and converting a draft into a saved record replace content inside
   // the existing panel. The latter also reapplies the source's viewing policy.
   const [slideIn, setSlideIn] = useState(props.opening.mode !== 'dialog' && !(props.defaultSize?.expanded ?? props.opening.mode === 'expanded'))
-  useEffect(() => { setSlideIn(false) }, [])
   // Opening a bookmarked record and then clicking a row can change the
   // navigation source without changing the panel. Keep that panel intact.
   // A background preference refresh for the same source must not remount it.
@@ -65,11 +65,11 @@ export function Card(props: Props) {
     setPolicy({ draft: props.draft, opening: props.opening })
   }
   return <OpenedCard key={props.schema.object + ':' + policy.draft + ':' + policy.opening.mode}
-    {...props} opening={policy.opening} slideIn={slideIn} />
+    {...props} opening={policy.opening} onEnter={slideIn ? () => setSlideIn(false) : undefined} />
 }
 
 // Keep the panel size while paging. Each address owns a fresh edit session.
-function OpenedCard(props: Props & { slideIn: boolean }) {
+function OpenedCard(props: Props & { onEnter?: () => void }) {
   const { i18n } = useLabels(props.dark)
   const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
   const { opening } = props
@@ -107,12 +107,12 @@ function WithTaskHeader({ children, ...props }: Parameters<typeof useTaskHeader>
 }
 
 function CardSession(props: Props & {
-  slideIn: boolean
+  onEnter?: () => void
   retiring: boolean
   onReady?: (id: string) => void
   card: FrameLabels; size: ReturnType<typeof useCardSize>; width: number
 }) {
-  const { card, retiring, onReady } = props
+  const { card, retiring, onReady, onEnter } = props
   const { schema, id, csrfToken, dark, draft, refresh, onClose } = props
   const { t, action, primary, i18n, problem } = useLabels(dark)
   const { object } = schema
@@ -138,6 +138,7 @@ function CardSession(props: Props & {
   const [resyncVersion, preserveQueue] = useState<number>()
   const [retry, remount] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
+  const beginClose = useRef<() => void>(null)
   const confirmedLink = useRef<HTMLAnchorElement | null>(null)
   const [relatedFields, setRelatedFields] = useState('')
   const draftPath = 'records/' + object + '/drafts/' + id
@@ -175,7 +176,12 @@ function CardSession(props: Props & {
     if (snapshot || live.status === 'ready') preserveQueue(undefined)
     if (!snapshot && live.status === 'ready') setPending(false)
   }, [snapshot, live.status])
-  const rights = useCapabilities(props, snapshot ? [id] : [], false, snapshot?.version)
+  const [presented, setPresented] = useState<'ready' | 'recovery'>()
+  // The table version only starts the request in parallel with the first
+  // snapshot. Once available, the card's own version owns the query key.
+  const fromTable = !draft && !retiring && !presented && live.status === 'connecting'
+  const rightsVersion = snapshot?.version ?? (fromTable ? props.rowVersion : undefined)
+  const rights = useCapabilities(props, rightsVersion === undefined ? [] : [id], false, rightsVersion)
   const currentGrants = rights.isSuccess && snapshot
     ? rights.data.find(row => row.id === id && row.version === snapshot.version)?.actions : undefined
   // A new live version needs a fresh grant check. Retain the controls, never
@@ -185,13 +191,8 @@ function CardSession(props: Props & {
   // A fresh session must never briefly render every input as read-only.
   // Later version changes use the presentation bridge above, even if the
   // preceding version had no write grants.
-  const [presented, setPresented] = useState(false)
-  const waiting = !draft && !presented && (live.status === 'connecting' || !!snapshot && rights.isPending)
-  useLayoutEffect(() => {
-    if (waiting) return
-    if (!presented && snapshot) setPresented(true)
-    onReady?.(id)
-  }, [waiting, presented, snapshot, id, onReady])
+  const waiting = !draft && presented !== 'ready' && (live.status === 'connecting' || !!snapshot && rights.isPending)
+  const source = useCardLayoutSource({ schema, csrfToken, id, draft, version: snapshot?.version, editing })
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
   function refreshPlanning() {
     if (object === 'ResourceSection' || object === 'PlanningResource') {
@@ -277,8 +278,18 @@ function CardSession(props: Props & {
   const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits },
     relatedValues: pendingLinks.length ? previewRelatedValues(current.relatedValues, pendingLinks) : current.relatedValues,
   } : snapshot
-  const error = server.error ?? save.error ?? rights.error ?? failure
+  const error = server.error ?? save.error ?? (snapshot && rights.error) ?? failure
   const failed = !draft && !resyncVersion && (['invalid', 'resync', 'revoked'].includes(live.status) || live.status === 'ready' && !row)
+  // Only the first paint waits for the record, grants and layout. Keep the
+  // mounted editors during refreshes and always expose errors and recovery.
+  const preparing = !presented && !failed && !error && !paused && (!row || waiting || source.pending)
+  const leaving = retiring || !present
+  useLayoutEffect(() => {
+    if (leaving || preparing) return
+    if (onReady) return onReady(id)
+    if (!presented) onEnter?.()
+    if (presented !== 'ready') setPresented(row && !waiting ? 'ready' : 'recovery')
+  }, [leaving, preparing, presented, onReady, onEnter, id, row, waiting])
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
@@ -288,7 +299,8 @@ function CardSession(props: Props & {
     enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
   })
   // Before the handoff this session owns no inputs, actions or layout commands.
-  if (onReady) return null
+  if (onReady || !presented && leaving) return null
+  if (!modal && preparing) return <ShellLoading>{t('loading')}</ShellLoading>
   const change = (values: RecordValues) => {
     save.reset()
     // Let the server decide whether this category offers a work mode
@@ -299,7 +311,7 @@ function CardSession(props: Props & {
     }
     setEdits(prev => ({ ...prev, ...values }))
   }
-  const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout {...props} onLayoutChange={setLayoutDirty}
+  const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayoutContent {...props} source={source} onLayoutChange={setLayoutDirty}
     onRelatedFieldsChange={setRelatedFields}
     onDraftPreview={(key, preview) => setPreviews(previous => ({ ...previous, [key]: preview }))}
     editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
@@ -323,6 +335,7 @@ function CardSession(props: Props & {
     else proceed()
   }
   const close = () => requestLeave(() => {
+    beginClose.current?.()
     if (props.opening.back) void navigate(-1)
     else onClose()
   })
@@ -390,7 +403,7 @@ function CardSession(props: Props & {
   }
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
-    layout={layout} size={props.size} defaultSize={props.defaultSize} slideIn={props.slideIn}>
+    layout={layout} size={props.size} defaultSize={props.defaultSize} slideIn={!!onEnter} beginClose={beginClose}>
     <FieldSet usage="card" locale={locale}>
       {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
         previewValues={calculations.previewValues}

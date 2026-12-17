@@ -122,6 +122,55 @@ it('toggles a related field in the main block and publishes its path separately 
   expect(screen.getByText('London')).toBeVisible()
 })
 
+it.each(['ready', 'revoked'])('never opens a superseded record while loading its replacement (%s)', async status => {
+  const first: live.LiveRecords = { status: 'ready', rows: [{ ...row, version: 1 }] }
+  let next: live.LiveRecords = { status: 'connecting', rows: [] }
+  const stream = vi.spyOn(live, 'useLiveRecords').mockImplementation(options => options?.id === row.id ? first : next)
+  let finishLayout!: () => void
+  const layout = new Promise<void>(resolve => { finishLayout = resolve })
+  const client = new QueryClient()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === compact) {
+      await layout
+      return response(describeLayout(schema))
+    }
+    if (url.endsWith('capabilities')) {
+      const { ids: [id] } = JSON.parse(String(init.body))
+      return Response.json({ revision: schema.revision, items: [{ id, version: 1, actions: ['update'] }] })
+    }
+    if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
+    return Response.json({ items: [], total: 0, maxDepth: 3 })
+  })
+  const card = (id: string) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}><MemoryRouter>
+    <Card schema={schema} id={id} admin draft={false} dark={false} csrfToken="csrf"
+      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+  </MemoryRouter></QueryClientProvider></I18nProvider>
+  try {
+    const { rerender, container } = render(card(row.id))
+    await waitFor(() => expect(client.isFetching()).toBe(1))
+    expect(container.querySelector('[data-record-panel]')).toBeNull()
+    rerender(card(nextID))
+    if (status === 'revoked') {
+      next = { status, rows: [] }
+      rerender(card(nextID))
+      expect(await screen.findByRole('button', { name: 'Close' })).toBeEnabled()
+      expect(screen.queryByRole('textbox')).toBeNull()
+      return
+    }
+    finishLayout()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    rerender(card(nextID))
+    expect(container.querySelector('[data-record-panel]')).toBeNull()
+    next = { status: 'ready', rows: [{ id: nextID, version: 1, values: { title: 'Green', author: 'A.' } }] }
+    rerender(card(nextID))
+    expect(await screen.findByRole('textbox', { name: 'author' })).toHaveValue('A.')
+    expect(container.querySelectorAll('[data-record-panel]')).toHaveLength(1)
+  } finally {
+    finishLayout()
+    stream.mockRestore()
+  }
+})
+
 it.each([false, true])('requests linked card placements and keeps their compound wire keys read-only (draft %s)', async draft => {
   const content: Layout = [{ title: '', sections: [{ title: '', columns: 1 }, { title: 'Details', columns: 1 }],
     groups: [{ ...blank(0), rows: [['artist'], ['artist.city']] }, { ...blank(1), rows: [['artist.city'], ['artist.lost']] }] }]

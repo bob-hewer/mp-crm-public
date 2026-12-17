@@ -10,8 +10,7 @@ import { colorIconLabels } from '../ui/ColorIconField'
 import { catalogColors, colorAccent } from '../ui/catalog-colors'
 import { ActionMenu } from '../ui/ActionMenu'
 import { ButtonControl } from '../ui/ActionControls'
-import { itemClasses, popup } from '../ui/ChoiceControls'
-import { defaultAppearance } from '../ui/control-appearance'
+import { menuItemClasses, popup } from '../ui/ChoiceControls'
 import { ControlPortalContext } from '../ui/control-portal'
 import { Alert } from '../ui/feedback/Feedback'
 import { MoreButton } from '../ui/MoreButton'
@@ -41,7 +40,7 @@ export type LayoutToolsProps = Screen & {
   onApply: (layout: Layout, tab: number) => void
 }
 
-const row = itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' }) +
+const row = menuItemClasses() +
   ' gap-2 outline-none data-disabled:cursor-default data-disabled:opacity-50'
 const surface = popup + ' min-w-52 outline-none'
 const separator = <Menu.Separator className="my-1 h-px bg-divider" />

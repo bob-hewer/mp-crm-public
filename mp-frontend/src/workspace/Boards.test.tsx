@@ -437,7 +437,9 @@ it('groups on the server and uses its exact drilldown instead of sampling loaded
   expect(first[0]).toBe('/api/web/presentation/analytics')
   expect(JSON.parse(String(first[1].body))).toMatchObject({ kind: 'chart', query: criteria, groupBy: ['phase'], measures: [{ op: 'count' }] })
   expect(JSON.parse(String(detail[1].body))).toMatchObject({ kind: 'records', query: drilldown })
-  fireEvent.click(screen.getByText('Acme'))
+  fireEvent.click(screen.getByRole('cell', { name: 'Acme' }))
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('link', { name: 'Acme' }))
   await waitFor(() => expect(open).toHaveBeenCalledWith(id))
 })
 

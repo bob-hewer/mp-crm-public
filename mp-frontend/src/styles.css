@@ -160,6 +160,30 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
+/* One track spans the workspace beside the menu. A short load can finish
+   mid-pass, so let the track carry its moving segment out to the right. */
+.workspace-progress {
+  display: none;
+  transform: translateX(100%);
+  transition: transform 180ms ease-out, display 180ms allow-discrete;
+}
+.workspace-content:is([aria-busy=true], :has([data-shell-loading], [data-table-frame] table[aria-busy=true])) > .workspace-progress {
+  display: block;
+  transform: none;
+  transition: none;
+}
+@keyframes workspace-pass {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-progress > div { animation: workspace-pass 900ms ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-progress { transition: none; }
+  .workspace-progress > div { width: 100%; }
+}
+
 /* Use the same vertical inset above each presentation, including its loading frame. */
 @utility shell-inset-top {
   padding-top: var(--shell-gutter);

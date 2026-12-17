@@ -243,7 +243,6 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     if (mode === 'table') return (
       <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
         pagination={{ dark, locale, compact: view !== 'table', criteria: query }}
-        onRowOpen={row => select(row.id)}
         selectAll={rows => {
           const all = !!rows.length && rows.every(item => checked.has(item.id))
           return <CheckboxControl appearance={choice} checked={all} disabled={!rows.length} label={t('selectAll')}

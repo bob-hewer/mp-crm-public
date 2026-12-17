@@ -4,7 +4,7 @@ import {
   IconActivity, IconAdjustments, IconHome, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from 'react'
+import { Activity, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -492,7 +492,10 @@ function WorkspaceContent({ session, appearance }: Props) {
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {/* The router can keep the previous page painted while its replacement
           loads. Only the shell should accept input during that interval. */}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden" inert={switching} aria-busy={switching}>
+      <div className="workspace-content relative flex min-h-0 min-w-0 flex-1 overflow-hidden" inert={switching} aria-busy={switching}>
+        <div aria-hidden className="workspace-progress pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 overflow-hidden">
+          <div className="h-full w-1/4 rounded-full bg-accent" />
+        </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
@@ -592,6 +595,22 @@ function WorkspaceContent({ session, appearance }: Props) {
   </FieldSet></PreferencesContext.Provider>
 }
 
+type CardTarget = { id: string; opening: ReturnType<typeof recordOpening> }
+
+// Start the actual card session in the click update, without waiting for the
+// router to reconcile the whole workspace. The next location takes ownership
+// of the same keyed session, including its subscriptions and permissions.
+function CardOutlet({ start, location, children }: {
+  start: RefObject<((target: CardTarget) => void) | null>
+  location: string
+  children: (target?: CardTarget) => ReactNode
+}) {
+  const [pending, setPending] = useState<CardTarget & { location: string }>()
+  useImperativeHandle(start, () => target => setPending({ ...target, location }), [location])
+  if (pending && pending.location !== location) setPending(undefined)
+  return <AnimatePresence>{children(pending?.location === location ? pending : undefined)}</AnimatePresence>
+}
+
 function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
   address: Partial<WorkspaceAddress>
   covered?: boolean
@@ -616,11 +635,13 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   const client = useQueryClient()
   const { t, i18n, action, problem } = useLabels(dark)
   const data = useQuery(schemaQuery(subjectId, object, i18n.locale))
-  const [order, setOrder] = useState<string[]>([])
-  const visibleOrder = useCallback((ids: string[]) => {
-    setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
+  const [{ ids: order, versions }, setOrder] = useState<{ ids: string[]; versions?: number[] }>({ ids: [] })
+  const visibleOrder = useCallback((ids: string[], versions?: number[]) => {
+    setOrder(current => current.ids.length === ids.length && current.ids.every((id, index) =>
+      ids[index] === id && current.versions?.[index] === versions?.[index]) ? current : { ids, versions })
   }, [])
   const listPane = useRef<HTMLDivElement>(null)
+  const startCard = useRef<((target: CardTarget) => void) | null>(null)
   const refreshing = useRef<Promise<void> | undefined>(undefined)
   const refresh = () => {
     // The list and the card can receive the same resync. Join their refresh
@@ -636,7 +657,6 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
   const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
-  const index = section === 'record' && key ? order.indexOf(key) : -1
   if (section && !card && !trash) return <Navigate replace to={path} />
   if (trash) return data.data ? <Trash key={catalogRevision} dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading>{t('loading')}</ShellLoading>
   // Only a list route may start loading views before the schema arrives.
@@ -647,26 +667,39 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   function open(id: string) {
     if (section === 'record' && id === key) return
     const entry = cardEntry(viewSource.current, !card)
-    const show = () => void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
+    const show = () => {
+      if (!card && !covered && versions?.[order.indexOf(id)] !== undefined) {
+        const opening = recordOpening(preferences.read.data, object, entry, false)
+        if (opening.mode === 'panel') startCard.current?.({ id, opening })
+      }
+      void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
+    }
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
   const { read, save } = preferences
   const base = read.data
   const cardExpanded = base?.personal.values.cardExpanded
-  const editor = opening && key && data.data && <Card tasksEnabled={tasksEnabled} covered={covered}
-    defaultSize={{
-      expanded: typeof cardExpanded === 'boolean' ? cardExpanded : opening.mode === 'expanded',
-      change: base && !save.isPending ? expanded => save.mutate({
-        base, layer: 'personal', patch: { cardExpanded: expanded },
-      }, { onError: () => { void read.refetch() } }) : undefined,
-      error: save.isError && save.variables.patch.cardExpanded !== undefined ? save.error : undefined,
-    }}
-    requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
-    previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
-    canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
-    refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
-  if (!showList) return editor
+  function editor(target?: CardTarget) {
+    const id = target?.id ?? key
+    const policy = target?.opening ?? opening
+    if (!id || !policy || !data.data) return null
+    const index = draft ? -1 : order.indexOf(id)
+    return <Card tasksEnabled={tasksEnabled} covered={covered}
+      defaultSize={{
+        expanded: typeof cardExpanded === 'boolean' ? cardExpanded : policy.mode === 'expanded',
+        change: base && !save.isPending ? expanded => save.mutate({
+          base, layer: 'personal', patch: { cardExpanded: expanded },
+        }, { onError: () => { void read.refetch() } }) : undefined,
+        error: save.isError && save.variables.patch.cardExpanded !== undefined ? save.error : undefined,
+      }}
+      requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={id} admin={admin} draft={draft}
+      rowVersion={index >= 0 ? versions?.[index] : undefined}
+      previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
+      canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={policy}
+      refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
+  }
+  if (!showList) return editor()
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div ref={listPane} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
@@ -675,11 +708,11 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
         <RecordList key={catalogRevision} panelOpen={opening?.mode === 'panel'} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
           listPane={listPane} createInLane={createInLane} openRecordId={section === 'record' ? key : undefined}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
-          onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
+          onVisibleOrder={visibleOrder} open={open} />
       </Suspense>
     </div>}
     <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>
-      <AnimatePresence>{editor}</AnimatePresence>
+      <CardOutlet start={startCard} location={location.key}>{editor}</CardOutlet>
     </Activity>
   </div>
 }

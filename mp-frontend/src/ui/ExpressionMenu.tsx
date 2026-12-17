@@ -2,7 +2,7 @@ import { Menu } from '@base-ui/react/menu'
 import { IconChevronRight, IconListSearch } from '@tabler/icons-react'
 import { useContext, useRef } from 'react'
 import { ButtonControl } from './ActionControls'
-import { itemClasses, popup } from './ChoiceControls'
+import { menuItemClasses, popup } from './ChoiceControls'
 import { useControlDisabled } from './ControlGroup'
 import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -19,7 +19,7 @@ export function ExpressionPopup({ appearance, items, onPick, finalFocus, side }:
   side?: 'right'
 }) {
   const portal = useContext(ControlPortalContext)
-  const row = `${itemClasses(appearance)} outline-none`
+  const row = `${menuItemClasses(appearance.size)} outline-none`
   return (
     <Menu.Portal container={portal}>
       <Menu.Positioner side={side} align="start" sideOffset={4} className="z-20">

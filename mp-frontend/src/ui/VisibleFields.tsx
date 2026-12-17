@@ -4,7 +4,7 @@ import { Toggle } from '@base-ui/react/toggle'
 import { IconChevronRight, IconEye, IconEyeOff, IconSearch } from '@tabler/icons-react'
 import { useContext, useRef, useState, type KeyboardEvent } from 'react'
 import { InputControl } from './ActionControls'
-import { itemClasses } from './ChoiceControls'
+import { menuItemClasses } from './ChoiceControls'
 import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext, popupSurface } from './control-portal'
 
@@ -48,7 +48,7 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, it
   const search = useRef<HTMLInputElement>(null)
   const [query, filter] = useState('')
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
-  const row = itemClasses(appearance) + ' w-full justify-between hover:bg-elevated focus-visible:outline-accent'
+  const row = menuItemClasses() + ' w-full justify-between hover:bg-elevated focus-visible:outline-accent'
   const last = keepOne && count === 1
   const full = max !== undefined && count >= max
   const text = query.trim().toLocaleLowerCase()
@@ -129,11 +129,11 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, it
 }
 
 export function VisibleFields(props: Props) {
-  const { dark, label, inMenu, items, relations } = props
+  const { label, inMenu, items, relations } = props
   const portal = useContext(ControlPortalContext)
   const [open, show] = useState(false)
   const popup = useRef<HTMLDivElement>(null)
-  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) +
+  const row = menuItemClasses() +
     ' w-full justify-between hover:bg-elevated focus-visible:outline-accent data-popup-open:bg-elevated'
   const trigger = <>
     <IconEye aria-hidden className="size-icon-sm shrink-0 text-muted" />

@@ -100,8 +100,8 @@ export function useFieldDisplay(): typeof display {
   }
 }
 
-export function usePhoneCountry(field: FieldInfo) {
+export function usePhoneCountry(field?: FieldInfo) {
   const { defaultCountry } = useContext(PreferencesContext)
-  const code = field.settings?.defaultCountry
+  const code = field?.settings?.defaultCountry
   return typeof code === 'string' && isSupportedCountry(code) ? code : defaultCountry
 }

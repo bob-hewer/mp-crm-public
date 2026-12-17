@@ -4,7 +4,7 @@ import { IconPencil, IconPlus } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { CatalogColorMenu } from '../CatalogColorMenu'
-import { ComboboxEntry, ComboboxPopup, itemClasses, popup } from '../ChoiceControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses, popup } from '../ChoiceControls'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
@@ -42,7 +42,7 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     onClick={() => onTagClick?.(id)}>{label}</button>
   if (!onTagEdit) return trigger
   const duplicate = !!matches && options.some(tag => tag.id !== id && matches(tag))
-  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) + ' outline-none'
+  const row = menuItemClasses() + ' outline-none'
   return <ContextMenu.Root>
     {edit ? <Hint pinned tone="danger" content={duplicate ? t('duplicateTag') : undefined} trigger={
       <input ref={input} autoFocus data-field-view="" data-field-enter="" aria-label={t('tagName')} value={edit.value}

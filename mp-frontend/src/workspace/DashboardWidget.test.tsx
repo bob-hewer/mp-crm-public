@@ -268,7 +268,10 @@ it.each(['list', 'table'] as const)('displays a %s widget with only a related fi
   const { bodies } = mount([{ ...base, kind, fields: ['parent.name'] }],
     () => ({ records: { items: [item], total: 1 } }), source)
   expect(await screen.findByText('Parent deal')).toBeVisible()
-  if (kind === 'table') expect(screen.getByText('Parent.name')).toBeVisible()
+  if (kind === 'table') {
+    expect(screen.getByText('Parent.name')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Parent deal' })).toBeNull()
+  }
   expect(bodies()[0].query).toMatchObject({ fields: [], relatedFields: ['parent.name'] })
 })
 
@@ -282,6 +285,9 @@ it.each(['list', 'table'] as const)('pages a projected %s and omits the values h
   const table = kind === 'table'
   if (table) {
     expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 2')
+    fireEvent.click(screen.getByRole('cell', { name: 'Acme' }))
+    expect(open).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Acme' })).toHaveAttribute('href', '/crm/Deal/record/' + id)
     expect(bodies()[0].query).toMatchObject({ limit: 10, includeTotal: true })
   }
   fireEvent.click(screen.getByRole('button', { name: table ? 'Next page' : 'Load more' }))

@@ -5,6 +5,7 @@ import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
 import '../src/ui/overlay-scroll'
 import { LiveRecordFields } from '../src/ui/LiveRecordFields'
+import { RecordTitleLink } from '../src/ui/records/RecordTable'
 import { LiveRecordTable } from '../src/ui/records/LiveRecordTable'
 import { getRecord, queryRecords, type RecordRow } from '../src/records'
 import { readRelationMembers, relationCandidate } from '../src/relations'
@@ -94,7 +95,9 @@ function LiveSamples({ table }: { table: boolean }) {
     <input type="search" aria-label={messages.search} value={search} onChange={event => setSearch(event.target.value)} />
     <output data-status={status} data-total={total}>{String(selected?.values.name ?? '')}</output>
     <LiveRecordTable object={album.object} csrfToken="fixture" label={labels.name} emptyLabel={messages.empty}
-      onRowOpen={setSelected} onStatusChange={setStatus} onTotalChange={setTotal}
+      renderCell={(row, key, content) => key === 'name'
+        ? <RecordTitleLink href={'#' + row.id} onOpen={() => setSelected(row)}>{content}</RecordTitleLink> : content}
+      onStatusChange={setStatus} onTotalChange={setTotal}
       query={search ? { search } : undefined} viewport={{ height: 320, columnWidth: 160 }} columns={columns} />
   </div>
   return <LiveRecordFields {...album} csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}

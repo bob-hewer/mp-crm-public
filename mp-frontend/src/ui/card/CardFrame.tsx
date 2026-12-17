@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useContext, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Resizable } from 'react-resizable'
 import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
@@ -30,10 +30,11 @@ type PanelProps = {
   size: ReturnType<typeof useCardSize>
   defaultSize?: CardDefault
   slideIn?: boolean
+  beginClose?: Ref<() => void>
   children: ReactNode
 }
 
-function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn }: PanelProps) {
+function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose }: PanelProps) {
   const panelId = useId()
   const present = useIsPresent()
   const reduced = useReducedMotion()
@@ -113,12 +114,21 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
     event.preventDefault()
   }
   const compact = !modal && !size.expanded && !reduced
-  const offscreen = { marginInlineEnd: -width }
+  const [entering, setEntering] = useState(!!slideIn && compact)
+  // Give an approved close the priority of the click. Route transitions
+  // can take longer than a frame, especially when the list is expensive.
+  const [closing, setClosing] = useState(false)
+  useImperativeHandle(beginClose, () => () => { if (compact) setClosing(true) }, [compact])
+  // Slide over the full list and reserve the dock width only at rest.
+  // On exit the list fills the workspace before the panel starts moving.
+  const overlay = compact && (entering || closing || !present)
+  const offscreen = { x: '100%' }
   // During a gesture the grid fills the actual frame on every animation
   // frame. Button toggles reveal fixed-width columns without reflow.
   const contentWidth = Math.max(0, width - panelInset)
   const frameStyle = {
     ...(modal ? { width: contentWidth, height: layout.modalHeight - 10 } : { width, paddingInline: workspaceSideInset }),
+    ...(overlay && { marginInlineStart: -width, zIndex: 10 }),
     '--card-content-width': gesture ? '100%' : contentWidth + 'px',
   }
   const transition = gesture ? '' : 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out'
@@ -138,9 +148,10 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
         className={'absolute inset-y-0 z-10 w-2 touch-none focus-visible:outline-accent ' +
           (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
       <motion.section ref={panel} id={panelId} aria-label={modal ? undefined : label}
-        data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={!present}
-        initial={slideIn && compact ? offscreen : false}
-        animate={{ marginInlineEnd: 0 }} exit={compact ? offscreen : undefined}
+        data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={closing || !present}
+        initial={entering ? offscreen : false}
+        animate={closing ? offscreen : { x: 0 }} exit={compact ? offscreen : undefined}
+        onAnimationComplete={() => setEntering(false)}
         transition={{ duration: 0.18, ease: 'easeOut' }}
         style={frameStyle}
         className={'relative min-h-0 max-w-full ' + transition +

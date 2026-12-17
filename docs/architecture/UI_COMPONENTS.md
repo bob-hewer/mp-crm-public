@@ -169,7 +169,7 @@ Verify each new control on its ordinary surfaces with keyboard, pointer, narrow 
 
 Use [MoreButton](../../mp-frontend/src/ui/MoreButton.tsx) for every ellipsis action. Its vertical dots sit in a narrow, transparent button. Hover, keyboard focus and the open state increase the contrast of the dots. Give each trigger a localized accessible name that identifies the menu or action.
 
-A context menu is a compact list of commands for its target. Use menu items for actions, checkable items for toggles, and submenus for related choices. Keep forms, steppers and settings panels out of the menu. A command that needs a separate choice can open a focused picker or dialog. A drag grip moves its target and never doubles as a menu trigger.
+A context menu is a compact list of commands for its target. Use [menuItemClasses](../../mp-frontend/src/ui/ChoiceControls.tsx) for 15 px text in menus and submenus. The trigger size can vary independently. Use menu items for actions, checkable items for toggles, and submenus for related choices. Keep forms, steppers and settings panels out of the menu. A command that needs a separate choice can open a focused picker or dialog. A drag grip moves its target and never doubles as a menu trigger.
 
 Use the local Tabler React icon package listed in the [client manifest](../../mp-frontend/package.json). Supply localized accessible names for icon-only actions. Decorative glyphs should not repeat a label to assistive technology. Resolve a stored icon key through the supported catalog and use a safe fallback for an unknown key.
 

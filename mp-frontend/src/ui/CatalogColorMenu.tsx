@@ -1,11 +1,10 @@
 import { Menu } from '@base-ui/react/menu'
 import { IconCheck, IconPalette } from '@tabler/icons-react'
 import { ActionSubmenu } from './ActionMenu'
-import { itemClasses } from './ChoiceControls'
+import { menuItemClasses } from './ChoiceControls'
 import { colorIconLabels } from './ColorIconField'
 import type { InterfaceLocale } from './InterfaceSettings'
 import { catalogColors, colorAccent } from './catalog-colors'
-import { defaultAppearance } from './control-appearance'
 
 type Props = {
   dark: boolean
@@ -19,9 +18,9 @@ export function CatalogColorMenu({ label, ...props }: Props & { label: string })
     items={[{ id: 'colors', content: <ColorOptions {...props} /> }]} />
 }
 
-function ColorOptions({ dark, locale, value, select }: Props) {
+function ColorOptions({ locale, value, select }: Props) {
   const colors = colorIconLabels(locale)
-  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) + ' outline-none'
+  const row = menuItemClasses() + ' outline-none'
   return <Menu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
     className="max-h-80 overflow-y-auto">
     {catalogColors.map(key => <Menu.RadioItem key={key} value={key} closeOnClick className={row}>

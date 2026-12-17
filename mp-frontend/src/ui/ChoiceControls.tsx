@@ -32,8 +32,16 @@ type ChoiceProps = {
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
 export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md p-1 ${popupSurface}`
-export function itemClasses({ size, fontSize }: ControlAppearance) {
+function rowClasses(size: TextSize, fontSize: TextSize | '15px') {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-elevated/50 data-selected:font-bold`
+}
+export function itemClasses({ size, fontSize }: ControlAppearance) {
+  return rowClasses(size, fontSize)
+}
+
+// Keep menu text consistent across triggers without changing row or icon sizes.
+export function menuItemClasses(size: TextSize = 'sm') {
+  return rowClasses(size, '15px')
 }
 
 // A selector forming part of a value (country, currency, scheme) keeps

@@ -38,6 +38,12 @@ it('adds a CRM view with the keyboard and offers commands for the new selection 
     'Add', 'Rename tab', 'View settings', 'Delete view',
   ])
   expect(screen.getAllByRole('separator')).toHaveLength(2)
+  await user.click(screen.getByRole('menuitem', { name: 'Rename tab' }))
+  const editor = await screen.findByRole('textbox', { name: 'View name' })
+  expect(screen.getByRole('tablist')).toContainElement(editor)
+  await user.clear(editor)
+  await user.keyboard('Updated{Enter}')
+  expect(screen.getByRole('tab', { name: 'Updated', selected: true })).toHaveFocus()
 })
 
 it('keeps hidden positions unless a move crosses the selected fifth slot', () => {

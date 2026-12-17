@@ -80,6 +80,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- Open records through their titles in [tables](docs/architecture/TABLES.md). Double-click a writable short text, email, phone, URL, integer, decimal or duration cell in the main table to edit it in place. Sort from the entire column heading and drag its thin edge to resize.
+- Opening a card keeps covered columns ready for its return. A loading indicator follows the upper edge of the workspace. Rename a saved view directly in its tab.
 - [Saved cards](docs/architecture/RECORD_CARDS.md#panel-and-navigation) share one layout at all widths. Resize or expand a card to arrange the main block, tabs and comments in up to three columns. Right-click the expand button to choose the default opening mode. Existing `detail` layouts remain stored. React uses `compact` for saved cards and still supports a separate creation layout.
 - [Search](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) filters the current view as you type. The popup previews up to five matches from other objects. **All results** includes the current object. The sidebar now holds the account menu, and notifications sit at the bottom of the section rail.
 - [Quick task entry](docs/architecture/GO_TASKS.md#browser-workspace) expands in the list or directly in a board column. Set a priority beside the title and use the card schedule editor or date shortcuts below it. List entry also supports tags and additional fields. Leaving the editor cancels the draft without a prompt.

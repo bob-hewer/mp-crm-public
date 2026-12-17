@@ -132,7 +132,7 @@ export function RemoveView({ context, name, onRemove, onClose }: DialogProps & {
 export function ViewEditor({ context, initial, object, mode, onSave, canPublish, onClose }: DialogProps & {
   initial: ShellView
   object: ObjectKey
-  mode: 'edit' | 'copy' | 'rename'
+  mode: 'edit' | 'copy'
   onSave: (view: ShellView) => void
   canPublish: boolean
 }) {
@@ -150,11 +150,6 @@ export function ViewEditor({ context, initial, object, mode, onSave, canPublish,
     onSave({ ...draft, name: draft.name?.trim(), recipients: draft.scope === 'shared' ? [] : draft.recipients })
   }
   const title = <TextEntry context={context} label={t('viewName')} name value={name} submitted={submitted} change={name => update({ name })} />
-  if (mode === 'rename') return (
-    <ShellForm context={context} title={t('renameView')} submit="save" onSubmit={save} onClose={onClose}>
-      {title}
-    </ShellForm>
-  )
   return (
     <ShellForm context={context} title={t('viewSettings')} submit={mode === 'copy' ? 'saveCopy' : 'save'} onSubmit={save} onClose={onClose}>
       {title}

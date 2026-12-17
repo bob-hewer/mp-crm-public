@@ -7,7 +7,7 @@ import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry } from '
 import { defaultAppearance } from '../control-appearance'
 import { MoreButton } from '../MoreButton'
 import { useLabels as usePrimitiveLabels } from '../primitive-preview'
-import { CalendarToolbarContext, nextViewName, ViewTabList, viewTabButton } from '../ViewTabs'
+import { CalendarToolbarContext, nextViewName, useViewRename, ViewTabList, viewTabButton } from '../ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../SortableViewTab'
 import type { ShellContext } from './ShellChrome'
 import { RemoveView, ViewEditor } from './ShellForms'
@@ -16,7 +16,7 @@ import type { ObjectKey } from './search-data'
 import { availableKinds, newView, type ShellView, type useShellViews } from './shell-views'
 
 const icons = { table: IconTable, list: IconList, kanban: IconLayoutKanban, calendar: IconCalendarMonth }
-type Editor = { initial: ShellView; mode: 'rename' | 'copy' | 'edit' } | { mode: 'remove' }
+type Editor = { initial: ShellView; mode: 'copy' | 'edit' } | { mode: 'remove' }
 
 export function ShellViews({ context, object, views, createAction, children }: {
   context: ShellContext
@@ -29,6 +29,7 @@ export function ShellViews({ context, object, views, createAction, children }: {
   const primitive = usePrimitiveLabels(context.locale)
   const crm = sectionOf(object) === 'crm'
   const { view, tabs, select, canEdit, remove } = views
+  const rename = useViewRename(view.id, t, canEdit ? views.rename : undefined)
   const [editor, setEditor] = useState<Editor>()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendar = view.kind === 'calendar'
@@ -52,7 +53,7 @@ export function ShellViews({ context, object, views, createAction, children }: {
     } }
   })
   const commands = canEdit ? commandGroups([
-    { id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => setEditor({ mode: 'rename', initial: view }) },
+    { id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => rename.start(view.name ?? t(view.kind)) },
     { id: 'edit', label: t('viewSettings'), icon: <IconSettings />, onClick: () => setEditor({ mode: 'edit', initial: view }) },
   ], remove ? [
     { id: 'remove', label: t('removeView'), icon: <IconTrash />, onClick: () => setEditor({ mode: 'remove' }) },
@@ -64,11 +65,12 @@ export function ShellViews({ context, object, views, createAction, children }: {
   }]
   const menu = crm ? {
     label: t('viewSettings'),
+    finalFocus: rename.finalFocus,
     items: commandGroups<ActionMenuEntry>([{
       id: 'add', content: <ActionSubmenu label={primitive('add')} icon={<IconPlus />} dark={dark} items={items} />,
     }], commands),
   } : undefined
-  const actions = !crm && <ActionMenu label={t('viewSettings')} items={commands}
+  const actions = !crm && <ActionMenu label={t('viewSettings')} items={commands} finalFocus={rename.finalFocus}
     appearance={{ ...defaultAppearance, variant: 'ghost', dark, size: 'sm' }}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewSettings')} />} />
   const close = () => setEditor(undefined)
@@ -81,7 +83,7 @@ export function ShellViews({ context, object, views, createAction, children }: {
           variant={crm ? 'subtle-pill' : 'underline'} calendarRef={calendar ? setToolbar : undefined} dark={dark}
           menu={menu} overflow={overflow} add={crm ? undefined : { label: t('addView'), items }}>
           {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
-            index={index} active={tab.value === view.id} moveTab={moveTab} actions={actions} />)}
+            index={index} active={tab.value === view.id} moveTab={moveTab} actions={actions} editor={rename.editor} />)}
         </ViewTabList>
       </SortableViewTabs>
       {tabs.map(tab => (
@@ -93,8 +95,7 @@ export function ShellViews({ context, object, views, createAction, children }: {
         ? remove && <RemoveView context={context} name={view.name ?? t(view.kind)} onClose={close} onRemove={() => { remove(); close() }} />
         : <ViewEditor {...editor} context={context} object={object} onClose={close} canPublish={views.canPublish}
             onSave={next => {
-              if (editor.mode === 'rename') views.rename(next.name)
-              else views.save(next)
+              views.save(next)
               close()
             }} />)}
     </Tabs.Root>

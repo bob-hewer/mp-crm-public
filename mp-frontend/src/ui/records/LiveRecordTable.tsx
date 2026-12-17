@@ -11,10 +11,10 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   emptyLabel: string
   initialSort?: LiveQuery['sort']
   onOrderChange?: (order: LiveQuery['sort']) => void
-  onRowOpen?: (row: RecordRow) => void
   selectRow?: (row: RecordRow, pending: boolean) => ReactNode
   selectAll?: (rows: RecordRow[], total: number, pending: boolean) => ReactNode
   renderCell?: (row: RecordRow, column: string, value: ReactNode) => ReactNode
+  editCell?: (row: RecordRow, column: string) => (() => void) | undefined
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   footer?: TableFooter
@@ -27,7 +27,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
   onStatusChange?: (status: LiveRecords['status']) => void
   onTotalChange?: (total: number | undefined) => void
-  onVisibleOrder?: (ids: string[]) => void
+  onVisibleOrder?: (ids: string[], versions?: number[]) => void
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
@@ -56,7 +56,7 @@ function pageBefore(end: number, size: number, starts: readonly number[]) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query, initialPages, onPagesChange,
-  initialSort, onOrderChange, onRowOpen, onStatusChange, onTotalChange, onVisibleOrder, selectRow, selectAll, renderCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
+  initialSort, onOrderChange, onStatusChange, onTotalChange, onVisibleOrder, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
   const pageLimit = pageSize === undefined ? undefined : Math.min(200, Math.max(1, Math.floor(pageSize)))
   const filters = hashKey([query?.search, query?.filter, query?.filterText])
   const criteria = hashKey([object, filters, pageLimit])
@@ -75,7 +75,19 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   const tableColumns = useMemo(() => columns.map(column => ({
     ...column, enableSorting: !!column.sortAttribute && !column.id.includes('.') && column.enableSorting !== false,
   })), [columns])
-  const keys = viewport.columnWidth ? visible : columns.map(column => column.id)
+  // For a small page projection, request all selected values once. On wide
+  // tables prefetch in groups so crossing one column rarely replaces the query.
+  const windowed = !!viewport.columnWidth && (!pageLimit || columns.length > 12)
+  const keys = useMemo(() => {
+    if (!windowed) return columns.map(column => column.id)
+    if (!visible || !pageLimit) return visible
+    const mounted = new Set(visible)
+    const groups = new Set<number>()
+    columns.forEach(({ id }, index) => {
+      if (mounted.has(id)) groups.add(Math.floor(index / 4))
+    })
+    return columns.filter((_, index) => groups.has(Math.floor(index / 4))).map(column => column.id)
+  }, [windowed, visible, pageLimit, columns])
   const relatedFields = keys?.filter(key => key.includes('.'))
   const direct = keys?.filter(key => !key.includes('.')) ?? []
   const projection = decoration ? [...new Set([...direct, ...decoration.fields])] : direct
@@ -95,8 +107,10 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   const reportTotal = useEffectEvent(() => onTotalChange?.(live.total))
   useEffect(() => { reportStatus() }, [status])
   useEffect(() => { reportTotal() }, [live.total])
-  useLayoutEffect(() => { onVisibleOrder?.(status === 'ready' ? live.rows.map(row => row.id) : []) },
-    [live.rows, status, onVisibleOrder])
+  useLayoutEffect(() => {
+    if (status === 'ready') onVisibleOrder?.(live.rows.map(row => row.id), live.rows.map(row => row.version))
+    else onVisibleOrder?.([])
+  }, [live.rows, status, onVisibleOrder])
 
   // The byte limit can end a page before the requested row count. Never
   // count these missing rows as prefetched or leave a distant jump empty.
@@ -118,7 +132,7 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
 
   function onWindowChange(range: TableWindow) {
     rangeRef.current = range
-    if (viewport.columnWidth) {
+    if (windowed) {
       const keys = range.columnIds
       setVisible(previous => previous?.length === keys.length && keys.every((key, i) => previous[i] === key)
         ? previous : keys)
@@ -167,11 +181,11 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   } : undefined
   const busy = status === 'idle' || status === 'connecting' || status === 'reconnecting' || status === 'ready' && pending
   return <RecordTable label={label} busy={busy} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
-    columns={tableColumns} data={live.rows} rowId={row => row.id} onRowOpen={onRowOpen} lineCount={lineCount}
+    columns={tableColumns} data={live.rows} rowId={row => row.id} lineCount={lineCount}
     selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
-    rowActions={rowActions} renderCell={renderCell}
+    rowActions={rowActions} renderCell={renderCell} editCell={editCell}
     footer={status === 'ready' ? footer : undefined} pagination={pagination}
     sort={sort?.flatMap(entry => {
       const field = columns.find(column => column.sortAttribute === entry.field)?.id

@@ -28,31 +28,6 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function RenameView({ dark, initial, pending, error, close, rename }: Props & {
-  initial: string
-  pending: boolean
-  error: unknown
-  rename: (name: string) => void
-}) {
-  const { t, primary, problem } = useLabels(dark)
-  const [name, setName] = useState(initial)
-  const next = name.trim()
-  const disabled = pending || !next || next === initial || Array.from(next).length > 128
-  return <Modal open onClose={close} title={t('renameView')}>
-    <FieldSet usage="admin">
-      <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => {
-        event.preventDefault()
-        if (!disabled) rename(next)
-      }}>
-        <TextEntry dark={dark} label={t('viewName')} value={name} change={setName} disabled={pending} />
-        {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
-        <ButtonControl label={t('renameView')} appearance={{ ...primary, size: 'md' }} type="submit" disabled={disabled} />
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} disabled={pending} />
-      </form>
-    </FieldSet>
-  </Modal>
-}
-
 export type ViewSubmission = { name: string; scope: string; filterOnly: boolean; mode: ViewKind; groupBy?: string }
 
 export function ViewDialog({ dark, active, save, close, personal, shared, sharedFilter, pending, disabled, error, hasFilter, preset,

@@ -2,9 +2,9 @@ import { Menu } from '@base-ui/react/menu'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { Fragment, useContext, type ReactElement, type ReactNode } from 'react'
 import { ButtonControl } from './ActionControls'
-import { itemClasses, popup } from './ChoiceControls'
+import { menuItemClasses, popup } from './ChoiceControls'
 import { Hint } from './Hint'
-import { defaultAppearance, type ControlAppearance } from './control-appearance'
+import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 
 export type Command = {
@@ -37,7 +37,7 @@ function Entries({ items, row }: { items: readonly ActionMenuEntry[]; row: strin
   ))
 }
 
-export function ActionSubmenu({ label, items, dark, disabled, icon }: {
+export function ActionSubmenu({ label, items, disabled, icon }: {
   label: string
   items: readonly ActionMenuEntry[]
   dark: boolean
@@ -45,7 +45,7 @@ export function ActionSubmenu({ label, items, dark, disabled, icon }: {
   icon?: ReactNode
 }) {
   const portal = useContext(ControlPortalContext)
-  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) +
+  const row = menuItemClasses() +
     ' outline-none data-disabled:cursor-default data-disabled:opacity-50'
   return <Menu.SubmenuRoot>
     <Menu.SubmenuTrigger disabled={disabled} delay={100} className={row + ' data-popup-open:bg-elevated'}>
@@ -75,7 +75,7 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
   className?: string
 }) {
   const portal = useContext(ControlPortalContext)
-  const row = `${itemClasses(appearance)} outline-none data-disabled:cursor-default data-disabled:opacity-50`
+  const row = `${menuItemClasses(appearance.size)} outline-none data-disabled:cursor-default data-disabled:opacity-50`
   return (
     <Menu.Root modal={false} onOpenChange={onOpenChange}>
       <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} trigger={

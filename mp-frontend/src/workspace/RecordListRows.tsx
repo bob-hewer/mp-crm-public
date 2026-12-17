@@ -1,7 +1,7 @@
 import { displayProjection, displayValues } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { recordAvatar } from '../record-images'
@@ -25,6 +25,7 @@ import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/Tabl
 import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
+import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
 import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
@@ -56,7 +57,7 @@ type Source = Screen & Appearance & {
   openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
   pageKey?: string
-  onVisibleOrder?: (ids: string[]) => void
+  onVisibleOrder?: (ids: string[], versions?: number[]) => void
   mode: RowMode
   fields: string[]
   columnLayout: ColumnLayout
@@ -308,9 +309,24 @@ function Page(props: Props) {
   </>
 }
 
+type MenuTarget = { id: string; ids: string[] }
+
+// Keep closed menus stable across route changes, including docking a card.
+const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page, inspect }: {
+  dark: boolean; name: string; disabled: boolean; commands?: Command[]; id: string; page: RecordRow[]
+  inspect: React.Dispatch<React.SetStateAction<MenuTarget | undefined>>
+}) {
+  const { t, action } = useLabels(dark)
+  return <ActionMenu label={name} items={commands ?? []} appearance={action} pendingLabel={commands ? undefined : t('loading')}
+    placement={{ side: 'right', align: 'start' }}
+    trigger={<MoreButton aria-label={name} disabled={disabled} />}
+    onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
+      current?.id === id ? undefined : current)} />
+})
+
 function useRowActions(props: Props) {
-  const { t, action, problem } = useLabels(props.dark)
-  const [menu, inspect] = useState<{ id: string; ids: string[] }>()
+  const { t, problem } = useLabels(props.dark)
+  const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
   // Capture a single authorized window at menu open. Scrolling and mounting
   // virtual rows do not subscribe to per-row permission queries.
@@ -333,11 +349,8 @@ function useRowActions(props: Props) {
           grant && grant.version !== version ? t('conflict') : t('noRowActions')
         commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
       }
-      return <ActionMenu label={name} items={commands} appearance={action} pendingLabel={loading ? t('loading') : undefined}
-        placement={{ side: 'right', align: 'start' }}
-        trigger={<MoreButton aria-label={name} disabled={!!remove} />}
-        onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
-          current?.id === id ? undefined : current)} />
+      return <RowMenu dark={props.dark} name={name} disabled={!!remove} commands={loading ? undefined : commands}
+        id={id} page={page} inspect={inspect} />
     },
   } : undefined
   return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
@@ -374,6 +387,7 @@ function Table(props: Props) {
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
   const { rowActions, dialog } = useRowActions(props)
+  const cell = useTableCell(props)
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -394,6 +408,7 @@ function Table(props: Props) {
   return <TableSurface>
     {error}
     {dialog}
+    {cell.error}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
@@ -404,9 +419,10 @@ function Table(props: Props) {
         }}
         initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : undefined}
         onPagesChange={remember}
+        editCell={props.canUpdate ? (row, id) => id !== title && id !== priority ? cell.activate(row, id) : undefined : undefined}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
           id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
-          id !== title ? content :
+          id !== title ? cell.render(row, id, content) :
           <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>
             {value(props, row, id) || row.id}
           </RecordTitleLink>}
@@ -425,7 +441,7 @@ function Table(props: Props) {
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
         viewport={{ height, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
-        onRowOpen={row => open(row.id)} onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
+        onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}

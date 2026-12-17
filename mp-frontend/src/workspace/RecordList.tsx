@@ -11,7 +11,7 @@ import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
-import { CalendarToolbarContext, nextViewName, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
@@ -36,7 +36,7 @@ import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, t
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
-import { RenameView, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
 import { searchTerm, ViewSearch } from './WorkspaceSearch'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
@@ -67,11 +67,11 @@ const identityOrder = new Map([
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
 type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
-type Dialog = 'rename' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish'
+type Dialog = 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
-  onVisibleOrder?: (ids: string[]) => void
+  onVisibleOrder?: (ids: string[], versions?: number[]) => void
   viewSource?: RefObject<ViewSource>
   item: CatalogItem
   open: (id: string) => void
@@ -327,10 +327,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     },
     onSuccess: async (result, change) => {
       await reload()
-      if ('rename' in change) {
-        close()
-        return
-      }
+      if ('rename' in change) return
       const { mode, groupBy, filterOnly, quick } = change
       if (result.id !== active && !filterOnly) {
         const copy = !quick && mode === presentation && groupBy === group && !pipeline
@@ -348,6 +345,10 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     },
   })
   const canCreate = canCreatePersonal || canCreateShared
+  const rename = useViewRename(key, labels, builtin || editable ? name => {
+    if (selected) save.mutate({ rename: selected, name })
+    else personal.rename(active, name === defaultName(active) ? undefined : name)
+  } : undefined)
   const busy = adjust.isPending || loading || save.isPending
   const saveDisabled = busy || !!search || unavailable || !fields.length
   const starred = favorites.includes(active)
@@ -368,6 +369,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     return tab.name || (tab.pipeline ? defaultPipelineLabel(i18n.locale) : t(tab.mode))
   }
   function tabName(key: string) {
+    if (save.isPending && 'rename' in save.variables && save.variables.rename.id === key) return save.variables.name
     return personal.names[key] ?? defaultName(key)
   }
   const addItems = modes.map(mode => {
@@ -449,7 +451,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       onClick={() => change({ quick: undefined, checked: undefined })} />
   </div>
   if (builtin || editable) tabCommands.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />,
-    disabled: busy, onClick: () => { save.reset(); show('rename') } })
+    disabled: busy, onClick: () => { save.reset(); rename.start(tabName(active)) } })
   const canQuery = !unavailable && (presentation !== 'calendar' || hasDates)
   const sortable = !!(rows || presentation === 'board') &&
     (!!order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
@@ -568,9 +570,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     <SortableViewTabs moveTab={moveTab}>
       <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
         calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        overflow={overflow} menu={commands.length ? { label: t('viewOptions'), items: commands } : undefined}>
+        overflow={overflow} menu={commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined}>
         {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
-          index={index} moveTab={moveTab} active={active === tab.value} />)}
+          index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}
       </ViewTabList>
     </SortableViewTabs>
@@ -630,15 +632,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
       {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy
         close={close} apply={patch => { updateSettings(patch); close() }} />}
-      {dialog === 'rename' && (builtin || editable) &&
-        <RenameView key={key} initial={tabName(active)} dark={dark} pending={save.isPending} error={save.error}
-          close={() => { if (!save.isPending) { save.reset(); close() } }} rename={name => {
-            if (selected) save.mutate({ rename: selected, name })
-            else if (builtin) {
-              personal.rename(active, name === defaultName(active) ? undefined : name)
-              close()
-            }
-          }} />}
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
         shared={canCreateShared} sharedFilter={canShareFilter} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
         error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}

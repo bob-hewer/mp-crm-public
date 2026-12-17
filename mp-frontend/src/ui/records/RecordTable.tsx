@@ -7,7 +7,7 @@ import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
 } from '@tanstack/react-table'
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import en from '../../../resources/i18n/en/fields.json'
 import ru from '../../../resources/i18n/ru/fields.json'
 import { useFieldPresentation } from '../field-presentation'
@@ -30,6 +30,13 @@ export type RecordColumns<T extends object> = TableOptions<typeof features, T>['
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
 export type RowActions<T> = { label: string; header?: ReactNode; render: (row: T, page: T[]) => ReactNode }
+
+// Scrolling changes the virtual tracks on every row boundary. Reuse mounted
+// menus and checkboxes until their record, page or host actions change.
+function RowControl<T>({ row, page, render }: { row: T; page: T[]; render: RowActions<T>['render'] }) {
+  return render(row, page)
+}
+const StableRowControl = memo(RowControl) as typeof RowControl
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
   return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
@@ -96,6 +103,7 @@ type TableProps<T extends object> = {
   selectRow?: (row: T) => ReactNode
   selectAll?: (rows: T[], total: number) => ReactNode
   renderCell?: (row: T, column: string, value: ReactNode) => ReactNode
+  editCell?: (row: T, column: string) => (() => void) | undefined
   lineCount?: 1 | 2 | 4
   editColumns?: EditColumns
   rowColor?: (row: T) => string | undefined
@@ -108,7 +116,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
@@ -257,11 +265,12 @@ export function RecordTable<T extends object>({
                   onFocus: view.width ? () => view.setFocus({ column: column.id }) : undefined,
                   'aria-colindex': view.width ? slot + 1 + leading : undefined,
                   'aria-sort': sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined,
-                  className: `${cellPadding(slot)} py-1 font-semibold ${alignment(column.id)} ${view.width ? 'truncate' : ''} ${view.styles?.[slot]?.position || preview?.from === slot ? 'bg-record-header' : editable ? 'relative' : ''}`,
+                  className: `group/column relative ${cellPadding(slot)} py-1 font-semibold ${alignment(column.id)} ${view.width ? 'truncate' : ''} ${view.styles?.[slot]?.position || preview?.from === slot ? 'bg-record-header' : ''}`,
                 }
+                // Extend the button's hit area through the cell padding, below the resize grip.
                 const title = !header.isPlaceholder && (column.getCanSort() ?
                   <Button type="button" data-sort-column="" onClick={column.getToggleSortingHandler()}
-                    className={`inline-flex h-control-sm cursor-pointer items-center gap-gutter-sm hover:text-record-ink ${colorTransition}`}>
+                    className={`inline-flex h-control-sm cursor-pointer items-center gap-gutter-sm after:absolute after:inset-0 hover:text-record-ink ${colorTransition}`}>
                     {content}
                     <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
                   </Button> : content)
@@ -280,7 +289,9 @@ export function RecordTable<T extends object>({
                   }}>
                   {title}
                   {editable.resize && <span role="separator" aria-label={editable.resizeLabel(column.id)} tabIndex={0} aria-orientation="vertical"
-                    className="absolute inset-y-0 end-0 w-1.5 cursor-col-resize touch-none hover:bg-record-selection focus-visible:bg-record-selection"
+                    className="absolute inset-y-0 end-0 z-1 w-1.5 cursor-col-resize touch-none
+                      after:absolute after:inset-y-0 after:end-0 after:w-px after:bg-neutral-ink after:opacity-0
+                      group-hover/column:after:opacity-35 hover:after:opacity-65 focus-visible:after:opacity-65 active:after:opacity-65"
                     {...resize.separator(column.id, size, view.viewport, slot === leaves.length - 1 ? view.overflow : undefined)} />}
                 </ColumnHeader>
               })}
@@ -309,21 +320,29 @@ export function RecordTable<T extends object>({
                 {selectRow && <td aria-colindex={1} className="sticky left-0 z-3 cursor-default"
                   onClick={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className={pickClass}>{selectRow(row.original)}</div>
+                  <div className={pickClass}><StableRowControl row={row.original} page={data} render={selectRow} /></div>
                 </td>}
                 {rowActions && <td aria-colindex={leading} className="sticky z-3 cursor-default text-center" style={{ left: pickWidth }}
                   onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className={`flex justify-center ${menuVisibility}`}>{rowActions.render(row.original, data)}</div>
+                  <div className={`flex justify-center ${menuVisibility}`}><StableRowControl row={row.original} page={data} render={rowActions.render} /></div>
                 </td>}
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)
                   const value = <table.FlexRender cell={cell} />
                   const content = renderCell ? renderCell(row.original, cell.column.id, value) : value
+                  const edit = !busy && editCell?.(row.original, cell.column.id)
                   return (
                     <td key={cell.id} aria-colindex={view.width ? col + 1 + leading : undefined}
                       style={cellStyle(col)}
+                      tabIndex={edit ? 0 : undefined} aria-keyshortcuts={edit ? 'F2 Enter' : undefined}
+                      onDoubleClick={edit || undefined}
+                      onKeyDown={edit ? event => {
+                        if (event.target !== event.currentTarget || !['F2', 'Enter'].includes(event.key)) return
+                        event.preventDefault()
+                        edit()
+                      } : undefined}
                       onFocus={virtual ? () => view.setFocus({ row: row.id, column: cell.column.id }) : undefined}
                       className={`${cellPadding(col)} py-2 ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
                       {wrap ? <div className={wrap + ' min-w-0 whitespace-normal wrap-anywhere'}>{content}</div> : content}

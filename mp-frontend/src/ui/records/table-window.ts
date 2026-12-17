@@ -1,4 +1,4 @@
-import { useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual'
+import { observeElementRect, useVirtualizer, type Range, type Rect, type VirtualItem } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { splitWheelAxes } from '../wheel-scroll'
 
@@ -132,6 +132,7 @@ export function useTableWindow(
   }, [])
   const width = flat ? options?.columnWidth : undefined
   const columnPane = options?.columnPane
+  const reportWidth = useRef<((rect: Rect) => void) | undefined>(undefined)
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element || !width) return
@@ -184,14 +185,22 @@ export function useTableWindow(
   const directions = useRef<{ x: Direction; y: Direction }>({ x: null, y: null })
   const vertical = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
     enabled: !!options, getScrollElement: () => viewport.current, count: total,
-    estimateSize: () => height, overscan: 3, scrollMargin: margin,
+    estimateSize: () => height, overscan: options?.pageOnly && columnPane ? 5 : 3, scrollMargin: margin,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.y = axis.scrollDirection },
     rangeExtractor: range => indexes(range, directions.current.y, rowFocus < 0 ? -1 : offset + rowFocus),
   })
   const horizontal = useVirtualizer<HTMLDivElement, HTMLTableCellElement>({
     enabled: !!width, getScrollElement: () => viewport.current, count: columns.length,
-    horizontal: true, scrollMargin: startInset, estimateSize: i => geometry?.styles[i]?.width ?? 0, overscan: 1,
+    // The card temporarily covers part of the list. Keep that strip in the
+    // mounted and subscribed window, including while the dock is animating.
+    // Actual scrolling and sticky edges still use the narrower viewport.
+    observeElementRect: columnPane ? (_, notify) => {
+      reportWidth.current = notify
+      notify({ width: layoutWidth, height: 0 })
+      return () => { reportWidth.current = undefined }
+    } : observeElementRect,
+    horizontal: true, scrollMargin: startInset, estimateSize: i => geometry?.styles[i]?.width ?? 0, overscan: columnPane ? 2 : 1,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.x = axis.scrollDirection },
     rangeExtractor: range => {
@@ -200,6 +209,9 @@ export function useTableWindow(
       return [...new Set([...visible, ...geometry.pinned])].sort((a, b) => a - b)
     },
   })
+  useLayoutEffect(() => {
+    reportWidth.current?.({ width: layoutWidth, height: 0 })
+  }, [layoutWidth])
 
   const dimensions = useRef({ width, height, signature })
   useLayoutEffect(() => {

@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconChevronDown, IconPlus, type Icon } from '@tabler/icons-react'
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { ActionMenu, type ActionMenuEntry, type Command } from './ActionMenu'
 import { Hint } from './Hint'
 import { MoreButton } from './MoreButton'
@@ -26,6 +26,36 @@ export function nextViewName(label: string, names: string[]) {
 export function viewAfterRemoval(order: readonly string[], active: string) {
   const index = order.indexOf(active)
   return order[index - 1] ?? order[index + 1]
+}
+
+// Only the active view's menu owns the editor. A permission or version change
+// invalidates the edit instead of applying an old name to a different view.
+export function useViewRename(key: string, t: (key: 'viewName' | 'requiredName' | 'longName') => string, save?: (name: string) => void) {
+  const input = useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = useState<{ key: string; initial: string }>()
+  if (draft && (draft.key !== key || !save)) setDraft(undefined)
+  const editor = draft && save && <input ref={input} aria-label={t('viewName')} defaultValue={draft.initial}
+    className="field-sizing-content min-w-[1ch] max-w-full bg-transparent outline-none"
+    onFocus={event => event.currentTarget.select()}
+    onChange={event => {
+      const name = event.currentTarget.value.trim()
+      event.currentTarget.setCustomValidity(!name ? t('requiredName') : Array.from(name).length > 128 ? t('longName') : '')
+    }}
+    onBlur={event => {
+      const name = event.currentTarget.value.trim()
+      setDraft(undefined)
+      if (name && name !== draft.initial && event.currentTarget.validity.valid) save(name)
+    }}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return
+      event.preventDefault()
+      if (event.key === 'Escape') event.currentTarget.value = draft.initial
+      else if (!event.currentTarget.reportValidity()) return
+      // Move focus back to the same tab. Blur is the single commit path.
+      event.currentTarget.closest('[role=presentation]')?.querySelector<HTMLElement>('[role=tab]')?.focus({ preventScroll: true })
+    }} />
+  return { start: (initial: string) => setDraft({ key, initial }), finalFocus: () => input.current ?? true, editor }
 }
 
 type Variant = 'underline' | 'pill' | 'subtle-pill'
@@ -55,12 +85,13 @@ type ViewTabProps = {
   badge?: ReactNode
   description?: string
   actions?: ReactNode
+  editor?: ReactNode
   dragging?: boolean
   onClick?: () => void
   onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
 }
 
-export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onClick, onKeyDownCapture }: ViewTabProps) {
+export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, editor, dragging, onClick, onKeyDownCapture }: ViewTabProps) {
   const sortable = dragging !== undefined
   const variant = useContext(TabVariant)
   const pill = variant !== 'underline'
@@ -74,6 +105,10 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
       : dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''
   const selected = pill ? 'text-action-normal-ink' : 'text-(color:--shell-tab-selected) after:bg-(--shell-tab-active)'
   const idle = subtle ? subtleHover : pill ? 'hover:text-content' : hover
+  const editing = active && editor
+  const layout = 'flex h-full items-center gap-1.5 px-(--shell-tab-padding)'
+  const width = pill ? 'max-w-[min(13rem,60cqw)]' : 'max-w-[min(13rem,round(down,35cqw,1px))]'
+  const icon = Leading && <Leading aria-hidden stroke={1.75} className={viewTabIcon} />
   return (
     <div ref={ref} role="presentation" tabIndex={sortable ? -1 : undefined} onKeyDownCapture={onKeyDownCapture}
       className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? 'rounded-md' : ''} ${mode}
@@ -85,13 +120,14 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
             // A pointer press may become a drag. Wait for the click to select.
             if (sortable && !event.currentTarget.matches(':focus-visible')) event.preventBaseUIHandler()
           }}
-          className={`flex h-full cursor-pointer items-center gap-1.5 px-(--shell-tab-padding) ${pill ? 'rounded-md' : ''}
+          className={`${layout} ${editing ? 'pointer-events-none absolute inset-0 w-full opacity-0' : 'cursor-pointer'} ${pill ? 'rounded-md' : ''}
             focus-visible:inset-ring focus-visible:inset-ring-current`}>
-          {Leading && <Leading aria-hidden stroke={1.75} className={viewTabIcon} />}
-          <span className={`truncate ${pill ? 'max-w-[min(13rem,60cqw)]' : 'max-w-[min(13rem,round(down,35cqw,1px))]'}`}>{name}</span>
-          {badge}
+          {!editing && <>{icon}<span className={`truncate ${width}`}>{name}</span>{badge}</>}
         </Tabs.Tab>
       } />
+      {/* Keep the input outside the tab button and its drag target. The
+          button follows the editor's width for the selected indicator. */}
+      {editing && <span className={layout}>{icon}<span className={`flex ${width}`}>{editor}</span>{badge}</span>}
       {active && !dragging && actions}
     </div>
   )

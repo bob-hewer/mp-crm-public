@@ -16,7 +16,7 @@ import { CheckboxControl } from '../ui/ValueControls'
 import { RecordBoard } from '../ui/records/RecordBoard'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordCard } from '../ui/records/RecordCard'
-import { RecordTable } from '../ui/records/RecordTable'
+import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
@@ -544,11 +544,14 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
       {error ? <LoadError dark={dark} error={error} reload={reload} /> :
         !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
-            rowId={row => row.id} onRowOpen={row => { close(); open(row.id) }}
+            rowId={row => row.id}
+            renderCell={(row, field, value) => field === (fields.length ? key : 'record') && row.ruleStates?.[field]?.visible !== false
+              ? <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => { close(); open(row.id) }}>{value}</RecordTitleLink>
+              : value}
             columns={fields.length ? fields.map(field => ({
               id: field, header: label(field, related.schema.fields[field]),
-              accessorFn: (row: RecordRow) => row.ruleStates?.[field]?.visible !== false && display(related.schema.fields[field], displayValues(row, field), field)
-                || (field === key ? row.id : ''),
+              accessorFn: (row: RecordRow) => row.ruleStates?.[field]?.visible === false ? '' :
+                display(related.schema.fields[field], displayValues(row, field), field) || (field === key ? row.id : ''),
             })) : [{ id: 'record', header: t('record'), accessorFn: row => row.id }]} />}
       <footer className="flex justify-end gap-2">
         {!error && result.hasNextPage && <ButtonControl appearance={dialogSecondary(dark)} label={b('more')} disabled={result.isFetching}

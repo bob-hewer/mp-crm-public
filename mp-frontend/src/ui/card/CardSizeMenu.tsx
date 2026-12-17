@@ -2,8 +2,7 @@ import { ContextMenu } from '@base-ui/react/context-menu'
 import { IconCheck } from '@tabler/icons-react'
 import { useContext, type ReactNode } from 'react'
 import { ActionSubmenu } from '../ActionMenu'
-import { itemClasses, popup } from '../ChoiceControls'
-import { defaultAppearance } from '../control-appearance'
+import { menuItemClasses, popup } from '../ChoiceControls'
 import { ControlPortalContext } from '../control-portal'
 import type { FrameLabels } from './card-frame-labels'
 import { CardColumnsContext, CardSizingContext } from './card-columns'
@@ -14,7 +13,7 @@ export function CardSizeMenu({ children, t, dark, disabled }: {
   const portal = useContext(ControlPortalContext)
   const expanded = useContext(CardColumnsContext) > 1
   const { toggle, defaultSize } = useContext(CardSizingContext) ?? {}
-  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) +
+  const row = menuItemClasses() +
     ' outline-none data-disabled:cursor-default data-disabled:opacity-50'
 
   function modes(wide: boolean, change?: (wide: boolean) => void) {

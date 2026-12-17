@@ -1,0 +1,152 @@
+import { useMutation } from '@tanstack/react-query'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordRow, type RecordValues } from '../records'
+import { InputControl, type InputControlProps } from '../ui/ActionControls'
+import { withUrlScheme } from '../ui/UrlControl'
+import { urlPrefix } from '../ui/contact-value'
+import { defaultAppearance } from '../ui/control-appearance'
+import { Alert } from '../ui/feedback/Feedback'
+import { describeIssue, fieldFeedback } from '../ui/feedback/messages'
+import { checkInput } from '../ui/feedback/validation'
+import { useDraftGuard } from '../unsaved'
+import { usePhoneCountry, type useFieldDisplay } from './field-display'
+import { useInputLabels } from './input-labels'
+import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
+import { fieldVisible, label, type FieldInfo } from './schema'
+
+type Target = {
+  id: string; version: number; column: string; attribute: string; original: string
+}
+
+const inputModes = new Map<string, InputControlProps['inputMode']>([
+  ['short_text', 'text'], ['email', 'email'], ['phone', 'tel'], ['url', 'url'],
+  ['integer', 'numeric'], ['decimal', 'decimal'], ['duration', 'numeric'],
+])
+
+function inputValue(type: string, text: string, original: string, defaultCountry: ReturnType<typeof usePhoneCountry>) {
+  if (type === 'url') return withUrlScheme(text.trim(), urlPrefix.exec(original)?.[1])
+  if (type !== 'phone') return text
+  if (!text.trim()) return ''
+  const number = parsePhoneNumberFromString(text.trim(), { defaultCountry, extract: false })
+  // Extensions cannot be stored in an E.164 attribute. Leave them for validation.
+  return number && !number.ext ? number.number : text
+}
+
+function editable(field: FieldInfo, row: RecordRow, column: string) {
+  const state = row.ruleStates?.[column]
+  const [attribute] = field.attributes
+  return inputModes.has(field.component ?? field.type) && !column.includes('.') &&
+    field.update && !field.calculated && !field.multiple && !field.relation &&
+    fieldVisible(field, 'inlineEditable') && state?.editable !== false && state?.visible !== false &&
+    field.attributes.length === 1 && attribute.role === 'value' && Object.hasOwn(row.values, attribute.key)
+}
+
+// Keep the original write version above the virtual rows. The mounted input
+// owns typing, so a keystroke never re-renders the grid or starts a fetch.
+export function useTableCell(screen: Screen & { display: ReturnType<typeof useFieldDisplay> }) {
+  const { schema, dark, csrfToken } = screen
+  const { t, problem } = useLabels(dark)
+  const { feedback, t: fieldText } = useInputLabels()
+  const [target, select] = useState<Target>()
+  const country = usePhoneCountry(target && schema.fields[target.column])
+  const [issue, report] = useState<string>()
+  const value = useRef('')
+  const writing = useRef(false)
+  const grants = useCapabilities(screen, target ? [target.id] : [], false, target?.version)
+  const allowed = !!target && !grants.isError && grants.data?.some(item =>
+    item.id === target.id && item.version === target.version && item.actions.includes('update'))
+  useDraftGuard(!!target && !!allowed)
+
+  function close() {
+    select(undefined)
+    report(undefined)
+    save.reset()
+  }
+  useEffect(() => {
+    if (!target || allowed) return
+    if (!grants.isPending) {
+      select(undefined)
+      report(grants.isError ? problem(grants.error) : t('denied'))
+      return
+    }
+    // A late permission response must never pull focus back from a new click.
+    const abandon = () => select(undefined)
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.key === 'Tab') abandon()
+    }
+    document.addEventListener('pointerdown', abandon)
+    document.addEventListener('keydown', cancel)
+    return () => {
+      document.removeEventListener('pointerdown', abandon)
+      document.removeEventListener('keydown', cancel)
+    }
+  }, [target, grants.isPending, grants.isError, allowed])
+
+  const save = useMutation({
+    ...quiet,
+    mutationFn: ({ id, version, changes }: Target & { changes: RecordValues }) =>
+      createRecordPatcher({ object: schema.object, id, version, csrfToken })(changes),
+    onSuccess: close,
+    onError(error, { column, id, attribute }) {
+      const field = error instanceof RecordRequestError && fieldFeedback(error.issues, {
+        object: schema.object, id, field: column, attributes: [attribute],
+      }, feedback).issue
+      report(field || problem(error))
+    },
+    onSettled() { writing.current = false },
+  })
+
+  function activate(row: RecordRow, column: string) {
+    const field = schema.fields[column]
+    if (target || !field || !editable(field, row, column)) return
+    const attribute = field.attributes[0].key
+    return () => {
+      const original = screen.display(field, row.values, column)
+      report(undefined)
+      value.current = original
+      select({ id: row.id, version: row.version, column, attribute, original })
+    }
+  }
+
+  function render(row: RecordRow, column: string, content: ReactNode) {
+    if (!target || !allowed || target.id !== row.id || target.column !== column) return content
+    const field = schema.fields[column]
+    if (!editable(field, row, column)) return content
+    const type = field.component ?? field.type
+    const required = row.ruleStates?.[column]?.required ?? field.settings?.required === true
+    function commit() {
+      if (!target || writing.current || recordNeedsReload(save.error)) return
+      if (value.current === target.original) return close()
+      if (row.version !== target.version) return report(t('conflict'))
+      const input = inputValue(type, value.current, target.original, country)
+      const result = checkInput({ type, settings: { ...field.settings, required } }, input)
+      if (result.status === 'invalid' || result.status === 'incomplete') return report(describeIssue(result, feedback))
+      const next = result.status === 'ok' ? result.value : input
+      if (next === row.values[target.attribute]) return close()
+      writing.current = true
+      save.mutate({ ...target, changes: { [target.attribute]: next } })
+    }
+    return <div className="h-lh">
+      <InputControl autoFocus label={label(column, field)} appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }}
+        inputMode={inputModes.get(type)} defaultValue={value.current} readOnly={save.isPending} aria-invalid={!!issue}
+        frameClassName="h-full! p-0! align-top! text-inherit! transition-none!" className="h-auto!" autoComplete="off"
+        onValueChange={text => {
+          value.current = text
+          if (issue && !recordNeedsReload(save.error)) report(undefined)
+        }}
+        onBlur={() => { if (!issue) commit() }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || !['Escape', 'Enter'].includes(event.key)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Enter') commit()
+          else if (!writing.current) close()
+        }} />
+    </div>
+  }
+
+  const error = issue && <Alert dark={dark} tone="error" title={issue}
+    dismiss={{ label: fieldText('cancelCell'), onClick: close }} />
+  return { activate, render, error }
+}

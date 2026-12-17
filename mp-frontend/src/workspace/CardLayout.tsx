@@ -68,7 +68,32 @@ const sensors = [PointerSensor, SlotKeyboard]
 function activityWidget(widget: string) {
   return widget === 'comments' || activityTabs.some(id => id === widget)
 }
+// The common layout can load alongside the record. A task may select a
+// template by context, so it needs the first authorized record version.
+export function useCardLayoutSource({ schema, csrfToken, id, draft, version, editing }: {
+  schema: Screen['schema']; csrfToken: string; id: string; draft: boolean; version?: number; editing: boolean
+}) {
+  const variant = draft ? 'create' : 'compact'
+  const task = schema.object === 'Task' && !draft
+  const contexts = useTaskContexts(csrfToken, id, task ? version : undefined, editing)
+  const contextPages = useCardDisplay(task ? [id, schema.revision] : undefined,
+    contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
+  const template = task ? contextPages?.[0].templates?.compact : undefined
+  const { queryKey, queryFn } = layoutQuery(schema, variant, template)
+  const current = useQuery({
+    ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending,
+    refetchOnWindowFocus: !editing, refetchOnReconnect: !editing, refetchOnMount: !editing,
+  })
+  return { current, contexts, contextPages, queryKey, variant, pending: current.isPending || task && contexts.isPending } as const
+}
+
 export function CardLayout(props: Props) {
+  const source = useCardLayoutSource({ schema: props.schema, csrfToken: props.csrfToken, id: props.row.id,
+    draft: !props.version, version: props.version, editing: props.editing })
+  return <CardLayoutContent {...props} source={source} />
+}
+
+export function CardLayoutContent({ source, ...props }: Props & { source: ReturnType<typeof useCardLayoutSource> }) {
   const session = useLayoutSession(props)
   const counts = useActivityCounts(props)
   const { dark, schema: local, csrfToken, admin, editing: mode, configure, row, version, writable, issues, onRelatedFieldsChange } = props
@@ -96,17 +121,7 @@ export function CardLayout(props: Props) {
   const canvas = useRef<HTMLDivElement>(null)
   const hover = useFieldHover(canvas, !!dragging)
   const moved = useRef<string | undefined>(undefined)
-  const variant = version ? 'compact' : 'create'
-  const task = local.object === 'Task' && !!version
-  const contexts = useTaskContexts(csrfToken, row.id, task ? version : undefined, mode)
-  const contextPages = useCardDisplay(task ? [row.id, local.revision] : undefined,
-    contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
-  const template = task ? contextPages?.[0].templates?.compact : undefined
-  const { queryKey, queryFn } = layoutQuery(local, variant, template)
-  const current = useQuery({
-    ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending,
-    refetchOnWindowFocus: !mode, refetchOnReconnect: !mode, refetchOnMount: !mode,
-  })
+  const { variant, contexts, contextPages, queryKey, current } = source
   const selectedTemplate = current.data?.template
   const path = layoutPath(local, variant, selectedTemplate)
   const [widgetColumns, setWidgetColumns] = useWorkspaceState('card.columns.' + path,

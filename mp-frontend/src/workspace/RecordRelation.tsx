@@ -1,3 +1,4 @@
+import { Button } from '@base-ui/react/button'
 import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
@@ -16,6 +17,7 @@ import {
   type RelationRecord, type RelationTableSlot, type RelationValue,
 } from '../ui/RelationControl'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { textClasses } from '../ui/typography'
 import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
@@ -333,6 +335,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
+  const titleColumn = selection?.columns.length && schema ? schema.titleField : 'name'
   const columns = selection?.columns.length && schema ? selection.columns.map((id, index) => ({
     id, header: label(id, selection.fields[id]), enableSorting: !!version && !edit.active && view.sortable.has(id),
     accessorFn: ({ member }: Row) => {
@@ -428,23 +431,21 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
         renderCell={({ member }, column, value) => {
           const key = member.object ?? object
           const id = member.id
-          const link = column === schema?.titleField && !edit.active && onOpen && key && id && member.canOpen &&
-            !drafts.has(id) && records.get(id)?.data?.ruleStates?.[column]?.visible !== false
-          return edit.cell(member, column, link
+          if (column !== titleColumn || edit.active || !key || !id || !member.canOpen ||
+            records.get(id)?.data?.ruleStates?.[column]?.visible === false) return edit.cell(member, column, value)
+          // A child draft belongs to this card and has no record URL yet.
+          if (relatedDrafts?.some(item => item.id === id && item.object === key)) {
+            if (!onEditMember || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
+            return <Button className={textClasses('link', 'sm')}
+              onClick={() => schema?.object === key ? onEditMember(schema, id) : choose(key)}>{value}</Button>
+          }
+          return edit.cell(member, column, onOpen
             ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
             : value)
         }}
         rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
         virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
           columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
-        onRowOpen={!edit.active && (onOpen || onEditMember) ? ({ member }) => {
-          const key = member.object ?? object
-          if (!member.id || !member.canOpen || !key) return
-          if (relatedDrafts?.some(item => item.id === member.id && item.object === key)) {
-            if (schema?.object === key) onEditMember?.(schema, member.id)
-            else choose(key)
-          } else onOpen?.(key, member.id)
-        } : undefined}
         rowActions={remove ? {
           label: t('relationActions'),
           render: ({ member }) => !edit.active && member.id && member.canOpen &&

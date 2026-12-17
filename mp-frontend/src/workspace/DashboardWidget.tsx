@@ -6,7 +6,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
-import { RecordTable } from '../ui/records/RecordTable'
+import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { compactPageSize } from '../ui/records/TablePagination'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { activity, dataset, pipelineGroups, quantity, scopedGroups, titleKey, type Criteria, type Group } from './board-model'
@@ -181,7 +181,7 @@ function RecordRows(props: Props) {
   if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const rows = pages.flatMap(page => page.records.items)
   const value = (row: RecordRow, field: string) => row.ruleStates?.[field]?.visible === false ? '' :
-    display(schema.fields[field], displayValues(row, field), field)
+    display(schema.fields[field], displayValues(row, field), field) || (table && field === fallback ? row.id : '')
   if (table) {
     if (!result.isPlaceholderData && size !== requestedSize) setPage({ size: requestedSize, start: 0 })
     // The analytics API issues cursors, so only cached pages and the next
@@ -195,7 +195,10 @@ function RecordRows(props: Props) {
       })
     }
     return <RecordTable<RecordRow> data={rows.slice(offset, end)} label={widget.title} emptyLabel={t('empty')} rowId={row => row.id}
-      busy={result.isFetchingNextPage || result.isPlaceholderData} onRowOpen={row => open(row.id)}
+      busy={result.isFetchingNextPage || result.isPlaceholderData}
+      renderCell={(row, field, content) => field === fallback && row.ruleStates?.[field]?.visible !== false
+        ? <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>{content}</RecordTitleLink>
+        : content}
       pagination={{ dark, compact: true, size, onSizeChange: requestSize, page: {
         offset, total: pages[0].records.total ?? rows.length, reachable: rows.length + Number(result.hasNextPage), go,
         previous: offset ? () => go(Math.floor((offset - 1) / size) * size) : undefined,

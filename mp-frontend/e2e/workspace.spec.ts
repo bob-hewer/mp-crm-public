@@ -183,7 +183,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   } }))
   await page.goto('/')
   await expect(page).toHaveURL('/crm/Order')
-  await page.getByRole('row', { name: /First/ }).click()
+  await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card).toBeVisible()
   await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'New record' })).toBeInViewport({ ratio: 1 })
@@ -282,8 +282,9 @@ async function observeCardMotion(page: Page) {
       const panel = document.querySelector<HTMLElement>('[data-record-panel]')
       if (panel) {
         const width = panel.offsetWidth
-        const margin = parseFloat(getComputedStyle(panel).marginInlineEnd)
-        if (margin < -1 && margin > -width) motion[panel.inert ? 'leaving' : 'entering'] = true
+        const transform = getComputedStyle(panel).transform
+        const shift = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41
+        if (shift > 1 && shift < width) motion[panel.inert ? 'leaving' : 'entering'] = true
         if (width > 660 && width < 1305) {
           const main = panel.querySelector<HTMLElement>('[data-card-block=main]')
           if (main && main.offsetWidth !== 640) motion.reflow = true
@@ -303,11 +304,11 @@ for (const reduced of [false, true]) {
     await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' })
     await page.goto('/crm/Order')
     const motion = await observeCardMotion(page)
-    await page.getByRole('row', { name: /First/ }).click()
+    await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
     const panel = page.locator('[data-record-panel]')
     const expand = panel.getByRole('button', { name: 'Expand', exact: true })
     await expect(expand.locator('svg.tabler-icon-layout-sidebar-right-expand')).toBeVisible()
-    await expect(panel).toHaveCSS('margin-inline-end', '0px')
+    await expect(panel).toHaveCSS('transform', 'none')
     await expand.click()
     await expectColumns(panel, 2)
     const collapse = panel.getByRole('button', { name: 'Collapse', exact: true })
@@ -328,7 +329,7 @@ test('card header opens and closes an initially expanded panel without motion', 
   } }))
   await page.goto('/crm/Order')
   const motion = await observeCardMotion(page)
-  await page.getByRole('row', { name: /First/ }).click()
+  await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
   const panel = page.locator('[data-record-panel]')
   await expect(panel.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
   await expectColumns(panel, 2)
@@ -362,7 +363,7 @@ test('card header context menu sets the current size and the personal default in
     expect((await saved).ok()).toBe(true)
   }
 
-  await row.click()
+  await row.getByRole('link', { name: 'First' }).click()
   await open(1)
   await expanded.click()
   await open(2)
@@ -373,7 +374,7 @@ test('card header context menu sets the current size and the personal default in
   await expectColumns(panel, 1)
   await close.click()
   await expect(panel).toHaveCount(0)
-  await row.click()
+  await row.getByRole('link', { name: 'First' }).click()
   await open(2)
   await setDefault(false)
   await expectColumns(panel, 2)
@@ -400,7 +401,7 @@ test('the card snaps smoothly within 50 pixels while the pointer is held', async
   await page.goto('/crm/Order/record/' + id)
   const panel = page.locator('[data-record-panel]')
   await expect(panel.getByRole('textbox', { name: 'Record comment' })).toBeVisible()
-  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect(panel).toHaveCSS('transform', 'none')
   const edge = (await panel.getByRole('separator', { name: 'Side panel width' }).boundingBox())!
   const start = edge.x + edge.width / 2
   const drag = (width: number) => page.mouse.move(start + 660 - width, edge.y + 120)
@@ -539,7 +540,7 @@ test('the card snaps across three widths and remembers the chosen columns withou
   const editor = panel.getByRole('textbox', { name: 'Record comment' })
   await history.click()
   await editor.pressSequentially('Keep this comment')
-  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect(panel).toHaveCSS('transform', 'none')
   const right = (await panel.boundingBox())!.x + 660
   async function check(columns: 1 | 2 | 3) {
     await expectColumns(panel, columns)
@@ -660,7 +661,7 @@ test('card header keeps the open panel in place when a draft becomes a record', 
   await page.getByRole('button', { name: 'New record' }).click()
   const panel = page.locator('[data-record-panel]')
   await panel.getByRole('textbox', { name: 'Subject' }).fill('Second')
-  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect(panel).toHaveCSS('transform', 'none')
   const motion = await observeCardMotion(page)
   await panel.getByRole('button', { name: 'Create record' }).click()
   await expect(panel.getByRole('button', { name: 'Record actions' })).toBeVisible()
@@ -696,7 +697,7 @@ test('the card follows the live window order and keeps its size when paging and 
   await expect(first).toBeVisible()
   const views = page.locator('[data-shell="views"]')
   const full = (await views.boundingBox())!.width
-  await first.click()
+  await first.getByRole('link', { name: 'First' }).click()
   const card = page.getByRole('region', { name: 'Record' })
   const canvas = card.locator('[data-card-canvas]')
   const previous = card.getByRole('button', { name: 'Previous record' })
@@ -709,23 +710,24 @@ test('the card follows the live window order and keeps its size when paging and 
   await expect(canvas.locator('header').first()).toHaveCSS('height', '36px')
   await expect(previous).toBeDisabled()
   await expect(page.locator('[data-shell=header]')).toHaveCount(0)
+  await expect(card).toHaveCSS('transform', 'none')
   const panel = (await card.boundingBox())!
   const compact = (await views.boundingBox())!
   expect(panel.y).toBe(0)
   expect(compact.y).toBe(0)
   expect(compact.width).toBeLessThan(full)
   expect(compact.x + compact.width).toBeLessThanOrEqual(panel.x + 1)
-  await page.getByRole('row', { name: /Second/ }).click()
+  await page.getByRole('table').getByRole('link', { name: 'Second', exact: true }).click()
   await expect(title).toHaveValue('Second')
   await editLayout(page)
-  await first.click()
+  await first.getByRole('link', { name: 'First' }).click()
   await expect(title).toHaveValue('First')
   await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await next.click()
   await expect(title).toHaveValue('Second')
   await expect(layoutActions(page)).toBeVisible()
   await addSummarySection(page)
-  await first.click()
+  await first.getByRole('link', { name: 'First' }).click()
   await expect(title).toHaveValue('First')
   await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await expect(card.locator('[data-layout-section="1"]')).toContainText('Summary')
@@ -1106,7 +1108,7 @@ test('imported opening settings distinguish table rows, new records, search and 
     items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }],
   } }))
   await page.goto('/crm/Order')
-  await page.getByRole('row', { name: /First/ }).click()
+  await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
   const dialog = page.getByRole('dialog', { name: 'Record' })
   await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
@@ -1544,7 +1546,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     requestAnimationFrame(sample)
     return watch
   })
-  if (source === 'table') await page.getByRole('row', { name: /Second/ }).click()
+  if (source === 'table') await page.getByRole('table').getByRole('link', { name: 'Second', exact: true }).click()
   else await next.click()
   await expect.poll(() => !!sendSnapshot).toBe(true)
   await expect(title).toHaveValue('First')
@@ -2189,7 +2191,7 @@ test('card sizes share published placements and disclosure without shifting cont
   const input = card.locator('[data-placement=name]')
   await expect(input).toBeVisible()
   await expect(card.locator('[data-placement=stage]')).toBeVisible()
-  await expect(card).toHaveCSS('margin-inline-end', '0px')
+  await expect(card).toHaveCSS('transform', 'none')
   const before = await cardGeometry(input)
   await editLayout(page)
   expect(await cardGeometry(input)).toEqual(before)
@@ -2310,7 +2312,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   expect(stored).toBeDefined()
   await page.reload()
   await expect(separator).toHaveCount(1)
-  await page.getByRole('row', { name: /First/ }).click()
+  await page.getByRole('table').getByRole('link', { name: id, exact: true }).click()
   await expect(tab('Extended')).toBeVisible()
   await resize('Expand')
   await expectColumns(card, 2)
@@ -2534,6 +2536,178 @@ test('table totals use the complete filtered search and refresh outside the live
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
 })
 
+async function editableTable(page: Page) {
+  await page.setViewportSize({ width: 2200, height: 900 })
+  const values = { name: 'First', memo: 'Original', unitsValue: 124, stage: 'new', email: 'mail@example.org',
+    phone: '+12025550129', url: 'http://example.org', decimal: '10.05', duration: 3600 }
+  const row = { id, version: 1, values }
+  const editable = (key: string, type = 'short_text') => ({ ...fields.name, type, settings: { label: key },
+    attributes: [{ ...fields.name.attributes[0], key }] })
+  const columns = { ...fields, memo: editable('memo'), units: editable('unitsValue', 'integer'),
+    email: editable('email', 'email'), url: editable('url', 'url'), decimal: editable('decimal', 'decimal'),
+    duration: editable('duration', 'duration'),
+    phone: { ...editable('phone', 'phone'), settings: { label: 'Phone', displayFormat: 'parentheses', defaultCountry: 'US' } } }
+  await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: {
+    columns: Object.keys(columns).map(field => ({ field, width: 200 })),
+  } } } })
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: columns } }))
+  let capabilities = 0
+  let writable = true
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    capabilities++
+    return route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions: writable ? actions : ['read'] }] } })
+  })
+  let push: () => void
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    push = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
+      page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    socket.onMessage(push)
+  })
+  const writes: unknown[] = []
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const req = route.request()
+    expect(req.method()).toBe('PATCH')
+    writes.push(req.postDataJSON())
+    Object.assign(values, req.postDataJSON().values)
+    row.version++
+    push()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  return { table, input: table.getByRole('textbox'), writes, capabilities: () => capabilities, deny: () => { writable = false } }
+}
+
+test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
+  const { table, input, writes, capabilities, deny } = await editableTable(page)
+  const memo = table.getByRole('cell', { name: 'Original' })
+  await table.getByRole('cell', { name: 'new', exact: true }).dblclick()
+  await memo.click()
+  await expect(input).toHaveCount(0)
+  expect(capabilities()).toBe(0)
+  await expect(page).toHaveURL('/crm/Order')
+  const metrics = (node: Locator) => node.evaluate(element => {
+    const style = getComputedStyle(element)
+    const cell = element.closest('td')!
+    return [style.fontFamily, style.fontWeight, style.fontSize, style.lineHeight, style.color,
+      element.getBoundingClientRect().x + parseFloat(style.paddingLeft), cell.offsetHeight, cell.offsetWidth]
+  })
+  const before = await metrics(memo)
+  await memo.dblclick()
+  await expect(input).toHaveCount(1)
+  await expect(input).toBeFocused()
+  await expect.poll(() => metrics(input)).toEqual(before)
+  await input.fill('Cancelled')
+  await input.press('Escape')
+  await expect(memo).toBeVisible()
+  expect(writes).toEqual([])
+  await memo.press('F2')
+  await expect(input).toHaveValue('Original')
+  await input.fill('Updated')
+  await input.press('Enter')
+  await expect(table.getByRole('cell', { name: 'Updated' })).toBeVisible()
+  expect(writes).toEqual([{ version: 1, values: { memo: 'Updated' } }])
+  await table.getByRole('cell', { name: '124' }).dblclick()
+  await input.fill('not a number')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(writes).toHaveLength(1)
+  await input.fill('123')
+  await table.getByRole('cell', { name: 'Updated' }).click()
+  await expect(table.getByRole('cell', { name: '123' })).toBeVisible()
+  expect(writes[1]).toEqual({ version: 2, values: { unitsValue: 123 } })
+  deny()
+  await table.getByRole('cell', { name: 'Updated' }).dblclick()
+  await expect.poll(capabilities).toBe(4)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(input).toHaveCount(0)
+  expect(writes).toHaveLength(2)
+})
+
+test('inline table editing preserves the rendered text and saves canonical contact and numeric values', async ({ page }) => {
+  const { table, input, writes } = await editableTable(page)
+  const cases = [
+    ['email', 'mail@example.org', 'sales@EXAMPLE.ORG', 'sales@example.org'],
+    ['phone', '+1 (202) 555-0129', '(202) 555-0123', '+12025550123'],
+    ['url', 'http://example.org', 'example.org/path', 'http://example.org/path'],
+    ['decimal', '10.05', '3,14', '3.14'],
+    ['duration', '3600', '120', 120],
+    ['unitsValue', '124', '0', 0],
+    ['memo', 'Original', 'Changed', 'Changed'],
+  ] as const
+  for (const [index, [key, shown, text, saved]] of cases.entries()) {
+    const cell = table.getByRole('cell', { name: shown, exact: true })
+    await cell.hover()
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    // The native input can shift glyphs even when computed font and cell bounds match.
+    const options = { caret: 'hide', animations: 'disabled' } as const
+    const before = await cell.screenshot(options)
+    await cell.dblclick()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(shown)
+    const active = table.getByRole('cell').filter({ has: page.getByRole('textbox') })
+    const after = await active.screenshot(options)
+    expect(after.equals(before), key).toBe(true)
+    await input.fill(text)
+    await input.press('Enter')
+    await expect(input).toHaveCount(0)
+    expect(writes[index]).toEqual({ version: index + 1, values: { [key]: saved } })
+  }
+})
+
+test('docking a card keeps covered phone and URL cells in the live projection', async ({ page }) => {
+  await page.setViewportSize({ width: 1460, height: 900 })
+  const values = { name: 'First', email: 'mail@example.org', integer: 123, phone: '+12025550129', url: 'https://example.org' }
+  const columns = Object.keys(values).map(field => ({ field, width: 255 }))
+  const custom = Object.fromEntries(columns.map(({ field }) => [field, {
+    ...fields.name, type: field === 'name' ? 'short_text' : field, settings: { label: field },
+    attributes: [{ ...fields.name.attributes[0], key: field }],
+  }]))
+  await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: { columns } } } })
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: custom } }))
+  const projections: string[][] = []
+  let release: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    let record = false
+    socket.onMessage(async message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      record ||= !!body.id
+      if (record) await ready
+      else projections.push(body.query.fields)
+      const row = { id, version: 1, values: record ? values :
+        Object.fromEntries(body.query.fields.map((key: keyof typeof values) => [key, values[key]])) }
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table').first()
+  const url = table.getByRole('cell', { name: /https:/ })
+  const panel = page.locator('[data-record-panel]')
+  await url.click()
+  await expect(page).toHaveURL('/crm/Order')
+  const rights = page.waitForResponse('**/api/web/records/Order/capabilities')
+  await table.getByRole('link', { name: 'First' }).click()
+  await rights
+  const loader = page.locator('.workspace-progress')
+  await expect(loader).toBeVisible()
+  expect((await loader.boundingBox())!.x).toEqual((await page.locator('.workspace-content').boundingBox())!.x)
+  await expect(panel).toHaveCount(0)
+  release!()
+  await expect(panel.locator('[data-field-type=phone] input').first()).toBeVisible()
+  await expect(panel).toHaveCSS('transform', 'none')
+  await expect(loader).toBeHidden()
+  await expect(url).toHaveText(/https:/)
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(url).toHaveText(/https:/)
+  expect(projections).toEqual([Object.keys(values)])
+})
+
 test('the side card narrows the scroll area but only a window resize redistributes table columns', async ({ page }) => {
   await page.setViewportSize({ width: 2040, height: 800 })
   await page.goto('/crm/Order')
@@ -2546,9 +2720,9 @@ test('the side card narrows the scroll area but only a window resize redistribut
   await expect.poll(overflow).toBe(0)
   const initial = await widths()
   expect(initial).toHaveLength(2)
-  await first.click()
+  await first.getByRole('link', { name: 'First' }).click()
   const panel = page.locator('[data-record-panel]')
-  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect(panel).toHaveCSS('transform', 'none')
   await expect.poll(widths).toEqual(initial)
   await expect.poll(overflow).toBe(660)
   await panel.getByRole('separator', { name: 'Side panel width' }).press('ArrowLeft')
@@ -2748,6 +2922,15 @@ test('dragging a column previews its cells, cancels and reorders without sorting
   await expect(title).toBeFocused()
   const divider = subject.getByRole('separator')
   const edge = (await divider.boundingBox())!
+  expect(edge.width).toBe(6)
+  const grip = () => divider.evaluate(element => {
+    const style = getComputedStyle(element, '::after')
+    return [style.width, style.opacity]
+  })
+  await page.mouse.move(0, 0)
+  expect(await grip()).toEqual(['1px', '0'])
+  await subject.hover()
+  expect(await grip()).toEqual(['1px', '0.35'])
   const width = Number(await divider.getAttribute('aria-valuenow'))
   await page.mouse.move(edge.x + edge.width / 2, y)
   await page.mouse.down()
@@ -2963,10 +3146,26 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await more.click()
   await expect(page.getByRole('menuitem').first()).toHaveText('Add')
   await expect(page.getByRole('menuitem').nth(1)).toHaveText('Rename')
+  for (const caption of ['Add', 'Rename', 'Visible fields']) {
+    await expect(page.getByRole('menuitem', { name: caption, exact: true })).toHaveCSS('font-size', '15px')
+  }
   await expect(page.getByRole('menuitem', { name: 'Columns' })).toHaveCount(0)
   await expect(page.getByRole('menu').getByRole('separator').first()).toBeVisible()
   await page.getByRole('menuitem', { name: 'Rename' }).click()
-  const name = page.getByRole('textbox', { name: 'View name' })
+  const name = bar.getByRole('textbox', { name: 'View name' })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue('Gallery')
+  await expect(name).toHaveCSS('font-size', await gallery.evaluate(tab => getComputedStyle(tab).fontSize))
+  await name.fill('iiiiiiii')
+  const narrow = (await name.boundingBox())!.width
+  await name.fill('WWWWWWWW')
+  expect((await name.boundingBox())!.width).toBeGreaterThan(narrow)
+  await name.press('Escape')
+  await expect(gallery).toBeFocused()
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  await expect(name).toHaveValue('Gallery')
   await name.fill('Orders')
   await name.press('Enter')
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
@@ -3770,7 +3969,7 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   await tiles.first().getByRole('button', { name: 'Order 1', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
   // Four columns already fit before the slide finishes. Measure at the final dock width.
-  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect(panel).toHaveCSS('transform', 'none')
   expect(await measure(4)).toMatchObject({ width: initial.width, height: initial.height })
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(panel).toBeHidden()
@@ -5762,7 +5961,9 @@ test('a related draft node can be edited after reload and unlinked before commit
   await modal.getByRole('button', { name: 'Add to draft' }).click()
   await expect(table.getByText('New member')).toBeVisible()
   await page.reload()
-  await table.getByText('New member').click()
+  await table.getByRole('cell', { name: 'New member', exact: true }).click({ position: { x: 2, y: 2 } })
+  await expect(modal).toHaveCount(0)
+  await table.getByRole('button', { name: 'New member', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Subject' })).toHaveValue('New member')
   await modal.getByRole('textbox', { name: 'Subject' }).fill('Edited member')
   await modal.getByRole('button', { name: 'Apply' }).click()
