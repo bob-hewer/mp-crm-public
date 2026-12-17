@@ -26,7 +26,7 @@ func TestObjectCatalogServiceOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Booking", "Occupancy", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Task", "TaskBoard", "TaskFolder", "TaskList", "TaskType"}
+	want := []string{"Booking", "Occupancy", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Task", "TaskBoard", "TaskFolder", "TaskList", "TaskStage", "TaskType"}
 	var got []string
 	for _, item := range result.Items {
 		if !item.ServiceOnly {
@@ -40,8 +40,23 @@ func TestObjectCatalogServiceOnly(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("unexpected service objects in record catalog: %v", got)
 	}
-	if _, err := catalog.QueryPath("Task", "list.name", false); err != nil {
-		t.Fatal(err)
+	// Service-only objects must remain reachable through both directions
+	// of the task hierarchy and dependency graph.
+	for _, path := range []struct {
+		key        string
+		collection bool
+	}{
+		{"list.name", false},
+		{"board.name", false},
+		{"stage.name", false},
+		{"parentTask.stage.name", false},
+		{"subtasks.board.name", true},
+		{"predecessors.stage.name", true},
+		{"successors.board.name", true},
+	} {
+		if _, err := catalog.QueryPath("Task", path.key, path.collection); err != nil {
+			t.Errorf("Task.%s: %v", path.key, err)
+		}
 	}
 	if _, err := catalog.CalculationPath("Task", "list.name"); err != nil {
 		t.Fatal(err)
