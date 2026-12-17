@@ -50,6 +50,8 @@ export type RelationTableSlot = (props: {
   remove?: (record: RelationRecord) => void
 }) => ReactNode
 
+const relationHeadingSize = { size: 'xs', fontSize: 'xs' } as const
+
 // Only the button sits above the section's stretched disclosure target.
 // The count and unused space in the heading still toggle the section.
 export function RelationTableCount({ count, dark, expandLabel, disabled, onExpand }: {
@@ -57,7 +59,7 @@ export function RelationTableCount({ count, dark, expandLabel, disabled, onExpan
 }) {
   return <span className="flex items-center gap-1">
     <span>{count}</span>
-    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'xs', tone: 'content' }}
+    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, ...relationHeadingSize, dark, variant: 'ghost', tone: 'content' }}
       className="relation-heading-action shrink-0"
       iconOnly leading={<IconArrowsMaximize className="-translate-y-px" />}
       label={expandLabel} disabled={disabled} onClick={onExpand} />
@@ -73,12 +75,13 @@ export function RelationTableActions({ appearance, expanded, pick, create, attac
   createLabel: string
   moreLabel: string
 }) {
+  const action = expanded ? appearance : { ...appearance, ...relationHeadingSize }
   if (!create) return <ButtonControl className={expanded ? undefined : 'relation-heading-action'}
-    appearance={{ ...appearance, variant: appearance.variant === 'none' ? 'ghost' : appearance.variant }}
+    appearance={{ ...action, variant: action.variant === 'none' ? 'ghost' : action.variant }}
     leading={<IconLink />} label={attachLabel} onClick={pick} />
   const segment = expanded
-    ? { ...appearance, variant: 'subtle' as const }
-    : { ...appearance, variant: 'ghost' as const, border: { ...appearance.border, alpha: 0 } }
+    ? { ...action, variant: 'subtle' as const }
+    : { ...action, variant: 'ghost' as const, border: { ...action.border, alpha: 0 } }
   return <ControlGroup appearance={segment} segmentBorders={expanded ? undefined : false}>
     <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={create.open}
       disabled={create.pending} className={expanded ? 'data-disabled:opacity-100!' : 'relation-heading-action after:rounded-s-md!'} />

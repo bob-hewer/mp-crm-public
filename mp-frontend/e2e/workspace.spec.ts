@@ -4797,6 +4797,7 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await table.getByText('Anna-42').hover()
   await expect(expand).toHaveCSS('opacity', '1')
   await expectRelationActionStyle(link, toggle)
+  await expect(link).toHaveCSS('height', '24px')
   await expectRelationActionStyle(options, toggle)
   await expand.click()
   const modal = page.getByRole('dialog', { name: 'People' })
@@ -5383,7 +5384,12 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expectRelationActionStyle(options, toggle)
   const createRect = (await create.boundingBox())!
   const moreRect = (await more.boundingBox())!
-  expect(createRect.height).toBe(moreRect.height)
+  const expandRect = (await expandButton.boundingBox())!
+  expect(createRect.height).toBe(expandRect.height)
+  expect([moreRect.width, moreRect.height]).toEqual([expandRect.width, expandRect.height])
+  expect(createRect.y).toBeCloseTo(expandRect.y)
+  expect(moreRect.y).toBeCloseTo(expandRect.y)
+  for (const action of [create, more]) await expect(action.locator('svg')).toHaveCSS('height', '14px')
   expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
   await more.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
