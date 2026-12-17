@@ -1909,7 +1909,7 @@ test('the side card narrows the scroll area but only a window resize redistribut
   expect(await widths()).toEqual(resized)
 })
 
-test('table overlay thumbs follow only the moving axes and stay separate at the bottom right', async ({ page }) => {
+test('table overlay thumbs survive alternating wheels, expire independently and stay separate at the bottom right', async ({ page }) => {
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   await page.route('**/api/web/records/Order/views**', route => route.fulfill({ json: {
     items: [{ id: viewId, name: 'Wide', editable: true, scope: 'personal', version: 1,
@@ -1936,16 +1936,42 @@ test('table overlay thumbs follow only the moving axes and stay separate at the 
   await viewport.hover()
   const box = (await viewport.boundingBox())!
   const position = () => viewport.evaluate(el => [el.scrollLeft, el.scrollTop])
-  await page.mouse.wheel(120, 0)
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1000)
+  // Native wheel scrolling is asynchronous. Let each axis paint in a separate frame.
+  const wheel = async (dx: number, dy: number) => {
+    const event = await viewport.evaluateHandle(el => ({
+      scrolled: new Promise<void>(resolve => el.addEventListener('scroll', () => resolve(), { once: true })),
+    }))
+    await page.mouse.wheel(dx, dy)
+    await event.evaluate(({ scrolled }) => scrolled)
+    await event.dispose()
+    await page.clock.runFor(400)
+  }
+  await wheel(120, 0)
   await expect(horizontal).toBeVisible()
   expect(await vertical.isVisible()).toBe(false)
   expect(await position()).toEqual([120, 0])
+  const firstX = await horizontal.elementHandle()
 
-  await page.mouse.wheel(0, 120)
+  await wheel(0, 120)
   await expect(vertical).toBeVisible()
-  expect(await horizontal.isVisible()).toBe(false)
+  await expect(horizontal).toBeVisible()
   expect(await position()).toEqual([120, 120])
+  const firstY = await vertical.elementHandle()
+
+  await wheel(120, 0)
+  expect(await position()).toEqual([240, 120])
+  // Y has been idle for 800 ms and X for 400 ms since its second turn.
+  expect(await firstX.isVisible()).toBe(true)
+  expect(await firstY.isVisible()).toBe(true)
+  await page.clock.runFor(300)
   await expect(vertical).toHaveCount(0)
+  expect(await firstX.isVisible()).toBe(true)
+  await page.clock.runFor(400)
+  await expect(horizontal).toHaveCount(0)
+  await page.clock.resume()
 
   const [right, bottom] = await viewport.evaluate(el => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight])
   await page.mouse.wheel(right, bottom)
@@ -5323,7 +5349,7 @@ test('card description grows with typed content and shrinks after clearing it', 
   await expect.poll(height).toBe(150)
 })
 
-test('card description and outer viewport hand off one draggable vertical thumb', async ({ page }) => {
+test('card description shares one continuous draggable thumb with the outer viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const { card, main } = await cardWithDescription(page, { paragraphs: 75 })
   const viewport = card.locator('[data-card-scroll]')
@@ -5331,36 +5357,71 @@ test('card description and outer viewport hand off one draggable vertical thumb'
   const thumb = page.locator('[data-scroll-thumb=vertical]')
   await expect(editor.locator(':scope > p')).toHaveCount(75)
   const width = await editor.evaluate(el => el.clientWidth)
-  const right = (owner: Locator) => owner.evaluate(el => el.getBoundingClientRect().right)
-  const cardEdge = await right(viewport)
-  const textEdge = await right(editor)
-  expect(textEdge).toBeLessThan(cardEdge)
+  const track = (await viewport.boundingBox())!
+  const textBox = (await editor.boundingBox())!
+  const cardOffset = () => viewport.evaluate(el => el.scrollTop)
+  const inText = () => editor.evaluate(el => el.scrollTop)
   await editor.hover()
   await page.mouse.wheel(0, 40)
   await expect(thumb).toHaveCount(1)
-  expect(await right(thumb)).toBeGreaterThan(textEdge)
+  const original = await thumb.elementHandle()
+  const initial = (await thumb.boundingBox())!
+  expect(initial.x + initial.width).toBeGreaterThan(textBox.x + width)
+  expect(initial.x + initial.width).toBeLessThanOrEqual(track.x + track.width)
+  expect(await inText()).toBe(0)
 
+  // Crossing from the expanding card into the text keeps the same element
+  // on the card edge. Only its position along the track advances.
   await page.mouse.wheel(0, 350)
-  await expect.poll(() => editor.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
-  await expect.poll(() => thumb.evaluateAll((nodes, edge) =>
-    nodes.map(el => el.getBoundingClientRect().right <= edge), textEdge)).toEqual([true])
-  const before = await editor.evaluate(el => el.scrollTop)
+  await expect.poll(inText).toBeGreaterThan(0)
+  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(initial.y)
   const box = (await thumb.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + 5)
+  expect(box.x).toBe(initial.x)
+  expect(box.height).toBeCloseTo(initial.height, 0)
+  expect(await original.isVisible()).toBe(true)
+  const before = await inText()
+  const x = box.x + box.width / 2
+  await page.mouse.move(x, box.y + 5)
   await page.mouse.down()
   await page.waitForTimeout(550)
-  await expect(thumb).toBeVisible()
-  await page.mouse.move(box.x + box.width / 2, box.y + 25)
-  await page.mouse.up()
-  await expect.poll(() => editor.evaluate(el => el.scrollTop)).toBeGreaterThan(before)
+  expect(await original.isVisible()).toBe(true)
+  await page.mouse.move(x, box.y + 25)
+  await expect.poll(inText).toBeGreaterThan(before)
 
-  await editor.hover()
-  await page.mouse.wheel(0, -4000)
-  await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBe(0)
-  await expect.poll(() => thumb.evaluateAll((nodes, edge) =>
-    nodes.map(el => el.getBoundingClientRect().right > edge), textEdge)).toEqual([true])
+  // A single drag crosses the rest of the text and all sections, then
+  // returns through the same range without losing pointer capture.
+  const remaining = (area: Locator) => area.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await page.mouse.move(x, track.y + track.height)
+  await expect.poll(() => remaining(editor)).toBeLessThanOrEqual(1)
+  await expect.poll(() => remaining(viewport)).toBeLessThanOrEqual(1)
+  await page.mouse.move(x, track.y)
+  await page.mouse.up()
+  await expect.poll(cardOffset).toBe(0)
+  expect(await inText()).toBe(0)
+  expect(await original.isVisible()).toBe(true)
   await expect(thumb).toHaveCount(0, { timeout: 850 })
   expect(await editor.evaluate(el => el.clientWidth)).toBe(width)
+
+  // A shortcut from mid-document skips only the unread distance. The
+  // thumb gets longer without jumping back towards the top.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await editor.hover()
+  await page.mouse.wheel(0, 950)
+  await expect(thumb).toBeVisible()
+  const reading = (await thumb.boundingBox())!
+  const read = await inText()
+  expect(read).toBeGreaterThan(0)
+  await card.getByRole('tab', { name: 'Main', exact: true }).hover()
+  await page.mouse.wheel(0, 40)
+  await expect.poll(async () => (await thumb.boundingBox())!.height).toBeGreaterThan(reading.height)
+  const shortcut = (await thumb.boundingBox())!
+  expect(shortcut.x).toBe(initial.x)
+  expect(shortcut.y).toBeGreaterThan(reading.y)
+  expect(await inText()).toBe(read)
+  await page.mouse.move(x, shortcut.y + 5)
+  await page.mouse.wheel(0, -4000)
+  await expect.poll(cardOffset).toBe(0)
+  expect(await inText()).toBe(0)
 })
 
 test('long card description scrolls from fields through text to sticky tabs and skips text from tabs', async ({ page }) => {

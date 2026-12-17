@@ -1,5 +1,6 @@
 import { animate } from 'motion'
 import { useLayoutEffect, type RefObject } from 'react'
+import { verticalScrollRanges } from '../wheel-scroll'
 
 type ElementRef = RefObject<HTMLDivElement | null>
 
@@ -72,10 +73,55 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       fit(position)
     }
 
+    const documentScroller = () => description.querySelector<HTMLElement>('[data-description-text]')
+    const readBy = (text: HTMLElement, delta: number) => {
+      // Spend the same delta across boundaries. Large wheel steps and
+      // trackpad momentum can cross several stages in one event.
+      const position = viewport.scrollTop
+      let remaining = delta
+      const approach = remaining > 0 ? Math.min(remaining, Math.max(0, before - position))
+        : Math.max(remaining, Math.min(0, before - position))
+      if (approach) {
+        fit(position + approach)
+        viewport.scrollTop = position + approach
+        remaining -= approach
+      }
+      if (!remaining) return
+      const old = text.scrollTop
+      text.scrollTop += remaining
+      const rest = remaining - (text.scrollTop - old)
+      if (rest) viewport.scrollBy(0, rest)
+    }
+
+    // Growing the editor transfers distance from the document to the card.
+    // Count each pixel once, including text already read before a tab shortcut.
+    verticalScrollRanges.set(viewport, {
+      read() {
+        const text = documentScroller()
+        const read = text?.scrollTop ?? 0
+        const extra = text && !shortcut ? Math.max(0, text.scrollHeight - text.clientHeight) : read
+        return { top: viewport.scrollTop + read, height: viewport.scrollHeight + extra }
+      },
+      scrollBy(delta) {
+        const text = documentScroller()
+        if (!text) return viewport.scrollBy(0, delta)
+        if (shortcut) {
+          slide?.stop()
+          slide = undefined
+          // A drag can return past the shortcut and into the text in one move.
+          const distance = Math.max(delta, shortcut.start - viewport.scrollTop)
+          viewport.scrollBy(0, distance)
+          scrolled()
+          delta -= distance
+        }
+        if (delta) readBy(text, delta)
+      },
+    })
+
     const wheel = (event: WheelEvent) => {
       if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey ||
         !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !(event.target instanceof Element)) return
-      const text = description.querySelector<HTMLElement>('[data-description-text]')
+      const text = documentScroller()
       if (!text || nestedScroll(event.target, viewport, text)) return
       const position = viewport.scrollTop
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight
@@ -130,21 +176,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       }
       if (text.scrollHeight <= text.clientHeight && !text.scrollTop) return
       event.preventDefault()
-      // Spend the same delta across boundaries. Large wheel steps and
-      // trackpad momentum can cross several stages in one event.
-      let remaining = delta
-      const approach = remaining > 0 ? Math.min(remaining, Math.max(0, before - position))
-        : Math.max(remaining, Math.min(0, before - position))
-      if (approach) {
-        fit(position + approach)
-        viewport.scrollTop = position + approach
-        remaining -= approach
-      }
-      if (!remaining) return
-      const old = text.scrollTop
-      text.scrollTop += remaining
-      const rest = remaining - (text.scrollTop - old)
-      if (rest) viewport.scrollBy(0, rest)
+      readBy(text, delta)
     }
 
     measure()
@@ -156,6 +188,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     return () => {
       slide?.stop()
       observer.disconnect()
+      verticalScrollRanges.delete(viewport)
       delete viewport.dataset.scrollGroupY
       viewport.removeEventListener('scroll', scrolled)
       viewport.removeEventListener('wheel', wheel)

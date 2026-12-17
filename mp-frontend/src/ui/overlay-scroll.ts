@@ -1,4 +1,4 @@
-import { scrollWheel } from './wheel-scroll'
+import { scrollWheel, verticalScrollRanges } from './wheel-scroll'
 
 // Use a single capture listener for the document, nested lists, portals and
 // native textareas. Wrapping a Base UI popup or table changes its sizing and
@@ -6,6 +6,8 @@ import { scrollWheel } from './wheel-scroll'
 const idleDelay = 1000
 const groupIdleDelay = 500
 const canScroll = /^(auto|scroll|overlay)$/
+
+type Track = { left: number; top: number; width: number; height: number; ink: string; sharedCorner: boolean }
 
 function showThumb(owner: HTMLElement, vertical: boolean) {
   const thumb = document.createElement('div')
@@ -17,17 +19,23 @@ function showThumb(owner: HTMLElement, vertical: boolean) {
   let scale = 1
   let drag: { pointer: number; offset: number } | undefined
   const coord = vertical ? 'clientY' : 'clientX'
-  const offset = vertical ? 'scrollTop' : 'scrollLeft'
 
   thumb.onpointerdown = event => {
     if (event.button !== 0) return
     event.preventDefault()
     thumb.setPointerCapture(event.pointerId)
-    drag = { pointer: event[coord], offset: owner[offset] }
+    const offset = vertical ? verticalScrollRanges.get(owner)?.read().top ?? owner.scrollTop : owner.scrollLeft
+    drag = { pointer: event[coord], offset }
   }
   thumb.onpointermove = event => {
     if (drag && thumb.hasPointerCapture(event.pointerId)) {
-      owner[offset] = drag.offset + (event[coord] - drag.pointer) * scale
+      const next = drag.offset + (event[coord] - drag.pointer) * scale
+      if (!vertical) owner.scrollLeft = next
+      else {
+        const range = verticalScrollRanges.get(owner)
+        if (range) range.scrollBy(next - range.read().top)
+        else owner.scrollTop = next
+      }
     }
   }
   thumb.onlostpointercapture = () => { drag = undefined }
@@ -36,11 +44,11 @@ function showThumb(owner: HTMLElement, vertical: boolean) {
   return {
     remove: () => thumb.remove(),
     dragging: () => !!drag,
-    place(left: number, top: number, width: number, height: number, ink: string, sharedCorner: boolean) {
+    place({ left, top, width, height, ink, sharedCorner }: Track, contentSize: number, offset: number) {
       // Keep the horizontal thumb within reach even if a long table extends
       // below the window. Its range still reflects the whole scroll container.
       const viewport = vertical ? owner.clientHeight : owner.clientWidth
-      const range = (vertical ? owner.scrollHeight : owner.scrollWidth) - viewport
+      const range = contentSize - viewport
       const thickness = vertical ? thumb.offsetWidth : thumb.offsetHeight
       const gap = thickness / 3
       // A two-axis viewport reserves the corner even when only one thumb
@@ -55,7 +63,7 @@ function showThumb(owner: HTMLElement, vertical: boolean) {
       thumb.style.visibility = range > 0 && length < track ? 'visible' : 'hidden'
       if (range <= 0 || length >= track) return
       scale = range / (track - length)
-      const position = Math.min(track - length, Math.max(0, owner[offset] / scale))
+      const position = Math.min(track - length, Math.max(0, offset / scale))
       const x = left + (vertical ? width - thickness - gap : gap + position)
       const y = top + (vertical ? gap + position : height - thickness - gap)
       thumb.style.setProperty('--color-neutral-ink', ink)
@@ -71,7 +79,6 @@ function install() {
   // Scroll events report the new position only. Keep the last offsets
   // after idle so a stationary, non-zero axis stays hidden on the next move.
   const positions = new WeakMap<HTMLElement, { left: number; top: number }>()
-  const verticalOwner = new WeakMap<Element, HTMLElement>()
   root.dataset.overlayScroll = ''
   let frame = 0
 
@@ -85,41 +92,31 @@ function install() {
 
   function observe(owner: HTMLElement) {
     const page = owner === document.scrollingElement
-    const group = owner.hasAttribute('data-scroll-member-y') ? owner.closest('[data-scroll-group-y]')
-      : owner.hasAttribute('data-scroll-group-y') ? owner : null
+    const timers = { x: 0, y: 0 }
     let x: ReturnType<typeof showThumb> | undefined
     let y: ReturnType<typeof showThumb> | undefined
-    let movedX = false
-    let movedY = false
-    let timer: number
     const resize = new ResizeObserver(layout)
     resize.observe(owner)
 
     function remove() {
-      clearTimeout(timer)
+      clearTimeout(timers.x)
+      clearTimeout(timers.y)
       resize.disconnect()
       x?.remove()
       y?.remove()
-      if (group && verticalOwner.get(group) === owner) verticalOwner.delete(group)
       active.delete(owner)
     }
-    function extend() {
-      clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        if (x?.dragging() || y?.dragging()) extend()
-        else remove()
-      }, group ? groupIdleDelay : idleDelay)
-    }
-    function moved(horizontal: boolean, vertical: boolean) {
-      // Wheel devices can send the two components as separate events.
-      movedX ||= horizontal
-      movedY ||= vertical
-      if (group && vertical) {
-        const current = verticalOwner.get(group)
-        if (!current || !active.get(current)?.draggingY()) verticalOwner.set(group, owner)
-      }
-      extend()
-      layout()
+    function moved(axis: 'x' | 'y') {
+      // Separate wheels can report their deltas many frames apart. A new
+      // movement only extends the lifetime of the axis that actually moved.
+      clearTimeout(timers[axis])
+      const delay = axis === 'y' && verticalScrollRanges.has(owner) ? groupIdleDelay : idleDelay
+      timers[axis] = window.setTimeout(() => {
+        if ((axis === 'x' ? x : y)?.dragging()) return moved(axis)
+        timers[axis] = 0
+        if (!timers.x && !timers.y) remove()
+        else layout()
+      }, delay)
     }
     function update() {
       if (!owner.isConnected || !owner.clientWidth || !owner.clientHeight) return remove()
@@ -133,27 +130,32 @@ function install() {
       const ink = (theme ? getComputedStyle(theme) : css).getPropertyValue('--color-neutral-ink')
       // Synchronized panes can share a thumb on either axis while both
       // retain their native scrolling and wheel/keyboard behaviour.
-      const horizontal = owner.scrollWidth > width && (page || canScroll.test(css.overflowX)) &&
+      const contentWidth = owner.scrollWidth
+      const range = verticalScrollRanges.get(owner)?.read()
+      const contentHeight = range?.height ?? owner.scrollHeight
+      const horizontal = contentWidth > width && (page || canScroll.test(css.overflowX)) &&
         css.getPropertyValue('--overlay-scroll-x').trim() !== 'none'
-      const vertical = owner.scrollHeight > height && (page || canScroll.test(css.overflowY)) &&
+      const vertical = contentHeight > height && (page || canScroll.test(css.overflowY)) &&
         css.getPropertyValue('--overlay-scroll-y').trim() !== 'none'
-      if (!horizontal || (movedY && !movedX && !x?.dragging())) {
-        x?.remove()
+      if (horizontal && timers.x) x ??= showThumb(owner, false)
+      else if (x) {
+        x.remove()
         x = undefined
-      } else if (movedX) x ??= showThumb(owner, false)
-      if (!vertical || (group && verticalOwner.get(group) !== owner) || (movedX && !movedY && !y?.dragging())) {
-        y?.remove()
+      }
+      if (vertical && timers.y) y ??= showThumb(owner, true)
+      else if (y) {
+        y.remove()
         y = undefined
-      } else if (movedY) y ??= showThumb(owner, true)
-      movedX = movedY = false
+      }
       const start = Math.max(0, left)
       const upper = Math.max(0, top)
       const visibleWidth = Math.min(left + width, root.clientWidth) - start
       const visibleHeight = Math.min(top + height, root.clientHeight) - upper
-      x?.place(start, upper, visibleWidth, visibleHeight, ink, horizontal && vertical)
-      y?.place(start, upper, visibleWidth, visibleHeight, ink, horizontal && vertical)
+      const track = { left: start, top: upper, width: visibleWidth, height: visibleHeight, ink, sharedCorner: horizontal && vertical }
+      x?.place(track, contentWidth, owner.scrollLeft)
+      y?.place(track, contentHeight, range?.top ?? owner.scrollTop)
     }
-    return { update, moved, remove, draggingY: () => y?.dragging() }
+    return { update, moved, remove }
   }
 
   function scrolled(event: Event) {
@@ -166,6 +168,16 @@ function install() {
     const movedY = top !== (previous?.top ?? 0)
     if (!movedX && !movedY) return
     positions.set(owner, { left, top })
+    if (movedX) indicate(owner, 'x')
+    if (movedY) {
+      // Both scroll events update the very same thumb on the outer edge.
+      const group = owner.hasAttribute('data-scroll-member-y') ? owner.closest<HTMLElement>('[data-scroll-group-y]') : null
+      indicate(group ?? owner, 'y')
+    }
+    layout()
+  }
+
+  function indicate(owner: HTMLElement, axis: 'x' | 'y') {
     let entry = active.get(owner)
     if (!entry) {
       const style = getComputedStyle(owner)
@@ -173,7 +185,7 @@ function install() {
       entry = observe(owner)
       active.set(owner, entry)
     }
-    entry.moved(movedX, movedY)
+    entry.moved(axis)
   }
 
   document.addEventListener('scroll', scrolled, { capture: true, passive: true })
