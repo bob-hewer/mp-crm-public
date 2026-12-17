@@ -14,14 +14,29 @@ const schema = {
   revision: 'r', maxHops: 2, object: 'Order', titleField: 'name', fields,
 }
 
+async function filterView(page: Page, text: string) {
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  const bar = page.locator('[data-shell=views]')
+  await bar.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = bar.getByRole('combobox', { name: 'Search', exact: true })
+  await input.fill(text)
+  await input.press('Escape')
+  await expect(input).toHaveValue(text)
+}
+
 async function editLayout(page: Page) {
   const menu = await openUserMenu(page)
   await menu.getByRole('button', { name: 'Layout settings' }).click()
-  await expect(page.locator('[data-shell=header] [data-layout-actions]')).toBeVisible()
+  await expect(page.locator('[data-card-canvas] header [data-layout-actions]')).toBeVisible()
+}
+
+async function openCardAddMenu(page: Page) {
+  await page.getByRole('region', { name: 'Record' }).getByRole('button', { name: 'Tab options' }).click()
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
 }
 
 async function addSummarySection(page: Page) {
-  await page.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Add section' }).click()
   const section = page.locator('[data-layout-section="1"]')
   await section.getByText('Section 2', { exact: true }).click()
@@ -32,7 +47,7 @@ async function addSummarySection(page: Page) {
 }
 
 async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
-  const actions = page.locator('[data-shell=header] [data-layout-actions]')
+  const actions = page.locator('[data-card-canvas] header [data-layout-actions]')
   await actions.getByRole('button', { name }).click()
   await expect(actions).toHaveCount(0)
 }
@@ -344,10 +359,11 @@ test('the card follows the live window order and keeps its size when paging and 
   await expect(canvas).toHaveCSS('width', '640px')
   await expect(canvas.locator('header').first()).toHaveCSS('height', '36px')
   await expect(previous).toBeDisabled()
-  const header = (await page.locator('[data-shell="header"]').boundingBox())!
+  await expect(page.locator('[data-shell=header]')).toHaveCount(0)
   const panel = (await card.boundingBox())!
   const compact = (await views.boundingBox())!
-  expect(panel.y).toBeGreaterThanOrEqual(header.y + header.height)
+  expect(panel.y).toBe(0)
+  expect(compact.y).toBe(0)
   expect(compact.width).toBeLessThan(full)
   expect(compact.x + compact.width).toBeLessThanOrEqual(panel.x + 1)
   await page.getByRole('row', { name: /Second/ }).click()
@@ -655,14 +671,14 @@ test('imported table defaults and creation form use the current schema', async (
   expect(bounds.y + bounds.height).toBeCloseTo(panel.y + panel.height, 0)
   expect(bounds.y + bounds.height).toBeLessThan(box.y + box.height - 5)
   const tabs = (await page.locator('[data-shell=views]').boundingBox())!
-  expect(bounds.y).toBe(tabs.y + tabs.height)
+  expect(bounds.y).toBe(tabs.y + tabs.height + 5)
   for (const side of ['left', 'right']) {
     await expect(frame).toHaveCSS('border-top-' + side + '-radius', '8px')
     await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
   }
   expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderWidth)).toBe('0px 1px 1px')
   await expect(area.locator('.shell-inset')).toHaveCSS('background-color',
-    await page.locator('[data-shell=header]').evaluate(node => getComputedStyle(node).backgroundColor))
+    await page.locator('[data-shell=views]').evaluate(node => getComputedStyle(node).backgroundColor))
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
@@ -720,10 +736,11 @@ test('imported opening settings distinguish table rows, new records, search and 
   await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
   await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
-  const header = page.locator('[data-shell=header]')
-  await header.getByRole('button', { name: 'Search', exact: true }).click()
-  await header.getByRole('combobox', { name: 'Search', exact: true }).fill('Second')
-  await page.getByRole('option', { name: /Second/ }).click()
+  const views = page.locator('[data-shell=views]')
+  await views.getByRole('button', { name: 'Search', exact: true }).click()
+  await views.getByRole('combobox', { name: 'Search', exact: true }).fill('Second')
+  await page.getByRole('option', { name: /All results/ }).click()
+  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second' }).click()
   await expect(panel.getByRole('separator', { name: 'Side panel width' })).toBeVisible()
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
@@ -810,18 +827,18 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   const field = card.locator('[data-field-type=short_text]').first()
   await expect(field).toBeVisible()
   const before = await field.boundingBox()
-  await editLayout(page)
+  await card.getByRole('button', { name: 'Tab options' }).click()
+  await page.getByRole('menuitem', { name: 'Layout settings' }).click()
   await expect(card.locator('[data-layout-menu=main]')).toBeVisible()
   expect(await field.boundingBox()).toEqual(before)
   await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
-  const add = card.getByRole('button', { name: 'Add tab or section' })
-  await add.click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Add tab' }).click()
   const added = tabs.getByRole('tab', { name: 'New tab', exact: true })
   await expect(added).toHaveAttribute('aria-selected', 'true')
   await added.hover()
-  await tabs.getByRole('button', { name: 'Tab options' }).click()
+  await card.getByRole('button', { name: 'Tab options' }).click()
   await expect(page.getByRole('menuitem', { name: /Copy from/ })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Rename' }).click()
   const input = tabs.getByRole('textbox', { name: 'Tab name' })
@@ -1091,7 +1108,12 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   }
   const drag = async (name: string, to: string) => {
     await checkActive(name)
-    const fill = await indicator.evaluate(node => getComputedStyle(node).backgroundColor)
+    // Compare the settled selection fill, independent of hover at the grab point.
+    await page.mouse.move(0, 0)
+    const fill = await indicator.evaluate(async node => {
+      await Promise.all(node.getAnimations().map(animation => animation.finished))
+      return getComputedStyle(node).backgroundColor
+    })
     const source = (await tab(name).boundingBox())!
     const target = (await tab(to).boundingBox())!
     await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
@@ -1114,9 +1136,9 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   await page.mouse.down()
   await page.mouse.move(other.x + other.width - 6, other.y + other.height / 2, { steps: 12 })
   const moving = tabs.locator('[data-dnd-dragging]')
-  const fill = await tabs.evaluate(node => getComputedStyle(node).backgroundColor)
+  const fill = await tabs.evaluate(node => getComputedStyle(node.parentElement!).backgroundColor)
   expect(fill).not.toBe('rgba(0, 0, 0, 0)')
-  expect(fill).not.toBe(await tabs.evaluate(node => getComputedStyle(node.parentElement!).backgroundColor))
+  expect(fill).not.toBe(await tabs.evaluate(node => getComputedStyle(node.parentElement!.parentElement!).backgroundColor))
   await expect(moving).toHaveCSS('background-color', fill)
   const radius = await tab('Files').evaluate(node => getComputedStyle(node).borderRadius)
   expect(parseFloat(radius)).toBeGreaterThan(0)
@@ -1125,7 +1147,7 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   await page.keyboard.press('Escape')
   await page.mouse.up()
   await checkActive('Main')
-  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Add tab' }).click()
   await drag('New tab', 'Files')
   await expect(pills).toHaveText(['Main', 'New tab', 'Files0', 'Tasks0', 'History0'])
@@ -1145,21 +1167,23 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'Files0'])
   expect(await primary.boundingBox()).toEqual(position)
   await tab('Main').hover()
-  await tabs.getByRole('button', { name: 'Tab options' }).click()
+  await card.getByRole('button', { name: 'Tab options' }).click()
   await expect(page.getByRole('menuitem', { name: 'Remove tab' })).toBeDisabled()
   await page.keyboard.press('Escape')
   await tab('Tasks').click()
   await checkActive('Tasks')
-  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Add tab' }).click()
   await finishLayout(page)
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'Files0', 'New tab 2'])
+  await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'Files0'])
   await checkActive('Tasks')
   await expect(primary).toBeVisible()
   await page.setViewportSize({ width: 360, height: 760 })
-  await tab('New tab 2').click()
+  await card.getByRole('button', { name: 'Other tabs' }).click()
+  await page.getByRole('menuitem', { name: 'New tab 2' }).click()
+  await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'New tab 2'])
   await checkActive('New tab 2')
   const narrow = await geometry()
   await editLayout(page)
@@ -1177,11 +1201,10 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   await card.getByRole('button', { name: 'Expand' }).click()
   await editLayout(page)
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
-  const add = card.getByRole('button', { name: 'Add tab or section' })
   const first = card.locator('[data-layout-section="1"]')
   const second = card.locator('[data-layout-section="2"]')
   for (const number of [2, 3]) {
-    await add.click()
+    await openCardAddMenu(page)
     await page.getByRole('menuitem', { name: 'Add section' }).click()
     await expect(card.locator('[data-layout-section="' + (number - 1) + '"]')).toContainText('Section ' + number)
   }
@@ -1199,7 +1222,7 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   await expect(first).toContainText('Summary')
   await expect(second).toContainText('Section 2')
   await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
-  await add.click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Add tab' }).click()
   const added = tabs.getByRole('tab', { name: 'New tab' })
   await expect(added).toHaveAttribute('aria-selected', 'true')
@@ -1210,7 +1233,10 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   await expect(added).toBeFocused()
   const history = tabs.getByRole('tab', { name: 'History' })
   await history.click()
-  await expect(tabs.getByRole('button', { name: 'Tab options' })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Tab options' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /Rename|Remove tab/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   for (let i = (await order.count()) - 1; i > 0; i--) {
     await history.press('Shift+ArrowLeft')
     await expect(order.nth(i - 1)).toHaveAccessibleName('History')
@@ -1223,7 +1249,10 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   expect(savedOrder).toContain('Files0')
   await finishLayout(page)
   await expect(order).toHaveText(savedOrder)
-  await expect(add).toHaveCount(0)
+  await card.getByRole('button', { name: 'Tab options' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Layout settings' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Add', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
   await expect(order).toHaveText(savedOrder)
@@ -1243,10 +1272,10 @@ test('a designated opening tab survives moving Main and removing a different cus
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
   const order = tabs.getByRole('tab')
   const main = tabs.getByRole('tab', { name: 'Main', exact: true })
-  const options = tabs.getByRole('button', { name: 'Tab options' })
+  const options = card.getByRole('button', { name: 'Tab options' })
   const opening = tabs.getByRole('tab', { name: 'New tab', exact: true })
   const add = async () => {
-    await card.getByRole('button', { name: 'Add tab or section' }).click()
+    await openCardAddMenu(page)
     await page.getByRole('menuitem', { name: 'Add tab' }).click()
   }
   await add()
@@ -1390,7 +1419,7 @@ test('layout keeps linear fields full width with small editable labels and acces
   await expect(main.getByRole('separator')).toHaveCount(0)
   expect((await subject.boundingBox())!.width).toBe((await main.boundingBox())!.width)
   const section = await addSummarySection(page)
-  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Linear fields' }).click()
   const linear = card.locator('[data-section-kind=linear]')
   await expect(linear.getByText('Linear fields', { exact: true })).toHaveCount(1)
@@ -1787,10 +1816,8 @@ test('table totals use the complete filtered search and refresh outside the live
     } })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Search records' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox').fill('First')
-  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await filterView(page, 'First')
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
@@ -2027,9 +2054,9 @@ test('a saved table restores sticky columns and a keyboard-adjusted width', asyn
 
 const listId = 'c5739b93-a4c6-40c9-9822-331b7a56da5a'
 const galleryId = '13c5e1f4-bbda-4c25-907e-cb7614c9f710'
-async function savedRowViews(page: Page) {
+async function savedRowViews(page: Page, extra: { id: string; name: string }[] = []) {
   await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
-    items: [{ id: listId, name: 'List' }, { id: galleryId, name: 'Gallery' }].map(view =>
+    items: [{ id: listId, name: 'List' }, { id: galleryId, name: 'Gallery' }, ...extra].map(view =>
       ({ ...view, scope: 'personal', version: 1, editable: true })),
     preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
@@ -2077,7 +2104,7 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect.poll(() => snapshot.personal.revision).toBe(3)
   await page.setViewportSize({ width: 390, height: 720 })
   await expect(more).toBeInViewport({ ratio: 1 })
-  const commands = ['Select records', 'Search records', 'Filter', 'Sort order', 'Export', 'Import', 'New record']
+  const commands = ['Select records', 'Search', 'Filter', 'Sort order', 'Export', 'Import', 'New record']
   const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
   for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
   const boxes = await Promise.all(actions.map(control => control.boundingBox()))
@@ -2108,9 +2135,7 @@ test('tab order and list layout survive a reload without persisting search or ro
   await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
   await expect.poll(() => snapshot.personal.revision).toBe(3)
   await list.hover()
-  await page.getByRole('button', { name: 'Search records' }).click()
-  await page.getByRole('dialog').getByRole('textbox').fill('Sensitive text')
-  await page.getByRole('button', { name: 'Apply' }).click()
+  await filterView(page, 'Sensitive text')
   await list.hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Single line' }).click()
@@ -2137,6 +2162,43 @@ test('tab order and list layout survive a reload without persisting search or ro
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await rail.getByRole('button', { name: 'Settings' }).click()
   await expect(page).toHaveURL('/crm/profile')
+})
+
+test('other views restore the selected fifth tab and persist the full order only after a move', async ({ page }) => {
+  const extra = ['North', 'South', 'West', 'East'].map((name, index) => ({
+    id: '439d64f1-2432-4453-a3ba-911d5c9ca0c' + index, name,
+  }))
+  const snapshot = await savedRowViews(page, extra)
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  const tabs = bar.getByRole('tab')
+  const other = bar.getByRole('button', { name: 'Other views' })
+  const settings = bar.getByRole('button', { name: 'View options' })
+  await expect(tabs).toHaveText(['Table', 'List', 'Gallery', 'North', 'South'])
+  await expect(other.locator('.tabler-icon-chevron-down')).toBeVisible()
+  expect((await other.boundingBox())!.x).toBeLessThan((await settings.boundingBox())!.x)
+  await other.press('Enter')
+  await expect(page.getByRole('menuitem')).toHaveText(['West', 'East'])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  const east = bar.getByRole('tab', { name: 'East', selected: true })
+  await expect(east).toBeVisible()
+  await page.reload()
+  await expect(east).toBeVisible()
+  await expect(tabs).toHaveText(['Table', 'List', 'Gallery', 'North', 'East'])
+  await tabs.first().click()
+  await expect(tabs).toHaveText(['Table', 'List', 'Gallery', 'North', 'South'])
+  expect(snapshot.personal.revision).toBe(2)
+  await other.click()
+  await page.getByRole('menuitem', { name: 'East' }).click()
+  await east.press('Shift+ArrowLeft')
+  const order = ['table', listId, galleryId, extra[3].id, extra[0].id, extra[1].id, extra[2].id]
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { order } })
+  await page.reload()
+  await expect(tabs).toHaveText(['Table', 'List', 'Gallery', 'East', 'North'])
+  await expect(east).toBeVisible()
+  await other.click()
+  await expect(page.getByRole('menuitem')).toHaveText(['South', 'West'])
 })
 
 test('one Shell view bar navigates saved table presets with the keyboard and respects read-only access', async ({ page }) => {
@@ -2217,13 +2279,13 @@ test('a long table keeps numbered pages visible, changes size and restores its c
   const bounds = await pages.boundingBox()
   const tabs = (await page.locator('[data-shell=views]').boundingBox())!
   const heading = grid.locator('thead')
-  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height)
+  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height + 5)
   const area = (await page.getByTestId('work-area').boundingBox())!
   expect(bounds!.y + bounds!.height).toBeCloseTo(area.y + area.height - 5, 0)
   await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
   await expect(grid.getByRole('link', { name: 'Order 50' })).toBeInViewport()
   expect(await pages.boundingBox()).toEqual(bounds)
-  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height)
+  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height + 5)
   await number(3).press('Enter')
   await confirm(3, 50)
   await expect(number(3)).toBeFocused()
@@ -2329,10 +2391,7 @@ test('a pending search cannot select records from the previous table result', as
   const all = table.getByRole('checkbox', { name: 'Select all' })
   await expect(first).toBeEnabled()
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Search records' }).click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox').fill('Updated')
-  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await filterView(page, 'Updated')
   await expect.poll(() => !!release).toBe(true)
   await expect(first).toBeDisabled()
   await expect(all).toBeDisabled()
@@ -2515,7 +2574,7 @@ test('opens authorized views in parallel with a slow schema and keeps the shell 
 for (const width of [1280, 360]) test('switches objects without dropping the view bar or retaining the previous records at ' + width, async ({ page }) => {
   await page.setViewportSize({ width, height: 720 })
   const menu = page.locator('[data-shell=menu]')
-  const header = page.locator('[data-shell=header]')
+  const area = page.getByTestId('work-area')
   const bar = page.locator('[data-shell=views]')
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', actions },
@@ -2548,7 +2607,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   await expect(row).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   const bounds = await bar.boundingBox()
-  const shell = await header.elementHandle()
+  const shell = await area.elementHandle()
   const head = page.locator('thead')
   const before = (await head.boundingBox())!
   const surface = page.getByRole('table').locator('..')
@@ -2568,12 +2627,11 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   const heading = await head.evaluate(element => getComputedStyle(element).backgroundColor)
   try {
     await menu.getByRole('button', { name: 'Clients' }).click()
-    await expect(header.getByRole('heading', { name: 'Clients' })).toBeVisible()
+    await expect(area.getByRole('heading', { name: 'Clients', level: 1 })).toBeVisible()
     await expect(row).toHaveCount(0)
     await expect(bar).toBeVisible()
     await expect(bar.locator('[data-tab-pill]')).toBeVisible()
     expect(await bar.boundingBox()).toEqual(bounds)
-    const area = page.getByTestId('work-area')
     await expect(area.getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
     expect(await exchange.boundingBox()).toEqual(exchangeBounds)
     await expect(exchange.locator('button:visible')).toHaveCount(2)
@@ -2663,7 +2721,7 @@ test('one live row can be selected in a table and opened from the line or galler
   const table = tabs.getByRole('tab', { name: 'Table' })
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
   const panel = page.getByRole('tabpanel').filter({ has: page.locator('article, table, [role=listitem]') }).first()
-  await expect(panel).toHaveCSS('padding-top', '0px')
+  await expect(panel).toHaveCSS('padding-top', '5px')
   await expect(panel).toHaveCSS('padding-left', '10px')
   const inset = await panel.evaluate(node => getComputedStyle(node).paddingBottom)
   expect(inset).toBe('5px')
@@ -2738,7 +2796,8 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   } }))
   const rows = Array.from({ length: 18 }, (_, i) => ({
     id: i ? '439d64f1-2432-4453-a3ba-' + String(i).padStart(12, '0') : id, version: 1,
-    values: { name: 'Order ' + (i + 1), stage: steps[i % steps.length], delivery: i === 4
+    values: { name: i === 2 ? 'Order for the warehouse at the second distribution center' : 'Order ' + (i + 1),
+      stage: steps[i % steps.length], delivery: i === 4
       ? 'Call the warehouse before delivery and leave the signed documents with the supervisor at the east entrance.'
       : 'Reception' },
   }))
@@ -2769,6 +2828,10 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
       const instructions = (index: number) => nodes[index].querySelectorAll('dd')[1].getBoundingClientRect()
       return {
         width, height, area: area.width, count: boxes.length,
+        headings: nodes.map(node => {
+          const heading = node.querySelector('h3')!
+          return { width: heading.getBoundingClientRect().width, height: heading.closest('header')!.getBoundingClientRect().height }
+        }),
         uniform: boxes.every(box => box.width === width && box.height === height),
         rightGap: Math.max(...ends.map(box => Math.abs(area.right - box.right))),
         stacked: nodes.every(node => {
@@ -2785,6 +2848,13 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   }
   const initial = await measure(6)
   expect(Math.abs(initial.area - 1943)).toBeLessThan(32)
+  expect(initial.headings[2].height).toBeGreaterThan(initial.headings[0].height)
+  await page.getByRole('button', { name: 'Select records' }).click()
+  await expect(tiles.getByRole('checkbox')).toHaveCount(rows.length)
+  expect(await measure(6)).toEqual(initial)
+  await page.getByRole('button', { name: 'Clear selection' }).click()
+  await expect(tiles.getByRole('checkbox')).toHaveCount(0)
+  expect(await measure(6)).toEqual(initial)
   await tiles.first().getByRole('button', { name: 'Order 1', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
   // Four columns already fit before the slide finishes. Measure at the final dock width.
@@ -3766,18 +3836,19 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
   await expect(page).toHaveURL('/crm/Order?view=mine#activity')
   const rail = page.locator('[data-shell=rail]')
   const menu = page.locator('[data-shell=menu]')
-  const header = page.locator('[data-shell=header]')
+  const area = page.getByTestId('work-area')
   await expect(rail).toHaveCSS('width', '64px')
   await expect(menu).toHaveCSS('width', '260px')
   await expect(menu.getByRole('heading', { name: 'Objects' })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'Orders' })).toHaveAttribute('aria-current', 'page')
-  await expect(header.getByRole('heading', { name: 'Orders' })).toBeVisible()
+  await expect(area.getByRole('heading', { name: 'Orders', level: 1 })).toBeVisible()
   const views = page.locator('[data-shell=views]')
   await expect(views.getByRole('tab', { name: 'Table' })).toBeVisible()
-  await expect(header.getByRole('button', { name: 'New record' })).toHaveCount(0)
+  await expect(page.locator('[data-shell=header]')).toHaveCount(0)
+  expect((await views.boundingBox())!.y).toBe(0)
   await expect(views.getByRole('button', { name: 'New record' })).toBeVisible()
-  await expect(header.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
-  await expect(header.getByRole('button', { name: 'Notifications' })).toBeVisible()
+  await expect(views.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+  await expect(rail.getByRole('button', { name: 'Notifications' })).toBeVisible()
   await menu.getByRole('button', { name: 'Collapse menu' }).click()
   await expect(menu).toHaveCSS('width', '48px')
   await menu.getByRole('button', { name: 'Expand menu' }).click()
@@ -3787,7 +3858,6 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
   await expect.poll(() => iam.preferences['sizes.menu']).toBe(268)
   await page.setViewportSize({ width: 390, height: 800 })
   await expect(menu).toHaveCSS('width', '48px')
-  const area = page.getByTestId('work-area')
   const before = await area.boundingBox()
   await menu.getByRole('button', { name: 'Expand menu' }).click()
   await expect(menu).toHaveCSS('width', '268px')
@@ -4446,7 +4516,7 @@ test('adds a to-many table and creates a linked record with the version of the o
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand', exact: true }).click()
   await editLayout(page)
-  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   const section = card.locator('[data-section-kind=table]')
   await page.getByRole('menuitem', { name: 'Add relation' }).click()
   const modal = page.getByRole('dialog')
@@ -4840,7 +4910,7 @@ for (const current of [true, false]) test('publishes a ' + (current ? 'current' 
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await editLayout(page)
-  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await openCardAddMenu(page)
   await page.getByRole('menuitem', { name: 'Analytics', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Add widget' })
   await editor.getByRole('textbox', { name: 'Widget title' }).fill('Order lines')

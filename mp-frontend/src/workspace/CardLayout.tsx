@@ -1,6 +1,6 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
 import { useQuery } from '@tanstack/react-query'
-import { IconGripVertical } from '@tabler/icons-react'
+import { IconGripVertical, IconLayoutDashboard } from '@tabler/icons-react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -23,7 +23,7 @@ import {
   describeLayout, disabledPriorityKey, fieldVisible, label, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
-  CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, moveLayoutTab, placementId,
+  CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
   blank, rowWidths, sectionGroups, sections, setPlacement, startTab,
   swapFields, type FieldLocation, type Location, type WorkingCopy,
   hasMainBlock, normalizeLinearBlocks, withMainBlock,
@@ -37,7 +37,7 @@ import { appendField, canAppend, cleanRows, isTileRow, prepareLayout, relationBl
 import { layoutCollisions, LayoutPosition, moveLayoutPosition, positionTarget, widgetKey } from './LayoutPosition'
 import { AnalyticsTableMenu, SectionDialog, LayoutFieldActions, LayoutTools, type LayoutToolsProps } from './LayoutTools'
 import { appendSection, availableRelations, sectionKind } from './layout-relations'
-import { LayoutTabMenu, tabAddMenu, type AddSectionKind } from './LayoutTabMenu'
+import { layoutTabMenu, type AddSectionKind } from './LayoutTabMenu'
 import { useLayoutCommands } from './layout-commands'
 import { useLayoutSession } from './layout-session'
 import { LayoutGrid, LayoutLayer, LayoutSpace, type TileDimensions } from './LayoutLayer'
@@ -176,7 +176,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     dismiss(undefined)
     switchTab(undefined)
   }, [errors])
-  useLayoutCommands(mode || admin && !current.isError && current.data?.layout ? {
+  const layoutCommands = mode || admin && !current.isError && current.data?.layout ? {
     editing: mode, disabled: !!props.disabled || !mode && current.isFetching || publish.isPending,
     canSave: admin && valid && !current.isFetching && !!current.data?.layout,
     start() {
@@ -188,7 +188,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     },
     cancel: session.cancel,
     save() { if (valid && admin) publish.mutate() },
-  } : undefined)
+  } : undefined
+  useLayoutCommands(layoutCommands)
   if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
   if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -260,13 +261,19 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     change({ ...copy, layout: next }, createMain)
     if (page !== index) previewPage(String(page))
   }
-  const tabOptions = { layout, tabs: pages, selected, apply }
-  function moveTab(id: string, position: number) {
+  const tabOptions = { layout, tabs: pages, selected, apply, pinned: main, initial: selected?.index === firstTab }
+  const tabMenu = editing && copy ? layoutTabMenu(tabOptions, addSection, t, {
+    add: addSpecial, relations: availableRelations(schema, tab).length > 0,
+  }) : layoutCommands && !mode ? { commands: [{
+    id: 'layout', label: t('layoutSettings'), icon: <IconLayoutDashboard />,
+    disabled: layoutCommands.disabled, onClick: layoutCommands.start,
+  }] } : undefined
+  function reorderTabs(ids: string[]) {
     if (!copy || publish.isPending) return
-    const next = moveLayoutTab(layout, pages, id, position)
+    const next = reorderLayoutTabs(layout, pages, ids)
     if (!next) return
     change({ ...copy, layout: next })
-    previewPage(id)
+    previewPage(activeId)
   }
   function reorderSections(from: number, to: number) {
     const next = moveLayoutPosition(layout, { kind: 'section', tab: index, index: from },
@@ -625,7 +632,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         actions={tools('main', { tab: 0, group: 0 }, t('mainBlock'))}>
         {title && renderField(title)}
       </CardTitleFrame>}
-      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={!version && chosenPipeline
+      <CardBody layout={metrics} dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} label={t('tabs')} stages={!version && chosenPipeline
         ? <div inert={props.disabled}>
           {canChoose && schema.pipelines && <div className="p-3">
             <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
@@ -644,13 +651,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
               onDiscussionDenied={denied => denyDiscussion(denied ? row.id : undefined)} />
           </div>
         </>}
-        moveTab={editing ? moveTab : undefined}
-        reserveAdd={admin && !!current.data.layout}
-        add={editing && copy ? tabAddMenu(tabOptions, addSection, t, {
-          add: addSpecial, relations: availableRelations(schema, tab).length > 0,
-        }) : undefined}
-        commands={editing && copy && !selected?.service &&
-          <LayoutTabMenu {...tabOptions} dark={dark} pinned={main} initial={selected?.index === firstTab} />}
+        reorderTabs={editing ? reorderTabs : undefined} tabMenu={tabMenu}
         tabs={pages.map(({ id, name, service }) => service ? {
           id, name, count: props.counts[service], surface: true,
           content: id === activeId && <div data-widget={id} className="min-w-0 p-1.25">

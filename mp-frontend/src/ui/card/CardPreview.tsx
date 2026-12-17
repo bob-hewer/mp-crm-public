@@ -8,7 +8,7 @@ import { ControlPortalContext } from '../control-portal'
 import { MessageDialog } from '../feedback/Feedback'
 import { FieldSet } from '../field-presentation'
 import { usePreviewTheme } from '../preview-theme'
-import { assignSelf, CardPreviewBody, cardPeople, initialBody, type CardBodyValue } from './CardPreviewBody'
+import { assignSelf, CardPreviewBody, cardPeople, initialBody, initialPreviewTabs, type CardBodyValue, type PreviewTabs } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
 import { CardEditor, CardTitle } from './CardFields'
 import { StageSample, type Stage } from './StageSample'
@@ -65,6 +65,8 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
   const t = useCardLabels(locale)
   const portal = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState({ ...initialCardLayout, modal, showStages })
+  const [savedTabs, saveTabs] = useState(initialPreviewTabs)
+  const [tabDraft, editTabs] = useState<PreviewTabs>()
   const [settings, toggleSettings] = useState(() => !modal && matchMedia('(min-width: 1090px)').matches)
   const [open, setOpen] = useState(true)
   const [expanded, setExpanded] = useState(false)
@@ -98,6 +100,10 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
   }
   function change(next: CardLayout) {
     if (layout.modal !== next.modal || next.width !== layout.width || next === initialCardLayout) setExpanded(false)
+    if (next === initialCardLayout) {
+      saveTabs(initialPreviewTabs)
+      editTabs(undefined)
+    }
     setLayout(next)
   }
   function leave(next: number | 'close') {
@@ -158,12 +164,14 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
           expanded={expanded} expand={() => setExpanded(!expanded)} close={close}
           favorite={favorite} toggleFavorite={favorite => update(item => ({ ...item, favorite }))}
           schedule={draft.schedule} setSchedule={schedule => edit({ schedule })}
-          dirty={dirty} save={() => finish(true)} cancel={() => finish(false)}
+          dirty={!!tabDraft || dirty} save={tabDraft ? () => { saveTabs(tabDraft); editTabs(undefined) } : () => finish(true)}
+          cancel={tabDraft ? () => editTabs(undefined) : () => finish(false)}
           assign={() => edit({ body: assignSelf(draft.body) })} />
         <CardTitle key={index} {...context} value={draft.title ?? title}
           onChange={next => edit({ title: next === title ? undefined : next })}
           priority={!layout.priorityInHeader && priority} />
         <CardPreviewBody key={samples[index]} tasks={tasks} graph={graph} layout={layout} locale={locale} dark={dark} task={task}
+          tabLayout={{ value: tabDraft ?? savedTabs, editing: !!tabDraft, change: editTabs }}
           discussion={{ messages: row.comments, composer }} value={draft.body} onChange={body => edit({ body })}
           stages={layout.showStages && <StageSample dark={dark} locale={locale} value={draft.stage} onChange={stage => edit({ stage })} />}
           tags={layout.showTags ? control => <CardTags control={control} locale={locale} dark={dark} value={draft.tags} onCreate={createTag}

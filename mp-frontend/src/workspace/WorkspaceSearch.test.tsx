@@ -45,20 +45,22 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it.each(['Albums', 'Other objects'])('previews five matches per group and shows all of %s without another search', async scope => {
+it.each(['Albums', 'Other objects'])('previews only other objects and includes %s in all results without another search', async scope => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))
   const { change, mock } = await mount(() => Response.json({ items }))
   change('x'.repeat(257))
   expect(await screen.findByText(/256 characters/)).toBeVisible()
   expect(mock).not.toHaveBeenCalled()
   change('  a ')
-  const group = await screen.findByRole('group', { name: scope })
+  const all = await screen.findByRole('option', { name: /All results.*12/ })
   expect(JSON.parse(String(mock.mock.calls[0][1].body))).toEqual({
     search: 'a', limit: 200, includeAvatar: false, includeCover: false,
   })
-  const groups = within(screen.getByRole('listbox')).getAllByRole('group')
-  expect(groups.map(node => within(node).getAllByRole('option').length)).toEqual([6, 6])
-  await userEvent.click(within(group).getByRole('option', { name: /All results.*6/ }))
+  const options = within(screen.getByRole('listbox')).getAllByRole('option')
+  expect(options).toHaveLength(6)
+  expect(options.slice(0, 5).every(option => option.textContent?.includes('Artist'))).toBe(true)
+  expect(options.at(-1)).toBe(all)
+  await userEvent.click(all)
   const dialog = within(await screen.findByRole('dialog'))
   const object = scope === 'Albums' ? 'Album' : 'Artist'
   const table = dialog.getByRole('table', { name: object + 's' })
@@ -72,7 +74,7 @@ it.each(['Albums', 'Other objects'])('previews five matches per group and shows 
   expect(mock).toHaveBeenCalledOnce()
 })
 
-it('opens a server result by keyboard in the header and cancels an obsolete query', async () => {
+it('opens a server result by keyboard in the view and cancels an obsolete query', async () => {
   const hit = match('Artist', 2)
   const leave = vi.fn<(proceed: () => void) => void>()
   const { mock, change, box } = await mount(init => JSON.parse(String(init.body)).search === 'old'
@@ -104,12 +106,13 @@ it('retries a failed query, explains the server cap and clears matches immediate
   failed = false
   await userEvent.click(retry)
   expect(await screen.findByText(/first 200 results/)).toBeVisible()
-  expect(screen.getAllByRole('option')).toHaveLength(6)
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.getByRole('option', { name: /All results.*200/ })).toBeVisible()
   change('s')
   expect(screen.queryByRole('option')).toBeNull()
 })
 
-it('keeps a header query on blur, restores focus after all results and collapses an empty search', async () => {
+it('keeps a search query on blur, restores focus after all results and collapses an empty search', async () => {
   const { change, box, mock, outside } = await mount(() => Response.json({ items: [match('Album', 1)] }))
   change('   ')
   await userEvent.keyboard('{ArrowDown}')
@@ -120,7 +123,7 @@ it('keeps a header query on blur, restores focus after all results and collapses
   expect(box).toHaveValue('')
   expect(screen.queryByRole('listbox')).toBeNull()
   change('Album')
-  await screen.findByRole('option', { name: 'Album 1' })
+  await screen.findByRole('option', { name: /All results.*1/ })
   await userEvent.click(outside)
   expect(outside).toHaveFocus()
   expect(box).toHaveValue('Album')

@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { IconLayoutDashboard } from '@tabler/icons-react'
+import { IconArrowBackUp, IconCheck, IconLayoutDashboard } from '@tabler/icons-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import type { AvatarValue } from '../ui/ControlAvatar'
@@ -76,8 +76,12 @@ export function LayoutActions({ dark }: { dark: boolean }) {
       </ShellAction>
     </div>
   ) : null
+  // Keep the header on one line when only the navigation and icon actions fit.
+  const compact = '@min-[24rem]:[&>span]:hidden @max-[24rem]:w-control-xs @max-[24rem]:gap-0! @max-[24rem]:px-0! @max-[24rem]:text-[0px]!'
   return <div data-layout-actions="" className="flex shrink-0 items-center gap-1">
-    <ButtonControl label={labels('cancel')} appearance={action} disabled={commands.disabled} onClick={commands.cancel} />
-    <ButtonControl label={labels('save')} appearance={primary} disabled={commands.disabled || !commands.canSave} onClick={commands.save} />
+    <ButtonControl label={labels('cancel')} leading={<IconArrowBackUp />} className={compact} appearance={action}
+      disabled={commands.disabled} onClick={commands.cancel} />
+    <ButtonControl label={labels('save')} leading={<IconCheck />} className={compact} appearance={primary}
+      disabled={commands.disabled || !commands.canSave} onClick={commands.save} />
   </div>
 }

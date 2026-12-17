@@ -5,8 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { activityTabs, CardBody } from '../ui/card/CardBody'
 import { initialCardLayout } from '../ui/card/card-layout'
-import { blank, hasMainBlock, layoutTabs, moveLayoutTab, removeLayoutTab, startTab } from './card-layout-model'
-import { LayoutTabMenu, tabAddMenu } from './LayoutTabMenu'
+import { blank, hasMainBlock, layoutTabs, removeLayoutTab, reorderLayoutTabs, startTab } from './card-layout-model'
+import { layoutTabMenu } from './LayoutTabMenu'
 import { useLabels } from './runtime'
 import { layoutFields, parseLayout, type Layout } from './schema'
 
@@ -26,9 +26,11 @@ it('serializes the position of implicit services alongside custom tabs and the d
   const layout: Layout = [main, { title: '', groups: [blank(0, 'comments')] }, { title: 'Plan', groups: [blank(0)] }]
   const visible = layoutTabs(layout, activityTabs, enabled, translate)
   expect(visible.map(tab => tab.name)).toEqual(['Main', 'Plan', 'tasks', 'files', 'history'])
-  expect(moveLayoutTab(layout, visible, '0', 0)).toBeUndefined()
-  expect(moveLayoutTab(layout, visible, 'tasks', -1)).toBeUndefined()
-  const moved = moveLayoutTab(layout, visible, 'files', 1)!
+  expect(reorderLayoutTabs(layout, visible, visible.map(tab => tab.id))).toBeUndefined()
+  expect(reorderLayoutTabs(layout, visible, ['0', 'files', '2', 'tasks'])).toBeUndefined()
+  expect(reorderLayoutTabs(layout, visible, ['0', 'files', '2', 'tasks', 'tasks'])).toBeUndefined()
+  expect(reorderLayoutTabs(layout, visible, ['0', 'files', '2', 'tasks', '1'])).toBeUndefined()
+  const moved = reorderLayoutTabs(layout, visible, ['0', 'files', '2', 'tasks', 'history'])!
   expect(moved[1]).toEqual(layout[1])
   expect(layout).toHaveLength(3)
   const parsed = parseLayout(moved, layoutFields(moved), {
@@ -36,7 +38,7 @@ it('serializes the position of implicit services alongside custom tabs and the d
   })!
   const tabs = layoutTabs(parsed, activityTabs, enabled, translate)
   expect(tabs.map(tab => tab.name)).toEqual(['Main', 'files', 'Plan', 'tasks', 'history'])
-  const back = moveLayoutTab(parsed, tabs, 'files', 4)!
+  const back = reorderLayoutTabs(parsed, tabs, ['0', '2', 'tasks', 'history', 'files'])!
   expect(layoutTabs(back, activityTabs, enabled, translate).map(tab => tab.name))
     .toEqual(['Main', 'Plan', 'tasks', 'history', 'files'])
   expect(layoutTabs(back, activityTabs, { ...enabled, files: false, tasks: false }, translate).map(tab => tab.name))
@@ -51,7 +53,7 @@ it('keeps main fields in place while tabs move across unavailable services and a
     { title: '', groups: [blank(0, 'history')] },
   ]
   const tabs = (data: Layout) => layoutTabs(data, activityTabs, { ...enabled, tasks: false }, translate)
-  const moved = moveLayoutTab(layout, tabs(layout), '0', 2)!
+  const moved = reorderLayoutTabs(layout, tabs(layout), ['2', 'history', '0', 'files'])!
   expect(hasMainBlock(moved)).toBe(true)
   expect(moved[0].groups).toEqual(layout[0].groups)
   expect(moved[1]).toEqual(layout[1])
@@ -91,7 +93,7 @@ it('preserves imported placements and returns sections to the first regular page
   expect(layoutTabs(next, activityTabs, enabled, translate).map(tab => tab.name)).toEqual(['Main', 'history', 'tasks', 'files'])
 })
 
-it('uses the pill tab bar plus menu and renames inside the current tab with Escape or Enter', async () => {
+it('uses the shared pill tab menu and renames inside the current tab with Escape or Enter', async () => {
   const user = userEvent.setup()
   const layout: Layout = [main]
   const apply = vi.fn()
@@ -100,17 +102,22 @@ it('uses the pill tab bar plus menu and renames inside the current tab with Esca
     const { t } = useLabels(false)
     const tabs = layoutTabs(layout, activityTabs, enabled, t)
     const options = { layout, tabs, selected: tabs[0], apply }
-    return <CardBody layout={initialCardLayout} dark={false} label="Tabs" active="0" select={vi.fn()} commentsLabel="Comments"
-      tabs={tabs.map(tab => ({ ...tab, content: null }))} add={tabAddMenu(options, addSection, t)}
-      commands={<LayoutTabMenu dark={false} {...options} pinned initial />} />
+    return <CardBody locale="en" layout={initialCardLayout} dark={false} label="Tabs" active="0" select={vi.fn()} commentsLabel="Comments"
+      tabs={tabs.map(tab => ({ ...tab, content: null }))}
+      tabMenu={layoutTabMenu({ ...options, pinned: true, initial: true }, addSection, t)} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><Host /></I18nProvider>)
-  const plus = screen.getByRole('button', { name: 'Add tab or section' })
-  await user.click(plus)
-  await user.click(screen.getByRole('menuitem', { name: 'Add section' }))
+  async function add() {
+    await user.click(screen.getByRole('button', { name: 'Tab options' }))
+    const item = await screen.findByRole('menuitem', { name: 'Add' })
+    item.focus()
+    await user.keyboard('{ArrowRight}')
+  }
+  await add()
+  await user.click(await screen.findByRole('menuitem', { name: 'Add section' }))
   expect(addSection).toHaveBeenCalledOnce()
-  await user.click(plus)
-  await user.click(screen.getByRole('menuitem', { name: 'Add tab' }))
+  await add()
+  await user.click(await screen.findByRole('menuitem', { name: 'Add tab' }))
   expect(apply.mock.calls[0][0][4].title).toBe('New tab')
   expect(apply.mock.calls[0][1]).toBe(4)
   async function edit() {

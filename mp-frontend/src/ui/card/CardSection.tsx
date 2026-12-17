@@ -17,8 +17,8 @@ export type SectionDisclosure = { open: boolean; change: (open: boolean) => void
 // close, then release the clip after opening so layout handles can move freely.
 const panelMotion = `h-(--collapsible-panel-height) data-starting-style:h-0 data-ending-style:h-0
   data-starting-style:overflow-clip data-ending-style:overflow-clip motion-safe:transition-[height,overflow]
-  motion-safe:[transition-behavior:normal,allow-discrete] motion-safe:duration-150
-  ease-[ease-out,step-end] data-ending-style:ease-[ease-out,step-start]`
+  motion-safe:[transition-behavior:normal,allow-discrete] motion-safe:duration-200
+  ease-[ease-in-out,step-end] data-ending-style:ease-[ease-in-out,step-start]`
 
 // Measure the thread at its natural height before flex starts fitting it to the dock.
 const threadPanel = 'flex min-h-0 flex-col data-starting-style:*:shrink-0'
@@ -41,7 +41,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const minHeight = height ?? 'var(--spacing-control-sm)'
   const animate = disclosure || thread
   const arrow = 'group-aria-expanded/section:rotate-90' +
-    (animate ? ' motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out' : '')
+    (animate ? ' motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out' : '')
   const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
   const caption = <button type="button" aria-description={edit?.move?.label}
     className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}

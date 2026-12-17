@@ -90,6 +90,7 @@
   "list": "List",
   "kanban": "Kanban",
   "views": "Views",
+  "otherViews": "Other views",
   "addView": "Add view",
   "renameView": "Rename tab",
   "viewSettings": "View settings",

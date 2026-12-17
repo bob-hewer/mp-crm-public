@@ -113,12 +113,7 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     persist({ ...library, views, selected: { ...library.selected, [key]: id } })
   }
 
-  function moveTab(id: string, index: number) {
-    const from = tabs.findIndex(tab => tab.id === id)
-    if (from < 0 || from === index || !Number.isInteger(index) || index < 0 || index >= tabs.length) return
-    const ids = tabs.map(tab => tab.id)
-    ids.splice(from, 1)
-    ids.splice(index, 0, id)
+  function reorderTabs(ids: string[]) {
     persist({
       ...library,
       selected: { ...library.selected, [key]: active.id },
@@ -170,5 +165,5 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     ? () => select(tabs[0].id === active.id ? tabs[1].id : tabs[0].id,
       library.views.filter(item => item.id !== active.id || item.object !== object))
     : undefined
-  return { tabs, view, select, moveTab, save, rename, remove, onSort, canEdit, canPublish, order, onReorder }
+  return { tabs, view, select, reorderTabs, save, rename, remove, onSort, canEdit, canPublish, order, onReorder }
 }

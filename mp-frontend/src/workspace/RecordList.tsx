@@ -12,7 +12,7 @@ import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
+import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
@@ -35,7 +35,8 @@ import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
-import { ColumnSettings, RenameView, SearchDialog, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { ColumnSettings, RenameView, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { searchTerm, ViewSearch } from './WorkspaceSearch'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
@@ -65,7 +66,7 @@ const identityOrder = new Map([
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
 type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
-type Dialog = 'rename' | 'search' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
+type Dialog = 'rename' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -241,7 +242,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     return { key, order: order?.length ? order : undefined, filter: selected?.filter }
   }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
-  const { search, quick = [], checked } = current
+  const { search: typed = '', quick = [], checked } = current
+  const search = searchTerm(typed) || undefined
   const builtInBoard = builtin?.mode === 'board'
   // The list has its own server sort for page membership and a private
   // manual order within each page. A table sort cannot lock the list.
@@ -361,11 +363,19 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       mode, groupBy: mode === 'board' ? boardGroups[0] : undefined, filterOnly: false,
     }) }
   })
-  function moveTab(id: string, index: number) {
-    const start = tabKeys.indexOf(id)
-    if (busy || start === index || start < 0 || index < 0 || index >= tabKeys.length) return
-    const next = [...tabKeys]
-    next.splice(index, 0, ...next.splice(start, 1))
+  const { visible, moveTab, overflow } = viewTabLayout({
+    active, select, reorder: reorderTabs, overflowLabel: labels('otherViews'),
+    items: tabKeys.map(key => {
+      const tab = saved.get(key)
+      const kind = automatic.get(key)?.mode ?? savedMode(key)
+      return {
+        value: key, name: tabName(key), icon: icons[kind],
+        description: tab ? t(tab.scope === 'shared' ? 'sharedView' : 'personalView') : undefined,
+      }
+    }),
+  })
+  function reorderTabs(next: string[]) {
+    if (busy) return
     const stars = next.filter(key => favorites.includes(key))
     if (stars.some((key, i) => key !== favorites[i])) {
       if (!canCreatePersonal) return
@@ -499,7 +509,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {toggleSelection && <ButtonControl label={t(checked ? 'stopSelecting' : 'selectRows')} iconOnly
       leading={checked ? <IconX /> : <IconChecks />} appearance={action}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
-    {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show} />}
+    {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show}
+      search={<ViewSearch key={key} dark={dark} csrfToken={csrfToken} current={item.object}
+        value={typed} onSearch={search => change({ search, checked: undefined })} />} />}
     {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
@@ -533,20 +545,13 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     <SortableViewTabs moveTab={moveTab}>
       <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
         calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        menu={commands.length ? { label: t('viewOptions'), items: commands } : undefined}>
-        {tabKeys.map((key, index) => {
-          const tab = saved.get(key)
-          const shared = tab?.scope === 'shared'
-          const builtin = automatic.get(key)
-          const kind = builtin?.mode ?? savedMode(key)
-          return <SortableViewTab key={key} index={index} moveTab={moveTab} value={key}
-            name={tabName(key)} icon={icons[kind]} active={active === key}
-            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} />
-        })}
+        overflow={overflow} menu={commands.length ? { label: t('viewOptions'), items: commands } : undefined}>
+        {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
+          index={index} moveTab={moveTab} active={active === tab.value} />)}
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}
       </ViewTabList>
     </SortableViewTabs>
-    {!unavailable && <FilterTags dark={dark} schema={schema} active={quick} value={current.filter} search={search}
+    {!unavailable && <FilterTags dark={dark} schema={schema} active={quick} value={current.filter}
       favorites={favorites.flatMap(id => presets.filter(item => item.id === id))}
       edit={() => show('filter')} change={patch => change({ ...patch, checked: undefined })} />}
     {!unavailable && workflows.controls}
@@ -564,7 +569,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}
     <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
-      className={`shell-inset ${presentation === 'table' ? '' : 'shell-inset-top'} flex min-h-0 min-w-0 flex-1 flex-col outline-none`}>
+      className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none">
       <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
     </Tabs.Panel>
     {!unavailable && <>
@@ -599,7 +604,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
-      {dialog === 'search' && <SearchDialog dark={dark} value={search} close={close} apply={search => change({ search, checked: undefined })} />}
       {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={schema} settings={options} hierarchy
         close={close} apply={patch => { updateSettings(patch); close() }} />}
       {dialog === 'columns' && <ColumnSettings {...props} available={available} fields={fields} close={close}

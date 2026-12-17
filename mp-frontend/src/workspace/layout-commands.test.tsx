@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { ShellHeader } from '../ui/shell/ShellChrome'
+import { ShellAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { LayoutActions, LayoutCommandHost, LayoutCommandsProvider, LayoutSettings, useLayoutCommands } from './layout-commands'
 
@@ -15,17 +15,21 @@ function Editor({ commands }: { commands?: Commands }) {
   return null
 }
 
-function Header() {
+function Sidebar() {
   const t = useShellLabels('en')
-  return <ShellHeader context={{ dark: false, t }} search={null} trail={[]} notifications={null}
-    account={close => <LayoutSettings close={close} />} actions={<LayoutActions dark={false} />} />
+  return <aside>
+    <ShellAction action="account" t={t} avatar={{ initials: 'AC' }} sidebar={{ name: 'Alex Carter', compact: false }}>
+      {close => <LayoutSettings close={close} />}
+    </ShellAction>
+  </aside>
 }
 
 function workspace(panel?: Commands, dialog?: Commands) {
   return <StrictMode><I18nProvider i18n={createI18n(['en'])}>
     <LayoutCommandsProvider avatar={{ initials: 'AC' }}>
-      <Header />
+      <Sidebar />
       <LayoutCommandHost.Provider value={dialog ? 'covered' : 'panel'}>
+        <header><LayoutActions dark={false} /></header>
         <Editor commands={panel} />
       </LayoutCommandHost.Provider>
       {dialog && <LayoutCommandHost.Provider value="dialog">
@@ -38,11 +42,13 @@ function workspace(panel?: Commands, dialog?: Commands) {
 
 const controls = () => ({ start: vi.fn(), cancel: vi.fn(), save: vi.fn(), editing: false, disabled: false, canSave: true })
 
-it('publishes the latest layout from the header and clears the command when access ends', async () => {
+it('opens layout settings from the sidebar, saves from the card header and clears the command when access ends', async () => {
   const user = userEvent.setup()
   const panel = controls()
   const { rerender } = render(workspace(panel))
-  const account = screen.getByRole('button', { name: 'User menu' })
+  const sidebar = within(screen.getByRole('complementary'))
+  const account = sidebar.getByRole('button', { name: 'User menu' })
+  expect(account).toHaveTextContent('Alex Carter')
   expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   await user.click(account)
   await user.click(await screen.findByRole('button', { name: 'Layout settings' }))
@@ -50,7 +56,8 @@ it('publishes the latest layout from the header and clears the command when acce
   expect(account).toHaveAttribute('aria-expanded', 'false')
   const editing = { ...panel, editing: true }
   rerender(workspace(editing))
-  const save = screen.getByRole('button', { name: 'Save' })
+  const save = within(screen.getByRole('banner')).getByRole('button', { name: 'Save' })
+  expect(sidebar.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   const latest = vi.fn()
   rerender(workspace({ ...editing, save: latest }))
   await user.click(save)
@@ -78,11 +85,11 @@ it('keeps dialog layout actions local while the panel stays mounted underneath',
   const panel = { ...controls(), editing: true }
   const dialog = controls()
   const { rerender } = render(workspace(panel))
-  const shell = within(screen.getByRole('banner'))
-  expect(shell.getByRole('button', { name: 'Save' })).toBeVisible()
+  const header = within(screen.getByRole('banner'))
+  expect(header.getByRole('button', { name: 'Save' })).toBeVisible()
   rerender(workspace(panel, dialog))
   const modal = within(screen.getAllByRole('banner')[1])
-  expect(shell.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+  expect(header.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   await user.click(modal.getByRole('button', { name: 'User menu' }))
   await user.click(await screen.findByRole('button', { name: 'Layout settings' }))
   expect(dialog.start).toHaveBeenCalledOnce()
@@ -91,6 +98,6 @@ it('keeps dialog layout actions local while the panel stays mounted underneath',
   expect(dialog.save).toHaveBeenCalledOnce()
   expect(panel.save).not.toHaveBeenCalled()
   rerender(workspace(panel))
-  await user.click(shell.getByRole('button', { name: 'Save' }))
+  await user.click(header.getByRole('button', { name: 'Save' }))
   expect(panel.save).toHaveBeenCalledOnce()
 })

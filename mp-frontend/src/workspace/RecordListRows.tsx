@@ -283,8 +283,13 @@ function Page(props: Props) {
             const { key, title } = headline(props, row)
             const avatar = preview && row.ruleStates?.[preview.field]?.visible !== false
               ? recordAvatar(title, row[preview.mode]) : undefined
+            // Reserve the same title width in both modes. Center the full checkbox
+            // hit target on the first line without letting it stretch the heading.
+            const selectionSlot = <div className="flex h-control-xs w-control-md shrink-0 items-center">
+              {checkbox(props, row, title)}
+            </div>
             return <GalleryCard key={row.id} title={title} mode={preview?.mode} coverFormat={format}
-              onOpen={() => open(row.id)} action={checkbox(props, row, title)}
+              onOpen={() => open(row.id)} action={selectionSlot}
               image={avatar && <ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)" avatar={avatar} />}
               fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({
                 key: name, label: label(name, schema.fields[name]), value: value(props, row, name),

@@ -45,14 +45,16 @@ function openTrash({
   page = () => [trashed], respond = () => { throw Error('unexpected command') },
 }: {
   admin?: boolean; catalog?: boolean; version?: number; canPurge?: boolean
-  page?: (offset: number) => typeof trashed[]
+  page?: (offset: number, limit: number) => typeof trashed[]
   respond?: (path: string, init: RequestInit) => Response
 } = {}) {
   const calls = vi.fn(async (url: string, init: RequestInit) => {
     const path = url.slice(prefix.length)
     if (path.startsWith('trash?')) {
-      const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset'))
-      return Response.json({ items: page(offset), limit: 50, offset })
+      const params = new URLSearchParams(path.split('?')[1])
+      const offset = Number(params.get('offset'))
+      const limit = Number(params.get('limit'))
+      return Response.json({ items: page(offset, limit), limit, offset })
     }
     if (path === 'capabilities') {
       const body = JSON.parse(String(init.body))
@@ -69,6 +71,37 @@ function openTrash({
   </QueryClientProvider></I18nProvider>)
   return calls
 }
+
+it('searches only deleted titles in bounded batches and keeps purge scoped to the entire object', async () => {
+  const rows: typeof trashed[] = Array.from({ length: 200 }, (_, index) => ({
+    ...trashed, id: crypto.randomUUID(), values: { ...row.values, name: 'Old ' + index },
+  }))
+  rows.push(trashed)
+  const calls = openTrash({ page: (offset, limit) => rows.slice(offset, offset + limit) })
+  await screen.findByText('Old 0')
+  await click('Search')
+  const input = screen.getByLabelText('Search', { selector: 'input' })
+  fireEvent.change(input, { target: { value: ' ACME ' } })
+  await screen.findByText('No matches in the loaded records')
+  expect(screen.getByRole('button', { name: 'Empty trash' })).toBeDisabled()
+  expect(calls.mock.calls.filter(([url]) => url.includes('limit=200'))).toHaveLength(1)
+  await click('Search more records')
+  await screen.findByText('Acme')
+  await screen.findByRole('button', { name: 'Restore' })
+  expect(screen.queryByRole('button', { name: 'Search more records' })).toBeNull()
+  await click('Empty trash')
+  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*regardless of filters/)
+  await click('Cancel')
+  fireEvent.change(input, { target: { value: 'old' } })
+  await screen.findByText('Old 0')
+  await click('Next')
+  await screen.findByText('Old 50')
+  expect(screen.queryByText('Old 0')).toBeNull()
+  expect(calls.mock.calls.filter(([url]) => url.includes('trash?')).map(([url]) => url)).toEqual([
+    prefix + 'trash?limit=50&offset=0', prefix + 'trash?limit=200&offset=0', prefix + 'trash?limit=200&offset=200',
+  ])
+  expect(calls.mock.calls.every(([url]) => url.startsWith(prefix) && !url.endsWith('trash/empty'))).toBe(true)
+})
 
 it.each([{ admin: false }, { catalog: false }])('does not expose administrator commands without both grants %o', async options => {
   openTrash(options)

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
@@ -10,7 +10,9 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { searchLabels } from '../ui/shell/search-data'
 import { RecordInput } from './RecordInput'
+import { TrashToolbar } from './TrashToolbar'
 import { states } from './jobs-model'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
@@ -155,28 +157,48 @@ function PurgeProgress({ dark, report }: { dark: boolean; report: PurgeReport })
   return <Alert dark={dark} tone="error" title={t('emptyTrashStopped')} description={t('purged') + progress} />
 }
 
+const trashPage = z.object({ items: recordRow.extend({ deletedAt: z.string() }).array() })
+const pageSize = 50
+const searchBatch = 200
+
 export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
   const { schema, dark, csrfToken, admin, item } = props
   const { t, action, problem, i18n } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const client = useQueryClient()
   const [offset, setOffset] = useState(0)
+  const [query, setQuery] = useState('')
   const [target, confirm] = useState<PurgeTarget>()
   const path = 'records/' + schema.object
-  const page = useQuery({
-    ...quiet, queryKey: ['crm', 'trash', schema.object, offset],
-    queryFn: async ({ signal }) => z.object({ items: recordRow.extend({ deletedAt: z.string() }).array() })
-      .parse(await request(path + '/trash?limit=50&offset=' + offset, { method: 'GET' }, signal)),
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const term = query.trim().toLocaleLowerCase(locale)
+  // The trash endpoint only accepts pagination. Search starts at the most
+  // recent deletion and reuses the loaded batches across changes to the text.
+  const first = term ? 0 : offset
+  const limit = term ? searchBatch : pageSize
+  const page = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'trash', schema.object, first, limit], initialPageParam: first,
+    queryFn: async ({ signal, pageParam }) => trashPage.parse(
+      await request(path + '/trash?limit=' + limit + '&offset=' + pageParam, { method: 'GET' }, signal)).items,
+    getNextPageParam: (rows, _, start) => rows.length === limit ? start + limit : undefined,
   })
-  const permissions = useCapabilities(props, page.data?.items.map(r => r.id) ?? [], true, page.data?.items.map(r => r.version))
   const title = schema.titleField && schema.fields[schema.titleField]
+  const caption = useCallback((row: RecordRow) => title && display(title, row.values) || row.id, [title])
+  const { rows, next } = useMemo(() => {
+    if (!term) return { rows: page.data?.pages[0] ?? [], next: page.hasNextPage }
+    // Concurrent deletions can shift offsets and repeat a row between pages.
+    const records = new Map(page.data?.pages.flat().map(row => [row.id, row] as const))
+    const matches = [...records.values()].filter(row => caption(row).toLocaleLowerCase(locale).includes(term))
+    return { rows: matches.slice(offset, offset + pageSize), next: offset + pageSize < matches.length }
+  }, [page.data, page.hasNextPage, term, caption, locale, offset])
+  const permissions = useCapabilities(props, rows.map(r => r.id), true, rows.map(r => r.version))
   const grants = permissions.isError || page.isError ? undefined : permissions.data
   const canEmpty = admin && item.object === schema.object && item.actions.includes('purge')
   // Deletion and restoration shift every later offset, even when a job
   // stops after committing just one batch. Always read the first page again.
   const refresh = useCallback(() => {
     setOffset(0)
-    void client.invalidateQueries({ queryKey: ['crm', 'trash', schema.object, 0] })
+    void client.resetQueries({ queryKey: ['crm', 'trash', schema.object, 0] })
     void client.invalidateQueries({ queryKey: ['crm', 'trash-overview'] })
     if (item.serviceOnly) {
       for (const key of ['task-lists', 'task-workspace', 'task-catalog', 'planning', 'workspace-calendar']) {
@@ -214,11 +236,10 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
   const record = t('record')
   const deleted = t('deleted')
   const actions = t('recordActions')
-  const locale = i18n.locale
   // Keep the correction form mounted across parent renders. The command needs a
   // visible column because the compact row menu only appears on focus or hover.
   const columns = useMemo<RecordColumns<RecordRow & { deletedAt: string }>>(() => [
-    { id: 'record', header: record, enableSorting: false, accessorFn: row => title && display(title, row.values) || row.id },
+    { id: 'record', header: record, enableSorting: false, accessorFn: caption },
     { id: 'deleted', header: deleted, enableSorting: false, cell: ({ row: { original } }) =>
       <time dateTime={original.deletedAt}>{new Date(original.deletedAt).toLocaleString(locale, { timeZone })}</time> },
     { id: 'actions', header: actions, enableSorting: false, cell: ({ row: { original } }) => {
@@ -230,19 +251,18 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
           <ButtonControl label={permanent} appearance={destructive} onClick={() => confirm(original)} />}
       </fieldset>
     } },
-  ], [record, title, deleted, locale, timeZone, actions, grants, schema, dark, csrfToken, refresh, busy, permanent, canEmpty, destructive])
+  ], [record, caption, deleted, locale, timeZone, actions, grants, schema, dark, csrfToken, refresh, busy, permanent, canEmpty, destructive])
   const confirmedTarget = canEmpty && target && !page.isError && (target === 'all' ||
     grants?.some(r => r.id === target.id && r.version === target.version && r.actions.includes('purge')))
-  return <section className="flex-1 overflow-auto p-3">
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">{t('trash')}</h2>
-      {canEmpty && <ButtonControl label={t('emptyTrash')} appearance={destructive} disabled={busy || page.isError || !page.data?.items.length}
+  return <section className="flex min-h-0 flex-1 flex-col shell-inset">
+    <TrashToolbar dark={dark} value={query} onSearch={value => { setOffset(0); setQuery(value) }}>
+      {canEmpty && <ButtonControl label={t('emptyTrash')} appearance={{ ...destructive, size: 'sm', fontSize: 'sm' }} disabled={busy || page.isError || !rows.length}
         onClick={() => confirm('all')} />}
-    </header>
+    </TrashToolbar>
     <p className="my-2 text-sm text-muted">{t('retention')}</p>
     {target && confirmedTarget && <MessageDialog open dark={dark} tone="error" title={target === 'all' ? t('emptyTrash') : permanent}
       description={target === 'all' ? i18n._('crm.emptyTrashWarning', { object: item.pluralLabel || item.label || schema.object }) :
-        i18n._('crm.purgeWarning', { record: title && display(title, target.values) || target.id })}
+        i18n._('crm.purgeWarning', { record: caption(target) })}
       cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
       confirm={{ label: t('confirm'), onClick: () => {
         if (busy) return
@@ -258,9 +278,15 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
     </> : current ? <PurgeProgress dark={dark} report={current} /> :
       purge.isSuccess && <Alert dark={dark} tone="success" title={t('purged')} />}
     {(page.isError || permissions.isError) && <Alert dark={dark} title={problem(page.error ?? permissions.error)} tone="error" />}
-    {page.data && <RecordTable data={page.data.items} rowId={row => row.id}
-      columns={columns} label={t('trash')} emptyLabel={t('empty')} />}
-    <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={busy || !offset} onClick={() => setOffset(offset - 50)} />
-    <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={busy || page.data?.items.length !== 50} onClick={() => setOffset(offset + 50)} />
+    <div className="min-h-0 overflow-auto">
+      {page.data && <RecordTable data={rows} rowId={row => row.id} columns={columns} label={t('trash')}
+        emptyLabel={!term ? t('empty') : page.hasNextPage ? t('trashPartial') : searchLabels(locale)('empty')} />}
+    </div>
+    <div className="flex shrink-0 flex-wrap items-center gap-1">
+      <ButtonControl label={t('back')} appearance={{ ...action, size: 'md' }} disabled={busy || !offset} onClick={() => setOffset(offset - pageSize)} />
+      <ButtonControl label={t('forward')} appearance={{ ...action, size: 'md' }} disabled={busy || !next} onClick={() => setOffset(offset + pageSize)} />
+      {term && !next && page.hasNextPage && <ButtonControl label={t('searchMoreTrash')} appearance={dialogSecondary(dark)}
+        disabled={busy || page.isFetching} onClick={() => void page.fetchNextPage()} />}
+    </div>
   </section>
 }

@@ -38,6 +38,8 @@
   "crm.purge": "Delete permanently",
   "crm.purgeWarning": "Permanently delete “{record}”? This cannot be undone. You will no longer be able to restore this record from the trash.",
   "crm.emptyTrash": "Empty trash",
+  "crm.searchMoreTrash": "Search more records",
+  "crm.trashPartial": "No matches in the loaded records",
   "crm.emptyTrashWarning": "Permanently delete all records in the trash for “{object}”, across all pages and regardless of filters? This cannot be undone. If the job stops, records already deleted cannot be restored.",
   "crm.emptyingTrash": "Emptying trash",
   "crm.trashAlreadyEmpty": "Trash was already empty.",

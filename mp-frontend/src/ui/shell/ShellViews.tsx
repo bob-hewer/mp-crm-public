@@ -8,7 +8,7 @@ import { defaultAppearance } from '../control-appearance'
 import { MoreButton } from '../MoreButton'
 import { useLabels as usePrimitiveLabels } from '../primitive-preview'
 import { CalendarToolbarContext, nextViewName, ViewTabList, viewTabButton } from '../ViewTabs'
-import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
+import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../SortableViewTab'
 import type { ShellContext } from './ShellChrome'
 import { RemoveView, ViewEditor } from './ShellForms'
 import { sectionOf } from './shell-labels'
@@ -17,25 +17,6 @@ import { availableKinds, newView, type ShellView, type useShellViews } from './s
 
 const icons = { table: IconTable, list: IconList, kanban: IconLayoutKanban, calendar: IconCalendarMonth }
 type Editor = { initial: ShellView; mode: 'rename' | 'copy' | 'edit' } | { mode: 'remove' }
-
-function ShellTab({ context, item, index, active, moveTab, actions }: {
-  context: ShellContext
-  item: ShellView
-  index: number
-  active: boolean
-  moveTab: (id: string, index: number) => void
-  actions: ReactNode
-}) {
-  const { t, viewer } = context
-  const Icon = icons[item.kind]
-  const name = item.name ?? t(item.kind)
-  const shared = item.scope === 'shared' || item.recipients.length > 0
-  return (
-    <SortableViewTab index={index} moveTab={moveTab} value={item.id} name={name} icon={Icon} active={active}
-      description={shared ? t(item.owner !== viewer ? 'otherView' : item.scope === 'shared' ? 'sharedView' : 'shareWith') : undefined}
-      actions={actions} />
-  )
-}
 
 export function ShellViews({ context, object, views, createAction, children }: {
   context: ShellContext
@@ -51,6 +32,16 @@ export function ShellViews({ context, object, views, createAction, children }: {
   const [editor, setEditor] = useState<Editor>()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendar = view.kind === 'calendar'
+  const { visible, moveTab, overflow } = viewTabLayout({
+    active: view.id, select, reorder: views.reorderTabs, overflowLabel: crm ? t('otherViews') : undefined,
+    items: tabs.map(item => {
+      const shared = item.scope === 'shared' || item.recipients.length > 0
+      return {
+        value: item.id, name: item.name ?? t(item.kind), icon: icons[item.kind],
+        description: shared ? t(item.owner !== viewer ? 'otherView' : item.scope === 'shared' ? 'sharedView' : 'shareWith') : undefined,
+      }
+    }),
+  })
 
   const items = availableKinds(object).map(kind => {
     const Icon = icons[kind]
@@ -85,14 +76,12 @@ export function ShellViews({ context, object, views, createAction, children }: {
   return (
     <Tabs.Root value={view.id} onValueChange={id => { if (typeof id === 'string') select(id) }}
       className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <SortableViewTabs moveTab={views.moveTab}>
+      <SortableViewTabs moveTab={moveTab}>
         <ViewTabList reveal={view.id} data-shell="views" label={t('views')} endActions={createAction}
           variant={crm ? 'subtle-pill' : 'underline'} calendarRef={calendar ? setToolbar : undefined} dark={dark}
-          menu={menu} add={crm ? undefined : { label: t('addView'), items }}>
-          {tabs.map((item, index) => (
-            <ShellTab key={item.id} context={context} item={item} index={index} active={item.id === view.id}
-              moveTab={views.moveTab} actions={actions} />
-          ))}
+          menu={menu} overflow={overflow} add={crm ? undefined : { label: t('addView'), items }}>
+          {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
+            index={index} active={tab.value === view.id} moveTab={moveTab} actions={actions} />)}
         </ViewTabList>
       </SortableViewTabs>
       {tabs.map(tab => (

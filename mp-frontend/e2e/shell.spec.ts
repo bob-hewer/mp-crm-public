@@ -6,13 +6,13 @@ test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated story fixtures are on
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/e2e/components.html?shell')
-  await expect(header(page).getByRole('heading', { level: 1 })).toHaveText('Сделки')
+  await expect(title(page)).toHaveText('Сделки')
   await page.evaluate(() => document.fonts.ready)
 })
 
 const rail = (page: Page) => page.locator('[data-shell=rail]')
 const menu = (page: Page) => page.locator('[data-shell=menu]')
-const header = (page: Page) => page.locator('[data-shell=header]')
+const title = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 })
 const button = (parent: Locator, name: string) => parent.getByRole('button', { name, exact: true })
 const search = (page: Page) => page.locator('input[role=combobox]').filter({ visible: true })
 
@@ -41,42 +41,36 @@ async function checkEllipsis(action: Locator) {
   await expect(action).toHaveCSS('background-color', transparent)
 }
 
-test('the rail and header actions are ordered with search, notifications and the viewer avatar', async ({ page }) => {
+test('the rail hosts notifications and the sidebar ends with the viewer’s account', async ({ page }) => {
   await expect(rail(page)).toHaveCSS('width', '64px')
   await expect(page.locator('[data-shell=logo]')).toHaveCSS('height', '64px')
   await expect(menu(page)).toHaveCSS('width', '260px')
-  await expect(header(page)).toHaveCSS('height', '48px')
   await expect(menu(page)).not.toHaveCSS('box-shadow', 'none')
-  const title = header(page).getByRole('heading', { level: 1 })
-  const parent = header(page).getByRole('link', { name: 'CRM' })
-  await expect(title).toHaveCSS('font-size', await parent.evaluate(node => getComputedStyle(node).fontSize))
-  await expect(title).toHaveCSS('font-weight', '700')
+  await expect(page.locator('[data-shell=header]')).toHaveCount(0)
+  await expect(title(page)).toHaveCSS('clip-path', 'inset(50%)')
+  await expect(button(viewTabs(page), 'Поиск')).toBeVisible()
+  await expect(button(rail(page), 'Поиск')).toHaveCount(0)
   const bar = (await rail(page).boundingBox())!
-  for (const [region, names, axis] of [
-    [rail(page), ['CRM', 'Задачи', 'Календарь', 'Обновления', 'Чаты', 'Справка', 'Корзина', 'Настройки'], 'y'],
-    [header(page), ['Поиск', 'Уведомления', 'Меню пользователя'], 'x'],
-  ] as const) {
-    let previous = -1
-    for (const [index, name] of names.entries()) {
-      const action = button(region, name)
-      await expect(action).toBeVisible()
-      const box = (await action.boundingBox())!
-      if (axis === 'y') {
-        expect(box.width).toBe(box.height)
-        const offset = index < 3 ? index * 64 : bar.height - (names.length - index) * 64
-        expect(box).toMatchObject({ x: bar.x, y: bar.y + offset, width: 64 })
-        await expect(action).toHaveCSS('border-radius', '0px')
-      } else {
-        expect(box).toMatchObject({ width: 32, height: 32 })
-      }
-      expect(box[axis]).toBeGreaterThan(previous)
-      previous = box[axis]
-    }
+  const names = ['CRM', 'Задачи', 'Календарь', 'Уведомления', 'Обновления', 'Чаты', 'Справка', 'Корзина', 'Настройки']
+  for (const [index, name] of names.entries()) {
+    const action = button(rail(page), name)
+    await expect(action).toBeVisible()
+    const offset = index < 3 ? index * 64 : bar.height - (names.length - index) * 64
+    expect(await action.boundingBox()).toEqual({ x: bar.x, y: bar.y + offset, width: 64, height: 64 })
+    await expect(action).toHaveCSS('border-radius', '0px')
   }
 
-  await expect(header(page).locator('img')).toHaveCount(0)
-  const account = button(header(page), 'Меню пользователя')
-  await expect(account).toHaveText('АЖ')
+  const account = button(menu(page), 'Меню пользователя')
+  await expect(account.locator('img')).toHaveCount(0)
+  await expect(account.getByText('АЖ', { exact: true })).toBeVisible()
+  await expect(account.getByText(records.contact1)).toBeVisible()
+  await expect(account).toHaveAccessibleDescription(records.contact1)
+  const box = (await account.boundingBox())!
+  expect(box.width).toBeGreaterThan(box.height)
+  expect(box.width).toBeLessThan(236)
+  expect(box.height).toBe(32)
+  await expect(account.locator('svg')).toHaveCount(1)
+  expect(box.y + box.height).toBeGreaterThan(bar.height - 20)
   await account.click()
   const profile = page.getByRole('dialog', { name: 'Меню пользователя' })
   await expect(profile.getByRole('radio', { name: 'Русский' })).toBeVisible()
@@ -86,7 +80,7 @@ test('the rail and header actions are ordered with search, notifications and the
     const theme = profile.getByRole('radiogroup', { name: 'Тема' }).getByRole('radio').nth(mode)
     await theme.click()
     await expect(theme).toBeChecked()
-    const bg = await header(page).evaluate(node => getComputedStyle(node).backgroundColor)
+    const bg = await menu(page).evaluate(node => getComputedStyle(node).backgroundColor)
     await expect(profile).toHaveCSS('background-color', bg)
     for (const track of await profile.getByRole('radiogroup').all()) {
       await expect(track).not.toHaveCSS('background-color', bg)
@@ -97,11 +91,12 @@ test('the rail and header actions are ordered with search, notifications and the
   await expect(profile).toBeHidden()
 
   await button(menu(page), 'Контакты').click()
-  await expect(header(page)).toContainText('Контакты')
+  await expect(title(page)).toHaveText('Контакты')
   await button(rail(page), 'Задачи').hover()
   await expect(page.getByRole('tooltip')).toHaveText('Задачи')
   await button(rail(page), 'Задачи').click()
-  await expect(header(page)).toContainText('Задачи')
+  await expect(title(page)).toHaveText('Мои задачи')
+  await expect(button(viewTabs(page), 'Поиск')).toBeVisible()
   await expect(button(menu(page), 'Контакты')).toHaveCount(0)
   await button(rail(page), 'Календарь').click()
   const source = menu(page).getByRole('checkbox').first()
@@ -124,7 +119,7 @@ test('dragging the menu through its collapse threshold and back keeps a usable k
   await expect(grip).toHaveAttribute('aria-orientation', 'vertical')
   await drag(-200)
   await expect(menu(page)).toHaveCSS('width', '48px')
-  await expect(header(page)).toHaveCSS('height', '48px')
+  await expect.poll(async () => (await viewTabs(page).boundingBox())!.y).toBe(0)
   await expect(button(menu(page), 'Развернуть меню')).toBeVisible()
   await drag(240)
   const width = (await menu(page).boundingBox())!.width
@@ -139,81 +134,81 @@ test('dragging the menu through its collapse threshold and back keeps a usable k
   await expect(menu(page)).toHaveCSS('width', width + 'px')
 })
 
-test('search previews five matches per group and opens the complete filtered set for each scope', async ({ page }) => {
+test('view search filters the current table and offers five other matches plus all results', async ({ page }) => {
   const list = page.getByRole('listbox')
-  const rows = page.getByRole('table').locator('tbody tr')
-  for (const scope of ['Сделки', 'Другие объекты']) {
-    await button(header(page), 'Поиск').click()
-    await expect(search(page)).toBeFocused()
-    await expect(list).toBeHidden()
-    await search(page).fill('студия')
-    const groups = list.getByRole('group')
-    await expect(groups).toHaveCount(2)
-    for (const [index, title] of ['Сделки', 'Другие объекты'].entries()) {
-      const group = groups.nth(index)
-      await expect(group).toHaveAccessibleName(title)
-      await expect(group.locator('[data-search-record]')).toHaveCount(5)
-      await expect(group.getByRole('option', { name: /Все результаты/ })).toHaveCount(1)
-    }
-    await list.getByRole('group', { name: scope }).getByRole('option', { name: /Все результаты/ }).click()
-    await expect(list).toBeHidden()
-    if (scope === 'Сделки') {
-      await expect(rows).toHaveCount(6)
-      await expect(rows.last()).toContainText(records.deal6)
-      await button(menu(page), 'Сделки').click()
-    } else {
-      await expect(rows.filter({ hasText: records.contact6 }).first()).toBeVisible()
-      await expect(rows.filter({ hasText: records.deal1 })).toHaveCount(0)
-    }
-  }
+  const rows = page.locator('main tbody tr')
+  await button(viewTabs(page), 'Поиск').click()
+  await expect(search(page)).toBeFocused()
+  await expect(list).toBeHidden()
+  await search(page).fill('студия')
+  await expect(rows).toHaveCount(6)
+  await expect(rows.last()).toContainText(records.deal6)
+  const suggestions = list.locator('[data-search-record]')
+  await expect(suggestions).toHaveCount(5)
+  await expect(suggestions.first()).toContainText(records.contact1)
+  await expect(suggestions.filter({ hasText: records.deal1 })).toHaveCount(0)
+  await list.getByRole('option', { name: /Все результаты/ }).click()
+  await expect(title(page)).toHaveText('Результаты поиска · студия')
+  await expect(list).toBeHidden()
+  await expect(rows.filter({ hasText: records.contact6 }).first()).toBeVisible()
+  await expect(rows.filter({ hasText: records.deal1 })).toHaveCount(1)
+  await expect(button(rail(page), 'Поиск')).toHaveCount(0)
+  await button(menu(page), 'Сделки').click()
+  await expect(rows).toHaveCount(8)
+  await expect(button(viewTabs(page), 'Поиск')).toBeVisible()
 })
 
-test('header search with a compact menu supports keyboard selection and the breadcrumb returns to the object', async ({ page }) => {
+test('view search keeps a query on blur, resets on Escape and opens another object with Enter', async ({ page }) => {
   await button(menu(page), 'Свернуть меню').click()
   await expect(menu(page)).toHaveCSS('width', '48px')
-  const trigger = button(header(page), 'Поиск')
+  const trigger = button(viewTabs(page), 'Поиск')
   await trigger.click()
   await expect(search(page)).toBeFocused()
   await search(page).fill('zzz-no-match')
   await expect(page.getByText(records.empty).first()).toBeVisible()
-  await search(page).press('Escape')
-  await expect(search(page)).toHaveValue('zzz-no-match')
+  await search(page).blur()
   await expect(page.getByRole('listbox')).toBeHidden()
-  await search(page).fill('')
+  await expect(search(page)).toHaveValue('zzz-no-match')
+  await search(page).focus()
+  await expect(search(page)).toHaveAttribute('aria-expanded', 'true')
+  await search(page).press('Escape')
+  await expect(search(page)).toHaveAttribute('aria-expanded', 'false')
   await search(page).press('Escape')
   await expect(trigger).toBeFocused()
+  await expect(page.locator('main tbody tr')).toHaveCount(8)
   await trigger.click()
-  await search(page).fill('запись девять песен')
-  await expect(page.getByRole('option').filter({ hasText: records.deal1 })).toBeVisible()
+  await search(page).fill('соня левина')
+  await expect(page.getByRole('option').filter({ hasText: records.contact3 })).toBeVisible()
   await search(page).press('Enter')
-  await expect(header(page).getByRole('heading', { level: 1 })).toHaveText(records.deal1)
-  await header(page).getByRole('link', { name: 'Сделки' }).click()
-  await expect(page.getByRole('table').getByRole('button', { name: records.deal1 })).toBeVisible()
-  await expect(header(page)).not.toContainText(records.deal1)
+  await expect(title(page)).toHaveText(records.contact3)
+  await expect(viewTabs(page)).toHaveCount(0)
+  await expect(button(rail(page), 'Поиск')).toHaveCount(0)
+  await button(menu(page), 'Контакты').click()
+  await expect(button(page.getByRole('table'), records.contact3)).toBeVisible()
+  await expect(title(page)).toHaveText('Контакты')
 })
 
-test('the table and view pills align with the header and keep independent vertical spacing', async ({ page }) => {
+test('the table and view pills align at the top and keep independent vertical spacing', async ({ page }) => {
   const table = page.getByRole('table')
-  const top = (await header(page).boundingBox())!
+  const top = (await page.getByTestId('work-area').boundingBox())!
   const bar = (await page.locator('[data-shell=views]').boundingBox())!
-  expect(bar).toMatchObject({ x: top.x, y: top.y + top.height, width: top.width, height: 40 })
-  const inset = { x: top.x + 10, y: bar.y + bar.height, width: top.width - 20 }
+  expect(bar).toMatchObject({ x: top.x, y: 0, width: top.width, height: 40 })
+  const inset = { x: top.x + 10, y: bar.y + bar.height + 5, width: top.width - 20 }
   const pills = viewTabs(page).getByRole('tablist').locator('..')
   await expect.poll(() => pills.boundingBox()).toMatchObject({ x: inset.x })
   await expect(viewTabs(page)).toHaveCSS('border-bottom-width', '0px')
-  const expectHeaderPadding = async (padding: string) => {
-    await expect(header(page)).toHaveCSS('padding-left', padding)
-    await expect(header(page)).toHaveCSS('padding-right', padding)
-    await expect(header(page)).toHaveCSS('height', '48px')
+  const expectTabPadding = async (padding: string) => {
+    await expect(viewTabs(page)).toHaveCSS('padding-left', padding)
+    await expect(viewTabs(page)).toHaveCSS('padding-right', padding)
+    await expect.poll(async () => (await viewTabs(page).boundingBox())!.y).toBe(0)
   }
-  await expectHeaderPadding('10px')
-  await expect(header(page)).toHaveCSS('border-bottom-width', '1px')
+  await expectTabPadding('10px')
   await expect(table).toHaveCSS('border-top-width', '0px')
   await expect.poll(() => table.boundingBox()).toMatchObject(inset)
   const area = page.getByTestId('work-area').locator('.shell-inset')
-  await expect(area).toHaveCSS('padding-top', '0px')
+  await expect(area).toHaveCSS('padding-top', '5px')
   await expect(area).toHaveCSS('padding-bottom', '5px')
-  await expect(area).toHaveCSS('background-color', await header(page).evaluate(node => getComputedStyle(node).backgroundColor))
+  await expect(area).toHaveCSS('background-color', await viewTabs(page).evaluate(node => getComputedStyle(node).backgroundColor))
   const pager = page.getByRole('navigation', { name: 'Страницы записей' })
   await expect(area.locator('[data-table-frame]')).toHaveCSS('border-radius', '8px')
   await expect(pager).toContainText('Всего записей')
@@ -221,9 +216,9 @@ test('the table and view pills align with the header and keep independent vertic
 
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
-  await panel.getByRole('tab', { name: 'Шапка' }).click()
-  await panel.getByRole('slider', { name: 'Боковые отступы шапки' }).press('ArrowRight')
-  await expectHeaderPadding('11px')
+  await panel.getByRole('tab', { name: 'Вкладки' }).click()
+  await panel.getByRole('slider', { name: 'Боковые отступы панели' }).press('ArrowRight')
+  await expectTabPadding('11px')
   await expect.poll(() => table.boundingBox()).toMatchObject(inset)
 
   await panel.getByRole('tab', { name: 'Общее' }).click()
@@ -233,8 +228,9 @@ test('the table and view pills align with the header and keep independent vertic
   })
   await expect(area).toHaveCSS('padding-bottom', '5px')
   await panel.getByRole('slider', { name: 'Вертикальные отступы рабочей области' }).press('ArrowRight')
+  await expect(area).toHaveCSS('padding-top', '6px')
   await expect(area).toHaveCSS('padding-bottom', '6px')
-  await expectHeaderPadding('11px')
+  await expectTabPadding('11px')
   await expect(table).toHaveCSS('border-top-width', '0px')
   await page.keyboard.press('Escape')
   for (const name of ['Список', 'Канбан', 'Календарь']) {
@@ -243,16 +239,16 @@ test('the table and view pills align with the header and keep independent vertic
     await expect(area).toHaveCSS('padding-left', '11px')
   }
   await viewTab(page, 'Таблица').click()
-  await expect(area).toHaveCSS('padding-top', '0px')
+  await expect(area).toHaveCSS('padding-top', '6px')
 })
 
 test('floating settings preserve layout, synchronize the logo and toggle updates and theme', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  const layout = await header(page).boundingBox()
+  const layout = await viewTabs(page).boundingBox()
   const background = await rail(page).evaluate(node => getComputedStyle(node).backgroundColor)
   const menuBackground = await menu(page).evaluate(node => getComputedStyle(node).backgroundColor)
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
-  await expect.poll(() => header(page).boundingBox()).toEqual(layout)
+  await expect.poll(() => viewTabs(page).boundingBox()).toEqual(layout)
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
   await panel.getByRole('slider', { name: 'Ширина панели разделов' }).press('End')
   await expect(rail(page)).toHaveCSS('width', '128px')
@@ -287,20 +283,19 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
     sizes: {
       rail: 64, railButton: 64, railIcon: 25, railGap: 0,
       menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
-      header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
-      searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, sideGutter: 10, gutter: 5, border: 1,
+      searchWidth: 440, searchMaxHeight: 600, popupWidth: 320, sideGutter: 10, gutter: 5,
     },
     colors: {
       light: {
         railBg: { palette: 'slate', shade: '950' },
         railHover: { palette: 'slate', shade: '900' }, railActive: { palette: 'slate', shade: '800' },
         page: { palette: 'neutral', shade: '100' }, menuBg: { palette: 'neutral', shade: 'white' },
-        headerBg: { palette: 'neutral', shade: 'white' }, recordHeaderInk: { palette: 'neutral', shade: '700' },
+        tabBg: { palette: 'neutral', shade: 'white' }, recordHeaderInk: { palette: 'neutral', shade: '700' },
       },
       dark: {
         railBg: { palette: 'slate', shade: '950' },
         railHover: { palette: 'slate', shade: '800' }, railActive: { palette: 'slate', shade: '900' },
-        menuBg: { palette: 'slate', shade: '900' }, headerBg: { palette: 'slate', shade: '950' },
+        menuBg: { palette: 'slate', shade: '900' }, tabBg: { palette: 'slate', shade: '950' },
       },
     },
     updates: true,
@@ -310,7 +305,7 @@ test('floating settings preserve layout, synchronize the logo and toggle updates
 test('palette roles preserve each shade, direct colors and the other theme across previews', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
-  const title = header(page).getByRole('heading', { level: 1 })
+  const initials = button(menu(page), 'Меню пользователя').getByText('АЖ', { exact: true })
   const logo = page.locator('[data-shell=logo] span').first()
   const color = (node: Locator) => node.evaluate(el => getComputedStyle(el).color)
   const background = (node: Locator) => node.evaluate(el => getComputedStyle(el).backgroundColor)
@@ -320,7 +315,7 @@ test('palette roles preserve each shade, direct colors and the other theme acros
   const assign = (name: string, target: string) =>
     panel.getByRole('combobox', { name: name + ' · Источник цвета' }).selectOption(target)
   const railBackground = await background(rail(page))
-  const original = await color(title)
+  const original = await color(initials)
   const originalLogo = await color(logo)
 
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
@@ -329,17 +324,17 @@ test('palette roles preserve each shade, direct colors and the other theme acros
   await choose('Neutral', 'stone')
   await expect(rail(page)).toHaveCSS('background-color', railBackground)
   await choose('Primary', 'teal')
-  await expect(title).not.toHaveCSS('color', original)
+  await expect(initials).not.toHaveCSS('color', original)
   await expect(logo).not.toHaveCSS('color', originalLogo)
   const logoColor = await color(logo)
-  const primaryColor = await color(title)
+  const primaryColor = await color(initials)
   expect(primaryColor).not.toBe(logoColor)
 
-  await group('Шапка')
-  await assign('Текущая страница', 'role.secondary')
-  await button(panel, 'Текущая страница · slate-600').click()
+  await group('Общее')
+  await assign('Инициалы', 'role.secondary')
+  await button(panel, 'Инициалы · slate-600').click()
   await choose('Secondary', 'violet')
-  await expect(title).toHaveCSS('color', await background(button(panel, 'Текущая страница · violet-600')))
+  await expect(initials).toHaveCSS('color', await background(button(panel, 'Инициалы · violet-600')))
   await expect(logo).toHaveCSS('color', logoColor)
   await group('Меню')
   await assign('Логотип', 'teal')
@@ -361,11 +356,11 @@ test('palette roles preserve each shade, direct colors and the other theme acros
     roles: { light: { neutral: 'stone', primary: 'teal', secondary: 'violet' } },
     colors: {
       light: {
-        crumb: { role: 'secondary', palette: 'violet', shade: '600' },
+        avatar: { role: 'secondary', palette: 'violet', shade: '600' },
         logo: { palette: 'teal', shade: '600' },
         railBg: { palette: 'slate', shade: '950' },
       },
-      dark: { crumb: { role: 'primary', palette: 'blue', shade: '500' } },
+      dark: { avatar: { role: 'primary', palette: 'blue', shade: '500' } },
     },
   })
 
@@ -377,55 +372,60 @@ test('palette roles preserve each shade, direct colors and the other theme acros
   await page.goto('/e2e/components.html?shell')
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   await button(panel, 'Сбросить всё').click()
-  await expect(title).toHaveCSS('color', original)
+  await expect(initials).toHaveCSS('color', original)
   await expect(logo).toHaveCSS('color', originalLogo)
 })
 
-test('the compact menu and header keep equal dimensions on narrow screens', async ({ page }) => {
+test('the compact menu and view actions stay accessible on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 })
   await expect(menu(page)).toHaveCSS('width', '48px')
-  await expect(header(page)).toHaveCSS('height', '48px')
+  await expect.poll(async () => (await viewTabs(page).boundingBox())!.y).toBe(0)
   const views = page.locator('[data-shell=views]')
   await expect(button(views, 'Новая запись')).toBeInViewport({ ratio: 1 })
+  await expect(button(views, 'Поиск')).toBeInViewport({ ratio: 1 })
+  await expect(button(rail(page), 'Уведомления')).toBeInViewport({ ratio: 1 })
+  const account = button(menu(page), 'Меню пользователя')
+  await expect(account).toHaveAccessibleDescription(records.contact1)
+  await expect(account).toHaveText('АЖ')
   await expect.poll(() => page.getByRole('table').boundingBox()).toMatchObject({
-    x: 64 + 48 + 10, y: await views.evaluate(node => node.getBoundingClientRect().bottom),
+    x: 64 + 48 + 10, y: await views.evaluate(node => node.getBoundingClientRect().bottom + 5),
   })
-  await button(header(page), 'Меню пользователя').click()
+  await button(menu(page), 'Меню пользователя').click()
   await page.keyboard.press('Escape')
   await addView(page, 'Список')
   await expect(button(views, 'Настройки представления')).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId('work-area').locator('.shell-inset')).toHaveCSS('padding-top', '5px')
 })
 
-test('small windows keep a readable title and all header controls with the largest panel dimensions', async ({ page }) => {
+test('small windows keep access to the account, search and records at maximum sidebar sizes', async ({ page }) => {
   await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
   for (const [tab, name] of [
     ['Разделы', 'Ширина панели разделов'], ['Меню', 'Ширина свёрнутого меню'],
-    ['Шапка', 'Высота верхней панели'], ['Шапка', 'Кнопки верхней панели'],
   ]) {
     await panel.getByRole('tab', { name: tab, exact: true }).click()
     await panel.getByRole('slider', { name, exact: true }).press('End')
   }
   await page.keyboard.press('Escape')
-  const title = header(page).getByRole('heading', { level: 1 })
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 690 })
     await expect(menu(page)).toHaveCSS('width', '84px')
-    await expect(header(page)).toHaveCSS('height', '128px')
-    expect(await title.evaluate(node => node.clientWidth >= node.scrollWidth && node.clientWidth > 0)).toBe(true)
-    for (const action of await header(page).getByRole('button').all()) {
-      const box = (await action.boundingBox())!
-      expect(box.width).toBe(box.height)
-      expect(box.x + box.width).toBeLessThanOrEqual(width)
+    await expect(title(page)).toHaveAccessibleName('Сделки')
+    for (const action of [
+      button(menu(page), 'Меню пользователя'), button(viewTabs(page), 'Поиск'), button(viewTabs(page), 'Новая запись'),
+    ]) {
+      await expect(action).toBeInViewport({ ratio: 1 })
     }
+    await button(rail(page), 'Уведомления').click()
+    await expect(page.getByText('Новых уведомлений нет', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
   }
   await button(page.getByRole('table'), records.deal1).click()
-  await expect(title).toHaveText(records.deal1)
-  const back = header(page).getByRole('link', { name: 'Сделки' })
-  expect((await back.boundingBox())!.width).toBeGreaterThanOrEqual(16)
+  await expect(title(page)).toHaveText(records.deal1)
+  const back = button(menu(page), 'Сделки')
+  await expect(back).toBeInViewport({ ratio: 1 })
   await back.click()
-  await expect(title).toHaveText('Сделки')
+  await expect(title(page)).toHaveText('Сделки')
 })
 
 test('calendar sources filter records and keep the same checks in the compact menu', async ({ page }) => {
@@ -458,13 +458,13 @@ test('calendar sources filter records and keep the same checks in the compact me
 test('the account menu switches language without losing the open record', async ({ page }) => {
   await button(menu(page), 'Контакты').click()
   await button(page.getByRole('table'), records.contact3).click()
-  await button(header(page), 'Меню пользователя').click()
+  await button(menu(page), 'Меню пользователя').click()
   await page.getByRole('radio', { name: 'English' }).click()
   await page.keyboard.press('Escape')
-  await expect(header(page).getByRole('heading', { level: 1 })).toHaveText(english.contact3)
-  await header(page).getByRole('link', { name: 'Contacts' }).click()
+  await expect(title(page)).toHaveText(english.contact3)
+  await button(menu(page), 'Contacts').click()
   await expect(button(page.getByRole('table'), english.contact3)).toBeVisible()
-  await button(header(page), 'Notifications').click()
+  await button(rail(page), 'Notifications').click()
   await expect(page.getByText('No new notifications', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await button(rail(page), 'Chats').click()
@@ -532,6 +532,7 @@ test('CRM view tabs share a single trailing menu and switch the same records wit
   expect(await table.boundingBox()).toEqual(before)
   const dots = (await settings.boundingBox())!
   const last = (await viewTab(page, 'Календарь').boundingBox())!
+  expect(dots.width).toBe(23)
   expect(dots.x).toBe(last.x + last.width)
   expect((await list.boundingBox())!.x).toBe(before!.x + before!.width)
   await page.mouse.move(10, 10)
@@ -575,7 +576,7 @@ test('CRM view tabs share a single trailing menu and switch the same records wit
   await expect(page.getByRole('region', { name: 'Календарь' }).locator('[data-date][aria-current=date]')).toHaveCount(1)
   await button(page.locator('main'), records.deal1).click()
   await expect(viewTabs(page)).toHaveCount(0)
-  await header(page).getByRole('link', { name: 'Сделки' }).click()
+  await button(menu(page), 'Сделки').click()
   await expect(viewTab(page, 'Календарь')).toHaveAttribute('aria-selected', 'true')
   await viewTab(page, 'Список').click()
   await expect(page.locator('main [data-group]')).toHaveCount(3)
@@ -618,10 +619,11 @@ test('new tabs use the object’s available layouts and unique localized names',
   await page.keyboard.press('Escape')
   await button(page.getByRole('dialog'), 'Отмена').click()
   await addView(page, 'Канбан', 'Канбан 3')
+  await expect(button(viewTabs(page), 'Другие представления')).toHaveCount(0)
   await button(menu(page), 'Проекты').click()
   await addView(page, 'Календарь')
   await expect(page.getByRole('region', { name: 'Календарь' })).toBeVisible()
-  await button(header(page), 'Меню пользователя').click()
+  await button(menu(page), 'Меню пользователя').click()
   await page.getByRole('radio', { name: 'English' }).click()
   await page.keyboard.press('Escape')
   await button(viewTabs(page), 'View settings').press('Enter')
@@ -632,6 +634,11 @@ test('new tabs use the object’s available layouts and unique localized names',
   await expect(page.getByRole('menuitem', { name: 'List' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(viewTab(page, 'List 2')).toHaveAttribute('aria-selected', 'true')
+  await expect(viewTabs(page).getByRole('tab')).toHaveCount(5)
+  await button(viewTabs(page), 'Other views').click()
+  await page.getByRole('menuitem', { name: 'Календарь 2' }).click()
+  await expect(viewTab(page, 'Календарь 2')).toHaveAttribute('aria-selected', 'true')
+  await expect(viewTab(page, 'List 2')).toHaveCount(0)
 })
 
 test('the active tab keeps its settings on screen after resizing and renaming', async ({ page }) => {
@@ -690,7 +697,7 @@ test('personal views retain distinct filters, sorting and selection per object a
 })
 
 async function switchViewer(page: Page, value: string) {
-  await button(header(page), 'Меню пользователя').click()
+  await button(menu(page), 'Меню пользователя').click()
   const profile = button(page.getByRole('dialog'), 'Профиль')
   if (await profile.getAttribute('aria-expanded') === 'false') await profile.click()
   await choose(page, 'Пользователь в примере', value)
@@ -750,7 +757,8 @@ test('a shared preset and a targeted personal view have different audiences', as
   await dialog.getByRole('checkbox', { name: records.contact3 }).click()
   await button(dialog, 'Сохранить').click()
   await switchViewer(page, records.contact3)
-  await viewTab(page, 'Для двоих').click()
+  await button(viewTabs(page), 'Другие представления').click()
+  await page.getByRole('menuitem', { name: 'Для двоих' }).click()
   await viewMenu(page, 'Для двоих')
   await expect(page.getByRole('menuitem')).toHaveText(['Добавить', 'Сохранить личную копию'])
   await page.getByRole('menuitem', { name: 'Сохранить личную копию' }).click()
@@ -777,15 +785,15 @@ test('the view bar command creates a local record across views, separately from 
   await actions[2].click()
   await dialog.getByRole('textbox', { name: 'Название' }).fill('Новая заявка')
   await button(dialog, 'Создать').click()
-  await expect(header(page).getByRole('heading', { level: 1 })).toHaveText('Новая заявка')
-  await header(page).getByRole('link', { name: 'Сделки' }).click()
+  await expect(title(page)).toHaveText('Новая заявка')
+  await button(menu(page), 'Сделки').click()
   await expect(page.locator('main tbody tr')).toHaveCount(9)
   await viewTab(page, 'Список').click()
   await expect(button(page.locator('main'), 'Новая заявка')).toBeVisible()
   await expect(viewTabs(page).getByRole('tab')).toHaveCount(4)
 })
 
-test('both settings categories expose live tab tokens and reset them without moving the header', async ({ page }) => {
+test('both settings categories expose live tab tokens and reset them at the top of the workspace', async ({ page }) => {
   await button(page.locator('body'), 'Открыть настройки макета').click()
   const panel = page.getByRole('complementary', { name: 'Настройки макета' })
   const tabs = panel.getByRole('tab', { name: 'Вкладки' })
@@ -809,7 +817,7 @@ test('both settings categories expose live tab tokens and reset them without mov
   await expect(viewTabs(page)).toHaveCSS('background-color', await target.evaluate(node => getComputedStyle(node).backgroundColor))
   await button(panel, 'Сбросить всё').click()
   await expect(viewTabs(page)).toHaveCSS('height', '40px')
-  await expect(header(page)).toHaveCSS('height', '48px')
+  await expect.poll(async () => (await viewTabs(page).boundingBox())!.y).toBe(0)
 })
 
 const dealRecord = (page: Page, id: number) => page.locator(`main [data-record="deals-${id}"]`)
@@ -947,7 +955,7 @@ test('dragging a flat list row keeps the manual order in that view across tab ch
   await viewTab(page, 'Список').click()
   await expectDealOrder(list, 2, 1, 3, 4, 5, 6, 7, 8)
   await button(second, records.deal2).click()
-  await expect(header(page).getByRole('heading')).toHaveText(records.deal2)
+  await expect(title(page)).toHaveText(records.deal2)
 })
 
 test('a single-line list can reorder a sorted subset without losing hidden rows', async ({ page }) => {

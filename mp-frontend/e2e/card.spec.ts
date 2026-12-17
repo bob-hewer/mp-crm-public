@@ -390,7 +390,7 @@ test('favorites fill only the star at rest in either theme', async ({ page }) =>
   }
 })
 
-test('card hosts share the page background, surface blocks and list tabs without layout actions', async ({ page }) => {
+test('card hosts share the page background, surface blocks and the same pill strip with a single tab menu', async ({ page }) => {
   const card = page.locator('[data-card-canvas]')
   const list = card.getByRole('tablist', { name: 'Вкладки карточки' })
   const tab = list.getByRole('tab', { name: 'Основное' })
@@ -414,10 +414,11 @@ test('card hosts share the page background, surface blocks and list tabs without
       const host = modal ? page.getByRole('dialog', { name: 'Карточка записи' }) : page.locator('[data-record-panel]')
       await expect(host).toHaveCSS('background-color', background)
       await expect(host).toHaveCSS('border-radius', modal ? '8px' : '0px')
-      await expect(list.locator('..')).toHaveCSS('background-color', background)
-      await expect(list).toHaveCSS('height', '36px')
+      const strip = list.locator('..')
+      await expect(strip.locator('..')).toHaveCSS('background-color', background)
+      await expect(list).toHaveCSS('height', '30px')
       // Compare the rendered overlay against its page, independent of the CSS color syntax.
-      const contrast = await list.evaluate(node => {
+      const contrast = await strip.evaluate(node => {
         const ctx = document.createElement('canvas').getContext('2d')!
         function paint(element: Element) {
           ctx.fillStyle = getComputedStyle(element).backgroundColor
@@ -437,14 +438,15 @@ test('card hosts share the page background, surface blocks and list tabs without
       }
       await expect(panel).toHaveCSS('row-gap', '5px')
       await expect(card.locator('[data-card-block=comments]')).toHaveCSS('background-color', surface)
-      for (const block of [list, card.locator('[data-card-block=comments]')]) {
+      for (const block of [strip, card.locator('[data-card-block=comments]')]) {
         await expect(block).toHaveCSS('border-radius', '8px')
       }
       // The title stays pinned above the scrollable fields. They form one surface.
       await expect(card.locator('[data-card-title]')).toHaveCSS('border-radius', '8px 8px 0px 0px')
       await expect(card.locator('[data-card-block=main]')).toHaveCSS('border-radius', '0px 0px 8px 8px')
       await expect(tab).toHaveAttribute('aria-selected', 'true')
-      await expect(list.locator('..').getByRole('button')).toHaveCount(0)
+      await expect(strip.getByRole('button')).toHaveCount(1)
+      await expect(list.getByRole('button')).toHaveCount(0)
       for (const [label, count] of [['Файлы', '4'], ['Задачи', '1']]) {
         const number = list.getByRole('tab', { name: label }).getByText(count, { exact: true })
         await expect(number).toBeVisible()
@@ -479,7 +481,7 @@ test('card sections keep their expansion across tabs and follow the configured b
   await expect(panel).toHaveCSS('row-gap', '6px')
   await expect(panel.locator(':scope > section')).toHaveCount(1)
   const first = (await page.locator('[data-card-block=main]').boundingBox())!
-  const second = (await page.getByRole('tablist', { name: 'Вкладки карточки' }).boundingBox())!
+  const second = (await page.getByRole('tablist', { name: 'Вкладки карточки' }).locator('../..').boundingBox())!
   expect(second.y - first.y - first.height).toBe(6)
   await expect(page.getByRole('tab', { name: 'История изменений' })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'История изменений' })).toHaveCount(0)
@@ -495,7 +497,7 @@ test('the active pill slides and resizes, respects reduced motion and exports it
   const indicator = list.locator('[data-tab-pill]')
   const history = list.getByRole('tab', { name: 'История изменений' })
   const background = () => indicator.evaluate(node => getComputedStyle(node).backgroundColor)
-  const primary = await background()
+  const neutral = await background()
   await indicator.evaluate(node => {
     node.addEventListener('transitionrun', event => {
       if (event instanceof TransitionEvent) node.setAttribute('data-moving-' + event.propertyName, '')
@@ -507,13 +509,13 @@ test('the active pill slides and resizes, respects reduced motion and exports it
   await expect(indicator).toHaveCSS('transition-duration', '0s')
   await page.getByRole('tab', { name: 'Блоки' }).click()
   const tone = page.getByRole('radiogroup', { name: 'Активная вкладка' })
-  await tone.getByRole('radio', { name: 'Neutral' }).click()
-  await expect.poll(background).not.toBe(primary)
+  await tone.getByRole('radio', { name: 'Primary' }).click()
+  await expect.poll(background).not.toBe(neutral)
   await page.getByRole('button', { name: 'Скопировать всё' }).click()
   const saved = await page.evaluate(() => navigator.clipboard.readText())
-  expect(JSON.parse(saved)).toMatchObject({ tabTone: 'neutral', historyTab: true })
-  await tone.getByRole('radio', { name: 'Primary' }).click()
-  await expect.poll(background).toBe(primary)
+  expect(JSON.parse(saved)).toMatchObject({ tabTone: 'primary', historyTab: true })
+  await tone.getByRole('radio', { name: 'Neutral' }).click()
+  await expect.poll(background).toBe(neutral)
 })
 
 test('all section headings use bold H6 and lighten without a hover fill', async ({ page }) => {

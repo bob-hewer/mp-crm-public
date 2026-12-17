@@ -1,6 +1,6 @@
 import { IconRefresh, IconX } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { searchRecords } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -16,24 +16,42 @@ import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
-  current?: string; items: CatalogItem[]; requestLeave?: (proceed: () => void) => void
+  current?: string
+  items: CatalogItem[]
+  requestLeave?: (proceed: () => void) => void
+  value?: string
+  onSearch?: (value: string) => void
 }
+export const SearchContext = createContext<Pick<Props, 'items' | 'requestLeave'> | null>(null)
+
+export function ViewSearch(props: Omit<Props, 'items' | 'requestLeave'>) {
+  const host = useContext(SearchContext)
+  return host && <WorkspaceSearch {...host} {...props} />
+}
+
+export function searchTerm(value: string) {
+  const text = value.trim()
+  return text.includes('\0') || Array.from(text).length > 256 ? undefined : text
+}
+
 type Match = { object: string; id: string; title: string }
 type Selection = { title: string; groups: Map<string, Match[]>; note?: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
-export function WorkspaceSearch({ dark, csrfToken, current, items, requestLeave = proceed => proceed() }: Props) {
+export function WorkspaceSearch({ dark, csrfToken, current, items, value, onSearch, requestLeave = proceed => proceed() }: Props) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
   const labels = useMemo(() => searchLabels(locale), [locale])
   const subject = useSubject()
   const navigate = useNavigate()
   const entry = useLinkedCard('search')
-  const [typed, type] = useState('')
+  const [local, type] = useState('')
+  const typed = value ?? local
   const [settled, settle] = useState('')
   const [selection, show] = useState<Selection>()
-  const text = typed.trim()
-  const invalid = Array.from(text).length > 256 || text.includes('\0')
+  const term = searchTerm(typed)
+  const invalid = term === undefined
+  const text = term ?? ''
   useEffect(() => {
     const timer = setTimeout(() => settle(text), 220)
     return () => clearTimeout(timer)
@@ -66,10 +84,10 @@ export function WorkspaceSearch({ dark, csrfToken, current, items, requestLeave 
   return <>
     <SearchCombobox locale={locale} dark={dark} current={current}
       pendingLabel={pending ? t('loading') : undefined}
-      query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
+      query={typed} setQuery={onSearch ?? type} records={matches} objectLabel={objectLabel} empty={empty} note={note}
       onSelect={row => requestLeave(() => void navigate(path(row), { state: entry }))}
-      onAll={(scope, search, rows) => {
-        const name = current ? scope === 'current' ? objectLabel(current) : labels('others') : labels('everywhere')
+      onAll={(search, rows) => {
+        const name = labels('all')
         const groups = new Map<string, Match[]>()
         for (const row of rows) {
           const group = groups.get(row.object)

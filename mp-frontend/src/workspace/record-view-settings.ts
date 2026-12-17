@@ -216,6 +216,8 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
   const pending = useRef<T>(undefined)
   const [failure, setFailure] = useState<unknown>()
   const writing = useRef(false)
+  const sectionWrite = useRef<{ timer: ReturnType<typeof setTimeout>; submit: () => void }>(undefined)
+  useEffect(() => () => sectionWrite.current?.submit(), [])
   const [written, setWritten] = useState<{ base: WorkspaceSnapshot; submitted: T }>()
   const save = preferences?.save
   // Start writes from the edit itself. The last resize or a follow-up to
@@ -228,7 +230,19 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
     if (!parsed.success) return setFailure(new RecordRequestError(409))
     if (writing.current) return
     if (written && written.base.personal.revision > base.personal.revision) base = written.base
-    void flush(base, save)
+    if (key === 'cardSections') {
+      // Saving invalidates the workspace query. Coalesce rapid toggles and keep
+      // that render outside the panel's 200 ms transition. Capture the original
+      // revision so a concurrent edit still goes through conflict detection.
+      clearTimeout(sectionWrite.current?.timer)
+      const revision = base
+      const submit = sectionWrite.current?.submit ?? (() => {
+        clearTimeout(sectionWrite.current?.timer)
+        sectionWrite.current = undefined
+        void flush(revision, save)
+      })
+      sectionWrite.current = { timer: setTimeout(submit, 250), submit }
+    } else void flush(base, save)
   }
   async function flush(base: WorkspaceSnapshot, mutation: WorkspacePreferences['save']) {
     writing.current = true

@@ -1,7 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { useCallback, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
-import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
-import { ViewTab, ViewTabList } from '../ViewTabs'
+import type { CSSProperties, ReactNode } from 'react'
+import { CardTabs, type CardTab, type CardTabControls } from './CardTabs'
 import { CardMain } from './CardFrame'
 import { CardSection, type SectionDisclosure } from './CardSection'
 import type { CardLayout } from './card-layout'
@@ -23,36 +22,24 @@ export function Activity({ items, date }: {
 
 export const activityTabs = ['tasks', 'files', 'history'] as const
 
-type Tab = {
-  id: string
-  name: string
-  // Null reserves a digit while loading. An unavailable count has no badge.
-  count?: number | string | null
+type Tab = CardTab & {
   content: ReactNode
   keepMounted?: boolean
   surface?: boolean
 }
-type Props = {
+type Props = CardTabControls & {
   layout: Pick<CardLayout, 'padding' | 'gap' | 'sectionHeight' | 'commentsBottom' | 'tabTone' | 'tagHeight' | 'rowHeight'>
-  dark: boolean
-  label: string
   stages?: ReactNode
   tags?: ReactNode
   editor?: ReactNode
   children?: ReactNode
   tabs: Tab[]
-  active: string
-  select: (id: string) => void
-  commands?: ReactNode
-  add?: ComponentProps<typeof ViewTabList>['add']
-  reserveAdd?: boolean
-  moveTab?: (id: string, index: number) => void
   commentsLabel: string
   commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reserveAdd, moveTab,
+export function CardBody({ layout, dark, locale, label, stages, tags, editor, children, tabs, active, select, tabMenu, reorderTabs,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -60,25 +47,6 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
   // scroll independently so the fields above them stay reachable.
   const scroll = docked ? 'min-h-0 overflow-y-auto' : 'shrink-0'
   const thread = docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
-  // Mounting the sort provider replaces the tab list. Keep the viewport of
-  // an overflowing strip, including partially visible neighbouring tabs.
-  const offset = useRef(0)
-  const keepScroll = useCallback((list: HTMLDivElement | null) => {
-    if (!list) return
-    list.scrollLeft = offset.current
-    return () => { offset.current = list.scrollLeft }
-  }, [])
-  const headers = <ViewTabList ref={keepScroll} label={label} variant="pill" tone={layout.tabTone} dark={dark}
-    reveal={active} add={add} reserveAdd={reserveAdd}>
-    {tabs.map(({ id, name, count }, index) => {
-      const props = { value: id, name, active: active === id, actions: commands,
-        description: count == null ? undefined : String(count),
-        badge: count === undefined ? undefined : <span aria-hidden className="min-w-[1ch] tabular-nums">{count}</span> }
-      return moveTab ?
-        <SortableViewTab key={id} {...props} index={index} moveTab={moveTab} /> :
-        <ViewTab key={id} {...props} />
-    })}
-  </ViewTabList>
   return (
     <div className={`@container flex min-h-0 min-w-0 flex-1 flex-col ${docked ? '' : 'overflow-y-auto'}`}
       style={{ gap }} data-card-body="">
@@ -92,12 +60,13 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
           } as CSSProperties}>{tags}</div>}
           {stages && <div data-card-stages="" style={{ paddingInline: padding }} className="has-[>div:only-child:empty]:hidden">{stages}</div>}
         </CardMain>
-        {tabs.length || add ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
+        {tabs.length || tabMenu ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
-          {moveTab ? <SortableViewTabs moveTab={moveTab}>{headers}</SortableViewTabs> : headers}
+          <CardTabs dark={dark} locale={locale} label={label} tabs={tabs} active={active} select={select}
+            tabMenu={tabMenu} reorderTabs={reorderTabs} tone={layout.tabTone} />
           {tabs.map(({ id, keepMounted, content, surface }) => <Tabs.Panel key={id} value={id} keepMounted={keepMounted}
             className={surface ? 'rounded-lg bg-surface' : 'grid grid-cols-1 *:rounded-lg *:bg-surface' +
-              (moveTab ? '' : ' *:overflow-clip')} style={{ gap }}>
+              (reorderTabs ? '' : ' *:overflow-clip')} style={{ gap }}>
             {content}
           </Tabs.Panel>)}
         </Tabs.Root> : null}

@@ -319,7 +319,7 @@ function CardSession(props: Props & {
       <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
       <Favorite {...props} />
     </>}
-    {modal && <LayoutActions dark={dark} />}
+    <LayoutActions dark={dark} />
     {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
       <div className="contents" inert={checking || blocked}>
         <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}

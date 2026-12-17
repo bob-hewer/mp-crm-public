@@ -6,12 +6,14 @@ import { Resizable } from 'react-resizable'
 import { Hint } from '../Hint'
 import { FeedbackLayer } from '../feedback/FeedbackLayer'
 import { CheckboxControl } from '../ValueControls'
+import type { AvatarValue } from '../ControlAvatar'
 import { colorTransition } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext } from '../control-portal'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import type { ShellLabels } from './shell-labels'
 import { menuBounds, shellVariables, type ShellSettingsValue } from './shell-theme'
+import { ShellAction } from './ShellChrome'
 
 export type ShellMenuItem = {
   id: string
@@ -35,6 +37,7 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
+  account: { name: string; avatar?: AvatarValue; content: (close: () => void) => ReactNode }
   sizes: ShellSettingsValue['sizes']
   collapsed: boolean
   setCollapsed: (collapsed: boolean) => void
@@ -42,7 +45,7 @@ type Props = {
 }
 
 export function ShellSidebar({
-  t, dark, current, groups, sizes, collapsed, setCollapsed, setWidth
+  t, dark, current, groups, account, sizes, collapsed, setCollapsed, setWidth
 }: Props) {
   const menuId = useId()
   const [drag, setDrag] = useState<number>()
@@ -168,6 +171,9 @@ export function ShellSidebar({
             </div>
           </div>)}
         </nav>
+        <ShellAction action="account" t={t} avatar={account.avatar} sidebar={{ name: account.name, compact }}>
+          {account.content}
+        </ShellAction>
       </aside>
     </Resizable>
   )
@@ -198,7 +204,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
   dark: boolean
   menu: ReturnType<typeof useShellMenu>
   rail: ReactNode
-  sidebar: Pick<Props, 't' | 'groups' | 'current' | 'setWidth'>
+  sidebar: Pick<Props, 't' | 'groups' | 'account' | 'current' | 'setWidth'>
   tools?: ReactNode
   children: ReactNode
 }) {
@@ -219,7 +225,6 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
           <ShellSidebar {...sidebar} dark={dark} sizes={settings.sizes}
             collapsed={menu.collapsed} setCollapsed={menu.setCollapsed} />
         </div>
-        {/* The flush table shares its top border with the bar above it. */}
         <main data-testid="work-area" className="@container relative flex min-w-0 flex-1 flex-col [&_table]:border-t-0">
           {children}
         </main>

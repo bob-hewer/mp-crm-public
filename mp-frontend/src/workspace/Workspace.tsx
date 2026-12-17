@@ -16,7 +16,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { avatarInitials } from '../record-images'
 import { ShellActions } from '../ui/shell/ShellActions'
-import { AccountActions, profileAction, SectionRail, ShellAction, ShellHeader, type Crumb } from '../ui/shell/ShellChrome'
+import { AccountActions, profileAction, SectionRail, ShellAction } from '../ui/shell/ShellChrome'
 import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/ShellSidebar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
@@ -39,7 +39,7 @@ import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
-import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
+import { LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -50,7 +50,7 @@ import { taskObjects as taskCatalogs } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
-import { WorkspaceSearch } from './WorkspaceSearch'
+import { SearchContext } from './WorkspaceSearch'
 
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const WorkspaceCalendar = lazy(async () => ({ default: (await import('./Calendar')).WorkspaceCalendar }))
@@ -113,6 +113,15 @@ export default function Workspace(props: Props) {
 }
 
 // Keep all query data, mutations and open sockets inside the authenticated route.
+// Keep disclosure drafts alive across cards without rendering the entire shell
+// on every click, while the panel is animating.
+function CardSectionsProvider({ preferences, children }: {
+  preferences: ReturnType<typeof useWorkspacePreferences>; children: React.ReactNode
+}) {
+  const sections = usePersonalDocument('cardSections', cardSections, preferences)
+  return <CardSectionsContext value={sections}>{children}</CardSectionsContext>
+}
+
 function WorkspaceContent({ session, appearance }: Props) {
   const { dark, locale } = appearance
   const { csrfToken, subjectId } = session
@@ -134,7 +143,6 @@ function WorkspaceContent({ session, appearance }: Props) {
   const [menuWidth, setMenuWidth] = useState<number>()
   const calendarPreferences = useCalendarFilters(preferences)
   // Keep the write queue alive across row, layout and object changes.
-  const sectionPreferences = usePersonalDocument('cardSections', cardSections, preferences)
   const hidden = calendarPreferences.current?.hidden ?? []
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -412,21 +420,14 @@ function WorkspaceContent({ session, appearance }: Props) {
         category || object === 'tasks' || cards.length ? linkedCard(origin, location) : cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
-  const trail: Crumb[] = []
-  if (trash) {
-    if (section) trail.push({ id: 'section', label: labels('trash'), select: () => go('/trash') })
-  } else if (current || object === 'tasks' || settings) {
-    trail.push({ id: 'section', label: labels(settings ? 'settings' : selected),
-      select: () => settings ? go('/general') : showSection(selected) })
-  }
   const nestedSetting = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '')
   const currentPage = trash || nestedSetting ? section : object
   const directory = current && identityObjects.has(current.object)
   const showList = !current?.serviceOnly && (!directory || canVisit(current.object))
   const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
-  trail.push({ id: 'object', label: category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
+  const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
-      ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected)) })
+      ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
   const canCreate = !trash && createItem?.actions.includes('create')
   function startCreate(preset?: RecordValues) {
     leaveCard(() => void create(preset))
@@ -434,14 +435,15 @@ function WorkspaceContent({ session, appearance }: Props) {
   const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
+  const screen = { dark, csrfToken }
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
+    <NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />
     <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
     <ShellAction action="trash" t={labels} active={trash} onClick={() => showSection('trash')} />
     <ShellAction action="settings" t={labels} active={settings} onClick={() => showSection('settings')} />
   </SectionRail>
   function selectObject(key?: string) { go('/settings' + (key ? '/' + key : '')) }
-  const screen = { dark, csrfToken }
   function onRestored() {
     void preferences.read.refetch()
     void appearance.refresh()
@@ -459,17 +461,17 @@ function WorkspaceContent({ session, appearance }: Props) {
   }
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <LayoutCommandsProvider avatar={accountAvatar} suspended={switching}>
+    <CardSectionsProvider preferences={preferences}>
+    <SearchContext value={{ items, requestLeave: leaveCard }}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
         setWidth,
+        account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
+          content: close => <AccountMenu account={account} appearance={appearance} close={close}
+            onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
-      <ShellHeader context={{ t: labels, dark }} trail={trail}
-        search={<WorkspaceSearch {...screen} items={items} current={createItem?.object} requestLeave={leaveCard} />}
-        notifications={<NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />}
-        actions={<LayoutActions dark={dark} />} avatar={accountAvatar}
-        account={close => <AccountMenu account={account} appearance={appearance} close={close}
-          onSignOut={() => leaveCard(() => account.logout.mutate())} />} />
+      <h1 className="sr-only" aria-current="page">{pageTitle}</h1>
       {inTasks && taskNavigation.content}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}
       {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
@@ -545,13 +547,13 @@ function WorkspaceContent({ session, appearance }: Props) {
             directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
             current?.serviceOnly && !trash && tasks ? <Navigate replace to="/crm/tasks/all" /> :
             current && (trash || !current.serviceOnly && (showList || section === 'record')) ?
-              <CardSectionsContext.Provider value={sectionPreferences}><ListDimensionsProvider>
+              <ListDimensionsProvider>
                 <ObjectPage key={current.object} tasksEnabled={!!tasks && (current.object === 'Task' || !!current.tasksEnabled)} catalogRevision={result.data.revision} {...screen} viewSource={viewSource} showList={showList}
                   address={page} covered={!!cards.length} keepPanel={panelIndex < 0} createAction={createAction}
                   requestLeave={cards.length ? backgroundLeave : requestLeave}
                   createInLane={canCreate && !opening ? startCreate : undefined}
                   preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
-              </ListDimensionsProvider></CardSectionsContext.Provider> :
+              </ListDimensionsProvider> :
             <div className="m-auto grid justify-items-center gap-3 text-muted">
               <p>{object || section ? t('denied') : t('noObjects')}</p>
               {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}
@@ -566,18 +568,18 @@ function WorkspaceContent({ session, appearance }: Props) {
             <Alert dark={dark} tone="warning" title={t('denied')} />
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
-          return <CardSectionsContext.Provider key={index + ':' + item.object} value={sectionPreferences}>
-            <Activity mode={covered && index !== panelIndex ? 'hidden' : 'visible'}>
-              <ObjectPage {...screen} item={item} catalogRevision={result.data.revision}
-                tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
-                address={address} covered={covered} close={close} showList={false} viewSource={viewSource}
-                requestLeave={covered ? backgroundLeave : requestLeave}
-                preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
-            </Activity>
-          </CardSectionsContext.Provider>
+          return <Activity key={index + ':' + item.object} mode={covered && index !== panelIndex ? 'hidden' : 'visible'}>
+            <ObjectPage {...screen} item={item} catalogRevision={result.data.revision}
+              tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
+              address={address} covered={covered} close={close} showList={false} viewSource={viewSource}
+              requestLeave={covered ? backgroundLeave : requestLeave}
+              preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
+          </Activity>
         })}</AnimatePresence>}
       </div>
     </ShellLayout>
+    </SearchContext>
+    </CardSectionsProvider>
     </LayoutCommandsProvider>
   </FieldSet></PreferencesContext.Provider>
 }

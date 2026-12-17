@@ -45,7 +45,7 @@ export const initialCardLayout: CardLayout = {
   ...Object.fromEntries(Object.entries(cardMetrics).map(([key, [initial]]) => [key, initial])) as Record<Metric, number>,
   ...cardOptions,
   fieldColumns: 1,
-  tabTone: 'primary',
+  tabTone: 'neutral',
 }
 
 export function changeMetric(key: Metric, next: number) {

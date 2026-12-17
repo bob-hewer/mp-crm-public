@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router'
+import { SearchContext } from './WorkspaceSearch'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
@@ -102,8 +104,10 @@ async function open(views: object = data, model = schema, actions = ['read'], wo
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url === '/api/web/actions' && init.method === 'GET' ? discovery() : calls(url, init))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <RecordList dark={false} schema={model} item={{ object: model.object, navigation: true, actions }}
-      csrfToken="session" open={onOpen} refresh={vi.fn()} />
+    <MemoryRouter><SearchContext value={{ items: [] }}>
+      <RecordList dark={false} schema={model} item={{ object: model.object, navigation: true, actions }}
+        csrfToken="session" open={onOpen} refresh={vi.fn()} />
+    </SearchContext></MemoryRouter>
   </QueryClientProvider></I18nProvider>)
   return { calls, client, discovery, onOpen, tabs: within(await screen.findByRole('tablist', { name: 'Views' })) }
 }
@@ -149,7 +153,15 @@ it('only adds enabled calendar and named pipeline tabs alongside saved views and
     pipelines: [pipeline, { ...pipeline, key: 'support', label: 'Support', stages: ['done'], start: 'done' }] }, 'en')
   const { tabs, calls } = await open({ ...data, canCreatePersonal: false }, model)
   expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label')))
-    .toEqual(['Table', 'Calendar', 'Sales', 'Customer service', 'Team', 'Mine'])
+    .toEqual(['Table', 'Calendar', 'Sales', 'Customer service', 'Mine'])
+  expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName('Mine')
+  expect(tabs.queryByRole('button')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Other views' }))
+  const team = await screen.findByRole('menuitem', { name: 'Team' })
+  expect(team.querySelector('svg')).toBeInTheDocument()
+  await userEvent.click(team)
+  expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName('Team')
+  expect(tabs.queryByRole('tab', { name: 'Mine' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   await screen.findByRole('menu')
   expect(screen.queryByRole('menuitem', { name: 'Add' })).toBeNull()
@@ -815,12 +827,13 @@ it('prioritizes available identity fields and retains the explicit order of a sa
 
 it('keeps record actions outside the view menu and hides forbidden operations', async () => {
   await open()
-  expect(screen.queryByRole('textbox', { name: 'Search records' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Search' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'Search records' }))
-  const search = within(await screen.findByRole('dialog', { name: 'Search records' }))
-  await userEvent.type(search.getByRole('textbox'), 'current')
-  await userEvent.click(search.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const search = await screen.findByRole('combobox', { name: 'Search' })
+  await userEvent.type(search, 'current')
+  await userEvent.keyboard('{Escape}')
+  expect(search).toHaveValue('current')
   expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   expect(await screen.findByRole('menuitem', { name: 'Add' })).toHaveAttribute('aria-disabled', 'true')

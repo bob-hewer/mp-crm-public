@@ -31,6 +31,10 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   iam.canManageTheme = true
   const rail = page.locator('[data-shell=rail]')
   const trash = rail.getByRole('button', { name: 'Trash', exact: true })
+  const area = page.getByTestId('work-area')
+  const search = area.getByRole('button', { name: 'Search', exact: true })
+  const input = area.getByRole('textbox', { name: 'Search', exact: true })
+  const empty = area.getByRole('button', { name: 'Empty trash' })
   const items = [task, previous, member].map((id, index) => ({
     id, version: 5, values: { name: 'Deleted task ' + index }, deletedAt: '2026-02-02T10:10:00Z',
   }))
@@ -46,8 +50,10 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   } }))
   await page.route('**/api/web/records/Task/trash?*', route => route.fulfill({ json: { items } }))
   await page.route('**/api/web/records/Task/capabilities', route => {
-    expect(route.request().postDataJSON()).toEqual({ ids: items.map(row => row.id), trash: true })
-    return route.fulfill({ json: { revision: 'r', items: items.map(({ id, version }) =>
+    const body = route.request().postDataJSON()
+    const visible = body.ids.length === 1 && body.ids[0] === member ? items.slice(-1) : items
+    expect(body).toEqual({ ids: visible.map(row => row.id), trash: true })
+    return route.fulfill({ json: { revision: 'r', items: visible.map(({ id, version }) =>
       ({ id, version, actions: id === member ? ['restore'] : ['purge'] })) } })
   })
   await page.route('**/api/web/records/Task/' + member + '/lifecycle-preview', route => {
@@ -87,13 +93,30 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
     await expect(trash).toHaveAttribute('aria-current', 'page')
     await expect(page.getByTestId('work-area').getByRole('link', { name: /Tasks/ })).toBeVisible()
   }
-  await page.getByTestId('work-area').getByRole('link', { name: /Tasks/ }).click()
+  await expect(rail.getByRole('button', { name: 'Search' })).toHaveCount(0)
+  await expect(empty).toHaveCount(0)
+  await search.click()
+  await input.fill('nothing')
+  await expect(area.getByText('No matches', { exact: true })).toBeVisible()
+  await input.fill(' TASKS ')
+  await area.getByRole('link', { name: /Tasks/ }).click()
   await expect(page).toHaveURL('/crm/trash/Task')
   await page.reload()
+  await expect(search).toBeVisible()
+  await expect(empty).toBeVisible()
+  const position = (await search.boundingBox())!
+  const purge = (await empty.boundingBox())!
+  expect(position.y + position.height / 2).toBeCloseTo(purge.y + purge.height / 2)
+  await search.click()
+  await input.fill('TASK 2')
+  await expect(area.getByText('Deleted task 0')).toHaveCount(0)
+  await expect(area.getByText('Deleted task 1')).toHaveCount(0)
   const restored = page.getByRole('row', { name: /Deleted task 2/ })
   await restored.getByRole('button', { name: 'Restore' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
   await expect(restored).toHaveCount(0)
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  expect(iam.requests.some(request => new URL(request.url()).pathname === '/api/web/search')).toBe(false)
   const row = page.getByRole('row', { name: /Deleted task 0/ })
   await expect(row.getByRole('button', { name: 'Restore' })).toHaveCount(0)
   const remove = row.getByRole('button', { name: 'Delete permanently' })

@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
-import { IconPlus, type Icon } from '@tabler/icons-react'
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { IconChevronDown, IconPlus, type Icon } from '@tabler/icons-react'
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { ActionMenu, type ActionMenuEntry, type Command } from './ActionMenu'
 import { Hint } from './Hint'
 import { MoreButton } from './MoreButton'
@@ -90,7 +90,7 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
 }
 
 export function ViewTabList({
-  ref, barRef, calendarRef, label, add, menu, reserveAdd, reveal, tools, endActions, children,
+  ref, barRef, calendarRef, label, add, menu, overflow, reveal, tools, endActions, children,
   variant = 'underline', tone = variant === 'subtle-pill' ? 'neutral' : 'primary', dark = false, ...attributes
 }: {
   ref?: Ref<HTMLDivElement>
@@ -101,8 +101,8 @@ export function ViewTabList({
   tone?: 'primary' | 'neutral'
   dark?: boolean
   add?: { label: string; disabled?: boolean } & ({ onClick: () => void } | { items: readonly Command[] })
-  menu?: { label: string; items: readonly ActionMenuEntry[] }
-  reserveAdd?: boolean
+  menu?: { label: string; items: readonly ActionMenuEntry[]; finalFocus?: ComponentProps<typeof ActionMenu>['finalFocus'] }
+  overflow?: { label: string; items: readonly Command[] }
   tools?: ReactNode
   endActions?: ReactNode
   reveal?: string
@@ -140,7 +140,7 @@ export function ViewTabList({
     : '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0'
   const narrowTabs = [
     endActions && (subtle
-      ? '@max-[28rem]:h-(--shell-tab-height) @max-[28rem]:flex-1 @max-[28rem]:min-w-[min(8rem,100%)]'
+      ? '@max-[28rem]:h-(--shell-tab-height) @max-[28rem]:flex-1 @max-[28rem]:min-w-[min(9rem,100%)]'
       : '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]'),
     calendarRef && '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max',
     tools && '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1',
@@ -170,24 +170,33 @@ export function ViewTabList({
     </Tabs.List>
   )
   return (
-    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${endActions ? narrowBar : ''}
+    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
+      @max-[36rem]:has-[[data-shell=search]]:flex-wrap @max-[36rem]:has-[[data-shell=search]]:h-auto
+      @max-[36rem]:has-[[data-shell=search]]:gap-y-0 @max-[36rem]:has-[[data-shell=search]]:[&>:first-child]:h-(--shell-tab-height)
+      ${endActions ? narrowBar : ''}
       ${calendarRef ? '@max-[62rem]:h-auto @max-[62rem]:flex-wrap @max-[62rem]:gap-y-0' : ''}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
       ${variant === 'pill' ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}
       ${variant === 'underline' ? 'border-b border-divider' : ''}`}>
       {subtle ? (
-        // The single menu stays visible while the view names scroll. It is
-        // outside the tablist so it never participates in selection or sorting.
+        // Both menus stay reachable while names scroll. They are outside the
+        // tablist so neither participates in selection or sorting.
         <div className={`flex h-full min-w-0 max-w-max items-center rounded-lg border-y-3 border-transparent
           bg-(--pill-fill) bg-clip-padding p-0.5
           [--pill-fill:color-mix(in_srgb,var(--shell-tab-bg),var(--color-content)_6%)] ${narrowTabs}`}>
           {tabs}
+          {overflow && <ActionMenu {...overflow} placement={{ side: 'bottom', align: 'start' }}
+            appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }}
+            trigger={<Button aria-label={overflow.label}
+              className="grid h-full w-[23px] shrink-0 cursor-pointer place-items-center opacity-60 motion-safe:transition-opacity
+                hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100">
+              <IconChevronDown aria-hidden stroke={1.75} className={viewTabIcon} />
+            </Button>} />}
           {menu && <ActionMenu {...menu} placement={{ side: 'bottom', align: 'start' }}
             appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }}
-            trigger={<MoreButton aria-label={menu.label} iconClassName={viewTabIcon} className="h-full" />} />}
+            trigger={<MoreButton aria-label={menu.label} iconClassName={viewTabIcon} className="h-full w-[23px]" />} />}
         </div>
       ) : tabs}
-      {reserveAdd && !add && <span aria-hidden className={`shrink-0 ${addWidth}`} />}
       {add && addButton && ('items' in add
         ? <ActionMenu label={add.label} trigger={addButton} items={add.items} placement={{ side: 'bottom', align: 'start' }}
             appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }} />
@@ -199,7 +208,10 @@ export function ViewTabList({
       {tools && <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 @max-2xl:order-last @max-2xl:basis-full @max-2xl:justify-end @max-2xl:pb-1">
         {tools}
       </div>}
-      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}
+      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden
+        has-[[data-shell=search]]:shrink has-[[data-shell=search]]:[&>button]:shrink-0
+        @max-[36rem]:has-[[data-shell=search]]:basis-full @max-[36rem]:has-[[data-shell=search]]:flex-wrap
+        @max-[36rem]:has-[[data-shell=search]]:justify-end @max-[36rem]:has-[[data-shell=search]]:py-1 ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}
         ${subtle ? '@max-[28rem]:max-w-full @max-[28rem]:flex-wrap @max-[28rem]:justify-end @max-[28rem]:py-1'
           : '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:max-w-full @max-[18rem]:overflow-x-auto @max-[18rem]:[&>button]:shrink-0'}`}>
         {endActions}

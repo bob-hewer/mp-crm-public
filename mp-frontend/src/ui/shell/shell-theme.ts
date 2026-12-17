@@ -216,8 +216,8 @@ const groups = [
   },
   {
     label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'searchHeight', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover', 'crumb', 'search', 'searchText', 'searchHighlight', 'searchAll'],
+    sizes: ['searchWidth', 'searchMaxHeight'],
+    colors: ['search', 'searchText', 'searchHighlight', 'searchAll'],
   },
   {
     label: 'tabs',
@@ -226,7 +226,7 @@ const groups = [
   },
   {
     label: 'popups',
-    sizes: ['searchWidth', 'searchMaxHeight', 'popupWidth'],
+    sizes: ['popupWidth'],
     colors: [],
   },
   {

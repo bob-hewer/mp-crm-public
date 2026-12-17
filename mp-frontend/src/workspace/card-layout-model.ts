@@ -111,14 +111,13 @@ export function orderedLayout(layout: Layout, tabs: LayoutTab[]) {
 }
 
 // The primary block belongs to the first physical page even when its tab
-// is last. Only exchange visible positions, leaving inaccessible pages alone.
-export function moveLayoutTab(layout: Layout, tabs: LayoutTab[], id: string, position: number) {
-  const from = tabs.findIndex(tab => tab.id === id)
-  if (from < 0 || !tabs[position] || from === position) return
+// is last. Include tabs in the overflow menu, leaving inaccessible pages alone.
+export function reorderLayoutTabs(layout: Layout, tabs: LayoutTab[], ids: string[]) {
+  const byId = new Map(tabs.map(tab => [tab.id, tab.index]))
+  if (ids.length !== tabs.length || new Set(ids).size !== ids.length ||
+    ids.some(id => !byId.has(id)) || ids.every((id, i) => id === tabs[i].id)) return
   const next = orderedLayout(layout, tabs)
-  const order = tabs.map(tab => tab.index)
-  move(order, from, position)
-  order.forEach((index, i) => setTabPosition(next, index, tabPosition(layout, tabs[i].index)))
+  ids.forEach((id, i) => setTabPosition(next, byId.get(id)!, tabPosition(layout, tabs[i].index)))
   return next
 }
 

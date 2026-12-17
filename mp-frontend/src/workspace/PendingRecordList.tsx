@@ -54,21 +54,24 @@ export function TableSurface({ children }: { children: ReactNode }) {
   </div>
 }
 
-export function ViewQueryActions({ dark, filterActive, sortable, open }: {
+export function ViewQueryActions({ dark, filterActive, sortable, open, search }: {
+  search?: ReactNode
   dark: boolean
   filterActive?: boolean
   sortable: boolean
-  open?: (dialog: 'search' | 'filter' | 'sort') => void
+  open?: (dialog: 'filter' | 'sort') => void
 }) {
   const { t, action } = useLabels(dark)
   const appearance = { ...action, variant: 'subtle' } as const
-  return <ControlGroup label={t('views')} appearance={appearance}>
-    <ButtonControl label={t('search')} iconOnly leading={<IconSearch />} appearance={appearance} onClick={() => open?.('search')} />
-    <ButtonControl label={t(filterActive ? 'filterActive' : 'filter')} iconOnly leading={<IconFilter />} appearance={appearance}
-      onClick={() => open?.('filter')} />
-    {sortable && <ButtonControl label={t('sortOrder')} iconOnly leading={<IconSortAscending />} appearance={appearance}
-      onClick={() => open?.('sort')} />}
-  </ControlGroup>
+  return <div className="min-w-0 max-w-full has-[[data-shell=search]]:min-w-[min(100%,11rem)] @max-[36rem]:has-[[data-shell=search]]:basis-full">
+    <ControlGroup label={t('views')} appearance={appearance} growIndex={0}>
+      {search ?? <ButtonControl label={t('search')} iconOnly leading={<IconSearch />} appearance={appearance} />}
+      <ButtonControl label={t(filterActive ? 'filterActive' : 'filter')} iconOnly leading={<IconFilter />} appearance={appearance}
+        onClick={() => open?.('filter')} />
+      {sortable && <ButtonControl label={t('sortOrder')} iconOnly leading={<IconSortAscending />} appearance={appearance}
+        onClick={() => open?.('sort')} />}
+    </ControlGroup>
+  </div>
 }
 
 // Every record list offers Table. Keep the toolbar inert until this object's
@@ -93,7 +96,7 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
     </Tabs.Root>
-    <div className="shell-inset flex min-h-0 flex-1 flex-col">
+    <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>
         <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />
         <ShellLoading>{t('loading')}</ShellLoading>
