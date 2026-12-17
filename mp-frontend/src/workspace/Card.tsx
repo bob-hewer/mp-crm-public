@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
+import { useIsPresent } from 'motion/react'
 import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
@@ -9,6 +10,8 @@ import {
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
+import { ActionMenu } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
 import { RecordFields } from '../ui/field-edit'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
@@ -24,7 +27,6 @@ import { PreferencesContext, type recordOpening } from './preferences'
 import { useLinkedCard } from './card-navigation'
 import { Favorite } from './Personal'
 import { Presence } from './Presence'
-import { Actions } from './Actions'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
@@ -45,18 +47,29 @@ type Props = Screen & {
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
 }
 
-// Keep the panel size while paging. Each address owns a fresh edit session.
 export function Card(props: Props) {
+  // Paging and converting a draft into a saved record replace content inside
+  // the existing panel. The latter also reapplies the source's viewing policy.
+  const [slideIn, setSlideIn] = useState(props.opening.mode === 'panel')
+  useEffect(() => { setSlideIn(false) }, [])
+  return <OpenedCard key={props.draft + ':' + props.opening.origin} {...props} slideIn={slideIn} />
+}
+
+// Keep the panel size while paging. Each address owns a fresh edit session.
+function OpenedCard(props: Props & { slideIn: boolean }) {
   const { i18n } = useLabels(props.dark)
   const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
   // Preference refetches must not remount an open editor.
   const [opening] = useState(props.opening)
   const [expanded, expand] = useState(opening.mode === 'expanded')
+  const present = useIsPresent()
+  const covered = props.covered || !present
   const { cardWidth } = useContext(PreferencesContext)
   const [resized, resize] = useState<number>()
   const width = resized ?? cardWidth ?? initialCardLayout.width
-  return <LayoutCommandHost.Provider value={props.covered ? 'covered' : opening.mode === 'dialog' ? 'dialog' : 'panel'}>
+  return <LayoutCommandHost.Provider value={covered ? 'covered' : opening.mode === 'dialog' ? 'dialog' : 'panel'}>
     <CardSession key={(props.draft ? 'draft' : 'record') + props.id} {...props} opening={opening} card={labels}
+      covered={covered} requestLeave={present ? props.requestLeave : null}
       expanded={expanded} expand={expand} width={width} resize={resize} />
   </LayoutCommandHost.Provider>
 }
@@ -70,6 +83,7 @@ function WithTaskHeader({ children, ...props }: Parameters<typeof useTaskHeader>
 }
 
 function CardSession(props: Props & {
+  slideIn: boolean
   card: FrameLabels; expanded: boolean; expand: (expanded: boolean) => void; width: number; resize: (width: number) => void
 }) {
   const { card, expanded, expand } = props
@@ -190,7 +204,8 @@ function CardSession(props: Props & {
     else proceed()
   }
   useImperativeHandle(props.requestLeave, () => requestLeave)
-  useDraftGuard(unsaved || blocked)
+  const present = useIsPresent()
+  useDraftGuard(present && (unsaved || blocked))
   useEffect(() => {
     if (props.covered || !unsaved && !blocked) return
     const guard = (event: MouseEvent) => {
@@ -274,14 +289,17 @@ function CardSession(props: Props & {
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
     {!draft && snapshot && !paused && <>
       <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
-      <Favorite {...props} /><Actions {...props} />
+      <Favorite {...props} />
     </>}
+    {modal && <LayoutActions dark={dark} />}
     {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
       <div className="contents" inert={checking || blocked}>
         <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}
-          beforeStart={leaveLayout} done={onClose} />
+          done={onClose} trigger={(start, busy) => <ActionMenu label={t('recordActions')} appearance={action}
+            trigger={<MoreButton aria-label={t('recordActions')} disabled={busy || checking || blocked} />}
+            items={[{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
+              disabled: busy || checking || blocked, onClick: () => leaveLayout(start) }]} />} />
       </div>}
-    {modal && <LayoutActions dark={dark} />}
   </>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
@@ -317,7 +335,7 @@ function CardSession(props: Props & {
   }
   const record = snapshot ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
-    layout={layout} onResize={props.resize} expanded={expanded}>
+    layout={layout} onResize={props.resize} expanded={expanded} slideIn={props.slideIn}>
     <FieldSet usage="card" locale={locale}>
       {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
         previewValues={calculations.previewValues}

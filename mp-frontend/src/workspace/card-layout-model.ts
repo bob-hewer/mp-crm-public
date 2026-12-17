@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import type { usePersonalDocument } from './record-view-settings'
 import {
-  describeLayout, fieldVisible, layoutFields, parseLayout, recordSchema,
+  describeLayout, disabledPriorityKey, fieldVisible, layoutFields, parseLayout, priorityKey, recordSchema,
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
 
@@ -78,7 +78,8 @@ export function layoutTabs(layout: Layout, services: readonly Service[], enabled
   layout.forEach((page, index) => {
     const first = page.groups.find(group => group.widget !== 'comments' && !services.some(id => id === group.widget))
     if (first) {
-      tabs.push({ id: String(index), index, name: layoutTitle(page, t) || t(first.widget === 'fields' ? 'details' : first.widget) })
+      const fallback = first.widget === 'fields' ? (index === 0 ? 'main' : 'details') : first.widget
+      tabs.push({ id: String(index), index, name: layoutTitle(page, t) || t(fallback) })
       return
     }
     if (page.groups.length !== 1) return
@@ -147,6 +148,48 @@ export function blank(section: number, widget: LayoutGroup['widget'] = 'fields')
   return { widget, section, title: '', width: 'full', labelWidth: 160, style: 'linear', rows: [] }
 }
 
+// Creating a main block must leave every existing placement in its own
+// section, even when the first imported tab had only an implicit section.
+export function withMainBlock(layout: Layout): Layout {
+  const next = structuredClone(layout)
+  const page = next[0]
+  page.sections = [{ title: '', columns: 1 }, ...sections(page)]
+  for (const group of page.groups) group.section = (group.section ?? 0) + 1
+  page.groups.unshift(blank(0))
+  return next
+}
+
+export function hasMainBlock(layout: Layout) {
+  const page = layout[0]
+  const first = page.groups[0]
+  const section = page.sections?.[0]
+  return first.widget === 'fields' && !first.linearBlock && first.width === 'full' &&
+    !first.title && !first.titleKey && !first.collapsed &&
+    (section ? !first.section && !section.title && !section.titleKey && !section.collapsed :
+      !page.title && !page.titleKey && page.groups.length === 1 && first.style === 'linear')
+}
+
+// Apply to a private document before rendering and after every layout edit.
+// A tile's width belongs to its old slot. Keep table settings for a future
+// return to a tiled section, but render collections as tags in a single line.
+export function normalizeLinearBlocks(layout: Layout, main: boolean, schema: Schema) {
+  for (const page of layout) for (const group of page.groups) {
+    if (!group.linearBlock && !(main && page === layout[0] && group === page.groups[0])) continue
+    group.style = 'linear'
+    group.width = 'full'
+    group.rows = group.rows.flat().map(name => {
+      const field = schema.fields[name]
+      const options = { ...group.settings?.[name] }
+      delete options.units
+      delete options.style
+      if (field?.relation === 'many' || field?.relation === 'parents') options.relationView = 'tags'
+      setPlacement(group, name, options)
+      return [name]
+    })
+  }
+  return layout
+}
+
 export function move<T>(items: T[], from: number, to: number) {
   items.splice(to, 0, ...items.splice(from, 1))
 }
@@ -187,7 +230,9 @@ export function transferWidget(layout: Layout, from: Location, tab: number, sect
 
 export function eligible(schema: Schema, widget: LayoutGroup, name: string) {
   const field = schema.fields[name]
-  return name !== schema.titleField && name !== schema.tagField && name !== schema.pipelines?.[0]?.field && !!field && fieldVisible(field, 'layoutEditor') &&
+  const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
+  return name !== priority && name !== schema.titleField && name !== schema.tagField &&
+    name !== schema.pipelines?.[0]?.field && !!field && fieldVisible(field, 'layoutEditor') &&
     (widget.widget === 'fields' || widget.widget === 'relations' && !!field.relation)
 }
 
@@ -236,24 +281,23 @@ export function placementId({ tab, group, field }: FieldLocation) {
 }
 
 export function canSwap(layout: Layout, from: FieldLocation, to: FieldLocation, schema: Schema) {
-  if (from.tab !== to.tab) return false
   const tab = layout[from.tab]
-  const first = tab.groups[from.group]
-  const second = tab.groups[to.group]
+  const destination = layout[to.tab]
+  const first = tab?.groups[from.group]
+  const second = destination?.groups[to.group]
   if (!first?.rows.some(row => row.includes(from.field)) || !second?.rows.some(row => row.includes(to.field)) ||
     !eligible(schema, first, to.field) || !eligible(schema, second, from.field)) return false
   const a = first.section ?? 0
   const b = second.section ?? 0
-  return a === b || from.field === to.field ||
-    !sectionFields(tab, a).has(to.field) && !sectionFields(tab, b).has(from.field)
+  return tab === destination && a === b || from.field === to.field ||
+    !sectionFields(tab, a).has(to.field) && !sectionFields(destination, b).has(from.field)
 }
 
 export function swapFields(layout: Layout, from: FieldLocation, to: FieldLocation, schema: Schema) {
   if (!canSwap(layout, from, to, schema)) return
   const next = structuredClone(layout)
-  const groups = next[from.tab].groups
-  const first = groups[from.group]
-  const second = groups[to.group]
+  const first = next[from.tab].groups[from.group]
+  const second = next[to.tab].groups[to.group]
   const a = from.field
   const b = to.field
   // Width belongs to the slot. Swapping different-sized fields must not
@@ -310,18 +354,19 @@ export function keepRowWidths(group: LayoutGroup, name: string, capacity: number
 export type RowLocation = Location & { row: number }
 export function canDropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema) {
   const page = layout[to.tab]
-  const dest = page.groups[to.group]
-  return from.tab === to.tab && eligible(schema, dest, from.field) &&
-    !dest.rows[to.row].includes(from.field) && dest.rows[to.row].length < 4 &&
-    ((page.groups[from.group].section ?? 0) === (dest.section ?? 0) || !sectionFields(page, dest.section ?? 0).has(from.field))
+  const source = layout[from.tab]?.groups[from.group]
+  const dest = page?.groups[to.group]
+  const row = dest?.rows[to.row]
+  return !!row && !dest.linearBlock && !!source?.rows.some(row => row.includes(from.field)) && eligible(schema, dest, from.field) &&
+    !row.includes(from.field) && row.length < 4 &&
+    (from.tab === to.tab && (source.section ?? 0) === (dest.section ?? 0) || !sectionFields(page, dest.section ?? 0).has(from.field))
 }
 
 export function dropInRow(layout: Layout, from: FieldLocation, to: RowLocation, schema: Schema, free: number, capacity = 4) {
   if (!canDropInRow(layout, from, to, schema) || free < 1) return
   const next = structuredClone(layout)
-  const groups = next[to.tab].groups
-  const source = groups[from.group]
-  const dest = groups[to.group]
+  const source = next[from.tab].groups[from.group]
+  const dest = next[to.tab].groups[to.group]
   const row = source.rows.find(row => row.includes(from.field))
   if (!row) return
   keepRowWidths(source, from.field, capacity)

@@ -1,8 +1,8 @@
-import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
+import { DragDropProvider, PointerSensor, useDragOperation } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import type { ComponentProps, ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { ViewTab } from './ViewTabs'
+import { SortingTabsContext, ViewTab } from './ViewTabs'
 
 type Reorder = { moveTab: (id: string, index: number) => void }
 
@@ -16,7 +16,12 @@ export function SortableViewTabs({ moveTab, children }: Reorder & { children: Re
     if (canceled || !isSortable(source)) return
     // dnd-kit invokes this in a transition. Commit the order before the next selection.
     flushSync(() => moveTab(String(source.id), source.index))
-  }}>{children}</DragDropProvider>
+  }}><SortingState>{children}</SortingState></DragDropProvider>
+}
+
+function SortingState({ children }: { children: ReactNode }) {
+  const { source } = useDragOperation()
+  return <SortingTabsContext value={!!source}>{children}</SortingTabsContext>
 }
 
 export function SortableViewTab({ index, moveTab, ...props }: ComponentProps<typeof ViewTab> & Reorder & { index: number }) {

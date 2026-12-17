@@ -364,7 +364,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   }
   const section = !expanded && props.relationSection
   const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
-    {!section && (expanded || !props.hideLabel) && <strong className="truncate">{control.label}</strong>}
+    {!section && (expanded || !props.hideLabel) && <strong data-field-caption="" className="relative truncate">{control.label}</strong>}
     <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}

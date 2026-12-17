@@ -122,7 +122,6 @@ type Props = Screen & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
   issues: RecordRequestError['issues']
-  editing: boolean
   disabled?: boolean
   writable: boolean
 }
@@ -132,7 +131,7 @@ const draftLink = z.object({ id: z.guid(), parentType: z.string().optional(), ca
 // A new linked row and its link must commit together. The picker for existing
 // records can still use deltas when some saved identities are unavailable.
 export function useMemberCreation(props: Props) {
-  const { schema, dark, csrfToken, editing, disabled, writable, revision, relatedDrafts, onPatchMember } = props
+  const { schema, dark, csrfToken, disabled, writable, revision, relatedDrafts, onPatchMember } = props
   const { t, i18n, primary, problem } = useLabels(dark)
   const editor = useRecordEditor()
   const catalogData = useQueryClient().getQueryData<z.infer<typeof catalog>>(['crm', 'catalog', useSubject()])
@@ -187,7 +186,6 @@ export function useMemberCreation(props: Props) {
     return { version: editor.snapshot.version, members, polymorphic }
   }
   function command(field: string, target: Schema, existing?: string) {
-    if (editing) return
     const links = membership(field, target, existing)
     if (!links) return
     const same = (node: DraftNode | RecordProjection) => node.id === existing && node.object === target.object

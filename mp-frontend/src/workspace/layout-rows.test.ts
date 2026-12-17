@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
-import { blank, dropInRow, rowWidths, swapFields } from './card-layout-model'
+import { blank, canDropInRow, dropInRow, hasMainBlock, normalizeLinearBlocks, rowWidths, swapFields } from './card-layout-model'
 import { appendField, cleanRows, maximumWidth, prepareLayout, resizeRow, tiles } from './layout-rows'
-import type { Layout, Schema } from './schema'
+import { layoutFields, parseLayout, type Layout, type Schema } from './schema'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false, attributes: [] }
 const schema: Schema = { object: 'Album', revision: 'r1', maxHops: 2, fields: { artist: field, title: field, label: field } }
@@ -80,4 +80,67 @@ it('discards obsolete empty tile groups but preserves the pinned block and an em
   const clean = prepareLayout(layout, true)
   expect(clean[0].groups.map(group => group.rows)).toEqual([[], [['artist']], [['label']], []])
   expect(clean[0].groups.at(-1)?.section).toBe(1)
+})
+
+it('creates a virtual main block on drop while preserving an originally unnamed section', () => {
+  const layout: Layout = [{ title: 'Details', groups: [{
+    ...tiles(0), rows: [['artist', 'label']], settings: { artist: { title: 'Author', units: 2 } },
+  }] }]
+  const src = { tab: 0, group: 0, field: 'artist' }
+  const target = { tab: 0, group: -1, row: 0 }
+  const next = appendField(layout, src, target, schema, false, true)!
+  expect(hasMainBlock(next)).toBe(true)
+  expect(next[0].groups[0].rows).toEqual([['artist']])
+  expect(next[0].groups[0].settings?.artist).toEqual({ title: 'Author' })
+  expect(next[0].groups[1]).toMatchObject({ section: 1, rows: [['label']] })
+  expect(hasMainBlock(layout)).toBe(false)
+  expect(layout[0].groups[0].rows).toEqual([['artist', 'label']])
+})
+
+it('moves from a different tab into the main block, then back into the available tile space', () => {
+  const layout: Layout = [
+    { title: '', groups: [{ ...blank(0), rows: [['artist']] }] },
+    { title: 'Other', groups: [{ ...tiles(0), rows: [['label', 'title']] }] },
+  ]
+  const first = { tab: 0, group: 0, row: 0 }
+  const other = { tab: 1, group: 0, row: 0 }
+  const moved = appendField(layout, { ...other, field: 'title' }, first, schema, true, true)!
+  expect(moved[0].groups[0].rows).toEqual([['title'], ['artist']])
+  expect(moved[1].groups[0].rows).toEqual([['label']])
+  const restored = dropInRow(moved, { ...first, field: 'title' }, other, schema, 2)!
+  expect(restored[0].groups[0].rows).toEqual([['artist']])
+  expect(restored[1].groups[0].rows).toEqual([['label', 'title']])
+  expect(appendField(layout, { ...other, field: 'artist' }, first, schema, true, true)).toBeUndefined()
+})
+
+it.each(['many', 'parents'] as const)('inserts a %s collection as tags in a linear widget while retaining table settings', relation => {
+  const model: Schema = { ...schema, fields: {
+    ...schema.fields, people: { ...field, type: relation === 'many' ? 'relation_many' : 'parents', relation, multiple: true, targets: ['Person'] },
+  } }
+  const options = { title: 'Cast', allowAdd: false, tables: { Person: { columns: ['name'] } } }
+  const layout: Layout = [{ title: 'Details', groups: [
+    { ...tiles(0), rows: [['people', 'title']], settings: { people: { ...options, units: 2, relationView: 'rows' } } },
+    { ...blank(0), linearBlock: true, title: 'Linear', rows: [['label']] },
+  ] }]
+  const next = appendField(layout, { tab: 0, group: 0, field: 'people' }, { tab: 0, group: 1, row: 0 }, model, false, true)!
+  normalizeLinearBlocks(next, false, model)
+  expect(next[0].groups.map(group => group.rows)).toEqual([[['title']], [['people'], ['label']]])
+  expect(next[0].groups[1].settings?.people).toEqual({ ...options, relationView: 'tags' })
+  expect(parseLayout(next, layoutFields(next), model)).toBeDefined()
+  expect(layout[0].groups[0].settings?.people).toMatchObject({ units: 2, relationView: 'rows' })
+})
+
+it('inserts a linear field without swapping, rejects stale destinations and leaves relation tables alone', () => {
+  const layout: Layout = [{ title: 'Details', groups: [
+    { ...blank(0), linearBlock: true, rows: [['artist'], ['label']] },
+    { ...blank(0, 'relations'), hideTitle: true, rows: [['title']] },
+  ] }]
+  const src = { tab: 0, group: 0, field: 'artist' }
+  const target = { tab: 0, group: 0, row: 1 }
+  const moved = appendField(layout, src, target, schema, false, true)!
+  expect(moved[0].groups[0].rows).toEqual([['label'], ['artist']])
+  expect(canDropInRow(layout, src, target, schema)).toBe(false)
+  expect(canDropInRow(layout, src, { ...target, group: 3 }, schema)).toBe(false)
+  expect(canDropInRow(layout, src, { ...target, row: 3 }, schema)).toBe(false)
+  expect(appendField(layout, { ...src, group: 1, field: 'title' }, target, schema, false, true)).toBeUndefined()
 })

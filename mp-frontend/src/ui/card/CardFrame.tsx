@@ -1,6 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Resizable } from 'react-resizable'
-import { IconArrowsMaximize, IconArrowsMinimize, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconX } from '@tabler/icons-react'
+import { motion, useIsPresent, useReducedMotion } from 'motion/react'
+import {
+  IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRightExpand, IconX,
+} from '@tabler/icons-react'
 import { ButtonControl } from '../ActionControls'
 import { defaultAppearance } from '../control-appearance'
 import { Hint } from '../Hint'
@@ -17,11 +21,15 @@ type PanelProps = {
   layout: CardLayout
   onResize: (width: number) => void
   expanded: boolean
+  slideIn?: boolean
   children: ReactNode
 }
 
-export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded }: PanelProps) {
+export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded, slideIn }: PanelProps) {
   const panelId = useId()
+  const present = useIsPresent()
+  const reduced = useReducedMotion()
+  const [resizing, setResizing] = useState(false)
   const [, min, max] = cardMetrics.width
   const panel = useRef<HTMLElement>(null)
   const [available, setAvailable] = useState(window.innerWidth)
@@ -35,6 +43,9 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
   const minimum = Math.min(available, min + inset)
   const maximum = Math.min(available, max + inset)
   const width = Math.min(available, layout.width + inset)
+  // An end margin lets the adjoining list reclaim the space as the panel
+  // slides away, without squeezing the fields into a progressively narrower box.
+  const offscreen = { marginInlineEnd: -width }
   const resize = (width: number) => onResize(changeMetric('width', width))
   function keyboard(event: KeyboardEvent) {
     switch (event.key) {
@@ -49,16 +60,21 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
   return (
     <Resizable axis="x" width={width} height={0} minConstraints={[minimum, 0]}
       maxConstraints={[maximum, 0]} resizeHandles={expanded ? [] : ['w']}
+      onResizeStart={() => setResizing(true)} onResizeStop={() => setResizing(false)}
       onResize={(_, { size }) => resize(size.width - inset)}
       handle={<div role="separator" aria-controls={panelId} aria-label={resizeLabel} aria-orientation="vertical"
         aria-valuenow={width - inset} aria-valuemin={minimum - inset} aria-valuemax={maximum - inset} tabIndex={0} onKeyDown={keyboard}
         onDoubleClick={() => resize(initialCardLayout.width)}
         className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
-      <section ref={panel} id={panelId} aria-label={label} data-record-panel=""
-        style={{ width: expanded ? '100%' : width }}
-        className="relative ms-auto h-full max-w-full shrink-0 bg-page p-1.25 shadow-lg ring-1 ring-divider">
+      <motion.section ref={panel} id={panelId} aria-label={label} data-record-panel="" inert={!present}
+        initial={slideIn && !expanded && !reduced ? offscreen : false}
+        animate={{ marginInlineEnd: 0 }} exit={expanded || reduced ? undefined : offscreen}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        style={{ width: expanded ? '100%' : layout.width + inset }}
+        className={'relative ms-auto h-full max-w-full shrink-0 bg-page p-1.25 shadow-lg ring-1 ring-divider ' +
+          (resizing ? '' : 'motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out')}>
         {children}
-      </section>
+      </motion.section>
     </Resizable>
   )
 }
@@ -74,7 +90,7 @@ export function RecordCard({ controls, settings, canvas, close, ...panel }: Pane
   const contents = <CardCanvas ref={canvas} settings={settings}>{children}</CardCanvas>
   if (layout.modal) return (
     <Modal title={label} variant="card" open initialFocus="dialog" onClose={close}>
-      <div className="min-h-0 max-w-full" style={{
+      <div className="min-h-0 max-w-full motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out" style={{
         width: expanded ? '100dvw' : layout.width, height: expanded ? '100dvh' : layout.modalHeight - 10,
       }}>{contents}</div>
       {controls}
@@ -102,7 +118,7 @@ export function CardTitleFrame({ layout, priority, children, heading, actions }:
   layout: CardLayout; priority?: ReactNode; children: ReactNode; heading?: string; actions?: ReactNode
 }) {
   return (
-    <div data-card-title="" className="flex shrink-0 items-start gap-1 rounded-t-lg bg-surface" style={{
+    <div data-card-title="" className="relative flex shrink-0 items-start gap-1 rounded-t-lg bg-surface" style={{
       paddingInline: layout.titleInset, paddingBlock: layout.titleGap,
     }}>
       <div className="min-w-0 flex-1 font-bold text-lg [&_dd]:font-bold [&_dd]:text-lg [&_dd>span]:line-clamp-2 [&_dd>span]:wrap-anywhere [&_dd>span]:whitespace-normal"
@@ -114,7 +130,7 @@ export function CardTitleFrame({ layout, priority, children, heading, actions }:
           {children}
         </FieldSet>
       </div>
-      {actions}
+      {actions && <div className="absolute end-0 z-10">{actions}</div>}
       {priority && <div className={layout.priorityCentered ? 'self-center' : ''} style={{
         marginTop: layout.priorityCentered ? 0 : (layout.titleHeight - layout.priorityHeight) / 2,
       }}>{priority}</div>}
@@ -129,31 +145,11 @@ export function CardMain({ layout, children }: { layout: Pick<CardLayout, 'gap' 
   </div>
 }
 
-// Two grid units include the outer field insets. Measure the allocated cell,
-// since a wide card can still contain two narrow columns. The input controls
-// also use the layout to choose their editing behavior, so CSS alone cannot
-// switch it. A resize changes context without remounting an active editor.
-const minLinearWidth = cardMetrics.width[1] - 2 * initialCardLayout.padding
-
 export function CardFieldSlot({ layout = 'linear', inert, children }: {
   layout?: 'linear' | 'tile' | 'title'; inert?: boolean; children: ReactNode
 }) {
-  const slot = useRef<HTMLDivElement>(null)
-  const [narrow, setNarrow] = useState(false)
-  useLayoutEffect(() => {
-    if (layout !== 'linear') return
-    const element = slot.current!
-    const measure = (width: number) => {
-      if (width > 0) setNarrow(width < minLinearWidth)
-    }
-    measure(element.getBoundingClientRect().width)
-    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [layout])
-  const tile = layout === 'tile' || layout === 'linear' && narrow
-  return <div ref={slot} inert={inert} className="flex min-w-0">
-    <FieldSet layout={tile ? 'tile' : 'linear'} usage="card">{children}</FieldSet>
+  return <div inert={inert} className="flex min-w-0">
+    <FieldSet layout={layout === 'tile' ? 'tile' : 'linear'} usage="card">{children}</FieldSet>
   </div>
 }
 
@@ -199,7 +195,7 @@ export function CardToolbar({ layout, t, dark, expanded, pending, expand, previo
   }, [!!timing])
   const extra = timing?.(compact)
   const zoom = <CardHeaderButton dark={dark} pending={pending} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
-    icon={expanded ? <IconArrowsMinimize /> : <IconArrowsMaximize />} onClick={expand} />
+    icon={expanded ? <IconLayoutSidebarRightCollapse /> : <IconLayoutSidebarRightExpand />} onClick={expand} />
   const navigation = <>
     <CardHeaderButton dark={dark} pending={pending} label={t('prevRecord')} onClick={previous}
       icon={layout.horizontal ? <IconChevronLeft /> : <IconChevronUp />} />

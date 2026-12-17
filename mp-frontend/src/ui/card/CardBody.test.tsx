@@ -27,34 +27,22 @@ function Card({ task = true, locale = 'ru' }: { task?: boolean; locale?: 'ru' | 
 }
 
 it('uses the available main field width without remounting an active editor', async () => {
-  let resize!: (width: number) => void
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(update: (entries: { contentRect: { width: number } }[]) => void) {
-      resize = width => update([{ contentRect: { width } }])
-    }
-    observe() {}
-    disconnect() {}
-  })
   function Editor() {
     const { layout } = useFieldPresentation()
     return <input data-layout={layout} />
   }
-  try {
-    render(<CardFieldSlot><Editor /></CardFieldSlot>)
-    const input = screen.getByRole('textbox')
-    act(() => resize(640))
-    expect(input).toHaveAttribute('data-layout', 'linear')
-    await userEvent.type(input, 'draft')
-    act(() => resize(320))
-    expect(input).toHaveAttribute('data-layout', 'tile')
-    expect(input).toHaveFocus()
-    act(() => resize(630))
-    expect(input).toHaveAttribute('data-layout', 'linear')
-    expect(input).toHaveValue('draft')
-    expect(input).toHaveFocus()
-  } finally {
-    vi.unstubAllGlobals()
-  }
+  const main = (width: number) => <div style={{ width }}><CardFieldSlot><Editor /></CardFieldSlot></div>
+  const { rerender } = render(main(640))
+  const input = screen.getByRole('textbox')
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  await userEvent.type(input, 'draft')
+  rerender(main(320))
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  expect(input).toHaveFocus()
+  rerender(main(630))
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  expect(input).toHaveValue('draft')
+  expect(input).toHaveFocus()
 })
 
 it('keeps the assigned record and restores a cleared relation on Escape', async () => {

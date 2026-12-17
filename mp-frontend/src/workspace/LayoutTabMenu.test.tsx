@@ -14,6 +14,14 @@ const enabled = { tasks: true, files: true, history: true }
 const translate = (key: string) => key
 const main = { title: 'Main', groups: [blank(0)] }
 
+it('names the default card tab Main without replacing authored names or localized headings', () => {
+  const first = { title: '', groups: [blank(0)] }
+  const name = (page: Layout[number]) => layoutTabs([page], activityTabs, enabled, translate)[0].name
+  expect(name(first)).toBe('main')
+  expect(name({ ...first, titleKey: 'details' })).toBe('details')
+  expect(name({ ...first, title: 'Details' })).toBe('Details')
+})
+
 it('serializes the position of implicit services alongside custom tabs and the discussion dock', () => {
   const layout: Layout = [main, { title: '', groups: [blank(0, 'comments')] }, { title: 'Plan', groups: [blank(0)] }]
   const visible = layoutTabs(layout, activityTabs, enabled, translate)

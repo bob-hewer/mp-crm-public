@@ -208,20 +208,17 @@ export function isAuditField(key: string): key is 'createdAt' | 'createdBy' | 'u
   return key === 'createdAt' || key === 'createdBy' || key === 'updatedAt' || key === 'updatedBy'
 }
 
-// Normalize only the style. Keep captions, row order and widths from the
-// original publication, including mixed groups in pre-existing imports.
+// System fields follow their placement like ordinary fields. Only a
+// dedicated record information section supplies a default tiled style.
 function tileRecordInfo(layout: Layout): Layout {
   for (const tab of layout) for (const item of tab.groups) {
-    if (item.widget !== 'fields' && item.widget !== 'relations') continue
+    if (item.linearBlock || item.widget !== 'fields' && item.widget !== 'relations') continue
     const info = tab.titleKey === 'taskRecordInfo' || item.titleKey === 'taskRecordInfo' ||
       tab.sections?.[item.section ?? 0]?.titleKey === 'taskRecordInfo'
-    if (info) item.style = 'tile'
-    for (const row of item.rows) for (const name of row) {
-      if (!info && !isAuditField(name)) continue
-      const options = item.settings?.[name]
-      if ((options?.style ?? item.style) === 'tile') continue
-      item.settings ??= {}
-      item.settings[name] = { ...options, style: 'tile' }
+    if (!info) continue
+    item.style = 'tile'
+    for (const options of Object.values(item.settings ?? {})) {
+      if (options.style === 'linear') options.style = 'tile'
     }
   }
   return layout
@@ -282,10 +279,22 @@ export function describeLayout(schema: Schema): Layout {
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
     !(resources && taskRequests.includes(name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
-  return tileRecordInfo([{ title: '', groups: [{ ...style, widget: 'fields', rows: fields.map(name => [name]) }] },
+  const info = fields.filter(isAuditField)
+  const primary: Layout[number] = { title: '', groups: [
+    { ...style, widget: 'fields', rows: fields.filter(name => !isAuditField(name)).map(name => [name]) },
+  ] }
+  if (info.length) {
+    primary.sections = [{ title: '', columns: 1 }, {
+      title: '', titleKey: 'taskRecordInfo', columns: 1, collapsed: schema.object === 'Task',
+    }]
+    for (let i = 0; i < info.length; i += 2) {
+      primary.groups.push({ ...style, style: 'tile', section: 1, widget: 'fields', rows: [info.slice(i, i + 2)] })
+    }
+  }
+  return [primary,
     ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
     ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
-    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))])
+    ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
 }
 
 export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compact' | 'detail' | 'layoutEditor' | 'inlineEditable' | 'copyable') {

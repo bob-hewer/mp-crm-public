@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import type { SectionDisclosure } from '../ui/card/CardSection'
+import type { SectionDisclosure, SectionEdit } from '../ui/card/CardSection'
 import { contactList, displayContact, displayUrl } from '../ui/contact-value'
 import { fieldFeedback } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -29,7 +29,7 @@ export type RecordInputProps = {
   publishing?: (busy: boolean) => void
   hideLabel?: boolean
   relationView?: Placement['relationView']
-  relationSection?: { title: string; height: number; disclosure: SectionDisclosure }
+  relationSection?: { title: string; height: number; disclosure: SectionDisclosure; edit?: SectionEdit }
   tables?: Placement['tables']
   allowAdd?: boolean
   createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined

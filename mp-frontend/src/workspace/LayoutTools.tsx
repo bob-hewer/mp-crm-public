@@ -1,9 +1,10 @@
 import { Menu } from '@base-ui/react/menu'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconArrowDown, IconArrowUp, IconCheck, IconChevronRight, IconLayoutGridAdd, IconLink, IconTrash,
+  IconArrowDown, IconArrowUp, IconCheck, IconChevronRight, IconLayoutGridAdd, IconLink, IconEyeOff, IconPencil, IconTrash,
 } from '@tabler/icons-react'
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
 import { itemClasses, popup } from '../ui/ChoiceControls'
@@ -16,7 +17,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { VisibleFields } from '../ui/VisibleFields'
 import {
   acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, removePlacement, removeSection,
-  sectionFields, sectionGroups, sections, setPlacement, transferWidget, type Location,
+  sectionFields, sectionGroups, sections, setPlacement, transferWidget, type FieldLocation, type Location,
 } from './card-layout-model'
 import { cleanRows, isTileRow, relationBlock, sectionRows, showField, tiles } from './layout-rows'
 import { WidgetSettings } from './DashboardSettings'
@@ -80,13 +81,13 @@ function toMany(relation?: string) {
   return relation === 'many' || relation === 'parents'
 }
 
-function RelationOptions({ dark, schema, csrfToken, name, widget, change, remove }: Screen & {
-  name: string; widget: LayoutGroup; change: (settings?: Placement) => void; remove: () => void
+function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear }: Screen & {
+  name: string; widget: LayoutGroup; change: (settings?: Placement) => void; linear: boolean
 }) {
   const { t, i18n, problem } = useLabels(dark)
   const options = widget.settings?.[name] ?? {}
   const field = schema.fields[name]
-  const view = options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')
+  const view = linear ? 'tags' : options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')
   const targets = field.targets ?? []
   const [selected, select] = useState('')
   const [editing, configure] = useState<'columns' | 'filter' | 'sort'>()
@@ -107,8 +108,8 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, remove
     close()
   }
   return <>
-    <Options title={t('relationView')} items={['table', 'rows', 'tags'] as const} display={t}
-      value={view} change={relationView => change({ ...options, relationView })} />
+    {!linear && <Options title={t('relationView')} items={['table', 'rows', 'tags'] as const} display={t}
+      value={view} change={relationView => change({ ...options, relationView })} />}
     <Check title={t('allowAdd')} checked={options.allowAdd !== false}
       change={allowAdd => change({ ...options, allowAdd })} />
     {table && <>
@@ -170,10 +171,130 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, remove
           }} />}
       </>}
     </>}
-    {separator}
-    <Menu.Item className={row} onClick={remove}>
-      <IconTrash aria-hidden className="size-icon-sm" />{t('remove')} {label(name, field)}
+  </>
+}
+
+function order(t: ReturnType<typeof useLabels>['t'], position: number, length: number, change: (at: number) => void) {
+  if (position < 0 || length <= 1) return
+  return <>
+    <Menu.Item className={row} disabled={!position} onClick={() => change(position - 1)}>
+      <IconArrowUp aria-hidden className="size-icon-sm" />{t('up')}
     </Menu.Item>
+    <Menu.Item className={row} disabled={position === length - 1} onClick={() => change(position + 1)}>
+      <IconArrowDown aria-hidden className="size-icon-sm" />{t('down')}
+    </Menu.Item>
+  </>
+}
+
+type FieldActionsProps = Screen & {
+  layout: Layout
+  location: FieldLocation
+  main: boolean
+  caption: string
+  apply: (next: Layout) => void
+}
+
+export function LayoutFieldActions(props: FieldActionsProps) {
+  const { dark, schema, location, layout, main, caption, apply } = props
+  const { tab, group: index, field: name } = location
+  const widget = layout[tab].groups[index]
+  const pinned = main && tab === 0
+  const linear = pinned && index === 0 || !!widget.linearBlock
+  const { t } = useLabels(dark)
+  const portal = useContext(ControlPortalContext)
+  const anchor = useRef<HTMLDivElement>(null)
+  const editor = useRef<HTMLInputElement>(null)
+  const [target, rename] = useState<HTMLElement>()
+  const table = relationBlock(widget)
+  const neighbors = sectionGroups(layout[tab], widget.section ?? 0).filter(i => !pinned || i !== 0)
+  const position = neighbors.indexOf(index)
+  function edit(update: (page: Layout[number], item: LayoutGroup) => void) {
+    const next = structuredClone(layout)
+    const page = next[tab]
+    update(page, page.groups[index])
+    cleanRows(page, pinned)
+    apply(next)
+  }
+  function change(options?: Placement) {
+    edit((_, item) => setPlacement(item, name, options))
+  }
+  function start() {
+    const tile = anchor.current?.closest<HTMLElement>('[data-placement]')
+    if (tile) rename(tile.querySelector<HTMLElement>('[data-field-caption]') ?? tile)
+  }
+  useLayoutEffect(() => {
+    const tile = anchor.current?.closest<HTMLElement>('[data-placement]')
+    if (!tile) return
+    const click = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('[data-field-caption]') ||
+        event.target.closest('input, button, a, [data-field-controls]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      start()
+    }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'F2' || !(event.target instanceof Element) || !event.target.matches('[data-placement-handle]')) return
+      event.preventDefault()
+      start()
+    }
+    tile.addEventListener('click', click, true)
+    tile.addEventListener('keydown', key)
+    return () => {
+      tile.removeEventListener('click', click, true)
+      tile.removeEventListener('keydown', key)
+    }
+  }, [])
+
+  return <>
+    <div ref={anchor} className={'absolute end-2 z-10 rounded bg-surface opacity-0 pointer-events-none ' +
+      'group-hover/placement:pointer-events-auto group-hover/placement:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 ' +
+      'has-[[data-popup-open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 ' +
+      (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>
+      <Menu.Root modal={false}>
+        <Menu.Trigger render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
+          className="h-control-xs w-icon-md" />} />
+        <Menu.Portal container={portal}>
+          <Menu.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-30">
+            <Menu.Popup data-layout-tools="field" className={surface} finalFocus={() => editor.current ?? true}>
+              <Menu.Item className={row} onClick={start}>
+                <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
+              </Menu.Item>
+              {toMany(schema.fields[name].relation) && <RelationOptions {...props} name={name} widget={widget}
+                linear={linear} change={change} />}
+              {table && order(t, position, neighbors.length, to => edit(page => move(page.groups, index, neighbors[to])))}
+              {separator}
+              <Menu.Item className={row} onClick={() => edit((page, item) => {
+                if (table) {
+                  page.groups.splice(index, 1)
+                  if (!sectionGroups(page, item.section ?? 0).length) page.groups.push(tiles(item.section ?? 0))
+                } else removePlacement(item, name)
+              })}>
+                <IconEyeOff aria-hidden className="size-icon-sm" />{t('hideField')}
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </div>
+    {target && createPortal(
+      <input ref={editor} autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
+        className={target.hasAttribute('data-field-caption')
+          ? 'absolute inset-0 z-20 size-full min-w-0 bg-surface px-inset-md py-0 text-inherit outline-none selection:bg-accent/40'
+          : 'absolute start-1 top-0 z-20 max-w-full bg-surface text-sm'}
+        onFocus={event => event.currentTarget.select()}
+        onBlur={event => {
+          rename(undefined)
+          const title = event.currentTarget.value.trim()
+          if (title !== caption) change({ ...widget.settings?.[name],
+            title: title && title !== label(name, schema.fields[name]) ? title : undefined })
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.key !== 'Enter' && event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') event.currentTarget.value = caption
+          event.currentTarget.blur()
+        }} />, target)}
   </>
 }
 
@@ -213,9 +334,6 @@ export function LayoutTools(props: LayoutToolsProps) {
   const containers = wide ? sectionRows(tab, s, pinned) : [g]
   const shown = new Set(containers.flatMap(i => tab.groups[i].rows.flat()))
   const fieldSource = wide ? tiles(s) : widget
-  const tableGroups = wide ? neighbors.filter(i => isTileRow(tab.groups[i]) || relationBlock(tab.groups[i])) : [g]
-  const links = tableGroups.flatMap(i => tab.groups[i].rows.flat().filter(name => schema.fields[name] &&
-    toMany(schema.fields[name].relation) && eligible(schema, tab.groups[i], name)).map(name => ({ name, i })))
   const types = ['fields', 'analytics', 'recordActions', ...(schema.object === 'Task' ? ['resources', 'taskContexts'] as const : [])] as const
 
   function edit(update: (next: Layout, page: Layout[number], item: LayoutGroup) => Location | void) {
@@ -241,17 +359,6 @@ export function LayoutTools(props: LayoutToolsProps) {
   function removeGroup(page: Layout[number], i: number) {
     page.groups.splice(i, 1)
     if (neighbors.length === 1) page.groups.push(tiles(s))
-  }
-  function order(position: number, length: number, change: (at: number) => void) {
-    if (position < 0 || length <= 1) return
-    return <>
-      <Menu.Item className={row} disabled={!position} onClick={() => change(position - 1)}>
-        <IconArrowUp aria-hidden className="size-icon-sm" />{t('up')}
-      </Menu.Item>
-      <Menu.Item className={row} disabled={position === length - 1} onClick={() => change(position + 1)}>
-        <IconArrowDown aria-hidden className="size-icon-sm" />{t('down')}
-      </Menu.Item>
-    </>
   }
 
   return <>
@@ -297,23 +404,11 @@ export function LayoutTools(props: LayoutToolsProps) {
                 }}>{t(type === 'fields' ? 'linearBlock' : type)}</Menu.Item>)}
               </Submenu>
             </>}
-            {links.map(({ name, i }) => <Submenu key={name} title={label(name, schema.fields[name])}
-              icon={<IconLink aria-hidden className="size-icon-sm" />}>
-              {wide && relationBlock(tab.groups[i]) && order(movable.indexOf(i), movable.length,
-                to => edit((_, page) => move(page.groups, i, movable[to])))}
-              <RelationOptions {...props} name={name} widget={tab.groups[i]}
-                change={settings => edit((_, page) => setPlacement(page.groups[i], name, settings))}
-                remove={() => edit((_, page) => {
-                  if (relationBlock(page.groups[i]) && !(pinned && i === 0)) removeGroup(page, i)
-                  else removePlacement(page.groups[i], name)
-                  cleanRows(page, pinned)
-                })} />
-            </Submenu>)}
             {wide && !fixed && <>
               {separator}
               <Check title={t('expandedOnOpen')} checked={!section.collapsed}
                 change={value => edit((_, page) => { (page.sections ??= sections(page))[s].collapsed = !value })} />
-              {order(s - Number(pinned), sections(tab).length - Number(pinned),
+              {order(t, s - Number(pinned), sections(tab).length - Number(pinned),
                 to => edit((_, page) => moveSection(page, s, to + Number(pinned))))}
               {pages.length > 1 && <Submenu title={t('moveSection')}>
                 {pages.filter(page => page.index !== index).map(({ index: target, title }) =>
@@ -338,7 +433,7 @@ export function LayoutTools(props: LayoutToolsProps) {
                 change={value => edit((_, __, item) => { item.hideTitle = value; if (value) delete item.collapsed })} />
               {!widget.hideTitle && <Check title={t('expandedOnOpen')} checked={!widget.collapsed}
                 change={value => edit((_, __, item) => { item.collapsed = !value })} />}
-              {order(movable.indexOf(g), movable.length, to => edit((_, page) => move(page.groups, g, movable[to])))}
+              {order(t, movable.indexOf(g), movable.length, to => edit((_, page) => move(page.groups, g, movable[to])))}
               {!!destinations.length && <Submenu title={t('moveWidget')}>
                 {destinations.map(to => <Menu.Item key={to.tab + '.' + to.section} className={row}
                   onClick={() => edit(next => transferWidget(next, location, to.tab, to.section))}>{to.caption}</Menu.Item>)}

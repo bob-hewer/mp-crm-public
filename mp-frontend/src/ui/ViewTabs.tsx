@@ -22,9 +22,11 @@ export function nextViewName(label: string, names: string[]) {
 
 type Variant = 'underline' | 'pill'
 const TabVariant = createContext<Variant>('underline')
+export const SortingTabsContext = createContext(false)
 
 const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line)'
 const hover = 'hover:text-content hover:after:bg-(--shell-tab-hover)'
+const addWidth = 'w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]'
 export const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
 export const viewTabButton = {
   iconClassName: `${viewTabIcon} absolute end-0 translate-x-[calc(50%_-_--spacing(0.75))]`,
@@ -49,12 +51,16 @@ type ViewTabProps = {
 export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onKeyDownCapture }: ViewTabProps) {
   const sortable = dragging !== undefined
   const pill = useContext(TabVariant) === 'pill'
+  const sorting = useContext(SortingTabsContext)
+  const mode = !pill ? underline : sorting ? '' : colorTransition
+  const moving = pill && sorting && active ? 'rounded-md bg-action-normal-fill shadow-sm'
+    : dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''
   const selected = pill ? 'text-action-normal-ink' : 'text-(color:--shell-tab-selected) after:bg-(--shell-tab-active)'
   const idle = pill ? 'hover:text-content' : hover
   return (
     <div ref={ref} role="presentation" tabIndex={sortable ? -1 : undefined} onKeyDownCapture={onKeyDownCapture}
-      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? colorTransition : underline}
-        ${dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''} ${active ? selected : idle}`}>
+      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${mode}
+        ${moving} ${active ? selected : idle}`}>
       <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
         <Tabs.Tab value={value} aria-label={name} aria-description={description}
           aria-keyshortcuts={sortable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
@@ -74,7 +80,7 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
-export function ViewTabList({ ref, barRef, calendarRef, label, add, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
   ref?: Ref<HTMLDivElement>
   barRef?: Ref<HTMLDivElement>
   calendarRef?: Ref<HTMLDivElement>
@@ -83,12 +89,14 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reveal, tool
   tone?: 'primary' | 'neutral'
   dark?: boolean
   add?: { label: string; disabled?: boolean } & ({ onClick: () => void } | { items: readonly Command[] })
+  reserveAdd?: boolean
   tools?: ReactNode
   endActions?: ReactNode
   reveal?: string
   children: ReactNode
 }) {
   const pill = variant === 'pill'
+  const sorting = useContext(SortingTabsContext)
   const strip = useRef<HTMLDivElement>(null)
   useImperativeHandle(ref, () => strip.current!, [])
   useLayoutEffect(() => {
@@ -118,7 +126,7 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reveal, tool
   const narrowTabs = endActions ? '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]' : ''
   const addButton = add && <Button aria-label={add.label} onClick={'onClick' in add ? add.onClick : undefined} disabled={add.disabled}
     className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50
-      ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]
+      ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} ${addWidth}
       ${endActions ? '@max-[18rem]:h-(--shell-tab-height)' : ''} ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height)' : ''}`}>
     <IconPlus aria-hidden className={viewTabIcon} />
   </Button>
@@ -132,11 +140,14 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reveal, tool
           ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max' : ''} ${tools ? '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1' : ''} ${pill
           ? `relative isolate gap-1 rounded-lg p-1 ${dark ? 'bg-white/10' : 'bg-black/6'}`
           : 'gap-(--shell-tab-gap)'}`}>
-        {pill && <Tabs.Indicator data-tab-pill="" className="pointer-events-none absolute top-(--active-tab-top) left-0
+        {/* During a drag dnd-kit positions the tab outside its layout slot. Let
+            the tab carry its fill, then measure the indicator in its new slot. */}
+        {pill && !sorting && <Tabs.Indicator data-tab-pill="" className="pointer-events-none absolute top-(--active-tab-top) left-0
           h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md bg-action-normal-fill shadow-sm
           motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out" />}
         <TabVariant value={variant}>{children}</TabVariant>
       </Tabs.List>
+      {reserveAdd && !add && <span aria-hidden className={`shrink-0 ${addWidth}`} />}
       {add && addButton && ('items' in add
         ? <ActionMenu label={add.label} trigger={addButton} items={add.items} placement={{ side: 'bottom', align: 'start' }}
             appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }} />

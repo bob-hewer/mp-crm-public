@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import type { ComponentProps, CSSProperties, ReactNode } from 'react'
+import { useCallback, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
 import { ViewTab, ViewTabList } from '../ViewTabs'
 import { CardMain } from './CardFrame'
@@ -44,13 +44,14 @@ type Props = {
   select: (id: string) => void
   commands?: ReactNode
   add?: ComponentProps<typeof ViewTabList>['add']
+  reserveAdd?: boolean
   reorder?: { first: number; keys: string[]; moveTab: (id: string, index: number) => void }
   commentsLabel: string
   commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reorder,
+export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reserveAdd, reorder,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -58,7 +59,16 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
   // scroll independently so the fields above them stay reachable.
   const scroll = docked ? 'min-h-0 overflow-y-auto' : 'shrink-0'
   const thread = docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
-  const headers = <ViewTabList label={label} variant="pill" tone={layout.tabTone} dark={dark} reveal={active} add={add}>
+  // Mounting the sort provider replaces the tab list. Keep the viewport of
+  // an overflowing strip, including partially visible neighbouring tabs.
+  const offset = useRef(0)
+  const keepScroll = useCallback((list: HTMLDivElement | null) => {
+    if (!list) return
+    list.scrollLeft = offset.current
+    return () => { offset.current = list.scrollLeft }
+  }, [])
+  const headers = <ViewTabList ref={keepScroll} label={label} variant="pill" tone={layout.tabTone} dark={dark}
+    reveal={active} add={add} reserveAdd={reserveAdd}>
     {tabs.map(({ id, name, count }, index) => {
       const props = { value: id, name, active: active === id, actions: commands,
         description: count === undefined ? undefined : String(count),

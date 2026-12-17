@@ -13,7 +13,7 @@ const inset = 'px-inset-md'
 
 function caption(linear: boolean) {
   const alignment = linear ? 'justify-start' : 'justify-between'
-  return `flex min-w-0 items-center gap-1 text-muted ${inset} ${alignment} ${textClasses('small', linear ? 'sm' : 'xs')}`
+  return `relative flex min-w-0 items-center gap-1 text-muted ${inset} ${alignment} ${textClasses('small', linear ? 'sm' : 'xs')}`
 }
 
 function frame(linear: boolean, widthUnits: Props['widthUnits'] = 1) {
@@ -79,7 +79,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
     const width = linear && !stretch ? mask?.width ?? (filled || fieldType === 'phone' ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
       <>
-        {(!hideLabel || description || describe || problem || localWarning || warning) && <div className={caption(linear)}>
+        {(!hideLabel || description || describe || problem || localWarning || warning) && <div data-field-caption="" className={caption(linear)}>
           {!hideLabel && <Hint onlyOverflow content={label} trigger={
             <Field.Label className="min-w-0 truncate" {...(controlId ? { htmlFor: controlId } : {})}>
               <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
@@ -121,7 +121,7 @@ export function CrmValue({ label, fieldType, value, disabled, widthUnits, descri
   return (
     <dl className={frame(linear && !hideLabel, widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}
       data-field-mode={admin ? 'edit' : 'view'} data-readonly="" data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}>
-      <dt className={caption(linear)}>
+      <dt data-field-caption="" className={caption(linear)}>
         {hideLabel ? <span className="sr-only">{label}</span> : <Hint onlyOverflow content={label} trigger={<span className="truncate">{label}</span>} />}
         <FieldHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={issue} warning={warning} />
       </dt>

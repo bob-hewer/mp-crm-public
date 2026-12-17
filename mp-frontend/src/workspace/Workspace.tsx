@@ -1,4 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AnimatePresence } from 'motion/react'
 import {
   IconActivity, IconAdjustments, IconHome, IconSitemap, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
@@ -560,7 +561,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             </div>}
         </Suspense>
         </div>
-        {result.data && !result.isError && cards.map((address, index) => {
+        {result.data && !result.isError && <AnimatePresence>{cards.map((address, index) => {
           const item = items.find(entry => entry.object === address.object)
           const covered = index < cards.length - 1
           const close = () => state?.cardTrail ? navigate(-1) : navigate('/crm/tasks/all', { replace: true })
@@ -577,7 +578,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
             </Activity>
           </CardSectionsContext.Provider>
-        })}
+        })}</AnimatePresence>}
       </div>
     </ShellLayout>
     </LayoutCommandsProvider>
@@ -642,7 +643,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
-  const editor = opening && key && data.data && <Card key={section + ':' + opening.origin} tasksEnabled={tasksEnabled} covered={covered}
+  const editor = opening && key && data.data && <Card tasksEnabled={tasksEnabled} covered={covered}
     requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
     previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
     canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}
@@ -659,6 +660,8 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>
     </div>}
-    <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>{editor}</Activity>
+    <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>
+      <AnimatePresence>{editor}</AnimatePresence>
+    </Activity>
   </div>
 }

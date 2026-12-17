@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { IconChecklist, IconRoute, IconX } from '@tabler/icons-react'
+import { IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
+import type { Command } from '../ui/ActionMenu'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { feedbackLabels } from '../ui/feedback/messages'
@@ -157,48 +157,6 @@ export function useWorkflowInbox(enabled: boolean) {
     queryFn: async ({ signal }) => z.object({ items: runSchema.array() })
       .parse(await request('workflow-inbox', { method: 'GET' }, signal)).items,
   })
-}
-
-export function Actions(props: Props) {
-  const { dark, schema, id } = props
-  const direct = useRecordAction(dark, props.csrfToken)
-  const { t, action, i18n } = useLabels(dark)
-  const [picked, pick] = useState<WorkflowSelection>()
-  const title = i18n._('flow.title')
-  const actions = usePublishedActions(false)
-  const inbox = useWorkflowInbox(false)
-  function refresh() {
-    void actions.refetch({ cancelRefetch: false })
-    void inbox.refetch({ cancelRefetch: false })
-  }
-  const commands: Command[] = []
-  if (!inbox.isFetching && !inbox.error) {
-    for (const task of inbox.data ?? []) {
-      if (task.object !== schema.object || task.recordId !== id || task.status !== 'waiting') continue
-      const title = task.task?.title || [i18n._('flow.task'), task.process, task.node].join(' · ')
-      commands.push({ id: task.id, label: title, icon: <IconChecklist />, onClick: () => pick({ title, task }) })
-    }
-  }
-  if (!actions.isFetching && !actions.error) {
-    for (const item of actions.data ?? []) {
-      if (item.object !== schema.object || item.scope !== 'record') continue
-      const title = item.button?.label || item.label || item.key
-      commands.push({ id: item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: direct.busy,
-        onClick: () => direct.launch(item, id, () => pick({ title, action: item })) })
-    }
-  }
-  if (actions.error || inbox.error)
-    commands.push({ id: 'retry-load', label: t('retry'), onClick: refresh })
-  const pending = !commands.length && (actions.isFetching || inbox.isFetching)
-  if (!commands.length && !pending)
-    commands.push({ id: 'empty-menu', label: i18n._('flow.none'), disabled: true, onClick: () => {} })
-  return <>
-    {direct.feedback}
-    <ActionMenu label={title} items={commands} appearance={action} pendingLabel={pending ? t('loading') : undefined}
-      trigger={<ButtonControl iconOnly label={title} leading={<IconRoute />} appearance={action} onClick={refresh}
-        onKeyDown={event => { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) refresh() }} />} />
-    {picked && <WorkflowDialog {...props} picked={picked} close={() => pick(undefined)} />}
-  </>
 }
 
 export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close }: Pick<Props, 'dark' | 'csrfToken'> & {

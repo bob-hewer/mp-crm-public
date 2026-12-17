@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -16,9 +16,9 @@ import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { display, type CatalogItem } from './schema'
 
-export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss, beforeStart }: Screen & {
+export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDismiss, trigger }: Screen & {
   row: RecordRow; operation: 'delete' | 'archive' | 'restore'; done: () => void
-  beforeStart?: (proceed: () => void) => void
+  trigger?: (start: () => void, pending: boolean) => ReactNode
   /** A host that already received an explicit command mounts the confirmation directly. */
   onDismiss?: () => void
 }) {
@@ -90,11 +90,13 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     submit.reset()
     preview.mutate(undefined)
   }
+  const pending = preview.isPending || submit.isPending
   return <>
     {onDismiss
       ? preview.isPending && <ShellLoading>{t('loading')}</ShellLoading>
-      : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
-        disabled={preview.isPending || submit.isPending} onClick={() => beforeStart ? beforeStart(start) : start()} />}
+      : trigger ? trigger(start, pending)
+        : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
+          disabled={pending} onClick={start} />}
     {correcting && <Modal open onClose={cancel} title={t('restore')}>
       <FieldSet usage="admin" locale={i18n.locale}>
         <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {

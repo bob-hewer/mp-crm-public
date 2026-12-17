@@ -139,7 +139,7 @@ it('validates original layout dependencies before retiring old title placements'
   expect(parseLayout(layout, ['price', 'title'], source, 'read')).toBeUndefined()
 })
 
-it('keeps audit placements tiled in generated and imported layouts without changing adjacent main fields', () => {
+it('defaults audit fields to record information and respects explicit placements elsewhere', () => {
   const audit = ['createdAt', 'createdBy', 'updatedAt', 'updatedBy']
   const source = recordSchema.parse({ ...schema, fields: {
     ...schema.fields, ...Object.fromEntries(audit.map(name => [name, schema.fields.title])),
@@ -147,7 +147,9 @@ it('keeps audit placements tiled in generated and imported layouts without chang
   const generated = describeLayout(source)
   const first = generated[0].groups[0]
   expect(first.style).toBe('linear')
-  expect(first.settings).toEqual(Object.fromEntries(audit.map(name => [name, { style: 'tile' }])))
+  expect(first.rows.flat()).not.toContain('createdAt')
+  expect(generated[0].sections?.[1].titleKey).toBe('taskRecordInfo')
+  expect(generated[0].groups.slice(1).map(group => group.rows.flat())).toEqual([audit.slice(0, 2), audit.slice(2)])
   const original = [{ title: '', titleKey: 'main', sections: [
     { title: '', columns: 1 }, { title: '', titleKey: 'taskRecordInfo', columns: 1 },
   ], groups: [
@@ -156,7 +158,7 @@ it('keeps audit placements tiled in generated and imported layouts without chang
   ] }]
   const parsed = parseLayout(original, ['price', 'createdBy', 'createdAt'], source, 'read')
   expect(parsed?.[0].groups[0]).toMatchObject({
-    style: 'linear', settings: { createdBy: { style: 'tile', title: 'Author', units: 2 } },
+    style: 'linear', settings: { createdBy: { style: 'linear', title: 'Author', units: 2 } },
   })
   expect(parsed?.[0].groups[1]).toMatchObject({
     style: 'tile', settings: { price: { style: 'tile', labelWidth: 96 } },

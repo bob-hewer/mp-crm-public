@@ -11,6 +11,7 @@ export type Command = {
   id: string
   label: string
   icon?: ReactNode
+  tone?: 'danger'
   separatorBefore?: boolean
   disabled?: boolean
   onClick: () => void
@@ -47,7 +48,7 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
             {pendingLabel ? <span role="status">{pendingLabel}</span> : items.map(item => (
               <Fragment key={item.id}>
                 {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}
-                <Menu.Item className={row} disabled={item.disabled} onClick={item.onClick}>
+                <Menu.Item className={item.tone === 'danger' ? row + ' text-danger' : row} disabled={item.disabled} onClick={item.onClick}>
                   {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
                   <span className="truncate">{item.label}</span>
                 </Menu.Item>

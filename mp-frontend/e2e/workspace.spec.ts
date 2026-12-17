@@ -147,7 +147,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(card).toBeVisible()
   await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'New record' })).toBeInViewport({ ratio: 1 })
   await card.getByRole('button', { name: 'Expand' }).click()
-  expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
   await expect(card.locator('[aria-current=step]')).toHaveText('new')
   await expect(card.getByRole('button', { name: 'other', exact: true })).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'review', exact: true })).toBeVisible()
@@ -186,6 +186,123 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(strip.getByRole('status')).toHaveCSS('background-color', 'rgb(225, 29, 72)')
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+})
+
+for (const operation of ['delete', 'archive'] as const) {
+  test('card header Delete confirms the authorized ' + operation + ' operation', async ({ page }) => {
+    const path = '**/api/web/records/Order/' + id
+    let requests = 0
+    await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
+      json: { revision: 'r', items: [{ id, version: 1, actions: ['read', operation] }] },
+    }))
+    await page.route(path + '/lifecycle-preview', route => {
+      expect(route.request().postDataJSON()).toEqual({ version: 1, action: operation })
+      return route.fulfill({ json: { total: 3, counts: { Order: 1, Note: 2 } } })
+    })
+    await page.route(path + (operation === 'delete' ? '?version=1' : '/archive'), route => {
+      const req = route.request()
+      expect(req.method()).toBe(operation === 'delete' ? 'DELETE' : 'POST')
+      if (operation === 'archive') expect(req.postDataJSON()).toEqual({ version: 1 })
+      expect(req.headers()['idempotency-key']).toBeTruthy()
+      expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      requests++
+      return route.fulfill({ status: 204 })
+    })
+    await page.goto('/crm/Order/record/' + id)
+    const panel = page.getByRole('region', { name: 'Record' })
+    const header = panel.locator('[data-card-canvas] > header')
+    const more = header.getByRole('button', { name: 'Record actions' })
+    await expect(more).toBeVisible()
+    await expect(header.getByRole('button', { name: 'Processes and tasks' })).toHaveCount(0)
+    await expect(header.getByRole('button', { name: /Move to trash|Archive|Delete/ })).toHaveCount(0)
+    await expect(header.getByRole('button').nth(-2)).toHaveAccessibleName('Record actions')
+    await expect(header.getByRole('button').last()).toHaveAccessibleName('Close')
+    await more.click()
+    const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
+    await expect(remove).toHaveClass(/text-danger/)
+    await expect(remove.locator('svg.tabler-icon-trash')).toBeVisible()
+    await remove.click()
+    const confirmation = page.getByRole('dialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
+    await expect(confirmation).toContainText('Note × 2')
+    await confirmation.getByRole('button', { name: 'Cancel' }).click()
+    expect(requests).toBe(0)
+    await more.click()
+    await remove.click()
+    await confirmation.getByRole('button', { name: 'Confirm' }).click()
+    await expect(panel).toHaveCount(0)
+    expect(requests).toBe(1)
+  })
+}
+
+async function observeCardMotion(page: Page) {
+  return page.evaluateHandle(() => {
+    const motion = { entering: false, leaving: false, expanding: false, collapsing: false }
+    function sample() {
+      const panel = document.querySelector<HTMLElement>('[data-record-panel]')
+      if (panel) {
+        const width = panel.offsetWidth
+        const margin = parseFloat(getComputedStyle(panel).marginInlineEnd)
+        if (margin < -1 && margin > -width) motion[panel.inert ? 'leaving' : 'entering'] = true
+        if (width > 650 && width < panel.parentElement!.clientWidth) {
+          motion[panel.querySelector('[role=separator][aria-orientation=vertical]') ? 'collapsing' : 'expanding'] = true
+        }
+      }
+      requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+    return motion
+  })
+}
+
+for (const reduced of [false, true]) {
+  test('card header slides the compact panel and resizes with reduced motion ' + reduced, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' })
+    await page.goto('/crm/Order')
+    const motion = await observeCardMotion(page)
+    await page.getByRole('row', { name: /First/ }).click()
+    const panel = page.locator('[data-record-panel]')
+    const expand = panel.getByRole('button', { name: 'Expand', exact: true })
+    await expect(expand.locator('svg.tabler-icon-layout-sidebar-right-expand')).toBeVisible()
+    await expect(panel).toHaveCSS('margin-inline-end', '0px')
+    await expand.click()
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+    const collapse = panel.getByRole('button', { name: 'Collapse', exact: true })
+    await expect(collapse.locator('svg.tabler-icon-layout-sidebar-right-collapse')).toBeVisible()
+    await collapse.click()
+    await expect(panel).toHaveCSS('width', '650px')
+    await panel.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(panel).toHaveCount(0)
+    expect(await motion.jsonValue()).toEqual({ entering: !reduced, leaving: !reduced, expanding: !reduced, collapsing: !reduced })
+  })
+}
+
+test('card header opens and closes an initially full panel without motion', async ({ page }) => {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': { table: { view: 'expanded' } } } },
+    personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  await page.goto('/crm/Order')
+  const motion = await observeCardMotion(page)
+  await page.getByRole('row', { name: /First/ }).click()
+  const panel = page.locator('[data-record-panel]')
+  await expect(panel.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
+  expect((await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false })
+})
+
+test('card header keeps the open panel in place when a draft becomes a record', async ({ page }) => {
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const panel = page.locator('[data-record-panel]')
+  await panel.getByRole('textbox', { name: 'Subject' }).fill('Second')
+  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  const motion = await observeCardMotion(page)
+  await panel.getByRole('button', { name: 'Create record' }).click()
+  await expect(panel.getByRole('button', { name: 'Record actions' })).toBeVisible()
+  await expect(panel.getByRole('textbox', { name: 'Subject' })).toHaveValue('Second')
+  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false })
 })
 
 test('the card follows the live window order and keeps its size when paging and expanding', async ({ page }) => {
@@ -301,7 +418,8 @@ test('title and linear fields fit their content in a card and the title stops at
   expect((await title.boundingBox())!.height).toBeCloseTo(height * 2, 0)
   await page.setViewportSize({ width: 375, height: 750 })
   expect(await width()).toBeLessThanOrEqual(375)
-  await expect(stage).toHaveAttribute('data-field-layout', 'tile')
+  await expect(stage).toHaveAttribute('data-field-layout', 'linear')
+  expect(await stage.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   await title.press('Escape')
   await expect(title).toHaveValue('First')
   expect((await title.boundingBox())!.height).toBe(height)
@@ -672,12 +790,13 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand' }).click()
+  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
   const field = card.locator('[data-field-type=short_text]').first()
   await expect(field).toBeVisible()
   const before = await field.boundingBox()
   await editLayout(page)
-  const menuWidth = (await card.locator('[data-layout-menu=main]').boundingBox())!.width
-  expect(await field.boundingBox()).toEqual({ ...before, width: before!.width - menuWidth - 8 })
+  await expect(card.locator('[data-layout-menu=main]')).toBeVisible()
+  expect(await field.boundingBox()).toEqual(before)
   await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
   const add = card.getByRole('button', { name: 'Add tab or section' })
@@ -719,7 +838,7 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await editLayout(page)
-  await expect(card.getByRole('button', { name: 'Field options Headline' })).toHaveCount(0)
+  await expect(card.locator('[data-card-title] [data-layout-menu=field]')).toHaveCount(0)
   await expect(card.locator('[data-card-title] [data-placement-handle]')).toHaveCount(0)
   const placements = card.locator('[data-placement-id]')
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
@@ -738,8 +857,11 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await page.mouse.down()
   await page.mouse.move(to.x + 120, to.y + 20, { steps: 12 })
   await expect(card.locator('[data-placement="stage"] [data-drop-slot]')).toBeVisible()
-  const dragged = page.locator('[data-placement="name"]').filter({ has: page.getByRole('textbox', { name: 'Subject', includeHidden: true }) })
-  await expect.poll(() => dragged.evaluateAll(all => Math.max(...all.map(item => item.getBoundingClientRect().top)))).toBeGreaterThan(from.y + 10)
+  const dragged = page.locator('[data-field-preview]')
+  await expect(dragged.getByRole('textbox', { name: 'Subject', includeHidden: true })).toHaveCount(1)
+  await expect.poll(async () => (await dragged.boundingBox())!.y).toBeGreaterThan(from.y + 10)
+  const displaced = card.locator('[data-placement=stage] [data-placement-content]')
+  await expect.poll(async () => (await displaced.boundingBox())!.y).toBeCloseTo(from.y, 0)
   await page.keyboard.press('Escape')
   await page.mouse.up()
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
@@ -765,6 +887,78 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await expect(placements.first()).toHaveAttribute('data-placement', 'stage')
   await finishLayout(page, 'Cancel')
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
+})
+
+test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page }) => {
+  await useHeadline(page)
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
+    { object: 'Task', navigation: true, label: 'Tasks', actions },
+  ] } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Order/' + id + '/history*', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  await card.getByRole('button', { name: 'Expand' }).click()
+  const tabs = card.getByRole('tablist', { name: 'Tabs' })
+  const pills = tabs.getByRole('tab')
+  const indicator = tabs.locator('[data-tab-pill]')
+  const tab = (name: string) => tabs.getByRole('tab', { name, exact: true })
+  const geometry = () => pills.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()))
+  const checkActive = async (name: string) => {
+    await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
+    await expect.poll(() => indicator.evaluate(node => {
+      const active = node.parentElement!.querySelector('[aria-selected=true]')!.getBoundingClientRect()
+      const pill = node.getBoundingClientRect()
+      return Math.max(Math.abs(pill.x - active.x), Math.abs(pill.y - active.y),
+        Math.abs(pill.width - active.width), Math.abs(pill.height - active.height))
+    })).toBeLessThan(1)
+  }
+  const drag = async (name: string, before: string) => {
+    await checkActive(name)
+    const fill = await indicator.evaluate(node => getComputedStyle(node).backgroundColor)
+    const source = (await tab(name).boundingBox())!
+    const target = (await tab(before).boundingBox())!
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(target.x + 10, target.y + target.height / 2, { steps: 20 })
+    await expect(tabs.locator('[data-dnd-dragging]')).toHaveCSS('background-color', fill)
+    await page.mouse.up()
+    await checkActive(name)
+  }
+  await expect(pills).toHaveText(['Main', 'Files', 'Tasks', 'History'])
+  const width = (await page.getByTestId('work-area').boundingBox())!.width
+  await expect.poll(async () => (await card.boundingBox())!.width).toBe(width)
+  const before = await geometry()
+  await editLayout(page)
+  expect(await geometry()).toEqual(before)
+  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await page.getByRole('menuitem', { name: 'Add tab' }).click()
+  await drag('New tab', 'Files')
+  await expect(pills).toHaveText(['Main', 'New tab', 'Files', 'Tasks', 'History'])
+  await tab('Tasks').click()
+  await drag('Tasks', 'New tab')
+  await expect(pills).toHaveText(['Main', 'Tasks', 'New tab', 'Files', 'History'])
+  await tab('History').click()
+  await checkActive('History')
+  await tab('History').press('Shift+ArrowLeft')
+  await expect(pills).toHaveText(['Main', 'Tasks', 'New tab', 'History', 'Files'])
+  await checkActive('History')
+  await tab('Tasks').click()
+  await checkActive('Tasks')
+  await card.getByRole('button', { name: 'Add tab or section' }).click()
+  await page.getByRole('menuitem', { name: 'Add tab' }).click()
+  await finishLayout(page)
+  await page.setViewportSize({ width: 360, height: 760 })
+  await tab('New tab 2').click()
+  await checkActive('New tab 2')
+  const narrow = await geometry()
+  await editLayout(page)
+  expect(await geometry()).toEqual(narrow)
+  await checkActive('New tab 2')
+  await finishLayout(page, 'Cancel')
+  expect(await geometry()).toEqual(narrow)
 })
 
 test('layout orders new sections and tabs while keeping the main block pinned', async ({ page }) => {
@@ -803,7 +997,7 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   await expect(added).toHaveAttribute('aria-selected', 'true')
   await added.press('Shift+ArrowLeft')
   const order = tabs.getByRole('tab')
-  await expect(order.first()).toHaveAccessibleName('Details')
+  await expect(order.first()).toHaveAccessibleName('Main')
   await expect(order.last()).toHaveAccessibleName('History')
   await expect(added).toBeFocused()
   const history = tabs.getByRole('tab', { name: 'History' })
@@ -813,7 +1007,7 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
     await history.press('Shift+ArrowLeft')
     await expect(order.nth(i - 1)).toHaveAccessibleName('History')
   }
-  await expect(order.first()).toHaveAccessibleName('Details')
+  await expect(order.first()).toHaveAccessibleName('Main')
   const savedOrder = await order.allTextContents()
   expect(savedOrder).toContain('Files')
   await finishLayout(page)
@@ -826,7 +1020,7 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   await expect(card.locator('[data-card-block=main]')).toBeVisible()
 })
 
-test('layout keeps a resized single tile and its new row when saving and reopening', async ({ page }) => {
+test('layout keeps linear fields full width with small editable labels and accessible hidden widget titles', async ({ page }) => {
   await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -843,56 +1037,111 @@ test('layout keeps a resized single tile and its new row when saving and reopeni
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(main.locator('[data-layout-row]')).toHaveCount(2)
-  const tile = main.locator('[data-placement=name]')
-  const width = async () => (await tile.boundingBox())!.width
-  const full = await width()
-  const grip = tile.getByRole('separator', { name: 'Resize field Subject' })
-  const box = (await grip.boundingBox())!
-  await page.mouse.move(box.x + 3, box.y + 8)
-  await page.mouse.down()
-  await page.mouse.move(box.x + 3 - full / 4, box.y + 8, { steps: 6 })
-  await expect(grip).toHaveAttribute('aria-valuenow', '6')
+  const subject = main.locator('[data-placement=name]')
+  await expect(subject.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
+  await expect(main.getByRole('separator')).toHaveCount(0)
+  expect((await subject.boundingBox())!.width).toBe((await main.boundingBox())!.width)
+  const section = await addSummarySection(page)
+  await section.locator('[data-layout-menu=section]').click()
+  await page.getByRole('menuitem', { name: 'Add widget' }).hover()
+  await page.getByRole('menuitem', { name: 'Linear fields' }).click()
+  const widget = section.locator('[data-layout-menu=widget]')
+  await widget.click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await tools.getByRole('button', { name: 'Stage', pressed: false }).click()
   await page.keyboard.press('Escape')
-  await page.mouse.up()
-  await expect(grip).toHaveAttribute('aria-valuenow', '8')
-  expect(await width()).toBe(full)
-  await page.mouse.move(box.x + 3, box.y + 8)
-  await page.mouse.down()
-  await page.mouse.move(box.x + 3 - full * .75, box.y + 8, { steps: 8 })
-  await page.mouse.up()
-  await expect(grip).toHaveAttribute('aria-valuenow', '2')
-  await expect(tile.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'tile')
-  const resized = await width()
-  expect(resized).toBeLessThan(full / 2)
-  const source = tile.locator('[data-placement-handle]')
-  await source.press('Space')
-  await expect(main.locator('[data-new-row=block]')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(main.locator('[data-new-row]')).toHaveCount(0)
-  await expect(main.locator('[data-layout-row]')).toHaveCount(2)
-  await main.locator('[data-placement=stage] [data-placement-handle]').press('Space')
-  await page.keyboard.press('Shift+ArrowUp')
-  await expect(main.locator('[data-layout-row="0"] [data-layout-space][data-drop-slot]')).toBeVisible()
-  await page.keyboard.press('Enter')
-  await expect(main.locator('[data-layout-row]')).toHaveCount(1)
-  await expect(main.locator('[data-layout-row="0"] [data-placement]')).toHaveCount(2)
-  await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
-  await source.press('Space')
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowDown')
-  await expect(main.locator('[data-new-row=block][data-drop-slot]')).toBeVisible()
-  await page.keyboard.press('Enter')
-  await expect(main.locator('[data-layout-row="1"] [data-placement=name]')).toBeVisible()
+  const stage = section.locator('[data-placement=stage]')
+  await expect(stage.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
+  await expect(stage.getByRole('separator')).toHaveCount(0)
+  await widget.click()
+  await page.getByRole('menuitemcheckbox', { name: 'Hide widget title' }).click()
+  await expect(section.getByText('Linear fields', { exact: true })).toHaveCount(0)
+  await widget.click()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Hide widget title' })).toBeChecked()
+  await page.keyboard.press('Escape')
+  await section.locator('[data-layout-menu=section]').click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await tools.getByRole('button', { name: 'Subject', pressed: false }).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  const tile = section.locator('[data-placement=name]')
+  for (const field of [tile, subject]) {
+    const original = field.getByText('Subject', { exact: true })
+    const font = (element: Element) => getComputedStyle(element).font
+    const before = await field.boundingBox()
+    const size = await original.evaluate(font)
+    await original.click()
+    const input = field.getByRole('textbox', { name: 'Field label on this card' })
+    await expect(input).toBeFocused()
+    expect(await input.evaluate(font)).toBe(size)
+    expect(await field.boundingBox()).toEqual(before)
+    await input.fill('Discard')
+    await input.press('Escape')
+    await expect(original).toBeVisible()
+    await field.hover()
+    await field.locator('[data-layout-menu=field]').click()
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+    await expect(input).toBeFocused()
+    await input.fill(field === tile ? 'Tile name' : 'Main name')
+    await input.press('Enter')
+  }
   await finishLayout(page)
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(main.locator('[data-layout-row="1"] [data-placement=name]')).toBeVisible()
-  await expect(main.locator('[data-layout-row]')).toHaveCount(2)
-  expect(await width()).toBeCloseTo(resized)
+  await expect(tile).toContainText('Tile name')
+  await expect(subject).toContainText('Main name')
+  await expect(stage.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
+  await expect(section.getByText('Linear fields', { exact: true })).toHaveCount(0)
+  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  const geometry = () => card.locator('[data-card-title], [data-placement], [data-layout-section], [data-field-caption], [data-widget]').evaluateAll(
+    nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
+  const heading = () => section.getByText('Summary', { exact: true }).evaluate(button => {
+    const range = document.createRange()
+    range.selectNodeContents(button.lastChild!)
+    return range.getBoundingClientRect().toJSON()
+  })
+  const before = await geometry()
+  const summary = await heading()
   await editLayout(page)
-  await expect(grip).toHaveAttribute('aria-valuenow', '2')
-  await expect(main.locator('[data-new-row]')).toHaveCount(0)
+  expect(await geometry()).toEqual(before)
+  expect(await heading()).toEqual(summary)
+  await widget.click()
+  await page.getByRole('menuitemcheckbox', { name: 'Hide widget title' }).click()
+  await expect(section.getByText('Linear fields', { exact: true })).toBeVisible()
   await finishLayout(page, 'Cancel')
+})
+
+test('service fields follow their placement after moving from record information and reopening', async ({ page }) => {
+  const base = await useHeadline(page)
+  const model = { ...base, fields: { ...base.fields, createdAt: { ...fields.name, create: false, update: false,
+    settings: { label: 'Date created' }, attributes: [{ ...fields.name.attributes[0], key: 'createdAt' }] } } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  let layout: object | undefined
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return layout ? route.fulfill({ json: { schema: model, layout } }) : route.fulfill({ status: 404 })
+    layout = { ...req.postDataJSON(), version: 1 }
+    return route.fulfill({ json: layout })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const info = card.locator('[data-layout-section]')
+  const field = card.locator('[data-placement=createdAt]')
+  const main = card.locator('[data-card-block=main]')
+  await expect(info).toContainText('Record information')
+  await expect(field.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'tile')
+  await editLayout(page)
+  await field.locator('[data-placement-handle]').press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(main.locator('[data-new-row=block][data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(main.locator('[data-placement=createdAt]')).toBeVisible()
+  await finishLayout(page)
+  await page.reload()
+  await expect(main.locator('[data-placement=createdAt]')).toContainText('Date created')
+  await expect(field).toHaveCount(1)
+  await expect(field.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
 })
 
 test('compact and full card layouts publish independently without shifting controls in edit mode', async ({ page }) => {
@@ -914,6 +1163,7 @@ test('compact and full card layouts publish independently without shifting contr
   const input = card.locator('[data-placement=name]')
   await expect(input).toBeVisible()
   await expect(card.locator('[data-placement=stage]')).toBeVisible()
+  await expect(card).toHaveCSS('margin-inline-end', '0px')
   const before = await input.boundingBox()
   await editLayout(page)
   expect(await input.boundingBox()).toEqual(before)
@@ -2318,6 +2568,7 @@ test('the section menu sorts visible fields and resizes adjacent tiles along a s
   await expect(summary.locator('[data-placement]')).toHaveCount(2)
   await expect(summary.locator('[data-layout-row]')).toHaveCount(1)
   const row = summary.locator('[data-layout-row]')
+  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
   const expected = (await row.boundingBox())!.width / 4
   expect((await summary.locator('[data-placement=name]').boundingBox())!.width).toBeCloseTo(expected, 0)
   await editLayout(page)
@@ -2370,6 +2621,17 @@ test('compact tile boundaries align across rows and dragging the row previews bo
   await page.mouse.up()
   await edge.press('ArrowLeft')
   expect((await second.boundingBox())!.width).toBeCloseTo(width / 2)
+  // Hovering over an occupied slot previews the other tile in the vacated position.
+  const left = (await first.boundingBox())!
+  const right = (await second.boundingBox())!
+  await page.mouse.move(left.x + 25, left.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(right.x + 25, right.y + 12, { steps: 10 })
+  await expect(second.locator('[data-drop-slot]')).toBeVisible()
+  await expect.poll(async () => (await second.locator('[data-placement-content]').boundingBox())!.x).toBeCloseTo(left.x, 0)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect.poll(async () => (await second.locator('[data-placement-content]').boundingBox())!.x).toBeCloseTo(right.x, 0)
   await rows.first().hover()
   const grip = rows.first().locator('[data-layout-position=widget]')
   await expect(grip).toHaveCSS('opacity', '1')
@@ -2401,6 +2663,186 @@ test('compact tile boundaries align across rows and dragging the row previews bo
   await moveStage(1)
   await expect(rows.first().locator('[data-placement]')).toHaveCount(1)
   await expect(rows.last().locator('[data-placement]')).toHaveCount(2)
+  // This imported document has no main group until the first drop there.
+  await section.locator('[data-placement=owner] [data-placement-handle]').press('Space')
+  await page.keyboard.press('ArrowUp')
+  const main = card.locator('[data-card-block=main]')
+  await expect(main.locator('[data-new-row=block][data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(main.locator('[data-placement=owner] [data-placement-handle]')).toBeFocused()
+  await expect(card.locator('[data-layout-section="1"] [data-placement]')).toHaveCount(2)
+})
+
+test('layout fields travel through tiles, a linear widget and an empty main block', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.stack ?? error.message))
+  const model = await useHeadline(page)
+  const base = { widget: 'fields', style: 'linear', title: '', width: 'full', labelWidth: 160 }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: model, layout: { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
+      title: '', groups: [{ ...base, rows: [['name']] }],
+    }, {
+      title: 'Details', start: true, sections: [{ title: 'Summary', columns: 1 }],
+      groups: [{ ...base, style: 'tile', rows: [['stage']], settings: { stage: { units: 2 } } },
+        { ...base, title: 'Linear fields', linearBlock: true, rows: [] }],
+    }] },
+  } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  await editLayout(page)
+  const section = card.locator('[data-layout-section="0"]')
+  const linear = section.locator('[data-widget]').filter({ hasText: 'Linear fields' })
+  const main = card.locator('[data-card-block=main]')
+  const tile = section.locator('[data-widget]').filter({ has: page.locator('[data-layout-grid]') })
+  const hint = card.getByText('Drop a field here', { exact: true })
+  async function begin(field: typeof linear, grip = false) {
+    await expect(field).toBeVisible()
+    await field.hover()
+    const handle = grip ? field.locator('[data-layout-position=row]') : field
+    const bounds = (await handle.boundingBox())!
+    await page.mouse.move(bounds.x + (grip ? 5 : 30), bounds.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + 42, bounds.y + 13, { steps: 4 })
+    await expect(card.locator('[data-field-preview]')).toBeVisible()
+  }
+  async function aim(target: typeof linear) {
+    const bounds = (await target.boundingBox())!
+    await page.mouse.move(bounds.x + 36, bounds.y + Math.min(bounds.height / 2, 12), { steps: 8 })
+  }
+  async function append(target: typeof linear) {
+    await aim(target)
+    const slot = target.locator('[data-new-row=block]')
+    await expect(slot).toBeVisible()
+    await expect(hint).toHaveCount(1)
+    await aim(slot)
+    await expect(slot).toHaveAttribute('data-drop-slot', 'true')
+  }
+  async function release() {
+    await page.mouse.up()
+    await expect(page.locator('[data-field-preview], [data-dnd-dropping], [data-dnd-placeholder], [data-new-row]')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await expect(card).toBeVisible()
+  }
+  await begin(main.locator('[data-placement=name]'), true)
+  await aim(tile.locator('[data-layout-space]'))
+  await expect(tile.locator('[data-layout-space]')).toHaveAttribute('data-drop-slot', 'true')
+  await release()
+  await expect(main.locator('[data-layout-row]')).toHaveCount(0)
+  await expect(tile.locator('[data-placement]')).toHaveCount(2)
+  await begin(tile.locator('[data-placement=name]'))
+  await append(linear)
+  await release()
+  await expect(linear.locator('[data-placement=name]')).toBeVisible()
+  await expect(linear.locator('[data-layout-grid], [role=separator]')).toHaveCount(0)
+  await begin(linear.locator('[data-placement=name]'), true)
+  await append(main)
+  await release()
+  await expect(main.locator('[data-placement=name]')).toBeVisible()
+  await expect(linear.locator('[data-placement]')).toHaveCount(0)
+  // The final tile leaves its own group, but the receiving widget stays mounted.
+  await begin(tile.locator('[data-placement=stage]'))
+  await append(linear)
+  await release()
+  const stage = linear.locator('[data-placement=stage]')
+  await expect(stage).toBeVisible()
+  await expect(tile).toHaveCount(0)
+  const previous = (await stage.boundingBox())!
+  await begin(main.locator('[data-placement=name]'), true)
+  await aim(stage)
+  await expect(stage.locator('[data-drop-slot]')).toBeVisible()
+  await expect.poll(async () => (await stage.locator('[data-placement-content]').boundingBox())!.y).toBeGreaterThan(previous.y + 15)
+  await expect(linear.locator('[data-new-row=block]')).toBeVisible()
+  const shifted = (await stage.locator('[data-placement-content]').boundingBox())!
+  expect((await hint.boundingBox())!.y).toBeGreaterThanOrEqual(shifted.y + shifted.height)
+  await release()
+  const rows = linear.locator('[data-layout-row]')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first().locator('[data-placement=name]')).toBeVisible()
+  await expect(main.locator('[data-placement]')).toHaveCount(0)
+  // Reorder with the same grip, cancel, then move back using the keyboard.
+  await begin(stage, true)
+  await aim(rows.first())
+  await expect(rows.first().locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await release()
+  await expect(rows.last().locator('[data-placement=stage]')).toBeVisible()
+  const handle = stage.locator('[data-placement-handle]')
+  await handle.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(rows.first().locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(rows.first().locator('[data-placement=stage]')).toBeVisible()
+  await handle.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(main.locator('[data-new-row=block][data-drop-slot]')).toBeVisible()
+  await expect(hint).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(main.locator('[data-placement=stage] [data-placement-handle]')).toBeFocused()
+  await expect(linear.locator('[data-placement=name]')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page }) => {
+  const model = await useHeadline(page)
+  const owner = { ...model, fields: { ...model.fields, people: peopleField } }
+  const base = { widget: 'fields', title: '', width: 'full', labelWidth: 160 }
+  let layout = { revision: 'r', version: 3, fields: ['name', 'people'], content: [{
+    title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Contacts', columns: 1 }],
+    groups: [{ ...base, style: 'linear', rows: [['name']] },
+      { ...base, section: 1, style: 'tile', rows: [['people']],
+        settings: { people: { units: 3, relationView: 'rows', allowAdd: false } } }],
+  }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { schema: owner, layout } })
+    layout = { ...request.postDataJSON(), version: layout.version + 1 }
+    return route.fulfill({ json: layout })
+  })
+  const people = [{ id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', name: 'Anna', canOpen: true },
+    { name: 'Restricted', canOpen: false }]
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const main = card.locator('[data-card-block=main]')
+  const source = card.locator('[data-layout-section] [data-placement=people]')
+  await expect(source.getByText('Anna')).toBeVisible()
+  await expect(source.locator('.tag-frame')).toHaveCount(0)
+  await editLayout(page)
+  const view = page.getByRole('menuitem', { name: 'Show related records as' })
+  await source.hover()
+  await source.locator('[data-layout-menu=field]').click()
+  await expect(view).toBeVisible()
+  await page.keyboard.press('Escape')
+  await source.locator('[data-placement-handle]').press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(main.locator('[data-new-row=block][data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('Enter')
+  const tags = main.locator('[data-placement=people] .tag-frame')
+  await expect(tags).toHaveText(['Anna', 'Restricted'])
+  await expect(source).toHaveCount(0)
+  await expect(main.locator('[data-placement=people] [data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
+  await main.locator('[data-placement=people]').hover()
+  await main.locator('[data-placement=people] [data-layout-menu=field]').click()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Allow adding records' })).not.toBeChecked()
+  await expect(view).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await card.locator('[data-layout-menu=main]').click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const picker = page.locator('[data-visible-fields]')
+  const names = () => main.locator('[data-placement]').evaluateAll(items => items.map(item => item.getAttribute('data-placement')))
+  for (const visible of [false, true, false]) {
+    await picker.getByRole('button', { name: 'Stage', pressed: visible }).click()
+    expect(await names()).toEqual(visible ? ['name', 'people'] : ['name', 'people', 'stage'])
+    await expect(tags).toHaveText(['Anna', 'Restricted'])
+  }
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await finishLayout(page)
+  expect(layout.content[0].groups[0]).toHaveProperty('settings.people', { relationView: 'tags', allowAdd: false })
+  await page.reload()
+  await expect(tags).toHaveText(['Anna', 'Restricted'])
+  expect(await names()).toEqual(['name', 'people', 'stage'])
 })
 
 test('layout interleaves rows and linear widgets without committing a cancelled drag', async ({ page }) => {
@@ -3266,16 +3708,22 @@ test('adds a to-many table and creates a linked record with the version of the o
   await modal.getByRole('button', { name: 'People' }).click()
   await expect(section.getByRole('table', { name: 'People' })).toBeVisible()
   await expect(section.locator('[data-placement-handle], [data-layout-position]')).toHaveCount(0)
-  await expect(section.locator('[data-layout-menu]')).toHaveCount(1)
+  await expect(section.locator('[data-layout-menu=section]')).toHaveCount(1)
   await expect(section.locator('.tabler-icon-settings')).toHaveCount(0)
-  await section.locator('[data-layout-menu=section]').click()
-  await page.getByRole('menuitem', { name: 'People', exact: true }).hover()
+  await section.locator('[data-placement=people]').hover()
+  await section.locator('[data-layout-menu=field]').click()
   await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
   await page.getByRole('dialog', { name: 'Columns' }).getByRole('button', { name: 'Cancel' }).click()
   await section.getByText('Summary', { exact: true }).click()
   await page.keyboard.press('Escape')
   await finishLayout(page)
-  await expect(card.getByRole('table', { name: 'People' })).toBeVisible()
+  const table = card.getByRole('table', { name: 'People' })
+  await expect(table).toBeVisible()
+  const before = await table.boundingBox()
+  await editLayout(page)
+  await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
+  expect(await table.boundingBox()).toEqual(before)
+  await finishLayout(page, 'Cancel')
   await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New person')
   await modal.getByRole('button', { name: 'Create record' }).click()

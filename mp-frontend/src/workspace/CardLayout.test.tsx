@@ -11,7 +11,7 @@ import type { RecordProjection, RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
-import { LayoutTools } from './LayoutTools'
+import { LayoutFieldActions, LayoutTools } from './LayoutTools'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
@@ -575,7 +575,7 @@ it('renders the same placements in edit mode, previews a new section and publish
   await command('Visible fields')
   await userEvent.click(within(await screen.findByRole('menu', { name: 'Visible fields' })).getByRole('button', { name: 'author' }))
   await userEvent.keyboard('{Escape}{Escape}')
-  expect(section.queryByRole('button', { name: 'Field options author' })).toBeNull()
+  expect(section.getByRole('button', { name: 'Field menu · author' })).toBeInTheDocument()
   fireEvent.keyDown(container.querySelector('[data-placement-handle]')!, { key: 'F2' })
   fill('Field label on this card', 'Recipient')
   await userEvent.keyboard('{Enter}')
@@ -596,6 +596,37 @@ it('renders the same placements in edit mode, previews a new section and publish
   expect(body.content[0].groups[1]).toMatchObject({ title: '', style: 'tile', rows: [['author']] })
   expect(body.content[0].groups[1].settings.author.title).toBe('Recipient')
   expect(body.content[0].sections[1].title).toBe('Shipping')
+})
+
+it('adds a section without converting the original tile row to an implicit main block', async () => {
+  const model = { ...schema, fields: { ...schema.fields, publisher: field('publisher') } }
+  const tile: LayoutGroup = { ...blank(0), style: 'tile', rows: [['author', 'publisher']],
+    settings: { author: { units: 3 }, publisher: { units: 1 } } }
+  const layout: Layout = [{ title: 'Overview', groups: [tile] }]
+  const fetch = mount((_, init) => init.method === 'GET' ? response(layout, 5, model)
+    : Response.json({ ...JSON.parse(String(init.body)), version: 6 }), true, row, model)
+  await click('Layout settings')
+  await click('Add tab or section')
+  await command('Add section')
+  expect(document.querySelectorAll('[data-layout-section="0"] [data-placement]')).toHaveLength(2)
+  expect(document.querySelectorAll('[data-card-block="main"] [data-placement]')).toHaveLength(0)
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  const body = JSON.parse(String(fetch.mock.calls[1][1].body))
+  expect(body.content[0].groups[0]).toMatchObject(tile)
+  expect(body.content[0].sections.map((part: { title: string }) => part.title)).toEqual(['Section 1', 'Section 2'])
+})
+
+it('preserves the section menu and hides values when all its fields are conditionally hidden', async () => {
+  const layout: Layout = [{ title: 'Overview', sections: [{ title: 'Credits', columns: 1 }],
+    groups: [{ ...blank(0), rows: [['author']] }] }]
+  mount(() => response(layout), true, { ...row, ruleStates: { author: { visible: false } } })
+  expect(await screen.findByText('Credits')).toBeVisible()
+  await click('Layout settings')
+  await click('Section menu · Credits')
+  await command('Visible fields')
+  expect(await screen.findByRole('button', { name: 'author', pressed: true })).toBeVisible()
+  expect(screen.queryByText('K.')).toBeNull()
 })
 
 it('adds a main block to a named imported page on demand and drops all layout changes on cancel', async () => {
@@ -704,18 +735,23 @@ async function editRelations(layout: Layout, group: number, relation: 'many' | '
   const client = new QueryClient()
   function Host() {
     const [draft, update] = useState(layout)
-    return <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={draft}
-      location={{ tab: 0, group }} main={false} capacity={4} kind="section"
-      onApply={next => { latest = next; update(next) }} />
+    const index = draft[0].groups.findIndex(item => item.section === layout[0].groups[group].section &&
+      item.rows.flat().includes('tracks'))
+    const apply = (next: Layout) => { latest = next; update(next) }
+    return <>
+      <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={draft}
+        location={{ tab: 0, group }} main={false} capacity={4} kind="section" onApply={apply} />
+      {index >= 0 && <LayoutFieldActions dark={false} schema={source} caption="tracks" csrfToken="csrf"
+        layout={draft} location={{ tab: 0, group: index, field: 'tracks' }} main={false} apply={apply} />}
+    </>
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <Host />
   </QueryClientProvider></I18nProvider>)
-  await click('Section')
-  if (fieldName) await command(fieldName)
+  await click(fieldName ? 'Field menu · ' + fieldName : 'Section')
   return {
     get groups() { return latest[0].groups },
-    openField: async () => { await click('Section'); await command('tracks') },
+    openField: () => click('Field menu · tracks'),
   }
 }
 
@@ -947,7 +983,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
     expect(next).toHaveFocus()
     expect(create).toBeVisible()
     expect(create).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Move to trash' }).closest('[inert]')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Record actions' }).closest('[inert]')).toBeTruthy()
     expect(screen.getByText('Filled values · 1')).toBeVisible()
     expect(screen.queryByText(/^Loading|^…$/)).toBeNull()
     releaseRefresh()
@@ -956,7 +992,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
     stream.mockReturnValue({ status: 'ready', rows: [{ ...accepted, version, values: { ...accepted.values, tracks: [] } }] })
     rerender(card())
     expect(screen.queryByText('Filled values · 1')).toBeNull()
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Move to trash' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Record actions' })).toBeNull())
     expect(screen.queryByRole('button', { name: 'Create' })).toBeNull()
   } finally {
     stream.mockRestore()

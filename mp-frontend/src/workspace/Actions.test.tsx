@@ -4,7 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Actions } from './Actions'
+import { runSchema, WorkflowDialog } from './Actions'
 import { CardActionWidget } from './CardActionWidget'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -19,21 +19,17 @@ async function open(other: (url: string, init: RequestInit) => Response) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/web/actions') return Response.json({ items: [action, { ...action, key: 'batch', label: 'Private', placements: ['api'] },
       { ...action, key: 'all', label: 'All records', scope: 'object' }, { ...action, key: 'some', label: 'Selection', scope: 'selection' }] })
-    if (url === '/api/web/workflow-inbox') return Response.json({ items: [assignment,
-      { ...assignment, id, process: 'unrelated', recordId: processId }] })
     return other(url, init)
   })
   vi.stubGlobal('fetch', mock)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <Actions dark={false} id={id} csrfToken="csrf" schema={schema} />
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
   </QueryClientProvider></I18nProvider>)
-  expect(mock).not.toHaveBeenCalled()
-  await userEvent.click(screen.getByRole('button', { name: 'Processes and tasks' }))
-  await screen.findByRole('menuitem', { name: 'Make offer' })
+  await screen.findByRole('button', { name: 'Make offer' })
   expect(screen.queryByText('Private')).not.toBeInTheDocument()
   expect(screen.queryByText('All records')).not.toBeInTheDocument()
   expect(screen.queryByText('Selection')).not.toBeInTheDocument()
-  expect(screen.queryByText(/unrelated/)).not.toBeInTheDocument()
+  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions'])
   return mock
 }
 afterEach(() => vi.unstubAllGlobals())
@@ -46,15 +42,14 @@ it('announces pending actions without showing a placeholder command', async () =
     return Response.json({ items: url.endsWith('/actions') ? [action] : [] })
   })
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <Actions dark={false} id={id} csrfToken="csrf" schema={schema} />
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
   </QueryClientProvider></I18nProvider>)
-  await userEvent.click(screen.getByRole('button', { name: 'Processes and tasks' }))
   const status = await screen.findByRole('status')
   expect(status).toHaveTextContent('Loading…')
   expect(status.closest('.sr-only')).not.toBeNull()
   expect(screen.queryByRole('menuitem')).toBeNull()
   release()
-  expect(await screen.findByRole('menuitem', { name: 'Make offer' })).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Make offer' })).toBeVisible()
   expect(screen.queryByRole('status')).toBeNull()
 })
 
@@ -69,7 +64,7 @@ it('requires a preview and sends typed input for a record action with a stable k
     if (keys.length === 2) throw new TypeError('network')
     return Response.json({ id: processId, version: 3 }, { status: 202 })
   })
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Make offer' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
   await userEvent.type(await screen.findByLabelText('quantity'), '3')
   await userEvent.type(screen.getByLabelText('amount'), '59.30')
   await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
@@ -83,16 +78,19 @@ it('requires a preview and sends typed input for a record action with a stable k
   expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(2)
 })
 
-it('only sends an explicit decision for a matching assignment using its current node', async () => {
+it('only sends an explicit decision for the selected assignment using its current node', async () => {
   let attempts = 0
-  const mock = await open((url, init) => {
+  const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/workflow-runs/' + processId + '/answer')
     expect(JSON.parse(String(init.body))).toEqual({ node: 'accept', values: { approved: false } })
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
     if (++attempts === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
     return new Response(null, { status: 204 })
   })
-  await userEvent.click(await screen.findByRole('menuitem', { name: /review/ }))
+  vi.stubGlobal('fetch', mock)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" picked={{ title: 'Review', task: runSchema.parse(assignment) }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
   const reject = await screen.findByRole('button', { name: 'Reject' })
   expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Cancel process' })).toBeNull()
