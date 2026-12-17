@@ -145,7 +145,7 @@ it('opens the actual graph on enable and provides keyboard-accessible alternativ
   expect(await screen.findByRole('dialog', { name: 'Edit stage' })).toBeVisible()
 })
 
-it('publishes the same reviewed draft through the existing object builder, including active graph edits', async () => {
+it('saves the draft in one step through the existing object builder, including active graph edits', async () => {
   const revision = 'a'.repeat(64)
   const candidate = 'b'.repeat(64)
   const item = { key: 'Order', instance: true, open: true, addFields: true, addRelations: true,
@@ -160,7 +160,6 @@ it('publishes the same reviewed draft through the existing object builder, inclu
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: object }, records: [],
     })
-    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [item] })
     return Response.json({ revision: candidate })
   })
   vi.stubGlobal('fetch', calls)
@@ -175,19 +174,17 @@ it('publishes the same reviewed draft through the existing object builder, inclu
   fireEvent.click(await screen.findByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '5' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-  const publish = await screen.findByRole('button', { name: 'Publish' })
-  const preview = calls.mock.calls.at(-1)!
-  expect(preview[0]).toBe('/api/web/admin/metadata/preview')
-  expect(JSON.parse(String(preview[1].body))).toEqual({ revision, objects: { Order: {
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  const submit = calls.mock.calls.at(-1)!
+  expect(submit[0]).toBe('/api/web/admin/metadata')
+  expect(JSON.parse(String(submit[1].body))).toEqual({ revision, objects: { Order: {
     ...object, settings: { ...object.settings, pipeline: { ...graph, wip: 5 } },
   } } })
-  fireEvent.click(publish)
-  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
-  expect(calls.mock.calls.at(-1)?.[1].body).toBe(preview[1].body)
+  expect(calls).toHaveBeenCalledTimes(3)
 })
 
-it('renames a published selector option through the same review while preserving option metadata and other graphs', async () => {
+it('renames a published selector option in the same save while preserving option metadata and other graphs', async () => {
   const revision = 'a'.repeat(64)
   const candidate = 'b'.repeat(64)
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
@@ -207,7 +204,7 @@ it('renames a published selector option through the same review while preserving
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: object }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   })
   vi.stubGlobal('fetch', calls)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -219,8 +216,8 @@ it('renames a published selector option through the same review while preserving
   fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'Service' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   expect(screen.getByRole('row', { name: /Service.*support/ })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-  await screen.findByRole('button', { name: 'Publish' })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(calls.mock.calls.at(-1)?.[0]).toBe('/api/web/admin/metadata'))
   expect(JSON.parse(String(calls.mock.calls.at(-1)![1].body))).toEqual({
     revision, objects: { Order: object },
     catalogOptions: { [id]: ['sales', { ...option, label: 'Service', labels: { ...option.labels, en: 'Service' } }] },

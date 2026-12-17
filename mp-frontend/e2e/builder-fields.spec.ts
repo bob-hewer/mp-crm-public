@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { saveDeal } from './object-save'
 import type { Layout } from '../src/workspace/schema'
 
 const revision = 'a'.repeat(64)
@@ -70,14 +71,19 @@ test('relation settings mirror the card layouts and add a table only to the sele
   await expect(detail).toBeChecked()
   await side.click()
   await page.getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
   expect(version).toBe(5)
-  await page.getByRole('button', { name: 'Publish', exact: true }).click()
-  await expect.poll(() => version).toBe(6)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('tab', { name: 'Relations', selected: true })).toBeVisible()
+  expect(version).toBe(6)
   expect(compact[0].groups[0]).toEqual(summary.groups[0])
   expect(compact[0].sections).toEqual([...summary.sections!, { title: 'Contacts', columns: 1 }])
   expect(compact[0].groups[1]).toMatchObject({ widget: 'relations', rows: [['contacts']], section: 1,
     settings: { contacts: { relationView: 'table' } } })
+  await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
+  await expect(side).toBeChecked()
+  await expect(detail).toBeChecked()
   await openSettings()
   await expect(side).toBeChecked()
   await expect(detail).toBeChecked()
@@ -195,8 +201,6 @@ test('saved date and rich text defaults use the administrative calendar and docu
       notes: { type: 'rich_text', settings: { label: 'Notes', defaultValue: paragraph('Draft') } },
     } } }, records: [],
   } }))
-  await page.route('**/admin/metadata/preview', route =>
-    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
   await page.goto('/crm/settings/Deal')
   await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('cell', { name: 'Due date', exact: true }).click()
@@ -218,9 +222,7 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await editor.press('End')
   await editor.pressSequentially(' content')
   await notes.getByRole('button', { name: 'Apply changes' }).click()
-  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  const fields = (await review).postDataJSON().objects.Deal.fields
+  const { fields } = await saveDeal(page, { tab: 'Fields' })
   expect(fields.due.settings.defaultValue).toBe('2026-12-24')
   expect(fields.notes.settings.defaultValue).toEqual(paragraph('Draft content'))
 })
@@ -233,10 +235,6 @@ test('finds a field type by its description and tries local choices without chan
       properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
       composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
     })),
-  } }))
-  await page.route('**/api/web/admin/metadata/preview', route => route.fulfill({ json: {
-    revision, candidate: 'b'.repeat(64),
-    objects: [{ key: 'Deal', open: true, addFields: true, addRelations: true, fields: [{ key: 'priority', open: true }] }],
   } }))
   await page.goto('/crm/settings')
   const input = (name: string) => page.getByRole('textbox', { name, exact: true })
@@ -276,13 +274,11 @@ test('finds a field type by its description and tries local choices without chan
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
   await expect(page.getByRole('button', { name: 'Priority · priority' })).toBeVisible()
-  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  expect((await review).postDataJSON().objects.Deal.fields.priority).toEqual({ type: 'enum', settings: {
+  const { fields } = await saveDeal(page)
+  expect(fields.priority).toEqual({ type: 'enum', settings: {
     label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
     options: ['Normal', 'High'].map((label, order) => ({
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),
   } })
-  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
 })

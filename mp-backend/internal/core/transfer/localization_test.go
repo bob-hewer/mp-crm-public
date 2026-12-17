@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
@@ -54,13 +55,13 @@ func TestLegacyTheme(t *testing.T) {
 
 func TestLegacyAccentPalette(t *testing.T) {
 	seen := map[string]bool{}
-	for _, column := range legacyAccentColumns {
-		for _, color := range []string{column.base, column.pale, column.light, column.dark} {
+	for _, column := range fieldtypes.LegacyAccentColumns() {
+		for _, color := range []string{column.Base, column.Pale, column.Light, column.Dark} {
 			b := presentationBuilder{}
 			d := newDisplay("")
 			b.accent(d, color)
-			if seen[color] || string(d.workspace["accentColor"]) != string(entityJSON(column.palette)) ||
-				slices.Contains(b.Warnings, "legacy_ui_palette") != (color != column.base) {
+			if seen[color] || string(d.workspace["accentColor"]) != string(entityJSON(column.Palette)) ||
+				slices.Contains(b.Warnings, "legacy_ui_palette") != (color != column.Base) {
 				t.Fatal(color, d.workspace, b.Warnings)
 			}
 			seen[color] = true

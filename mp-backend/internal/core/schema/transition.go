@@ -176,37 +176,41 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
 			}
 		}
-		if ft == nil && key == "pipeline" {
-			// The enum storage stays unchanged. Activation checks all current
-			// values, including archived rows, and enforces the candidate limits.
-			continue
-		}
-		if ft == nil && key == "indexes" {
-			// The SQL planner checks existing rows while installing each key.
-			continue
-		}
-		if ft == nil && (key == "archived" || key == "deleted") {
-			continue
-		}
-		if ft == nil && key == "titleField" {
-			// The configured display field does not identify a stored record.
-			continue
-		}
-		if ft != nil {
-			if decl, declared := ft.Settings[key]; declared {
-				switch key {
-				case "options":
-					if (decl.Kind == "textList" || decl.Kind == "optionList") && compatibleOptions(old, next, inlineOptions) {
-						continue
-					}
-				case "access", "systemManaged", "pipelineRole", "pipelinePolicyRevision", "workflowService", "version":
-					// Internal contracts are established at creation. Reinterpreting
-					// accepted values (in particular credentials) needs a conversion.
-				default:
-					// Ordinary settings configure the field. The SQL planner separately
-					// checks any requested constraint against the actual stored rows.
+		if ft == nil {
+			// Only allow known changes to the object contract. In particular,
+			// implicitName affects generated storage and is fixed at creation.
+			switch key {
+			case "pluralLabel", "translations", "color", "icon", "showNavigation", "titleField", "historyEnabled":
+				continue
+			case "kanbanEnabled", "kanbanField", "kanbanColorColumns", "kanbanCreateInOptions",
+				"kanbanTotalField", "kanbanTotalOperation", "priorityEnabled", "priorityField",
+				"calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
+				"scheduleEndField", "scheduleDurationField", "scheduleAllDayField", "taskDeadlineField":
+				// The compiler validates these bindings. Field storage and
+				// option identities are checked independently below.
+				continue
+			case "pipeline":
+				// Activation checks all current values, including archived rows.
+				continue
+			case "indexes":
+				// The SQL planner checks existing rows while installing each key.
+				continue
+			case "archived", "deleted":
+				continue
+			}
+		} else if decl, declared := ft.Settings[key]; declared {
+			switch key {
+			case "options":
+				if (decl.Kind == "textList" || decl.Kind == "optionList") && compatibleOptions(old, next, inlineOptions) {
 					continue
 				}
+			case "access", "systemManaged", "pipelineRole", "pipelinePolicyRevision", "workflowService", "version":
+				// Internal contracts are established at creation. Reinterpreting
+				// accepted values (in particular credentials) needs a conversion.
+			default:
+				// Ordinary settings configure the field. The SQL planner separately
+				// checks any requested constraint against the actual stored rows.
+				continue
 			}
 		}
 		err := fmt.Errorf("changing setting %s requires a migration", key)

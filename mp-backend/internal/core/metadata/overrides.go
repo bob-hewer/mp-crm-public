@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/utils/jsonutil"
 )
 
@@ -281,12 +282,25 @@ func objectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage, 
 	return out, nil
 }
 
+// NormalizeObjectColor applies the palette to the object's own appearance.
+// Choice lists, field defaults and nested configuration keep their own colors.
+func NormalizeObjectColor(doc map[string]any) bool {
+	settings, _ := doc["settings"].(document)
+	color, _ := settings["color"].(string)
+	if key := fieldtypes.ObjectPaletteColor(color); key != color {
+		settings["color"] = key
+		return true
+	}
+	return false
+}
+
 // Preserve the input bytes when the author supplied an already minimal
 // document. New instance objects retain their structure and formatting.
 func encodeOverride(object string, d document, input json.RawMessage, active *Catalog) (json.RawMessage, error) {
 	if d == nil {
 		return nil, nil
 	}
+	NormalizeObjectColor(d)
 	if err := fillIndexGroupIDs(object, d, active); err != nil {
 		return nil, AtObjectSource(object, err)
 	}

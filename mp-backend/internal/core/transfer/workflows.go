@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -553,8 +554,8 @@ var actionSwatches, actionTones = func() (color.Palette, []string) {
 	aliases := map[string]string{
 		"yellow": "orange", "lime": "green", "cyan": "teal", "sky": "blue", "indigo": "blue", "zinc": "slate",
 	}
-	for _, column := range legacyAccentColumns {
-		add(cmp.Or(aliases[column.palette], column.palette), column.base, column.light, column.pale, column.dark)
+	for _, column := range fieldtypes.LegacyAccentColumns() {
+		add(cmp.Or(aliases[column.Palette], column.Palette), column.Base, column.Light, column.Pale, column.Dark)
 	}
 	// Native button tones with no dedicated column in the v1 picker.
 	add("pink", "#ec4899")

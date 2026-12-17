@@ -306,6 +306,53 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("published manager metadata failed to survive restart")
 	}
 	readSpec()
+	// A color change on a populated object uses a single ordinary save.
+	// Neither replacing the table nor rewriting its rows is necessary.
+	siteStorage := func() (uint32, []string) {
+		t.Helper()
+		var file uint32
+		var versions []string
+		table := pgx.Identifier{migrations.Namespace, schema.ObjectTable("ProjectSite")}.Sanitize()
+		query := "SELECT pg_relation_filenode(tableoid), array_agg(xmin::text ORDER BY id) FROM " + table + " GROUP BY tableoid"
+		if err := pool.QueryRow(ctx, query).Scan(&file, &versions); err != nil {
+			t.Fatal(err)
+		}
+		return file, versions
+	}
+	file, versions := siteStorage()
+	const colored = `{"settings":{"color":"emerald"},"fields":{"title":{"type":"short_text"}}}`
+	call("POST", manager, who.CSRFToken, save(restored.Revision, "ProjectSite", colored), 200, &saved)
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertSource(t, source, 2, []byte(colored))
+	updated := getView()
+	if updated.Revision == restored.Revision || updated.Revision != saved.Revision {
+		t.Fatal("object color did not advance the published revision")
+	}
+	if !slices.ContainsFunc(updated.Objects, func(o metadata.ManagerObjectView) bool {
+		return o.Key == "ProjectSite" && slices.ContainsFunc(o.Properties, func(p metadata.ManagerProperty) bool {
+			return p.Path == "/settings/color" && string(p.Value) == `"emerald"`
+		})
+	}) {
+		t.Fatal("object manager did not return the saved color")
+	}
+	var catalog records.ObjectCatalog
+	call("GET", "/api/web/records", "", nil, 200, &catalog)
+	if catalog.Revision != saved.Revision || !slices.ContainsFunc(catalog.Items, func(item records.ObjectActions) bool {
+		return item.Object == "ProjectSite" && item.Color == "emerald"
+	}) {
+		t.Fatal("record catalog did not return the saved color")
+	}
+	var recordSchema records.RecordSchema
+	call("GET", "/api/web/records/ProjectSite/schema", "", nil, 200, &recordSchema)
+	if recordSchema.Revision != saved.Revision || recordSchema.Fields["title"].Type != "short_text" {
+		t.Fatal("record schema did not retain the title field on the new revision")
+	}
+	if after, updatedVersions := siteStorage(); after != file || !slices.Equal(updatedVersions, versions) {
+		t.Fatal("changing the object color rewrote existing records")
+	}
 	// Membership alone never grants access to the configuration manager.
 	const invitedLogin = "member@example.com"
 	key, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: uid}, invitedLogin, time.Now().Add(time.Hour))

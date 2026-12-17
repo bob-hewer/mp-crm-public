@@ -1,6 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { catalogColors } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
+import { saveDeal, savedDealEntry } from './object-save'
+import type { Definition } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 const candidate = 'b'.repeat(64)
@@ -166,7 +168,7 @@ test('resumes a background publication after reload and opens the object only af
     properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
   const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
   let submissions = 0
-  let reviewed: object | undefined
+  let submitted: Definition | undefined
   let complete = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
   const signature = { result: 'decimal', arguments: [{ kinds: ['decimal'], required: true }] }
@@ -174,20 +176,21 @@ test('resumes a background publication after reload and opens the object only af
     { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
   ] } }))
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' },
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: complete ? submitted : { settings: { label: 'Deals' },
       fields: { amount: { type: 'decimal', settings: { label: 'Amount' } } } } }, records: [],
   } }))
   await page.route('**/api/web/admin/metadata**', route => {
     const request = route.request()
     if (request.method() === 'GET') return route.fulfill({ json: {
-      revision: complete ? candidate : revision, relationTargets: [], fieldTypes, objects: [entry],
+      revision: complete ? candidate : revision, relationTargets: [], fieldTypes,
+      objects: [complete && submitted ? savedDealEntry(submitted) : entry],
     } })
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    if (request.url().endsWith('/preview')) {
-      reviewed = request.postDataJSON()
-      return route.fulfill({ json: { revision, candidate, objects: [entry] } })
-    }
-    expect(request.postDataJSON()).toEqual({ ...reviewed, background: true })
+    expect(request.url()).toMatch(/\/admin\/metadata$/)
+    expect(request.postDataJSON()).toMatchObject({ revision, background: true, objects: { Deal: { fields: { price: {
+      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
+    } } } } })
+    submitted = request.postDataJSON().objects.Deal
     submissions++
     return route.fulfill({ status: 202, headers: { Location: '/api/web/jobs/' + id }, json: job })
   })
@@ -213,11 +216,7 @@ test('resumes a background publication after reload and opens the object only af
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
   await page.getByRole('switch', { name: 'Store result' }).click()
   await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await page.getByRole('button', { name: 'Publish in background' }).click()
-  expect(reviewed).toMatchObject({ objects: { Deal: { fields: { price: {
-    type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
-  } } } } })
+  await page.getByRole('button', { name: 'Save in background' }).click()
   await expect(page.getByText('Running · Processed 256')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
   await page.reload()
@@ -225,7 +224,9 @@ test('resumes a background publication after reload and opens the object only af
   complete = true
   await expect(page.getByText('Succeeded · Processed 300')).toBeVisible()
   await page.getByRole('button', { name: 'Open published object' }).click()
-  await expect(page).toHaveURL('/crm/Deal')
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'Price', exact: true })).toBeVisible()
   expect(submissions).toBe(1)
 })
 
@@ -235,29 +236,85 @@ async function russianManager(page: Page) {
   } }))
 }
 
-test('the Russian manager previews one custom title with both language captions', async ({ page }) => {
+test('the Russian manager saves one custom title with both language captions', async ({ page }) => {
   await russianManager(page)
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }], objects: [],
   } }))
-  await page.route('**/api/web/admin/metadata/preview', route => {
-    const doc = route.request().postDataJSON().objects.Deal
-    expect(doc.settings).toMatchObject({
-      titleField: 'dealNumber', implicitName: false, translations: { ru: { fields: { dealNumber: 'Номер сделки' } } },
-    })
-    expect(doc.fields).toEqual({ dealNumber: { type: 'short_text', settings: { label: 'Deal number', required: true } } })
-    return route.fulfill({ json: { revision, candidate, objects: [{
-      key: 'Deal', open: true, addFields: true, addRelations: true, fields: [{ key: 'dealNumber', open: true }],
-    }] } })
-  })
   await page.goto('/crm/settings')
   await page.getByRole('textbox', { name: 'Ключ объекта' }).fill('Deal')
   await page.getByRole('textbox', { name: 'Название в единственном числе' }).fill('Сделка')
   await page.getByRole('textbox', { name: 'Ключ поля заголовка' }).fill('dealNumber')
   await page.getByRole('textbox', { name: 'Название поля заголовка' }).fill('Номер сделки')
-  await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
-  await expect(page.getByText('Номер сделки · dealNumber', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeVisible()
+  const doc = await saveDeal(page, { ru: true })
+  expect(doc.settings).toMatchObject({
+    titleField: 'dealNumber', implicitName: false, translations: { ru: { fields: { dealNumber: 'Номер сделки' } } },
+  })
+  expect(doc.fields).toEqual({ dealNumber: { type: 'short_text', settings: { label: 'Deal number', required: true } } })
+})
+
+test('one click saves the object color, retaining the selection on failure and after reopening', async ({ page }) => {
+  await russianManager(page)
+  let version = revision
+  let attempts = 0
+  let document = { settings: { label: 'Deal', color: 'sky', icon: 'star' },
+    fields: { code: { type: 'short_text', settings: { hidden: true } } } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: version, items: [{ ...object, color: document.settings.color, icon: document.settings.icon }],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: document }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      revision: version, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(document)],
+    } })
+    expect(request.method()).toBe('POST')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = request.postDataJSON()
+    const color = attempts < 2 ? 'emerald' : 'rose'
+    expect(body).toEqual({ revision: version, objects: { Deal: { ...document, settings: { ...document.settings, color } } } })
+    if (++attempts === 1) return route.fulfill({ status: 400, json: {
+      error: 'invalid_metadata_change', issues: [{ object: 'Deal', path: '/settings/color', code: 'migration_required' }],
+    } })
+    document = body.objects.Deal
+    version = attempts === 2 ? candidate : 'c'.repeat(64)
+    return route.fulfill({ json: { revision: version } })
+  })
+  await page.goto('/crm/settings/Deal')
+  const color = page.getByRole('button', { name: 'Выбрать цвет', exact: true })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await expect(color).toHaveAttribute('aria-description', 'sky')
+  await color.click()
+  await page.getByRole('button', { name: 'emerald', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^(Предпросмотр|Опубликовать)$/ })).toHaveCount(0)
+  await save.click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('Для этого изменения нужен перенос данных. Настройки объекта не сохранены.')
+  await expect(alert).not.toContainText(/migration_required|\/settings\/color/)
+  await expect(color).toHaveAttribute('aria-description', 'emerald')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(attempts).toBe(1)
+  await save.click()
+  await expect(page.getByText('Изменения сохранены', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(color).toHaveAttribute('aria-description', 'emerald')
+  await expect(alert.filter({ hasText: 'нужен перенос данных' })).toHaveCount(0)
+  expect(attempts).toBe(2)
+  // The next edit must use the accepted revision without leaving the editor.
+  await color.click()
+  await page.getByRole('button', { name: 'rose', exact: true }).click()
+  await save.click()
+  await expect.poll(() => attempts).toBe(3)
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(color).toHaveAttribute('aria-description', 'rose')
+  await page.goto('/crm/Deal')
+  const menu = page.locator('[data-shell=menu]').getByRole('button', { name: 'Deals', exact: true })
+  await expect(menu.locator('svg')).toHaveAttribute('stroke', 'var(--color-rose-500)')
+  await page.goto('/crm/settings/Deal')
+  await expect(color).toHaveAttribute('aria-description', 'rose')
+  await expect(page.getByRole('button', { name: 'Выбрать иконку', exact: true })).toHaveAttribute('aria-description', 'star')
 })
 
 test('the Russian manager uses menu and field translations with equal action and read-only row heights', async ({ page }) => {
@@ -308,6 +365,61 @@ test('the Russian manager uses menu and field translations with equal action and
   await expect(page.getByRole('textbox', { name: 'Название поля' })).toHaveValue('Код сделки')
 })
 
+test('saving translations keeps the selected object in the localization editor', async ({ page }) => {
+  const destination = '/crm/settings/localization'
+  const translations = { ru: { label: 'Сделка' } }
+  const definition = { settings: { label: 'Deal', pluralLabel: 'Deals', translations } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition)],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.goto(destination)
+  await page.getByRole('row', { name: /Сделка/ }).click()
+  const label = page.getByRole('textbox', { name: 'Plural translation' })
+  await label.fill('New deals')
+  const doc = await saveDeal(page, { destination })
+  expect(doc.settings.translations).toEqual({ ...translations, en: { pluralLabel: 'New deals' } })
+  await expect(label).toHaveValue('New deals')
+})
+
+test('archiving and restoring an object keeps the current directory tab', async ({ page }) => {
+  let version = revision
+  let archived = false
+  const definition = () => ({ settings: { label: 'Deals', archived } })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: version, items: archived ? [] : [object] } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition() }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      revision: version, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition())],
+    } })
+    expect(request.method()).toBe('POST')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ revision: version, objects: { Deal: { settings: { label: 'Deals', archived: !archived } } } })
+    archived = !archived
+    version = archived ? candidate : 'c'.repeat(64)
+    return route.fulfill({ json: { revision: version } })
+  })
+  await page.goto('/crm/settings')
+  for (const [tab, command] of [['Active', 'Archive object'], ['Archived', 'Restore object']]) {
+    await page.getByRole('tab', { name: tab }).click()
+    const name = command + ' · Deals'
+    const action = page.getByRole('button', { name })
+    await action.click()
+    await page.getByRole('dialog', { name }).getByRole('button', { name: command, exact: true }).click()
+    await expect(action).toHaveCount(0)
+    await expect(page).toHaveURL('/crm/settings')
+    await expect(page.getByRole('tab', { name: tab, selected: true })).toBeVisible()
+  }
+  await page.getByRole('tab', { name: 'Active' }).click()
+  await expect(page.getByRole('button', { name: 'Archive object · Deals' })).toBeVisible()
+})
+
 test('object deletion requires confirmation and keeps the old key reserved', async ({ page }) => {
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true }
   const factory = { ...entry, key: 'User', instance: false, open: false }
@@ -354,19 +466,20 @@ test('object deletion requires confirmation and keeps the old key reserved', asy
   await expect(dialog).toHaveCount(0)
   expect(reviewed).toBeNull()
   await remove.click()
-  await dialog.getByRole('button', { name: 'Preview' }).click()
+  await expect(dialog.getByRole('button', { name: 'Preview' })).toHaveCount(0)
   const confirm = dialog.getByRole('button', { name: 'Delete object' })
   await expect(confirm).toBeVisible()
   expect(published).toBe(false)
   await confirm.click()
   await expect(remove).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/settings')
   await expect(page.getByRole('row', { name: /Deal/ })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Archived' }).click()
   await expect(page.getByRole('row', { name: /Deal/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'New object' }).click()
   await page.getByRole('textbox', { name: 'Object key' }).fill('Deal')
   await page.getByRole('textbox', { name: 'Singular name' }).fill('Deals')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Object key' })).toHaveAttribute('aria-invalid', 'true')
   await expect(page.getByRole('alert').filter({ hasText: /A deleted object reserves this key/ })).toHaveCount(1)
   expect(published).toBe(true)
@@ -393,16 +506,6 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
       relations: { assignee: { targets: ['User'] } },
     } },
   } }))
-  await page.route('**/api/web/admin/metadata/preview', route => {
-    const doc = route.request().postDataJSON().objects.Deal
-    expect(doc.settings.pipeline).toMatchObject({ ...graph, key: 'main', selector: 'pipeline',
-      alternatives: [{ key: 'service', assignee: 'assignee', completeLabel: 'Выполнить', cancelLabel: 'Отклонить' }] })
-    expect(doc.settings.pipeline).not.toHaveProperty('label')
-    expect(doc.fields.pipeline.settings).toMatchObject({
-      defaultValue: 'main', options: [{ key: 'main', label: 'Продажи' }, { key: 'service', label: 'Сервис' }],
-    })
-    return route.fulfill({ json: { revision, candidate, objects: [entry] } })
-  })
   await page.goto('/crm/settings/Deal')
   await page.getByRole('tab', { name: 'Пайплайны' }).click()
   await expect(page.getByRole('row', { name: /Основной пайплайн.*main/ })).toBeVisible()
@@ -426,45 +529,48 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
   await expect(page.getByRole('row', { name: /Сервис.*service/ })).toBeVisible()
   await page.getByRole('row', { name: /Продажи.*main/ }).press('Enter')
   await expect(page.getByRole('heading', { name: 'Продажи' })).toBeVisible()
-  await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Опубликовать', exact: true })).toBeVisible()
+  const doc = await saveDeal(page, { ru: true, tab: 'Пайплайны' })
+  expect(doc.settings.pipeline).toMatchObject({ ...graph, key: 'main', selector: 'pipeline',
+    alternatives: [{ key: 'service', assignee: 'assignee', completeLabel: 'Выполнить', cancelLabel: 'Отклонить' }] })
+  expect(doc.settings.pipeline).not.toHaveProperty('label')
+  expect(doc.fields.pipeline.settings).toMatchObject({
+    defaultValue: 'main', options: [{ key: 'main', label: 'Продажи' }, { key: 'service', label: 'Сервис' }],
+  })
 })
 
-test('starts with an empty menu and publishes a reviewed pipeline with explicit reopening', async ({ page }) => {
-  let reviewed: string | null = null
-  let published = false
+test('starts with an empty menu and saves a pipeline with explicit reopening', async ({ page }) => {
+  let published: Definition | undefined
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: published ? candidate : revision, items: published ? [object] : [],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: published }, records: [],
   } }))
   await page.route('**/api/web/admin/metadata**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: {
-      revision, relationTargets: [], fieldTypes: ['short_text', 'enum'].map(key => ({ key, instanceOpen: true })), objects: [],
+      revision: published ? candidate : revision, relationTargets: [],
+      fieldTypes: ['short_text', 'enum'].map(key => ({ key, instanceOpen: true })),
+      objects: published ? [savedDealEntry(published)] : [],
     } })
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    if (req.url().endsWith('/preview')) {
-      reviewed = req.postData()
-      const doc = req.postDataJSON().objects.Deal
-      expect(doc.settings).toMatchObject({ calendarEnabled: false, titleField: 'name',
-        pipeline: { key: 'main', label: 'Main pipeline', field: 'phase' } })
-      expect(doc.fields.name).toEqual({ type: 'short_text', settings: { label: 'Name', required: true } })
-      expect(doc.settings).not.toHaveProperty('kanbanEnabled')
-      expect(doc.settings).not.toHaveProperty('kanbanField')
-      expect(doc.fields.phase.settings.options).toEqual(['New', 'Review', 'Won', 'Lost'].map((label, order) => ({
-        id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
-      })))
-      expect(doc.settings.pipeline.transitions).toEqual([
-        { from: 'new', to: 'review' }, { from: 'new', to: 'lost' }, { from: 'new', to: 'won' },
-        { from: 'review', to: 'won' }, { from: 'review', to: 'lost' },
-        { from: 'won', to: 'new' }, { from: 'lost', to: 'new' },
-      ])
-      return route.fulfill({ json: { revision, candidate, objects: [{
-        key: 'Deal', open: true, addFields: true, addRelations: true,
-        fields: ['name', 'phase'].map(key => ({ key, open: true })),
-      }] } })
-    }
-    expect(req.postData()).toBe(reviewed)
-    published = true
+    expect(req.url()).toMatch(/\/admin\/metadata$/)
+    expect(req.postDataJSON().revision).toBe(revision)
+    const doc = req.postDataJSON().objects.Deal
+    expect(doc.settings).toMatchObject({ calendarEnabled: false, titleField: 'name',
+      pipeline: { key: 'main', label: 'Main pipeline', field: 'phase' } })
+    expect(doc.fields.name).toEqual({ type: 'short_text', settings: { label: 'Name', required: true } })
+    expect(doc.settings).not.toHaveProperty('kanbanEnabled')
+    expect(doc.settings).not.toHaveProperty('kanbanField')
+    expect(doc.fields.phase.settings.options).toEqual(['New', 'Review', 'Won', 'Lost'].map((label, order) => ({
+      id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
+    })))
+    expect(doc.settings.pipeline.transitions).toEqual([
+      { from: 'new', to: 'review' }, { from: 'new', to: 'lost' }, { from: 'new', to: 'won' },
+      { from: 'review', to: 'won' }, { from: 'review', to: 'lost' },
+      { from: 'won', to: 'new' }, { from: 'lost', to: 'new' },
+    ])
+    published = doc
     return route.fulfill({ json: { revision: candidate } })
   })
   await page.goto('/crm/settings')
@@ -495,11 +601,13 @@ test('starts with an empty menu and publishes a reviewed pipeline with explicit 
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(page.getByText('Stage · phase')).toBeVisible()
-  expect(published).toBe(false)
-  await page.getByRole('button', { name: 'Publish', exact: true }).click()
-  await expect(page).toHaveURL('/crm/Deal')
+  expect(published).toBeUndefined()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('heading', { name: 'Deal', exact: true })).toBeVisible()
+  await page.goto('/crm/Deal')
   await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
 })
@@ -1130,10 +1238,6 @@ test('the field editor exposes one private field switch and keeps technical sett
     format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' },
       fields: { code: { type: 'short_text', settings: { label: 'Code', ...technical } } } } }, records: [],
   } }))
-  await page.route('**/admin/metadata/preview', route => {
-    expect(route.request().postDataJSON().objects.Deal.fields.code.settings).toEqual({ label: 'Code', ...technical, protected: true })
-    return route.fulfill({ json: { revision, candidate, objects: [entry] } })
-  })
   await page.goto('/crm/settings/Deal')
   await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('cell', { name: 'Code', exact: true }).click()
@@ -1148,8 +1252,7 @@ test('the field editor exposes one private field switch and keeps technical sett
   await protection.click()
   await expect(protection).toBeChecked()
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
+  expect((await saveDeal(page, { tab: 'Fields' })).fields.code.settings).toEqual({ label: 'Code', ...technical, protected: true })
 })
 
 test('the transfer screen sends a selected ZIP to the archive reader only after inspection is requested', async ({ page }) => {
@@ -1446,9 +1549,6 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [], objects: [entry],
   } }))
-  await page.route('**/api/web/admin/metadata/preview', route => route.fulfill({ json: {
-    revision, candidate, objects: [entry],
-  } }))
   await page.goto('/crm/settings/Deal')
   const section = page.getByRole('tabpanel', { name: 'Settings' })
   await expect(section.getByRole('combobox', { name: 'Start', exact: true })).toContainText('from')
@@ -1458,12 +1558,11 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   await expect(booking).toBeChecked()
   await tasks.click()
   await expect(booking).toHaveCount(0)
-  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await section.getByRole('button', { name: 'Preview', exact: true }).click()
-  expect((await review).postDataJSON().objects.Deal.settings).toMatchObject({
-    tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
-  })
-  await section.getByRole('button', { name: 'Back', exact: true }).click()
   await tasks.click()
   await expect(booking).toBeChecked()
+  await tasks.click()
+  const { settings: saved } = await saveDeal(page, { tab: 'Settings' })
+  expect(saved).toMatchObject({
+    tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
+  })
 })

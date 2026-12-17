@@ -256,9 +256,13 @@ func (e *legacyEntity) applyPresentation(raw any) bool {
 		return false
 	}
 	for _, key := range []string{"icon", "color"} {
-		if value, ok := ui[key]; ok {
-			if _, valid := value.(string); !valid {
+		if raw, ok := ui[key]; ok {
+			value, valid := raw.(string)
+			if !valid {
 				return false
+			}
+			if key == "color" {
+				value = fieldtypes.ObjectPaletteColor(value)
 			}
 			e.object.Settings[key] = entityJSON(value)
 		}

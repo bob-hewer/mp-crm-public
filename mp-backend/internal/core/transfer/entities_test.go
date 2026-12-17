@@ -282,10 +282,36 @@ func TestConvertEntityPresentation(t *testing.T) {
 	files := fstest.MapFS{}
 	next := publishEntities(t, entityCatalog(t, files), files, map[string][]byte{
 		"entity:Sample": []byte(`{"formatVersion":2,"key":"Sample","titleField":"name","fields":{"name":{"type":"short_text"}},"ui":{"color":"#12ABcd","icon":"file-text","navigation":{"visible":false}}}`),
+		"entity:Other":  []byte(`{"formatVersion":2,"key":"Other","titleField":"name","fields":{"name":{"type":"short_text"}},"ui":{"color":"#efB100"}}`),
 	})
 	settings := next.Definitions().Objects["Sample"].Settings
 	if string(settings["color"]) != `"#12ABcd"` || string(settings["icon"]) != `"file-text"` || string(settings["showNavigation"]) != "false" {
 		t.Fatal("presentation did not survive publication")
+	}
+	if got := next.Definitions().Objects["Other"].Settings["color"]; string(got) != `"yellow"` {
+		t.Fatal("legacy object swatch was not converted", string(got))
+	}
+}
+
+func TestNativeObjectPalette(t *testing.T) {
+	const path = "definition/objects/Local.json"
+	local := []byte(`{"settings":{"color":"blue"}}`)
+	current := entityCatalog(t, fstest.MapFS{path: {Data: local}}).WithSourceFiles(map[string][]byte{path: local})
+	input := map[string]json.RawMessage{
+		"Local": json.RawMessage(`{"settings":{"color":"#2563EB"}}`),
+		"Added": json.RawMessage(`{"settings":{"color":"#18181b"},"fields":{"stage":{"type":"enum","settings":{"options":[{"key":"a","color":"#2563EB"}]}}}}`),
+	}
+	var review NativeReview
+	changes, err := review.mergeObjects(current, input, nil, nil)
+	if err != nil || len(review.Conflicts) != 0 || len(changes.Objects) != 1 || changes.Objects["Local"] != nil {
+		t.Fatal("reimporting the equivalent swatch should leave the existing object intact", changes, review, err)
+	}
+	var added metadata.Object
+	if err := json.Unmarshal(changes.Objects["Added"], &added); err != nil {
+		t.Fatal(err)
+	}
+	if string(added.Settings["color"]) != `"neutral"` || !strings.Contains(string(added.Fields["stage"].Settings["options"]), "#2563EB") {
+		t.Fatal("only the object's own color should be normalized", string(changes.Objects["Added"]))
 	}
 }
 

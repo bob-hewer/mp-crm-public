@@ -520,12 +520,9 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'general' || object === 'preferences' ?
               <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ? <div className="flex-1 overflow-auto p-3">
-              <Builder key={section} {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
-                onPublished={async key => {
-                  await client.invalidateQueries({ queryKey: ['crm'] })
-                  if (key && !items.some(item => item.object === key && item.serviceOnly)) go('/' + key)
-                  else selectObject()
-                }} /></div> :
+              <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /></div> :
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} createAction={createAction} scope={taskScope} open={id => open('Task', id)}

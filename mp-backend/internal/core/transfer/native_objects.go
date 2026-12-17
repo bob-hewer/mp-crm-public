@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -17,14 +18,19 @@ func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 	if err != nil {
 		return nil, records.ErrUnavailable
 	}
-	stripLocalGroupIDs(doc)
+	prepareObjectDocument(doc)
 	return doc, nil
 }
 
-// Group identifiers are local to the destination object. The manager
-// preserves IDs by member set when editing and allocates new ones on create.
-func stripLocalGroupIDs(doc map[string]any) {
+// Compare the local and incoming documents in the same representation so
+// reimporting an RGB-based archive after a palette upgrade remains a no-op.
+func prepareObjectDocument(doc map[string]any) {
 	settings, _ := doc["settings"].(map[string]any)
+	if value, ok := settings["color"].(string); ok {
+		settings["color"] = fieldtypes.ObjectPaletteColor(value)
+	}
+	// Group identifiers are local to the destination object. The manager
+	// preserves IDs by member set when editing and allocates new ones on create.
 	indexes, _ := settings["indexes"].(map[string]any)
 	groups, _ := indexes["groups"].([]any)
 	for _, entry := range groups {
@@ -59,7 +65,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		if err != nil {
 			return ImportDefinitions{}, records.ErrInvalid
 		}
-		stripLocalGroupIDs(input)
+		prepareObjectDocument(input)
 		local := map[string]any{}
 		if exists {
 			local, err = sourceObject(files, key)
