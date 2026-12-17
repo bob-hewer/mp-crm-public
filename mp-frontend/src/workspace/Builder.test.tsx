@@ -72,7 +72,7 @@ async function openSources(admin = true) {
     { path: '/settings/label', editable: true, value: 'Sources' },
     { path: '/relation', editable: true, value: { targets: sources.targets } },
   ] }
-  const versions = { compact: 3, detail: 4 }
+  const versions = { compact: 3 }
   const { calls, published } = mount((url, init) => {
     if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...entry, fields: [field] }] })
     if (url.endsWith('/configuration/export')) return Response.json({
@@ -82,9 +82,8 @@ async function openSources(admin = true) {
     })
     if (url.endsWith('/schema')) return Response.json(sourceSchema)
     if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
-    const compact = url.endsWith('/compact')
     return Response.json({ schema: sourceSchema, layout: { revision, fields: ['sources'],
-      version: compact ? versions.compact : versions.detail, content: compact ? dedicated : ordinary } })
+      version: versions.compact, content: dedicated } })
   }, 'Order', { admin })
   fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
   fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
@@ -92,15 +91,16 @@ async function openSources(admin = true) {
   return { calls, published, versions }
 }
 
-it('mirrors each card size and removes only the dedicated table, keeping the ordinary field and custom section', async () => {
+it('mirrors the shared card and removes only the dedicated table, keeping the ordinary field and custom section', async () => {
   const { calls, published } = await openSources()
-  const compact = await screen.findByRole('switch', { name: 'Compact card' })
+  const compact = await screen.findByRole('switch', { name: 'Related table in a separate section' })
   expect(compact).toBeChecked()
-  expect(await screen.findByRole('switch', { name: 'Full card' })).not.toBeChecked()
+  expect(screen.queryByRole('switch', { name: 'Full card' })).toBeNull()
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/layouts/detail'))).toBe(false)
   fireEvent.click(compact)
   await click('Apply changes')
   fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
-  expect(await screen.findByRole('switch', { name: 'Compact card' })).not.toBeChecked()
+  expect(await screen.findByRole('switch', { name: 'Related table in a separate section' })).not.toBeChecked()
   await click('Cancel')
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
   await click('Save')
@@ -114,7 +114,7 @@ it('mirrors each card size and removes only the dedicated table, keeping the ord
 
 it('rejects a changed layout version before replacing a relation section', async () => {
   const { calls, published, versions } = await openSources()
-  fireEvent.click(await screen.findByRole('switch', { name: 'Compact card' }))
+  fireEvent.click(await screen.findByRole('switch', { name: 'Related table in a separate section' }))
   await click('Apply changes')
   versions.compact++
   await click('Save')
@@ -129,7 +129,7 @@ it('does not request card layouts for a delegated metadata editor', async () => 
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
-it('publishes the new relation first and retries just the failed size with the new catalog revision', async () => {
+it('publishes the new relation first and retries just the shared card with the new catalog revision', async () => {
   const writes: string[] = []
   const user = userEvent.setup()
   const { calls, published } = mount((url, init) => {
@@ -141,7 +141,7 @@ it('publishes the new relation first and retries just the failed size with the n
     } })
     if (init.method === 'GET') return new Response(null, { status: 404 })
     writes.push(url.split('/').at(-1)!)
-    if (writes.length === 2) return new Response(null, { status: 503 })
+    if (writes.length === 1) return new Response(null, { status: 503 })
     return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
   })
   await input('Object key', 'Order')
@@ -152,15 +152,14 @@ it('publishes the new relation first and retries just the failed size with the n
   await input('Field name', 'Lines')
   await user.click(screen.getByRole('combobox', { name: 'Related object' }))
   await user.click(await screen.findByRole('option', { name: 'Line' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Compact card' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Full card' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Related table in a separate section' }))
   await click('Apply changes')
   await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Object settings published')
   expect(published).not.toHaveBeenCalled()
   await click('Retry')
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
-  expect(writes).toEqual(['compact', 'detail', 'detail'])
+  expect(writes).toEqual(['compact', 'compact'])
   const posts = calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')
   expect(posts).toHaveLength(1)
   const submitted = JSON.parse(String(posts[0][1].body)).objects.Order
@@ -781,9 +780,9 @@ it('reserves the description key in the field manager and still allows other ric
   expect(await screen.findByRole('button', { name: 'Notes · notes' })).toBeVisible()
 })
 
-it.each([true, false])('sets description visibility without replacing an existing field (currently enabled: %s)', async enabled => {
+it.each([true, false])('sets description visibility independently of the old full card (currently enabled: %s)', async enabled => {
   const description = { type: 'rich_text', settings: {
-    label: 'Notes', protected: true, presentation: { create: enabled, compact: enabled, detail: enabled, copyable: false },
+    label: 'Notes', protected: true, presentation: { create: enabled, compact: enabled, detail: !enabled, copyable: false },
   } }
   const item = { ...custom, addFields: false, fields: [...custom.fields, { key: 'description', open: true,
     properties: [{ path: '/type', editable: false, value: 'rich_text' }, archiveFlag, deleteFlag,

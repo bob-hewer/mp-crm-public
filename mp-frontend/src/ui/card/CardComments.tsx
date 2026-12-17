@@ -119,7 +119,9 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
   const [focused, setFocused] = useState(false)
   const [format, setFormat] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
-  const nearEnd = useRef(true)
+  // An unset offset follows the latest messages. Preserve an earlier
+  // reading position when the discussion moves between a dock and a column.
+  const readingOffset = useRef<number | undefined>(undefined)
   const mentions = useMentionMenu(t('mentionUser'), people)
   const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'xs', fontSize: 'xs' } as const
   const editor = useEditor({
@@ -164,7 +166,16 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
   useEffect(() => { editor?.setEditable(!busy, false) }, [editor, busy])
   useLayoutEffect(() => {
     const list = viewport.current
-    if (list && nearEnd.current) list.scrollTop = list.scrollHeight
+    if (!list) return
+    const observer = new ResizeObserver(() => {
+      if (list.clientHeight) list.scrollTop = readingOffset.current ?? list.scrollHeight
+    })
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    const list = viewport.current
+    if (list && readingOffset.current === undefined) list.scrollTop = list.scrollHeight
   }, [messages, focused, format, draft])
 
   const parent = draft.replyTo && messages.find(item => item.id === draft.replyTo)
@@ -176,13 +187,18 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
   }
 
   return (
-    <div className="flex min-h-0 flex-col gap-1 px-2 pb-2 text-sm">
-      <div ref={viewport} aria-live="polite" className="flex min-h-0 flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
+    <div className="flex min-h-0 grow flex-col gap-1 px-2 pb-2 text-sm">
+      <div ref={viewport} aria-live="polite" className="flex min-h-0 grow flex-col gap-2 overflow-y-auto [overflow-anchor:none]"
         onMouseDown={event => {
           // Collapsing the composer on pointer down moves the target before the click.
           if (event.target instanceof Element && event.target.closest('button')) event.preventDefault()
         }}
-        onScroll={({ currentTarget: list }) => { nearEnd.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48 }}>
+        onScroll={({ currentTarget: list }) => {
+          // The disclosure briefly measures the entire thread as one tall list.
+          if (!list.clientHeight || list.clientHeight === list.scrollHeight ||
+              list.closest('[data-starting-style], [data-ending-style]')) return
+          readingOffset.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48 ? undefined : list.scrollTop
+        }}>
         {earlier}
         {messages.map(message => (
           <article key={message.id} id={'comment-' + message.id} tabIndex={-1}

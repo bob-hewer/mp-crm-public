@@ -2,6 +2,14 @@ import { expect, test } from './iam'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 
+const twoColumnViewport = { width: 1800, height: 950 }
+
+async function expectColumns(panel: Locator, count: 1 | 2 | 3) {
+  await expect(panel).toHaveAttribute('data-card-columns', String(count))
+  // Each column keeps the 640 px canvas, with a 5 px gap and 10 px outer insets.
+  await expect(panel).toHaveCSS('width', 640 * count + 5 * (count - 1) + 20 + 'px')
+}
+
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const actions = ['read', 'create', 'update', 'delete', 'restore']
 const steps = ['new', 'work', 'review', 'won', 'lost', 'other']
@@ -88,11 +96,10 @@ test.beforeEach(async ({ page, iam }) => {
       case 'GET /schema': return send(schema)
       case 'GET /views': return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
       case 'POST /capabilities': return send({ revision: 'r', items: [{ id, version: row.version, actions }] })
-      case 'GET /layouts/create':
-      case 'GET /layouts/compact': return route.fulfill({ status: 404 })
-      case 'GET /layouts/detail': return layout
+      case 'GET /layouts/create': return route.fulfill({ status: 404 })
+      case 'GET /layouts/compact': return layout
         ? send({ layout, schema: { ...schema, titleField: undefined } }) : route.fulfill({ status: 404 })
-      case 'PUT /layouts/detail':
+      case 'PUT /layouts/compact':
         expect(req.postDataJSON()).toMatchObject({ version: 0, revision: 'r' })
         layout = { ...req.postDataJSON(), version: 1 }
         return send(layout!)
@@ -151,6 +158,7 @@ test.beforeEach(async ({ page, iam }) => {
 })
 
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new',
       success: 'won', failure: 'lost', startActions: ['work', 'review', 'won', 'lost'] }],
@@ -162,7 +170,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(card).toBeVisible()
   await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'New record' })).toBeInViewport({ ratio: 1 })
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(card, 2)
   await expect(card.locator('[aria-current=step]')).toHaveText('new')
   await expect(card.getByRole('button', { name: 'other', exact: true })).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'review', exact: true })).toBeVisible()
@@ -251,15 +259,17 @@ for (const operation of ['delete', 'archive'] as const) {
 
 async function observeCardMotion(page: Page) {
   return page.evaluateHandle(() => {
-    const motion = { entering: false, leaving: false, expanding: false, collapsing: false }
+    const motion = { entering: false, leaving: false, expanding: false, collapsing: false, reflow: false }
     function sample() {
       const panel = document.querySelector<HTMLElement>('[data-record-panel]')
       if (panel) {
         const width = panel.offsetWidth
         const margin = parseFloat(getComputedStyle(panel).marginInlineEnd)
         if (margin < -1 && margin > -width) motion[panel.inert ? 'leaving' : 'entering'] = true
-        if (width > 660 && width < panel.parentElement!.clientWidth) {
-          motion[panel.querySelector('[role=separator][aria-orientation=vertical]') ? 'collapsing' : 'expanding'] = true
+        if (width > 660 && width < 1305) {
+          const main = panel.querySelector<HTMLElement>('[data-card-block=main]')
+          if (main && main.offsetWidth !== 640) motion.reflow = true
+          motion[panel.dataset.cardColumns === '1' ? 'collapsing' : 'expanding'] = true
         }
       }
       requestAnimationFrame(sample)
@@ -271,6 +281,7 @@ async function observeCardMotion(page: Page) {
 
 for (const reduced of [false, true]) {
   test('card header slides the compact panel and resizes with reduced motion ' + reduced, async ({ page }) => {
+    await page.setViewportSize(twoColumnViewport)
     await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' })
     await page.goto('/crm/Order')
     const motion = await observeCardMotion(page)
@@ -280,18 +291,19 @@ for (const reduced of [false, true]) {
     await expect(expand.locator('svg.tabler-icon-layout-sidebar-right-expand')).toBeVisible()
     await expect(panel).toHaveCSS('margin-inline-end', '0px')
     await expand.click()
-    await expect.poll(async () => (await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+    await expectColumns(panel, 2)
     const collapse = panel.getByRole('button', { name: 'Collapse', exact: true })
     await expect(collapse.locator('svg.tabler-icon-layout-sidebar-right-collapse')).toBeVisible()
     await collapse.click()
     await expect(panel).toHaveCSS('width', '660px')
     await panel.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(panel).toHaveCount(0)
-    expect(await motion.jsonValue()).toEqual({ entering: !reduced, leaving: !reduced, expanding: !reduced, collapsing: !reduced })
+    expect(await motion.jsonValue()).toEqual({ entering: !reduced, leaving: !reduced, expanding: !reduced, collapsing: !reduced, reflow: false })
   })
 }
 
-test('card header opens and closes an initially full panel without motion', async ({ page }) => {
+test('card header opens and closes an initially expanded panel without motion', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': { table: { view: 'expanded' } } } },
     personal: { revision: 0, values: {} }, canManage: true,
@@ -301,10 +313,137 @@ test('card header opens and closes an initially full panel without motion', asyn
   await page.getByRole('row', { name: /First/ }).click()
   const panel = page.locator('[data-record-panel]')
   await expect(panel.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible()
-  expect((await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(panel, 2)
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(panel).toHaveCount(0)
-  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false })
+  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false, reflow: false })
+})
+
+test('card header context menu sets the current size and the personal default independently', async ({ page, iam }) => {
+  await page.setViewportSize(twoColumnViewport)
+  await page.goto('/crm/Order')
+  const row = page.getByRole('row', { name: /First/ })
+  const panel = page.locator('[data-record-panel]')
+  const close = panel.getByRole('button', { name: 'Close', exact: true })
+  const options = page.getByRole('menu').last()
+  const standard = options.getByRole('menuitemradio', { name: 'Standard', exact: true })
+  const expanded = options.getByRole('menuitemradio', { name: 'Expanded', exact: true })
+  async function open(current: 1 | 2) {
+    await expectColumns(panel, current)
+    await panel.getByRole('button', { name: current === 1 ? 'Expand' : 'Collapse', exact: true }).click({ button: 'right' })
+    await expect(current === 1 ? standard : expanded).toBeChecked()
+    await expect(current === 1 ? expanded : standard).not.toBeChecked()
+  }
+  async function setDefault(wide: boolean) {
+    await page.getByRole('menuitem', { name: 'Default', exact: true }).hover()
+    await expect(page.getByRole('menu')).toHaveCount(2)
+    await expect(wide ? standard : expanded).toBeChecked()
+    const saved = page.waitForResponse(response => response.url().endsWith('/workspace/preferences') &&
+      response.request().method() === 'PUT' && response.request().postDataJSON().values.cardExpanded === wide)
+    await (wide ? expanded : standard).click()
+    expect((await saved).ok()).toBe(true)
+  }
+
+  await row.click()
+  await open(1)
+  await expanded.click()
+  await open(2)
+  await standard.click()
+  await open(1)
+  expect(iam.requests.filter(request => request.url().endsWith('/workspace/preferences'))).toHaveLength(0)
+  await setDefault(true)
+  await expectColumns(panel, 1)
+  await close.click()
+  await expect(panel).toHaveCount(0)
+  await row.click()
+  await open(2)
+  await setDefault(false)
+  await expectColumns(panel, 2)
+  await page.reload()
+  await expectColumns(panel, 1)
+
+  // The default remains configurable even on a screen too narrow to expand.
+  await page.setViewportSize({ width: 1080, height: 900 })
+  const button = panel.getByRole('button', { name: 'Expand', exact: true })
+  await expect(button).toBeDisabled()
+  const box = (await button.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await expect(expanded).toBeDisabled()
+  await setDefault(true)
+  await expectColumns(panel, 1)
+  await page.setViewportSize(twoColumnViewport)
+  await page.reload()
+  await expectColumns(panel, 2)
+})
+
+test('the card snaps across three widths and remembers the chosen columns without losing the discussion draft', async ({ page }) => {
+  const wide = { width: 2520, height: 980 }
+  await page.setViewportSize(wide)
+  await useHeadline(page)
+  await page.route('**/api/web/records/Order/' + id + '/history*', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.locator('[data-record-panel]')
+  const edge = panel.getByRole('separator', { name: 'Side panel width' })
+  const expand = panel.getByRole('button', { name: 'Expand', exact: true })
+  const collapse = panel.getByRole('button', { name: 'Collapse', exact: true })
+  const history = panel.getByRole('tab', { name: 'History', exact: true })
+  const editor = panel.getByRole('textbox', { name: 'Record comment' })
+  await history.click()
+  await editor.pressSequentially('Keep this comment')
+  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  const right = (await panel.boundingBox())!.x + 660
+  async function check(columns: 1 | 2 | 3) {
+    await expectColumns(panel, columns)
+    await expect(columns === 1 ? expand : collapse).toBeEnabled()
+    await expect(history).toHaveAttribute('aria-selected', 'true')
+    await expect(editor).toHaveText('Keep this comment')
+    const box = (await panel.boundingBox())!
+    expect(box.x + box.width).toBe(page.viewportSize()!.width)
+    const main = (await panel.locator('[data-card-block=main]').boundingBox())!
+    const tabs = (await panel.getByRole('tabpanel', { name: 'History' }).boundingBox())!
+    const comments = (await panel.locator('[data-card-block=comments]').boundingBox())!
+    expect([main.width, tabs.width, comments.width]).toEqual([640, 640, 640])
+    expect(tabs.x).toBe(main.x + (columns === 1 ? 0 : 645))
+    expect(comments.x).toBe(main.x + 645 * (columns - 1))
+    if (columns < 3) expect(comments.y).toBeGreaterThan(tabs.y)
+    else expect(comments.y).toBeLessThan(tabs.y)
+  }
+  async function dragTo(width: number, columns: 1 | 2 | 3) {
+    const handle = (await edge.boundingBox())!
+    await page.mouse.move(handle.x + 4, handle.y + 120)
+    await page.mouse.down()
+    await page.mouse.move(right - width, handle.y + 120, { steps: 15 })
+    await expect(panel).toHaveAttribute('data-card-columns', String(columns))
+    await expect(columns === 1 ? expand : collapse).toBeVisible()
+    await page.mouse.up()
+  }
+
+  await check(1)
+  await expand.click()
+  await check(3)
+  await collapse.click()
+  await check(1)
+  await dragTo(1340, 2)
+  await check(2)
+  await dragTo(1950, 3)
+  await check(3)
+  await dragTo(1305, 2)
+  await check(2)
+  await collapse.click()
+  await check(1)
+  await expand.click()
+  await check(2)
+  await edge.press('End')
+  await check(3)
+  await page.setViewportSize(twoColumnViewport)
+  await check(2)
+  await page.setViewportSize({ width: 1280, height: 980 })
+  await expectColumns(panel, 1)
+  await expect(expand).toBeDisabled()
+  await page.setViewportSize(wide)
+  await check(3)
+  await dragTo(660, 1)
+  await check(1)
 })
 
 test('card header keeps the open panel in place when a draft becomes a record', async ({ page }) => {
@@ -317,7 +456,7 @@ test('card header keeps the open panel in place when a draft becomes a record', 
   await panel.getByRole('button', { name: 'Create record' }).click()
   await expect(panel.getByRole('button', { name: 'Record actions' })).toBeVisible()
   await expect(panel.getByRole('textbox', { name: 'Subject' })).toHaveValue('Second')
-  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false })
+  expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false, reflow: false })
 })
 
 test('the card follows the live window order and keeps its size when paging and expanding', async ({ page }) => {
@@ -392,20 +531,21 @@ test('the card follows the live window order and keeps its size when paging and 
   })
   expect(scroll).toBeGreaterThan(0)
   expect((await title.boundingBox())!.y).toBe(top)
-  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.setViewportSize(twoColumnViewport)
+  await expect(handle).toHaveAttribute('aria-valuemax', '2')
   await handle.press('ArrowLeft')
-  await expect(canvas).toHaveCSS('width', '648px')
+  await expectColumns(card, 2)
   await next.click()
   await expect(title).toHaveValue('Second')
   await expect(next).toBeDisabled()
-  await expect(canvas).toHaveCSS('width', '648px')
-  await card.getByRole('button', { name: 'Expand' }).click()
+  await expectColumns(card, 2)
   await previous.click()
   await expect(title).toHaveValue('First')
-  await expect(handle).toHaveCount(0)
-  await expect(views).toHaveCSS('visibility', 'hidden')
-  expect((await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(card, 2)
+  await expect(handle).toBeVisible()
+  await expect(views).toHaveCSS('visibility', 'visible')
   await card.getByRole('button', { name: 'Collapse' }).click()
+  await expectColumns(card, 1)
   await expect(views).toHaveCSS('visibility', 'visible')
   await page.setViewportSize({ width: 390, height: 800 })
   await expect(views).toHaveCSS('visibility', 'hidden')
@@ -531,7 +671,8 @@ function observeSectionMotion(toggle: Locator) {
   })
 }
 
-test('imported card sections align with widgets and remember the bottom discussion per layout', async ({ page }) => {
+test('imported card sections align with widgets and remember disclosures across card sizes', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [] }
   const layout = { revision: 'r', version: 3, fields: ['stage'], content: [{
     title: 'Main', sections: [{ title: 'Data', columns: 1 }, { title: '', columns: 1 }, { title: '', columns: 1 }],
@@ -539,9 +680,7 @@ test('imported card sections align with widgets and remember the bottom discussi
       { ...base, section: 1, widget: 'fields', title: 'More', rows: [['stage']] },
       { ...base, section: 2, widget: 'history' }],
   }] }
-  for (const variant of ['compact', 'detail']) {
-    await page.route('**/api/web/records/Order/layouts/' + variant, route => route.fulfill({ json: { schema, layout } }))
-  }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: { schema, layout } }))
   await page.route('**/api/web/records/Order/' + id + '/history', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -572,7 +711,8 @@ test('imported card sections align with widgets and remember the bottom discussi
   await page.reload()
   for (const heading of headings) await expect(heading).toHaveAttribute('aria-expanded', 'false')
   await card.getByRole('button', { name: 'Expand', exact: true }).click()
-  for (const heading of headings) await expect(heading).toHaveAttribute('aria-expanded', 'true')
+  await expectColumns(card, 2)
+  for (const heading of headings) await expect(heading).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('repeated placements share record edits but keep independent layout, drag targets and focus', async ({ page }) => {
@@ -742,6 +882,7 @@ test('imported table defaults and creation form use the current schema', async (
 })
 
 test('imported opening settings distinguish table rows, new records, search and direct URLs', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
       table: { view: 'expanded', create: 'dialog' }, search: { view: 'panel' }, direct: { view: 'dialog' },
@@ -756,8 +897,10 @@ test('imported opening settings distinguish table rows, new records, search and 
   const panel = page.getByRole('region', { name: 'Record' })
   const dialog = page.getByRole('dialog', { name: 'Record' })
   await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
-  expect((await panel.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(panel, 2)
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  // The narrow toolbar uses a different creation button until the list regains its width.
+  await expect(panel).toHaveCount(0)
   await page.getByRole('button', { name: 'New record' }).click()
   await dialog.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
   await dialog.getByRole('button', { name: 'Create record' }).click()
@@ -786,7 +929,8 @@ test('imported opening settings distinguish table rows, new records, search and 
   await expect(page.getByRole('row', { name: /Second/ })).toBeVisible()
 })
 
-test('imported compact and expanded placements respect read-only and hidden fields', async ({ page, iam }) => {
+test('imported placements keep read-only and hidden fields across card sizes', async ({ page, iam }) => {
+  await page.setViewportSize(twoColumnViewport)
   iam.canManageTheme = false
   const restricted = { ...schema, fields: {
     ...fields,
@@ -815,8 +959,10 @@ test('imported compact and expanded placements respect read-only and hidden fiel
   await page.keyboard.press('Escape')
   await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(card.getByText('Expanded placement', { exact: true })).toBeVisible()
-  await expect(card.locator('[data-placement=stage]')).toContainText('new')
+  await expectColumns(card, 2)
+  await expect(card.getByText('Compact placement', { exact: true })).toBeVisible()
+  await expect(card.getByText('Expanded placement', { exact: true })).toHaveCount(0)
+  await expect(card.locator('[data-placement=stage]')).toHaveCount(0)
   await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
 })
 
@@ -849,10 +995,11 @@ test('creation uses one draft across reload and switches to the saved card', asy
 })
 
 test('publish tabs with admin controls and show the result on a card', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(card, 2)
   const field = card.locator('[data-field-type=short_text]').first()
   await expect(field).toBeVisible()
   const before = await field.boundingBox()
@@ -1059,6 +1206,7 @@ test('layout mode swaps two live fields and can discard the preview without a wr
 })
 
 test('card tabs share visible task and file totals and show a lower bound while history has more pages', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await useHeadline(page)
   const calls = { tasks: 0, files: 0, history: 0 }
   // StrictMode cancels the probe mount before its responses reach the card.
@@ -1107,6 +1255,7 @@ test('card tabs share visible task and file totals and show a lower bound while 
 })
 
 test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page, iam }) => {
+  await page.setViewportSize(twoColumnViewport)
   iam.preferences = { mode: 'dark' }
   await useHeadline(page)
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -1154,8 +1303,7 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
     await checkActive(name)
   }
   await expect(pills).toHaveText(['Main', 'Files0', 'Tasks0', 'History0'])
-  const width = (await page.getByTestId('work-area').boundingBox())!.width
-  await expect.poll(async () => (await card.boundingBox())!.width).toBe(width)
+  await expectColumns(card, 2)
   const before = await geometry()
   await editLayout(page)
   expect(await geometry()).toEqual(before)
@@ -1223,6 +1371,7 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
 })
 
 test('layout orders new sections and tabs while keeping the main block pinned', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await useHeadline(page)
   await page.route('**/api/web/records/Order/' + id + '/history*', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/Order/record/' + id)
@@ -1293,6 +1442,7 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
 })
 
 test('a designated opening tab survives moving Main and removing a different custom tab', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -1427,6 +1577,7 @@ test('dragging a whole section retains the fields, disclosure and color on its h
 })
 
 test('layout keeps linear fields full width with small editable labels and accessible hidden widget titles', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -1511,7 +1662,7 @@ test('layout keeps linear fields full width with small editable labels and acces
   await expect(subject).toContainText('Main name')
   await expect(stage.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await expect(linear.getByText('Linear fields', { exact: true })).toHaveCount(0)
-  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
+  await expectColumns(card, 2)
   const geometry = () => card.locator('[data-card-title], [data-placement], [data-layout-section], [data-field-caption], [data-widget]').evaluateAll(
     nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
   const heading = () => section.getByText('Summary', { exact: true }).evaluate(button => {
@@ -1562,7 +1713,8 @@ test('service fields follow their placement after moving from record information
   await expect(field.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
 })
 
-test('compact and full card layouts publish independently without shifting controls in edit mode', async ({ page }) => {
+test('card sizes share published placements and disclosure without shifting controls in edit mode', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   const schema = await useHeadline(page)
   let compact: object | undefined
   await page.route('**/api/web/records/Order/layouts/compact', route => {
@@ -1603,29 +1755,35 @@ test('compact and full card layouts publish independently without shifting contr
   await expect(input).toBeHidden()
   await expect(card.locator('[data-card-title]')).toBeVisible()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(input.getByRole('textbox', { name: 'Subject' })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Summary' })).toHaveCount(0)
+  await expectColumns(card, 2)
+  await expect(input).toBeHidden()
+  const summary = card.getByRole('button', { name: 'Summary', exact: true })
+  await expect(summary).toHaveAttribute('aria-expanded', 'false')
+  await summary.click()
+  await expect(input).toContainText('Compact subject')
   await card.getByRole('button', { name: 'Collapse' }).click()
+  await expectColumns(card, 1)
   await expect(input).toContainText('Compact subject')
 })
 
-test('one layout edit keeps both card sizes interactive and saves or cancels both previews', async ({ page }) => {
+test('one layout edit keeps all sizes interactive and saves or cancels a single preview', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   const schema = await useHeadline(page)
-  const stored = new Map<string, object>()
+  let stored: object | undefined
   await page.route(/\/api\/web\/records\/Order\/layouts\/(compact|detail)$/, route => {
     const request = route.request()
-    const size = request.url().split('/').at(-1)!
-    if (request.method() === 'GET') return stored.has(size)
-      ? route.fulfill({ json: { layout: stored.get(size), schema } })
+    expect(request.url()).toMatch(/\/layouts\/compact$/)
+    if (request.method() === 'GET') return stored
+      ? route.fulfill({ json: { layout: stored, schema } })
       : route.fulfill({ status: 404 })
     expect(request.method()).toBe('PUT')
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     const body = request.postDataJSON()
     expect(body).toMatchObject({ version: 0, revision: 'r' })
-    expect(body.content[0].title).toBe(size === 'compact' ? 'Short' : 'Extended')
-    const layout = { ...body, version: 1 }
-    stored.set(size, layout)
-    return route.fulfill({ json: layout })
+    expect(body.content[0].title).toBe('Extended')
+    expect(stored).toBeUndefined()
+    stored = { ...body, version: 1 }
+    return route.fulfill({ json: stored })
   })
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -1647,29 +1805,33 @@ test('one layout edit keeps both card sizes interactive and saves or cancels bot
   await subject.press('Escape')
   await rename('Short')
   await resize('Expand')
+  await expectColumns(card, 2)
+  await expect(tab('Short')).toBeVisible()
   await rename('Extended')
   await resize('Collapse')
-  await expect(tab('Short')).toBeVisible()
+  await expectColumns(card, 1)
+  await expect(tab('Extended')).toBeVisible()
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' }).click()
   await resize('Expand')
   await expect(tab('Extended')).toBeVisible()
-  expect(stored.size).toBe(0)
+  expect(stored).toBeUndefined()
   await finishLayout(page)
-  expect([...stored.keys()].sort()).toEqual(['compact', 'detail'])
+  expect(stored).toBeDefined()
   await expect(tab('Extended')).toBeVisible()
   await editLayout(page)
   await rename('Temporary')
   await resize('Collapse')
-  await expect(tab('Short')).toBeVisible()
+  await expect(tab('Temporary')).toBeVisible()
   await rename('Temporary compact')
   await finishLayout(page, 'Cancel')
-  await expect(tab('Short')).toBeVisible()
+  await expect(tab('Extended')).toBeVisible()
   await resize('Expand')
   await expect(tab('Extended')).toBeVisible()
 })
 
 test('transition input stays editable after failed preview and cancel is a separate action', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new',
       success: 'won', failure: 'lost', cancelLabel: 'Decline' }],
@@ -1877,7 +2039,7 @@ test('table totals use the complete filtered search and refresh outside the live
 })
 
 test('the side card narrows the scroll area but only a window resize redistributes table columns', async ({ page }) => {
-  await page.setViewportSize({ width: 1560, height: 800 })
+  await page.setViewportSize({ width: 2040, height: 800 })
   await page.goto('/crm/Order')
   const table = page.locator('[data-table-frame] table').first()
   const widths = () => table.getByRole('columnheader', { name: /Subject|Stage/ })
@@ -1894,14 +2056,15 @@ test('the side card narrows the scroll area but only a window resize redistribut
   await expect.poll(widths).toEqual(initial)
   await expect.poll(overflow).toBe(660)
   await panel.getByRole('separator', { name: 'Side panel width' }).press('ArrowLeft')
-  await expect.poll(overflow).toBe(668)
+  await expectColumns(panel, 2)
+  await expect.poll(overflow).toBe(1305)
   expect(await widths()).toEqual(initial)
   expect(await table.evaluate(grid => {
     const viewport = grid.parentElement!
     viewport.scrollLeft = viewport.scrollWidth
     return viewport.scrollLeft
-  })).toBe(668)
-  await page.setViewportSize({ width: 1440, height: 800 })
+  })).toBe(1305)
+  await page.setViewportSize({ width: 1920, height: 800 })
   const resized = initial.map(width => width - 60)
   await expect.poll(widths).toEqual(resized)
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
@@ -3230,6 +3393,7 @@ for (const mode of ['light', 'dark']) test('main block toggles fields with neutr
 })
 
 test('the section menu sorts visible fields and resizes adjacent tiles along a shared boundary', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   await useHeadline(page)
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -3263,8 +3427,8 @@ test('the section menu sorts visible fields and resizes adjacent tiles along a s
   await expect(summary.locator('[data-placement]')).toHaveCount(2)
   await expect(summary.locator('[data-layout-row]')).toHaveCount(1)
   const row = summary.locator('[data-layout-row]')
-  await expect.poll(async () => (await card.boundingBox())!.width).toBe((await page.getByTestId('work-area').boundingBox())!.width)
-  const expected = (await row.boundingBox())!.width / 4
+  await expectColumns(card, 2)
+  const expected = (await row.boundingBox())!.width / 2
   expect((await summary.locator('[data-placement=name]').boundingBox())!.width).toBeCloseTo(expected, 0)
   await editLayout(page)
   const grip = summary.getByRole('separator', { name: 'Resize field Subject' })
@@ -3719,6 +3883,7 @@ test('layout moves a multi-relation as tags and adds a main field without replac
 })
 
 test('layout interleaves rows and linear widgets without committing a cancelled drag', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
   // Older published layouts may still contain a linear block beside tiled rows.
   const model = await useHeadline(page)
   const base = { widget: 'fields', style: 'linear', title: '', width: 'full', labelWidth: 160 }
@@ -3729,7 +3894,7 @@ test('layout interleaves rows and linear widgets without committing a cancelled 
       { ...base, section: 1, title: 'Linear fields', linearBlock: true, rows: [] },
     ],
   }] }
-  await page.route('**/api/web/records/Order/layouts/detail', route => {
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
     if (route.request().method() === 'PUT') {
       layout = { ...route.request().postDataJSON(), version: 4 }
       return route.fulfill({ json: layout })
@@ -4665,6 +4830,7 @@ test('a to-many table respects the field restriction on creation independently o
 })
 
 test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
+  await page.setViewportSize(twoColumnViewport)
   iam.preferences = { mode: 'dark' }
   let color = '#16a34a'
   const owner = { ...schema, fields: { ...fields, people: peopleField } }

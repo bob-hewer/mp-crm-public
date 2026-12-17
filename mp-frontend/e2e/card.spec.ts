@@ -7,35 +7,34 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/e2e/components.html?card')
 })
 
-async function expectCardInsets(host: Locator) {
+async function expectCardInsets(host: Locator, columns = 1) {
   await expect(host).toHaveCSS('padding', '5px 10px')
   const outer = (await host.boundingBox())!
   const title = (await host.locator('[data-card-title]').boundingBox())!
   const zoom = (await host.getByRole('button', { name: /^(Развернуть карточку|Вернуть размер карточки)$/ }).boundingBox())!
   const close = (await host.getByRole('button', { name: 'Закрыть карточку' }).boundingBox())!
   expect(title.x).toBe(outer.x + 10)
-  expect(title.width).toBe(outer.width - 20)
+  expect(title.width).toBe((outer.width - 20 - 5 * (columns - 1)) / columns)
   expect(zoom.x).toBe(title.x)
-  expect(close.x + close.width).toBe(title.x + title.width)
+  expect(close.x + close.width).toBe(outer.x + outer.width - 10)
 }
 
 test('card layout follows resizing, exports dimensions without record data and resets in a dialog', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
+  await page.setViewportSize({ width: 1800, height: 900 })
   const canvas = page.locator('[data-card-canvas]')
   const separator = page.getByRole('separator', { name: 'Ширина боковой панели' })
   await expect(canvas).toHaveCSS('width', '640px')
   await separator.press('ArrowLeft')
-  await expect(canvas).toHaveCSS('width', '648px')
-  const box = (await separator.boundingBox())!
-  await page.mouse.move(box.x + 3, box.y + 100)
-  await page.mouse.down()
-  await page.mouse.move(box.x - 29, box.y + 100, { steps: 4 })
-  await page.mouse.up()
-  await expect(canvas).toHaveCSS('width', '680px')
+  await expect(canvas).toHaveCSS('width', '1285px')
+  await separator.press('ArrowRight')
+  await expect(canvas).toHaveCSS('width', '640px')
+  await page.getByRole('slider', { name: 'Ширина сетки, px' }).press('ArrowRight')
+  await expect(canvas).toHaveCSS('width', '641px')
   await page.getByRole('switch', { name: 'Показать четыре колонки' }).click()
   await page.getByRole('button', { name: 'Скопировать всё' }).click()
   const text = await page.evaluate(() => navigator.clipboard.readText())
-  expect(JSON.parse(text)).toMatchObject({ width: 680, columns: 4, columnWidth: 170, unitWidth: 340, grid: true, scheduleBelow: true, priorityInHeader: true, sectionHeading: 'h6' })
+  expect(JSON.parse(text)).toMatchObject({ width: 641, columns: 4, columnWidth: 160.25, unitWidth: 320.5, grid: true, scheduleBelow: true, priorityInHeader: true, sectionHeading: 'h6' })
   expect(text).not.toContain('Согласовать')
   await page.getByRole('switch', { name: 'Открывать в модалке' }).click()
   const dialog = page.getByRole('dialog', { name: 'Карточка записи' })
@@ -44,7 +43,7 @@ test('card layout follows resizing, exports dimensions without record data and r
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.keyboard.press('Tab')
   await expect(dialog.getByRole('button', { name: 'Развернуть карточку' })).toBeFocused()
-  await expect(canvas).toHaveCSS('width', '680px')
+  await expect(canvas).toHaveCSS('width', '641px')
   const title = page.getByRole('textbox', { name: 'Заголовок записи' })
   await title.fill('Отмена')
   await title.press('Escape')
@@ -53,13 +52,14 @@ test('card layout follows resizing, exports dimensions without record data and r
   await expect(separator).toBeVisible()
   await expect(canvas).toHaveCSS('width', '640px')
   await page.getByRole('button', { name: 'Развернуть карточку' }).click()
-  await expect(canvas).toHaveCSS('width', '1260px')
-  await expectCardInsets(page.locator('[data-record-panel]'))
+  await expect(canvas).toHaveCSS('width', '1285px')
+  await expectCardInsets(page.locator('[data-record-panel]'), 2)
   await page.getByRole('button', { name: 'Вернуть размер карточки' }).click()
   await expect(canvas).toHaveCSS('width', '640px')
 })
 
 test('resizing keeps the 640px canvas plus 10px per side until constrained by the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 })
   const panel = page.locator('[data-record-panel]')
   const canvas = page.locator('[data-card-canvas]')
   const handle = page.getByRole('separator', { name: 'Ширина боковой панели' })
@@ -79,9 +79,14 @@ test('resizing keeps the 640px canvas plus 10px per side until constrained by th
     await expect(canvas).toHaveCSS('width', Math.min(640, width - 20) + 'px')
     await expectCardInsets(modal)
   }
-  await modal.getByRole('button', { name: 'Развернуть карточку' }).click()
-  await expect(canvas).toHaveCSS('width', '1260px')
-  await expectCardInsets(modal)
+  const expand = modal.getByRole('button', { name: 'Развернуть карточку' })
+  await expect(expand).toBeDisabled()
+  await page.setViewportSize({ width: 1800, height: 900 })
+  const height = (await modal.boundingBox())!.height
+  await expand.click()
+  await expect(canvas).toHaveCSS('width', '1285px')
+  expect((await modal.boundingBox())!.height).toBe(height)
+  await expectCardInsets(modal, 2)
 })
 
 test('keeps edits and favorites per record, including a two-line title and separate task controls', async ({ page }) => {

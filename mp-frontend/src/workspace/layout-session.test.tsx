@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { CardColumnsContext, type CardColumns } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
 import { CardLayout } from './CardLayout'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
@@ -20,14 +21,16 @@ const row = { object: schema.object, id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount({ create = false, rejectDetail = false } = {}) {
+function mount({ create = false, rejectFirst = false } = {}) {
+  const reads: string[] = []
   const writes: { size: string; version: number; title: string }[] = []
   const dirty = vi.fn()
-  const versions: Record<string, number> = { compact: 2, detail: 4 }
+  const versions: Record<string, number> = { compact: 2 }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    if (url.endsWith('/comments')) return Response.json({ items: [] })
+    if (!url.includes('/layouts/')) return Response.json({ items: [] })
     const size = url.split('/').at(-1)!
     if (init.method === 'GET') {
+      reads.push(size)
       if (size === 'create') return new Response(null, { status: 404 })
       const content = describeLayout(schema)
       content[0].title = size
@@ -36,29 +39,26 @@ function mount({ create = false, rejectDetail = false } = {}) {
     const body = JSON.parse(String(init.body))
     writes.push({ size, version: body.version, title: body.content[0].title })
     if (body.version !== (versions[size] ?? 0)) return new Response(null, { status: 409 })
-    if (rejectDetail && size === 'detail') {
-      rejectDetail = false
-      return new Response(null, { status: 503 })
-    }
+    if (rejectFirst && writes.length === 1) return new Response(null, { status: 503 })
     versions[size] = body.version + 1
     return Response.json({ ...body, version: body.version + 1 })
   })
   function Host() {
-    const [expanded, expand] = useState(false)
+    const [columns, setColumns] = useState<CardColumns>(1)
     const [editing, configure] = useState(false)
-    return <>
-      <button onClick={() => expand(!expanded)}>Switch size</button>
-      <CardLayout dark={false} schema={schema} expanded={expanded} admin csrfToken="csrf"
+    return <CardColumnsContext value={columns}>
+      <button onClick={() => setColumns(columns === 1 ? 2 : 3)}>Switch size</button>
+      <CardLayout dark={false} schema={schema} admin csrfToken="csrf"
         version={create ? undefined : 1} row={row} editing={editing} configure={configure}
         onLayoutChange={dirty} writable={false} issues={[]} />
-    </>
+    </CardColumnsContext>
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <FieldSet locale="en" usage="card">
       <LayoutCommandsProvider><LayoutSettings /><LayoutActions dark={false} /><Host /></LayoutCommandsProvider>
     </FieldSet>
   </QueryClientProvider></I18nProvider>)
-  return { writes, dirty, versions }
+  return { reads, writes, dirty, versions }
 }
 
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
@@ -72,30 +72,26 @@ async function rename(title: string) {
   expect(await tab(title)).toBeVisible()
 }
 
-it('retries only the rejected layout after one size has been published', async () => {
-  const { dirty, writes } = mount({ rejectDetail: true })
+it('keeps a single layout and its pending changes across resizes and retries', async () => {
+  const { dirty, reads, writes } = mount({ rejectFirst: true })
   await click('Layout settings')
   expect(dirty).toHaveBeenLastCalledWith(false)
   await rename('Short')
   expect(dirty).toHaveBeenLastCalledWith(true)
+  const current = await tab('Short')
   await click('Switch size')
-  await tab('detail')
-  await rename('Long')
-  await click('Switch size')
-  await tab('Short')
+  expect(await tab('Short')).toBe(current)
   await rename('Small')
   await click('Save')
   expect(await screen.findByRole('alert')).toBeVisible()
-  expect(writes).toEqual([
-    { size: 'compact', title: 'Small', version: 2 },
-    { size: 'detail', title: 'Long', version: 4 },
-  ])
+  expect(writes).toEqual([{ size: 'compact', title: 'Small', version: 2 }])
   expect(dirty).toHaveBeenLastCalledWith(true)
   await click('Switch size')
-  await tab('Long')
+  await tab('Small')
+  expect(reads).toEqual(['compact'])
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
-  expect(writes.slice(2)).toEqual([{ size: 'detail', title: 'Long', version: 4 }])
+  expect(writes.slice(1)).toEqual([{ size: 'compact', title: 'Small', version: 2 }])
   await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false))
 })
 
@@ -104,7 +100,7 @@ it('keeps the original version after switching sizes and editing the same layout
   await click('Layout settings')
   await rename('Short')
   await click('Switch size')
-  await tab('detail')
+  await tab('Short')
   versions.compact = 9
   await click('Switch size')
   await tab('Short')
@@ -117,8 +113,8 @@ it('keeps the original version after switching sizes and editing the same layout
   expect(await tab('compact')).toBeVisible()
 })
 
-it('shares a new card’s single unpublished layout across both inherited sizes', async () => {
-  const { writes } = mount({ create: true })
+it('inherits the same saved layout for a draft and only publishes create', async () => {
+  const { reads, writes } = mount({ create: true })
   await click('Layout settings')
   await rename('New')
   await click('Switch size')
@@ -128,6 +124,7 @@ it('shares a new card’s single unpublished layout across both inherited sizes'
   await tab('New album')
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
+  expect(reads).toEqual(['create', 'compact'])
   expect(writes).toEqual([{ size: 'create', title: 'New album', version: 0 }])
 })
 
@@ -135,7 +132,7 @@ it('leaves untouched layouts unpublished when switching size and saving', async 
   const { writes, dirty } = mount()
   await click('Layout settings')
   await click('Switch size')
-  await tab('detail')
+  await tab('compact')
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
   expect(writes).toEqual([])

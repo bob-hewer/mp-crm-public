@@ -13,7 +13,7 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
-test('relation settings mirror the card layouts and add a table only to the selected size', async ({ page }) => {
+test('relation settings add a table to the shared card layout in all sizes', async ({ page }) => {
   const field = { type: 'relation_many', settings: { label: 'Contacts' } }
   const relation = { targets: ['Contact'] }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
@@ -38,19 +38,14 @@ test('relation settings mirror the card layouts and add a table only to the sele
     { title: 'Quick links', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields',
       rows: [['contacts']], settings: { contacts: { relationView: 'tags' } } },
   ] }
-  const full: Layout = [summary, { title: 'Customers', sections: [{ title: 'Contact details', columns: 1 }], groups: [
-    { title: '', style: 'linear', labelWidth: 160, width: 'full', hideTitle: true, widget: 'relations',
-      rows: [['contacts']], settings: { contacts: { relationView: 'table', allowAdd: false } } },
-  ] }]
   let compact: Layout = [summary]
   let version = 5
   await page.route('**/records/Deal/layouts/*', route => {
     const request = route.request()
-    const side = request.url().endsWith('/compact')
+    expect(request.url()).toMatch(/\/layouts\/compact$/)
     if (request.method() === 'GET') return route.fulfill({ json: { schema, layout: {
-      revision, version: side ? version : 7, content: side ? compact : full, fields: ['contacts'],
+      revision, version, content: compact, fields: ['contacts'],
     } } })
-    expect(side).toBe(true)
     expect(request.method()).toBe('PUT')
     const body = request.postDataJSON()
     expect(body).toMatchObject({ version: 5, revision, fields: ['contacts'] })
@@ -63,13 +58,11 @@ test('relation settings mirror the card layouts and add a table only to the sele
     await page.getByRole('tab', { name: 'Relations', exact: true }).click()
     await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
   }
-  const tables = page.getByRole('group', { name: 'Related table in a separate section' })
-  const side = tables.getByRole('switch', { name: 'Compact card' })
-  const detail = tables.getByRole('switch', { name: 'Full card' })
+  const table = page.getByRole('switch', { name: 'Related table in a separate section' })
   await openSettings()
-  await expect(side).not.toBeChecked()
-  await expect(detail).toBeChecked()
-  await side.click()
+  await expect(table).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: /Compact card|Full card/ })).toHaveCount(0)
+  await table.click()
   await page.getByRole('button', { name: 'Apply changes' }).click()
   expect(version).toBe(5)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -82,11 +75,9 @@ test('relation settings mirror the card layouts and add a table only to the sele
   expect(compact[0].groups[1]).toMatchObject({ widget: 'relations', rows: [['contacts']], section: 1,
     settings: { contacts: { relationView: 'table' } } })
   await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
-  await expect(side).toBeChecked()
-  await expect(detail).toBeChecked()
+  await expect(table).toBeChecked()
   await openSettings()
-  await expect(side).toBeChecked()
-  await expect(detail).toBeChecked()
+  await expect(table).toBeChecked()
 })
 
 test('shared options support reordering, localized edits and Enter in the persistent entry row', async ({ page }) => {

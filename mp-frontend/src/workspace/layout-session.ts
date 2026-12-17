@@ -36,12 +36,10 @@ export async function publishLayout(client: QueryClient, schema: Schema, csrfTok
   if (!layout || result.revision !== revision) throw new RecordRequestError(409)
   const data = { version: result.version, layout, template }
   client.setQueryData(queryKey, data)
-  // A creation layout may have been loaded through either fallback size.
-  client.setQueriesData({ queryKey: ['crm', 'layout', path, revision] }, data)
 }
 
-// Both sizes of the same record stay in one editor. A task may have separate
-// template paths, while both sizes of a new record share its creation layout.
+// Keep edits bound to their original document even if the task’s selected
+// template changes while its card is open.
 export function useLayoutSession({ schema, csrfToken, admin, editing, configure, publishing, onLayoutChange }: Options) {
   const client = useQueryClient()
   const [drafts, setDrafts] = useState(() => new Map<string, Edit>())
@@ -61,8 +59,7 @@ export function useLayoutSession({ schema, csrfToken, admin, editing, configure,
     onSettled: () => publishing?.(false),
     mutationFn: async () => {
       if (!admin) throw new RecordRequestError(403)
-      // Each size has its own optimistic version. Once the server accepts a
-      // size, a retry after a later failure must only submit the remaining ones.
+      // A retry after a partial failure must only submit the remaining documents.
       for (const [path, edit] of drafts) {
         await publishLayout(client, schema, csrfToken, path, edit)
         setDrafts(previous => {

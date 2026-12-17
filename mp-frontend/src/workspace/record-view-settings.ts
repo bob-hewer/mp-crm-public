@@ -145,11 +145,10 @@ export function galleryImage(schema: Schema): { field: string; mode: 'avatar' | 
   }
 }
 
-// Gallery opens the side card. Observe its published layout so a local edit
-// updates all tiles without loading individual records or the expanded card.
+// The gallery shares the card layout so publishing it updates all tiles.
 export function useGalleryImage(schema: Schema, active: boolean) {
   const candidate = active ? galleryImage(schema) : undefined
-  const card = useQuery({ ...quiet, ...layoutQuery(schema, 'compact', 'compact'), enabled: !!candidate })
+  const card = useQuery({ ...quiet, ...layoutQuery(schema, 'compact'), enabled: !!candidate })
   const placed = candidate && card.isSuccess && card.data.layout && layoutFields(card.data.layout).includes(candidate.field)
   return { available: placed ? candidate : undefined, pending: !!candidate && card.isPending }
 }

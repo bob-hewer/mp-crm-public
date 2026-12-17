@@ -341,8 +341,8 @@ export function newField() {
 }
 // Only the builder draft carries these choices. They address separate layout
 // documents and must never become field settings in the metadata request.
-export type CardTables = Partial<Record<'compact' | 'detail', { visible: boolean; version?: number }>>
-export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField; cardTables?: CardTables }
+export type CardTable = { visible: boolean; version?: number }
+export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField; cardTable?: CardTable }
 export type NewTitle = { key: string; label?: string }
 
 export function titleName(title: NewTitle, locale: string) {

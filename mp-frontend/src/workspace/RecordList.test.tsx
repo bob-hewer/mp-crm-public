@@ -1278,7 +1278,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   expect((await screen.findByRole('article')).querySelector('[data-image-mode]')).toBeInTheDocument()
   function Editor() {
     const [editing, configure] = useState(false)
-    return <CardLayout dark={false} schema={withPhoto} expanded={false} admin csrfToken="session" version={1}
+    return <CardLayout dark={false} schema={withPhoto} admin csrfToken="session" version={1}
       row={{ object: schema.object, id: first, values: { name: 'First', photo: null } }}
       editing={editing} configure={configure} writable={false} issues={[]} />
   }

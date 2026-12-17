@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Resizable } from 'react-resizable'
 import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
@@ -9,72 +9,105 @@ import { ButtonControl } from '../ActionControls'
 import { defaultAppearance } from '../control-appearance'
 import { Hint } from '../Hint'
 import { Modal } from '../Modal'
+import { CardSizeMenu } from './CardSizeMenu'
 import type { FrameLabels } from './card-frame-labels'
 import type { FieldControl } from '../CrmField'
 import { FieldSet } from '../field-presentation'
 import { TextareaControl } from '../ValueControls'
 import { workspaceSideInset } from '../workspace-spacing'
-import { cardMetrics, changeMetric, initialCardLayout, panelInset as inset, type CardLayout } from './card-layout'
+import { panelInset, type CardLayout } from './card-layout'
+import {
+  CardColumnsContext, CardSizingContext, cardPanelWidth, fittingColumns, type CardColumns, type CardDefault, type useCardSize,
+} from './card-columns'
 
 type PanelProps = {
   label: string
   resizeLabel: string
   layout: CardLayout
-  onResize: (width: number) => void
-  expanded: boolean
+  size: ReturnType<typeof useCardSize>
+  defaultSize?: CardDefault
   slideIn?: boolean
   children: ReactNode
 }
 
-export function CardPanel({ label, resizeLabel, children, layout, onResize, expanded, slideIn }: PanelProps) {
+function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn }: PanelProps) {
   const panelId = useId()
   const present = useIsPresent()
   const reduced = useReducedMotion()
-  const [resizing, setResizing] = useState(false)
-  const [, min, max] = cardMetrics.width
   const panel = useRef<HTMLElement>(null)
   const [available, setAvailable] = useState(window.innerWidth)
+  const [limit, setLimit] = useState<CardColumns>(3)
+  const [dragWidth, setDragWidth] = useState<number>()
+  const { modal } = layout
   useLayoutEffect(() => {
-    const host = panel.current!.parentElement!
-    // In the application the available width changes with the sidebar too.
-    const observer = new ResizeObserver(([entry]) => setAvailable(Math.max(inset, Math.floor(entry.contentRect.width))))
+    // A docked card shares the work area with the sidebar. A dialog is
+    // centred in the viewport, so measuring the dialog itself would lock it.
+    const host = modal ? document.documentElement : panel.current!.parentElement!
+    setAvailable(host.clientWidth)
+    const observer = new ResizeObserver(([entry]) => setAvailable(Math.floor(entry.contentRect.width)))
     observer.observe(host)
     return () => observer.disconnect()
-  }, [])
-  const minimum = Math.min(available, min + inset)
-  const maximum = Math.min(available, max + inset)
-  const width = Math.min(available, layout.width + inset)
-  // An end margin lets the adjoining list reclaim the space as the panel
-  // slides away, without squeezing the fields into a progressively narrower box.
-  const offscreen = { marginInlineEnd: -width }
-  const resize = (width: number) => onResize(changeMetric('width', width))
+  }, [modal])
+
+  const maximum = fittingColumns(layout, available, limit)
+  const preferred = size.expanded ? size.last ?? maximum : 1
+  const resting = preferred > maximum ? maximum : preferred
+  const minWidth = Math.min(available, cardPanelWidth(layout, 1))
+  const maxWidth = Math.min(available, cardPanelWidth(layout, maximum))
+  const width = Math.min(maxWidth, dragWidth ?? cardPanelWidth(layout, resting))
+  // While dragging, introduce a column only when it has room. On release
+  // finish the gesture at the nearest complete arrangement.
+  const columns = fittingColumns(layout, width, maximum)
+  const controls = useMemo(() => ({
+    setLimit, defaultSize,
+    toggle: maximum === 1 ? undefined : () => size.select(columns > 1 ? 1 : size.last ?? maximum),
+  }), [defaultSize, size, maximum, columns])
+
   function keyboard(event: KeyboardEvent) {
     switch (event.key) {
-      case 'ArrowLeft': resize(width - inset + 8); break
-      case 'ArrowRight': resize(width - inset - 8); break
-      case 'Home': resize(min); break
-      case 'End': resize(max); break
+      case 'ArrowLeft': if (columns < maximum) size.select(columns === 1 ? 2 : 3); break
+      case 'ArrowRight': size.select(columns === 3 ? 2 : 1); break
+      case 'Home': size.select(1); break
+      case 'End': size.select(maximum); break
       default: return
     }
     event.preventDefault()
   }
+  const compact = !modal && !size.expanded && !reduced
+  const offscreen = { marginInlineEnd: -width }
+  // The frame interpolates while the newly exposed columns stay at their target width.
+  const contentWidth = Math.max(0, width - panelInset)
+  const frameStyle = {
+    ...(modal ? { width: contentWidth, height: layout.modalHeight - 10 } : { width, paddingInline: workspaceSideInset }),
+    '--card-content-width': contentWidth + 'px',
+  }
+  const transition = dragWidth === undefined ? 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out' : ''
   return (
-    <Resizable axis="x" width={width} height={0} minConstraints={[minimum, 0]}
-      maxConstraints={[maximum, 0]} resizeHandles={expanded ? [] : ['w']}
-      onResizeStart={() => setResizing(true)} onResizeStop={() => setResizing(false)}
-      onResize={(_, { size }) => resize(size.width - inset)}
+    <Resizable axis="x" width={width} height={0} minConstraints={[minWidth, 0]}
+      maxConstraints={[maxWidth, 0]} resizeHandles={['w']} transformScale={modal ? 0.5 : 1}
+      onResizeStart={() => setDragWidth(width)}
+      onResize={(_, { size }) => setDragWidth(size.width)}
+      onResizeStop={(_, { size: final }) => {
+        setDragWidth(undefined)
+        const nearest = fittingColumns(layout, final.width + (layout.width + layout.gap) / 2, maximum)
+        if (nearest !== resting) size.select(nearest)
+      }}
       handle={<div role="separator" aria-controls={panelId} aria-label={resizeLabel} aria-orientation="vertical"
-        aria-valuenow={width - inset} aria-valuemin={minimum - inset} aria-valuemax={maximum - inset} tabIndex={0} onKeyDown={keyboard}
-        onDoubleClick={() => resize(initialCardLayout.width)}
-        className="absolute inset-y-0 -start-0.5 z-10 w-2 cursor-col-resize touch-none focus-visible:outline-accent" />}>
-      <motion.section ref={panel} id={panelId} aria-label={label} data-record-panel="" inert={!present}
-        initial={slideIn && !expanded && !reduced ? offscreen : false}
-        animate={{ marginInlineEnd: 0 }} exit={expanded || reduced ? undefined : offscreen}
+        aria-valuenow={columns} aria-valuemin={1} aria-valuemax={maximum} aria-disabled={maximum === 1}
+        tabIndex={maximum > 1 ? 0 : -1} onKeyDown={keyboard} onDoubleClick={() => size.select(1)}
+        className={'absolute inset-y-0 z-10 w-2 touch-none focus-visible:outline-accent ' +
+          (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
+      <motion.section ref={panel} id={panelId} aria-label={modal ? undefined : label}
+        data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={!present}
+        initial={slideIn && compact ? offscreen : false}
+        animate={{ marginInlineEnd: 0 }} exit={compact ? offscreen : undefined}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        style={{ width: expanded ? '100%' : layout.width + inset, paddingInline: workspaceSideInset }}
-        className={'relative ms-auto h-full max-w-full shrink-0 bg-page py-1.25 shadow-lg ring-1 ring-divider ' +
-          (resizing ? '' : 'motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out')}>
-        {children}
+        style={frameStyle}
+        className={'relative min-h-0 max-w-full ' + transition +
+          (modal ? '' : ' ms-auto h-full shrink-0 bg-page py-1.25 shadow-lg ring-1 ring-divider')}>
+        <CardSizingContext.Provider value={controls}>
+          <CardColumnsContext.Provider value={columns}>{children}</CardColumnsContext.Provider>
+        </CardSizingContext.Provider>
       </motion.section>
     </Resizable>
   )
@@ -87,26 +120,21 @@ export function RecordCard({ controls, settings, canvas, close, ...panel }: Pane
   canvas?: Ref<HTMLDivElement>
   close: () => void
 }) {
-  const { label, layout, expanded, children } = panel
-  const contents = <CardCanvas ref={canvas} settings={settings}>{children}</CardCanvas>
-  if (layout.modal) return (
-    <Modal title={label} variant="card" open initialFocus="dialog" onClose={close}>
-      <div className="min-h-0 max-w-full motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out" style={{
-        width: expanded ? '100dvw' : layout.width, height: expanded ? '100dvh' : layout.modalHeight - 10,
-      }}>{contents}</div>
-      {controls}
-    </Modal>
-  )
-  return <>
-    <CardPanel {...panel}>{contents}</CardPanel>
+  const contents = <>
+    <CardPanel {...panel}>
+      <CardCanvas ref={canvas} settings={settings}>{panel.children}</CardCanvas>
+    </CardPanel>
     {controls}
   </>
+  return panel.layout.modal
+    ? <Modal title={panel.label} variant="card" open initialFocus="dialog" onClose={close}>{contents}</Modal>
+    : contents
 }
 
 export function CardCanvas({ ref, children, settings }: {
   ref?: Ref<HTMLDivElement>; children: ReactNode; settings?: 'open' | 'closed'
 }) {
-  return <div data-card-canvas="" ref={ref} data-settings={settings} className="@container group/card relative flex size-full min-h-0 flex-col"
+  return <div data-card-canvas="" ref={ref} data-settings={settings} className="@container group/card relative flex size-full min-h-0 flex-col overflow-clip"
     onKeyDown={event => {
       // A field may have consumed Escape to restore its own value.
       if (event.key === 'Escape' && event.defaultPrevented) event.stopPropagation()
@@ -171,19 +199,18 @@ export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
   } />
 }
 
-export function CardToolbar({ layout, t, dark, expanded, pending, expand, previous, next, close, children, timing, zoomLabel, closeLabel }: {
+export function CardToolbar({ layout, t, dark, pending, disableZoom, previous, next, close, children, timing, zoomLabels, closeLabel }: {
   layout: CardLayout
   t: FrameLabels
   dark: boolean
-  expanded: boolean
   pending?: boolean
-  expand?: () => void
+  disableZoom?: boolean
   previous?: () => void
   next?: () => void
   close?: () => void
   children: ReactNode
   timing?: (compact: boolean) => ReactNode
-  zoomLabel?: string
+  zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
 }) {
   const ref = useRef<HTMLElement>(null)
@@ -195,8 +222,13 @@ export function CardToolbar({ layout, t, dark, expanded, pending, expand, previo
     return () => observer.disconnect()
   }, [!!timing])
   const extra = timing?.(compact)
-  const zoom = <CardHeaderButton dark={dark} pending={pending} label={zoomLabel ?? t(expanded ? 'restoreCard' : 'expandCard')}
-    icon={expanded ? <IconLayoutSidebarRightCollapse /> : <IconLayoutSidebarRightExpand />} onClick={expand} />
+  const expanded = useContext(CardColumnsContext) > 1
+  const toggle = useContext(CardSizingContext)?.toggle
+  const zoom = <CardSizeMenu t={t} dark={dark} disabled={disableZoom || pending}>
+    <CardHeaderButton dark={dark} pending={pending}
+      label={expanded ? zoomLabels?.collapse ?? t('restoreCard') : zoomLabels?.expand ?? t('expandCard')}
+      icon={expanded ? <IconLayoutSidebarRightCollapse /> : <IconLayoutSidebarRightExpand />} onClick={disableZoom ? undefined : toggle} />
+  </CardSizeMenu>
   const navigation = <>
     <CardHeaderButton dark={dark} pending={pending} label={t('prevRecord')} onClick={previous}
       icon={layout.horizontal ? <IconChevronLeft /> : <IconChevronUp />} />

@@ -173,9 +173,9 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     return next
   }
   function save() {
-    if (tables && tableEdit && choices) {
+    if (tables && tableEdit) {
       const next = new Map(tables.changes)
-      if (choices.compact || choices.detail) next.set(key, choices)
+      if (choices) next.set(key, choices)
       else next.delete(key)
       tables.update(next)
       // Layout changes alone must not create metadata overrides, especially

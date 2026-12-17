@@ -7,7 +7,7 @@ import {
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
 
-export type Variant = 'compact' | 'detail' | 'create'
+export type Variant = 'compact' | 'create'
 export type Location = { tab: number; group: number; row?: number; field?: string; descriptionSide?: 'before' | 'after' }
 export type FieldLocation = Location & { field: string }
 export type WorkingCopy = { layout: Layout; version: number }
@@ -24,15 +24,14 @@ export function layoutPath(schema: Schema, variant: Variant, template?: string) 
   return 'records/' + schema.object + '/layouts/' + (template ?? variant)
 }
 
-export function layoutQuery(schema: Schema, variant: Variant, fallback: 'compact' | 'detail', template?: string) {
+export function layoutQuery(schema: Schema, variant: Variant, template?: string) {
   return {
-    queryKey: ['crm', 'layout', layoutPath(schema, variant, template), schema.revision, fallback],
-    queryFn: ({ signal }: { signal: AbortSignal }) => readLayout(schema, variant, signal, fallback, template),
+    queryKey: ['crm', 'layout', layoutPath(schema, variant, template), schema.revision],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readLayout(schema, variant, signal, template),
   }
 }
 
-export async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
-  fallback: 'compact' | 'detail' = 'compact', template?: string): Promise<{
+async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal, template?: string): Promise<{
     version: number; layout?: Layout; template?: string; inheritedVersion?: number
   }> {
   try {
@@ -45,11 +44,11 @@ export async function readLayout(schema: Schema, variant: Variant, signal: Abort
     return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema), template }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
-      if (template) return readLayout(schema, variant, signal, fallback)
+      if (template) return readLayout(schema, variant, signal)
       // Creation inherits the current card until its own layout is published.
       // Keep version zero so publishing never overwrites the inherited variant.
       if (variant === 'create') {
-        const inherited = await readLayout(schema, fallback, signal)
+        const inherited = await readLayout(schema, 'compact', signal)
         return { version: 0, layout: inherited.layout, inheritedVersion: inherited.version }
       }
       return { version: 0, layout: describeLayout(schema) }
@@ -384,8 +383,7 @@ export function publishable(layout: Layout, schema: Schema) {
   return fields.length <= 1000 && !!parseLayout(layout, fields, schema)
 }
 
-// Reserve one column for each neighbour, including when a layout prepared
-// on an expanded card is opened on a compact one.
+// Imported tile widths may exceed the current grid. Reserve one unit per neighbour.
 export function rowWidths(group: LayoutGroup, names: string[], capacity: number) {
   let remaining = Math.max(0, capacity - names.length)
   let automatic = 0

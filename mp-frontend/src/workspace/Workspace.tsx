@@ -643,7 +643,17 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
+  const { read, save } = preferences
+  const base = read.data
+  const cardExpanded = base?.personal.values.cardExpanded
   const editor = opening && key && data.data && <Card tasksEnabled={tasksEnabled} covered={covered}
+    defaultSize={{
+      expanded: typeof cardExpanded === 'boolean' ? cardExpanded : opening.mode === 'expanded',
+      change: base && !save.isPending ? expanded => save.mutate({
+        base, layer: 'personal', patch: { cardExpanded: expanded },
+      }, { onError: () => { void read.refetch() } }) : undefined,
+      error: save.isError && save.variables.patch.cardExpanded !== undefined ? save.error : undefined,
+    }}
     requestLeave={requestLeave} dark={dark} csrfToken={csrfToken} schema={data.data} id={key} admin={admin} draft={draft}
     previous={index > 0 ? order[index - 1] : undefined} next={index >= 0 ? order[index + 1] : undefined}
     canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={opening}

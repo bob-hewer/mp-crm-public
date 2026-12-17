@@ -83,7 +83,7 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   const presentation = objectValue(options?.presentation)
   const richDescription = description?.type === 'rich_text' && !options?.archived && !options?.deleted && !options?.hidden
   const hasDescription = !!pendingDescription || richDescription &&
-    (presentation.create !== false || presentation.compact !== false || presentation.detail !== false)
+    (presentation.create !== false || presentation.compact !== false)
   const canAddDescription = canCreate && allowed.has('rich_text') && !publishedDescription &&
     !definition.fields.description && (!!item || firstTitle.key !== 'description')
   const canChangeDescription = richDescription && publishedDescription?.open && setting(publishedDescription, 'presentation')?.editable

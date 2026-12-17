@@ -22,7 +22,6 @@ type Props = Screen & {
   draft: boolean
   disabled: boolean
   pending: boolean
-  expanded: boolean
   locale: InterfaceLocale
   grants: string[]
   onChange: (values: RecordValues) => void
@@ -64,7 +63,7 @@ function scheduleChanges(before: ScheduleValue, next: ScheduleValue) {
 }
 
 export function useTaskHeader(props: Props) {
-  const { schema, row, draft, disabled, expanded, locale, dark, grants } = props
+  const { schema, row, draft, disabled, locale, dark, grants } = props
   const { i18n, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const record = useRecordEditor()
@@ -95,7 +94,7 @@ export function useTaskHeader(props: Props) {
     const field = schema.fields[name]
     return field?.type === type && !field.multiple && field.attributes.some(a => a.key === name && a.role === 'value') &&
       (draft || Object.hasOwn(values, name)) && ruleStates?.[name]?.visible !== false &&
-      fieldVisible(field, draft ? 'create' : expanded ? 'detail' : 'compact')
+      fieldVisible(field, draft ? 'create' : 'compact')
   }
   function writable(name: string) {
     const field = schema.fields[name]

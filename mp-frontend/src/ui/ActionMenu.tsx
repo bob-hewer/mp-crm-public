@@ -39,7 +39,7 @@ function Entries({ items, row }: { items: readonly ActionMenuEntry[]; row: strin
 
 export function ActionSubmenu({ label, items, dark, disabled, icon }: {
   label: string
-  items: readonly Command[]
+  items: readonly ActionMenuEntry[]
   dark: boolean
   disabled?: boolean
   icon?: ReactNode

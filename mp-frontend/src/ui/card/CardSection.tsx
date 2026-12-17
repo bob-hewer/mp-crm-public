@@ -21,7 +21,7 @@ const panelMotion = `h-(--collapsible-panel-height) data-starting-style:h-0 data
   ease-[ease-in-out,step-end] data-ending-style:ease-[ease-in-out,step-start]`
 
 // Measure the thread at its natural height before flex starts fitting it to the dock.
-const threadPanel = 'flex min-h-0 flex-col data-starting-style:*:shrink-0'
+const threadPanel = 'flex min-h-0 grow flex-col *:grow data-starting-style:*:shrink-0'
 
 export function CardSection({ title, children, height, color, dark, expanded, thread, disclosure, actions, count, edit }: {
   title: string; children: ReactNode; height?: number; color?: string; dark: boolean; expanded?: boolean; thread?: boolean

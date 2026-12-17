@@ -50,7 +50,7 @@ import { useCardDisplay } from './useCardRelations'
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts'> & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
-  row: RecordProjection; admin: boolean; expanded: boolean; version?: number; writable: boolean
+  row: RecordProjection; admin: boolean; version?: number; writable: boolean
   issues: RecordRequestError['issues']; editing: boolean; configure: (active: boolean) => void
   onLayoutChange?: (dirty: boolean) => void
   timingFields?: ReadonlySet<string>
@@ -69,13 +69,7 @@ function activityWidget(widget: string) {
 export function CardLayout(props: Props) {
   const session = useLayoutSession(props)
   const counts = useActivityCounts(props)
-  // Reading state and open popups belong to one size. The working layouts
-  // belong to this card and must survive the size switch.
-  return <CardSize key={props.expanded ? 'detail' : 'compact'} {...props} session={session} counts={counts} />
-}
-
-function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>; counts: ReturnType<typeof useActivityCounts> }) {
-  const { expanded, dark, schema, csrfToken, admin, editing: mode, configure, session, row, version, writable, issues } = props
+  const { dark, schema, csrfToken, admin, editing: mode, configure, row, version, writable, issues } = props
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
   const { t: pipeline } = usePipelineLabels(dark)
@@ -100,15 +94,13 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   const canvas = useRef<HTMLDivElement>(null)
   const hover = useFieldHover(canvas, !!dragging)
   const moved = useRef<string | undefined>(undefined)
-  const cardVariant = expanded ? 'detail' : 'compact'
-  const variant = version ? cardVariant : 'create'
+  const variant = version ? 'compact' : 'create'
   const task = schema.object === 'Task' && !!version
   const contexts = useTaskContexts(csrfToken, row.id, task ? version : undefined, mode)
   const contextPages = useCardDisplay(task ? [row.id, schema.revision] : undefined,
     contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
-  const templates = task ? contextPages?.[0].templates : undefined
-  const template = templates?.[cardVariant]
-  const { queryKey, queryFn } = layoutQuery(schema, variant, cardVariant, template)
+  const template = task ? contextPages?.[0].templates?.compact : undefined
+  const { queryKey, queryFn } = layoutQuery(schema, variant, template)
   const current = useQuery({
     ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending,
     refetchOnWindowFocus: !mode, refetchOnReconnect: !mode, refetchOnMount: !mode,
@@ -198,7 +190,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   const showThread = !!version && (discussionDenied !== row.id || !!props.focusComments)
   const pages = layoutTabs(layout, activityTabs, {
     tasks: !!version && !!props.tasksEnabled,
-    files: !!version && !props.counts.filesDenied,
+    files: !!version && !counts.filesDenied,
     history: !!version && props.historyEnabled !== false,
   }, t)
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
@@ -212,7 +204,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   const index = selected && !selected.service ? selected.index : pages.find(page => !page.service)?.index ?? 0
   const tab = layout[index]
   const inherited = current.data.inheritedVersion
-  const scope = schema.object + '.' + (selectedTemplate ?? (inherited === undefined ? variant : 'create.' + cardVariant))
+  const scope = schema.object + '.' + (selectedTemplate ?? (inherited === undefined ? variant : 'create.compact'))
   const layoutVersion = inherited ?? current.data.version
   const saved = preferences?.current?.[scope]
   const state = editing || !preferences ? preview : saved?.version === layoutVersion ? saved.open : {}
@@ -235,7 +227,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   const title = schema.titleField && visible(schema.titleField) ? schema.titleField : undefined
   const first = layout[0].groups[0]
   const main = hasMainBlock(layout)
-  const capacity = expanded ? 8 : 4
+  // Extra columns hold whole blocks. The fields within a block keep their grid.
+  const capacity = 4
   function change(updated: WorkingCopy, createMain = false) {
     const next = updated.layout
     // In the legacy format the first unnamed expanded section marks the
@@ -647,13 +640,14 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         }
         apply(next, index, to.group === -1)
     }}>
-      {editing && !title && <div className="absolute end-7 top-0 z-10">{tools('main', { tab: 0, group: 0 }, t('mainBlock'))}</div>}
-      {title && <CardTitleFrame layout={metrics} heading={title ? heading : undefined}
-        actions={tools('main', { tab: 0, group: 0 }, t('mainBlock'))}>
-        {title && renderField(title)}
-      </CardTitleFrame>}
-      <CardBody layout={metrics} dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} label={t('tabs')} stages={!version && chosenPipeline
-        ? <div inert={props.disabled}>
+      <CardBody layout={metrics} dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} label={t('tabs')}
+        titleSlot={title ? <CardTitleFrame layout={metrics} heading={heading}
+          actions={tools('main', { tab: 0, group: 0 }, t('mainBlock'))}>
+          {renderField(title)}
+        </CardTitleFrame> : editing && <div className="relative h-0">
+          <div className="absolute end-7 top-0 z-10">{tools('main', { tab: 0, group: 0 }, t('mainBlock'))}</div>
+        </div>}
+        stages={!version && chosenPipeline ? <div inert={props.disabled}>
           {canChoose && schema.pipelines && <div className="p-3">
             <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
             display={key => schema.pipelines?.find(item => item.key === key)?.label ?? key}
@@ -675,7 +669,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         </>}
         reorderTabs={editing ? reorderTabs : undefined} tabMenu={tabMenu}
         tabs={pages.map(({ id, name, service }) => service ? {
-          id, name, count: props.counts[service], surface: true,
+          id, name, count: counts[service], surface: true,
           content: id === activeId && <div data-widget={id} className="min-w-0 p-1.25">
             <Activity {...props} id={row.id} widget={service} />
           </div>,

@@ -335,8 +335,8 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (options?.hidden || options?.archived || options?.deleted) placements.delete(name)
   }
   for (const field of fields) {
-    if (multipleRelation(field.type) && !field.settings.hidden && (field.cardTables?.compact || field.cardTables?.detail)) {
-      placements.set(field.key, field.cardTables)
+    if (multipleRelation(field.type) && !field.settings.hidden && field.cardTable) {
+      placements.set(field.key, field.cardTable)
     }
   }
   const pipeline = objectValue(settings.pipeline)
@@ -370,19 +370,19 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (!item) storage.write('settings.object.' + object, tab)
     return onPublished(object)
   }
-  const cards = useTablePublication(key, csrfToken, canEditLayouts, placements, locale, object => {
+  const tablesPublication = useTablePublication(key, csrfToken, canEditLayouts, placements, locale, object => {
     setTables(new Map())
     return saved(object)
   })
   const publish = usePublication(key, csrfToken, (object, revision) =>
-    placements.size ? cards.publish.mutate(revision) : saved(object))
+    placements.size ? tablesPublication.mutate(revision) : saved(object))
   const submitted = publish.variables
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
   const approved = submitted?.retypes ?? []
   const confirm = migration && migration.object === key && submitted?.objects[key]?.fields?.[migration.field] &&
     !approved.some(item => item.field === migration.field)
-  const busy = publish.isPending || plan.start.isPending || cards.publish.isPending
+  const busy = publish.isPending || plan.start.isPending || tablesPublication.isPending
   function revise() {
     publish.reset()
     plan.forget()
@@ -392,16 +392,15 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   const planError = plan.start.error
   const code = planError instanceof RecordRequestError && planError.issues[0]?.code
 
-  if (cards.publish.isError) {
-    const { error, variables: revision } = cards.publish
+  if (tablesPublication.isError) {
+    const { error, variables: revision } = tablesPublication
     const retry = !(error instanceof RecordRequestError && error.status < 500)
-    const description = [cards.size && b('presentation.' + cards.size), problem(error)].filter(Boolean).join(' · ')
     return <div className="grid gap-3">
-      <Alert dark={dark} tone="error" title={b(definitionDirty ? 'metadataSavedTablesFailed' : 'cardTablesFailed')} description={description} />
+      <Alert dark={dark} tone="error" title={b(definitionDirty ? 'metadataSavedTablesFailed' : 'cardTablesFailed')} description={problem(error)} />
       <TableReview dark={dark} changes={placements} />
       <div className="flex justify-end gap-2">
         <ButtonControl label={b('openPublished')} appearance={action} onClick={() => onPublished(key)} />
-        {retry && <ButtonControl label={t('retry')} appearance={primary} onClick={() => cards.publish.mutate(revision)} />}
+        {retry && <ButtonControl label={t('retry')} appearance={primary} onClick={() => tablesPublication.mutate(revision)} />}
       </div>
     </div>
   }
@@ -478,7 +477,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   function submit(inBackground = false) {
     check(true)
     if (busy || keyIssue || titleIssue || !name.trim() || problems.some(Boolean)) return
-    if (!definitionDirty && placements.size) return cards.publish.mutate(data.revision)
+    if (!definitionDirty && placements.size) return tablesPublication.mutate(data.revision)
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
     if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title)

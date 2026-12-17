@@ -26,13 +26,12 @@ export type CardHeaderProps = {
   locale: InterfaceLocale
   t: FrameLabels
   dark: boolean
-  expanded: boolean
   pending?: boolean
-  expand?: () => void
+  disableZoom?: boolean
   previous?: () => void
   next?: () => void
   close?: () => void
-  zoomLabel?: string
+  zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
 } & ({
   actions: ReactNode

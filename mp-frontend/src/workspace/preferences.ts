@@ -111,6 +111,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       patch: Partial<PersonalSettings & PhoneDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
+        cardExpanded?: boolean
         cardSections?: WorkspaceSnapshot['personal']['values'][string]
         dashboard?: WorkspaceSnapshot['personal']['values'][string]
         taskViews?: WorkspaceSnapshot['personal']['values'][string]

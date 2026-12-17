@@ -9,6 +9,7 @@ import { createI18n } from '../i18n'
 import * as live from '../record-live'
 import type { RecordProjection, RecordRequestError } from '../records'
 import * as sectionView from '../ui/card/CardSection'
+import { CardColumnsContext, type CardColumns } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
@@ -43,11 +44,11 @@ function response(content: Layout, version = 5, model = schema) {
   return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
 }
 function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row,
-  model = schema, onOpen?: (object: string, id: string) => void, expanded = false,
+  model = schema, onOpen?: (object: string, id: string) => void,
   fileTree = () => Response.json({ maxDepth: 3, items: [], total: 0 }), client = new QueryClient()) {
   function Host() {
     const [editing, configure] = useState(false)
-    return <CardLayout dark={false} schema={model} expanded={expanded} admin={admin} csrfToken="csrf"
+    return <CardLayout dark={false} schema={model} admin={admin} csrfToken="csrf"
       version={2} row={record} editing={editing} configure={configure} writable={!!onOpen} onOpen={onOpen} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
@@ -72,7 +73,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const nextID = '439d64f1-2432-4453-a3ba-911d5c9ca0cd'
 type Display = {
-  id?: string; expanded?: boolean; user?: string; draft?: boolean; focusComments?: string; issues?: RecordRequestError['issues']
+  id?: string; columns?: CardColumns; user?: string; draft?: boolean; focusComments?: string; issues?: RecordRequestError['issues']
   tasksEnabled?: boolean; historyEnabled?: boolean
 }
 
@@ -102,17 +103,19 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
     if (url.endsWith('/attachment-tree')) return Response.json({ items: [], maxDepth: 3 })
     throw new Error(url)
   })
-  function Host({ id = row.id, user = 'first', draft, expanded = false, focusComments, issues = [], tasksEnabled, historyEnabled }: Display) {
+  function Host({ id = row.id, user = 'first', draft, focusComments, issues = [], tasksEnabled, historyEnabled }: Display) {
     const prefs = useWorkspacePreferences(user, 'csrf')
     const sections = usePersonalDocument('cardSections', cardSections, prefs)
     return <CardSectionsContext.Provider value={sections}>
-      <CardLayout key={id + expanded + draft} dark={false} schema={model} expanded={expanded} admin={false}
+      <CardLayout key={id + draft} dark={false} schema={model} admin={false}
         csrfToken="csrf" version={draft ? undefined : 2} row={{ ...sample, id }} editing={false} configure={vi.fn()}
         writable={false} issues={issues} focusComments={focusComments} tasksEnabled={tasksEnabled} historyEnabled={historyEnabled} />
     </CardSectionsContext.Provider>
   }
   const show = (display: Display) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <FieldSet locale="en" usage="card"><Host key={display.user} {...display} /></FieldSet>
+    <CardColumnsContext value={display.columns ?? 1}>
+      <FieldSet locale="en" usage="card"><Host key={display.user} {...display} /></FieldSet>
+    </CardColumnsContext>
   </QueryClientProvider></I18nProvider>
   const view = render(show({}))
   return { writes, readComments, show: (display: Display) => view.rerender(show(display)) }
@@ -138,7 +141,7 @@ it('pins the primary checklist in existing layouts and leaves other checklists c
   const { show } = reader(layout, undefined, model, { ...album, values: {
     ...album.values, checklist: [{ text: 'Call back', checked: true }], packing: [],
   } })
-  for (const display of [{}, { expanded: true }, { draft: true }]) {
+  for (const display of [{}, { columns: 2 }, { columns: 3 }, { draft: true }] as const) {
     show(display)
     expect(await screen.findByRole('checkbox', { name: 'Call back' })).toBeChecked()
     expect(document.querySelector('[data-card-checklist] + [data-card-description]')).toBeTruthy()
@@ -156,12 +159,12 @@ it('leaves no extra divider for an empty read-only checklist', async () => {
   expect(document.querySelector('[data-card-checklist]')).toBeNull()
 })
 
-it('adds the schema description to older compact, expanded and creation layouts before tags', async () => {
+it('adds the schema description to older saved and creation layouts before tags', async () => {
   const layout = describeLayout(schema)
   const { show } = reader(layout, undefined, described, album)
   const fields = () => [...document.querySelectorAll<HTMLElement>('[data-card-block="main"] [data-placement]')]
     .map(item => item.dataset.placement)
-  for (const display of [{}, { expanded: true }, { draft: true }]) {
+  for (const display of [{}, { columns: 2 }, { columns: 3 }, { draft: true }] as const) {
     show(display)
     const editor = await screen.findByRole('textbox', { name: 'description' })
     expect(editor.closest('[data-card-description]')).toBeTruthy()
@@ -204,19 +207,19 @@ it('does not reintroduce a hidden description from an imported placement', async
   expect(document.querySelector('[data-card-description], [data-placement="description"]')).toBeNull()
 })
 
-it('respects per-variant visibility when a layout has no pinned group', async () => {
+it('uses compact visibility for saved records and create visibility for drafts without a pinned group', async () => {
   const layout: Layout = [{ title: 'Details', groups: [{ ...blank(0), rows: [['author']] }] }]
   const model = { ...described, fields: { ...described.fields, description: {
-    ...described.fields.description, settings: { presentation: { compact: false, detail: true, create: false } },
+    ...described.fields.description, settings: { presentation: { compact: false, detail: true, create: true } },
   } } }
   const { show } = reader(layout, undefined, model, album)
   expect(await screen.findByText('K.')).toBeVisible()
   expect(document.querySelector('[data-card-description]')).toBeNull()
-  show({ expanded: true })
-  expect((await screen.findByRole('textbox', { name: 'description' })).closest('[data-card-block="main"]')).toBeTruthy()
+  show({ columns: 3 })
+  expect(document.querySelector('[data-card-description]')).toBeNull()
   show({ draft: true })
   expect(await screen.findByDisplayValue('K.')).toBeVisible()
-  expect(document.querySelector('[data-card-description]')).toBeNull()
+  expect((await screen.findByRole('textbox', { name: 'description' })).closest('[data-card-block="main"]')).toBeTruthy()
 })
 
 it('keeps the imported primary block and managed tags above every tab without an empty Data section', async () => {
@@ -243,8 +246,9 @@ it('keeps the imported primary block and managed tags above every tab without an
   await userEvent.click(tabsElement)
   expect(screen.getByText('Design')).toBe(tags)
   expect(within(primary).getByText('K.')).toBeVisible()
-  show({ expanded: true })
-  expect(await screen.findByText('Design')).toBeVisible()
+  show({ columns: 3 })
+  expect(await screen.findByText('Design')).toBe(tags)
+  expect(tabsElement).toHaveAttribute('aria-selected', 'true')
 })
 
 it('retains the discussion across imported v5 contact tabs and separates identically titled placements', async () => {
@@ -308,7 +312,11 @@ it('remembers sibling sections, widgets and the fallback thread independently pe
   await waitFor(() => expect(writes.at(-1)).toMatchObject({ cardSections: { 'Album.compact': {
     version: 5, open: { '0.widget.0': false, '0.section.0': false, '0.section.1': true, comments: false },
   } } }))
-  for (const display of [{ expanded: true }, { user: 'second' }, { draft: true }]) {
+  show({ id: nextID, columns: 2 })
+  expect(parts()[0]).toHaveAttribute('aria-expanded', 'false')
+  expect(parts()[1]).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'false')
+  for (const display of [{ user: 'second' }, { draft: true }]) {
     show(display)
     await screen.findAllByRole('button', { name: 'Part' })
     expect(parts()[0]).toHaveAttribute('aria-expanded', 'true')
@@ -361,7 +369,7 @@ it('keeps named discussions in the dock across deep links and reveals field erro
 it('adds service counts to a field-only layout and hides a forbidden file tree without changing the editor', async () => {
   const layout: Layout = [{ title: 'Intro', groups: [{ ...blank(0), rows: [['author']] }] }]
   const fileTree = vi.fn(() => new Response(null, { status: 403 }))
-  const fetch = mount(() => response(layout), true, row, schema, undefined, false, fileTree)
+  const fetch = mount(() => response(layout), true, row, schema, undefined, fileTree)
   const editor = await screen.findByRole('textbox', { name: 'Record comment' })
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(fileTree).toHaveBeenCalledTimes(1)
@@ -375,7 +383,7 @@ it('adds service counts to a field-only layout and hides a forbidden file tree w
   expect(screen.getByRole('tab', { name: 'Intro' })).toBeVisible()
 })
 
-it.each(['compact', 'detail'])('renders imported task placements in the %s card', async variant => {
+it('renders imported task placements in the shared card', async () => {
   const many = { type: 'relation_many', multiple: true, create: true, update: true,
     relation: 'many', attributes: [], targets: ['PlanningResource'] }
   const model = translateSchema({ ...schema, object: 'Task', fields: {
@@ -397,9 +405,9 @@ it.each(['compact', 'detail'])('renders imported task placements in the %s card'
   mount(url => {
     if (url === '/api/web/tasks/contexts') return Response.json({ items: [{ id: row.id, object: 'Deal', title: 'Design' }] })
     if (url === '/api/web/records') return Response.json({ revision: model.revision, items: [] })
-    if (url.endsWith('/layouts/' + variant)) return response(layout, 3, model)
+    if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
     throw new Error(url)
-  }, false, record, model, undefined, variant === 'detail')
+  }, false, record, model)
   await screen.findByText('Deal · Design')
   for (const name of ['completedAt', 'isCrmRoot', 'status', 'requestedPerformers', 'requestedResources']) {
     expect(document.querySelector('[data-placement="' + name + '"]')).toBeVisible()
@@ -942,7 +950,7 @@ it('respects priority visibility, record grants and historical choices while all
   const update = vi.fn()
   function Host({ record, draft = false, pending = false }: { record: RecordProjection; draft?: boolean; pending?: boolean }) {
     const header = useTaskHeader({ schema: model, row: record, dark: false, csrfToken: 'csrf', draft,
-      expanded: false, disabled: false, pending, locale: 'en', grants: [], onChange: update, refresh: vi.fn() })
+      disabled: false, pending, locale: 'en', grants: [], onChange: update, refresh: vi.fn() })
     return header.task?.priority
   }
   const task = { ...row, object: 'Task' }
@@ -977,7 +985,7 @@ it('keeps the task schedule editor through unrelated saves and resets it for new
   const initial = { ...row, object: 'Task', version: 1, values: { title: 'Call', deadline: '2026-02-01T10:00:00Z' } }
   const { result, rerender } = renderHook((current: typeof initial) => useTaskHeader({
     dark: false, csrfToken: 'csrf', schema: model, row: current, draft: false, disabled: false, pending: false,
-    expanded: false, locale: 'en', grants: ['update'], onChange: vi.fn(), refresh: vi.fn(),
+    locale: 'en', grants: ['update'], onChange: vi.fn(), refresh: vi.fn(),
   }).task, { initialProps: initial, wrapper: ({ children }) => <I18nProvider i18n={i18n}>
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   </I18nProvider> })
@@ -1003,7 +1011,7 @@ it('gives a legacy single collection one visible-fields menu and the target obje
     { object: 'Track', actions: ['read'], navigation: true, color: '#16a34a' },
   ] })
   mount(url => url === compact ? response(content, 1, model) : Response.json({ items: [] }), true,
-    { ...row, values: { ...row.values, tracks: [{ id: nextID, name: 'Anna', canOpen: true }] } }, model, undefined, false, undefined, client)
+    { ...row, values: { ...row.values, tracks: [{ id: nextID, name: 'Anna', canOpen: true }] } }, model, undefined, undefined, client)
   const link = await screen.findByRole('link', { name: 'Anna' })
   await click('Layout settings')
   const section = link.closest('[data-layout-section]')!
@@ -1039,7 +1047,7 @@ it.each([
   const heading = () => renderSection.mock.calls.filter(([props]) => props.title === 'Songs').at(-1)?.[0]
   try {
     mount(url => url === compact ? response(content, 1, model) : Response.json(tracks),
-      false, row, model, undefined, false, undefined, client)
+      false, row, model, undefined, undefined, client)
     await screen.findByRole('button', { name: 'Songs' })
     if (!automatic) {
       expect(heading()).toHaveProperty('color', undefined)

@@ -164,7 +164,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
         const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
         update({ type, settings: commonSettings(field.settings, target), target: '', targets: [],
-          catalog: '', inverse: '', cascade: false, cardTables: undefined, pipeline: false, reopen: false, moves: new Map(),
+          catalog: '', inverse: '', cascade: false, cardTable: undefined, pipeline: false, reopen: false, moves: new Map(),
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
@@ -181,7 +181,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
     {relationType(field.type) && <Toggle dark={dark} label={b('cascade')} checked={field.cascade}
       change={cascade => update({ cascade })} />}
     {allowCardTables && multipleRelation(field.type) && !field.settings.hidden &&
-      <BuilderRelationTables dark={dark} value={field.cardTables} change={cardTables => update({ cardTables })} />}
+      <BuilderRelationTables dark={dark} value={field.cardTable} change={cardTable => update({ cardTable })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
     {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}

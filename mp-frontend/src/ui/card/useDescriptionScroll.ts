@@ -29,7 +29,7 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     const main = description?.parentElement
     const tabs = strip?.current
     const panels = tabs?.parentElement
-    if (!viewport) return
+    if (!viewport || (!description && !tabs)) return
 
     let before = 0
     let available = 0

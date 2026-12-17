@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { useFieldPresentation } from '../field-presentation'
+import { CardBody } from './CardBody'
+import { CardColumnsContext, CardSizingContext, type CardColumns } from './card-columns'
 import { CardFieldSlot } from './CardFrame'
 import { assignSelf, CardPreviewBody, initialBody } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
@@ -25,6 +27,51 @@ function Card({ task = true, locale = 'ru' }: { task?: boolean; locale?: 'ru' | 
       discussion={{ messages, composer }} tags={null} editor={null} stages={null} layout={initialCardLayout} />
   </>
 }
+
+it('keeps fields and drafts mounted and scrolls the description independently of a separate tab column', async () => {
+  const card = (columns: CardColumns) => <CardColumnsContext value={columns}>
+    <CardBody layout={initialCardLayout} dark={false} locale="en" label="Tabs" active="orders" select={vi.fn()}
+      titleSlot={<input aria-label="Title" />} editor={<textarea aria-label="Description" data-description-text="" />}
+      commentsLabel="Comments" comments={<input aria-label="Message" />}
+      tabs={[{ id: 'orders', name: 'Orders', content: <input aria-label="Quantity" /> }]}>
+      <input aria-label="Owner" />
+    </CardBody>
+  </CardColumnsContext>
+  const { rerender } = render(card(1))
+  const inputs = screen.getAllByRole('textbox')
+  const message = screen.getByRole('textbox', { name: 'Message' })
+  const editor = screen.getByRole('textbox', { name: 'Description' })
+  const tabs = screen.getByRole('tablist')
+  await userEvent.type(message, 'Draft')
+  for (const columns of [2, 3, 2, 1] as const) {
+    rerender(card(columns))
+    for (const input of inputs) expect(input).toBeInTheDocument()
+    expect(message).toHaveValue('Draft')
+    expect(message).toHaveFocus()
+    const scroll = editor.closest('[data-card-scroll]')
+    expect(scroll).toHaveAttribute('data-scroll-group-y')
+    expect(scroll?.contains(tabs)).toBe(columns === 1)
+  }
+})
+
+it('limits columns to the regions available on this card, including a draft without a discussion', () => {
+  const setLimit = vi.fn()
+  const card = (tabs: boolean, discussion: boolean) => <CardSizingContext value={{ setLimit }}>
+    <CardColumnsContext value={3}>
+      <CardBody layout={initialCardLayout} dark={false} locale="en" label="Tabs" active="orders" select={vi.fn()}
+        commentsLabel="Comments" comments={discussion && 'Messages'}
+        tabs={tabs ? [{ id: 'orders', name: 'Orders', content: 'Open orders' }] : []} />
+    </CardColumnsContext>
+  </CardSizingContext>
+  const { rerender } = render(card(true, true))
+  expect(setLimit).toHaveBeenLastCalledWith(3)
+  rerender(card(true, false))
+  expect(setLimit).toHaveBeenLastCalledWith(2)
+  rerender(card(false, false))
+  expect(setLimit).toHaveBeenLastCalledWith(1)
+  rerender(card(false, true))
+  expect(setLimit).toHaveBeenLastCalledWith(2)
+})
 
 it('uses the available main field width without remounting an active editor', async () => {
   function Editor() {

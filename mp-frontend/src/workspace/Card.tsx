@@ -19,6 +19,8 @@ import { FieldSet } from '../ui/field-presentation'
 import { frameLabels, type FrameLabels } from '../ui/card/card-frame-labels'
 import { CardHeaderButton, RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
+import { useCardSize, type CardDefault } from '../ui/card/card-columns'
+import { useWorkspaceStorage } from './workspace-state'
 import { useTaskHeader } from './useTaskHeader'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
@@ -43,6 +45,7 @@ type Props = Screen & {
   tasksEnabled?: boolean
   covered?: boolean
   opening: ReturnType<typeof recordOpening>
+  defaultSize?: CardDefault & { error?: unknown }
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
 }
@@ -50,7 +53,7 @@ type Props = Screen & {
 export function Card(props: Props) {
   // Paging and converting a draft into a saved record replace content inside
   // the existing panel. The latter also reapplies the source's viewing policy.
-  const [slideIn, setSlideIn] = useState(props.opening.mode === 'panel')
+  const [slideIn, setSlideIn] = useState(props.opening.mode !== 'dialog' && !(props.defaultSize?.expanded ?? props.opening.mode === 'expanded'))
   useEffect(() => { setSlideIn(false) }, [])
   // Opening a bookmarked record and then clicking a row can change the
   // navigation source without changing the panel. Keep that panel intact.
@@ -68,12 +71,14 @@ function OpenedCard(props: Props & { slideIn: boolean }) {
   const { i18n } = useLabels(props.dark)
   const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
   const { opening } = props
-  const [expanded, expand] = useState(opening.mode === 'expanded')
+  const storage = useWorkspaceStorage()
+  const size = useCardSize(props.defaultSize?.expanded ?? opening.mode === 'expanded',
+    () => storage.read('cardColumns', z.literal([2, 3])),
+    columns => storage.write('cardColumns', columns))
   const present = useIsPresent()
   const covered = props.covered || !present
   const { cardWidth } = useContext(PreferencesContext)
-  const [resized, resize] = useState<number>()
-  const width = resized ?? cardWidth ?? initialCardLayout.width
+  const width = cardWidth ?? initialCardLayout.width
   // The next subscription and permission check run in their own session.
   // Keep the previous panel in place until the new session can replace it
   // in one commit, including the handoff of shared layout and tag queries.
@@ -84,7 +89,7 @@ function OpenedCard(props: Props & { slideIn: boolean }) {
     {sessions.map(id => <CardSession key={id} {...props} id={id} opening={opening} card={labels}
       retiring={id !== props.id} onReady={switching && id === props.id ? show : undefined}
       covered={covered || switching} requestLeave={present && !switching ? props.requestLeave : null}
-      expanded={expanded} expand={expand} width={width} resize={resize} />)}
+      size={size} width={width} />)}
   </LayoutCommandHost.Provider>
 }
 
@@ -100,9 +105,9 @@ function CardSession(props: Props & {
   slideIn: boolean
   retiring: boolean
   onReady?: (id: string) => void
-  card: FrameLabels; expanded: boolean; expand: (expanded: boolean) => void; width: number; resize: (width: number) => void
+  card: FrameLabels; size: ReturnType<typeof useCardSize>; width: number
 }) {
-  const { card, expanded, expand, retiring, onReady } = props
+  const { card, retiring, onReady } = props
   const { schema, id, csrfToken, dark, draft, refresh, onClose } = props
   const { t, action, primary, i18n, problem } = useLabels(dark)
   const { object } = schema
@@ -278,7 +283,7 @@ function CardSession(props: Props & {
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout {...props} onLayoutChange={setLayoutDirty}
-    expanded={expanded} editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
+    editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
     historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
     stages={snapshot && !draft && <div inert={pending} className="empty:hidden">
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
@@ -331,14 +336,15 @@ function CardSession(props: Props & {
   </div>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
-      <CardHeader layout={layout} t={card} dark={dark} locale={locale} expanded={expanded}
-        zoomLabel={expanded ? t('collapse') : t('expand')} closeLabel={t('close')}
+      <CardHeader layout={layout} t={card} dark={dark} locale={locale}
+        zoomLabels={{ expand: t('expand'), collapse: t('collapse') }} closeLabel={t('close')}
         previous={neighbor(props.previous)} next={neighbor(props.next)}
         pending={!draft && (blocked || timing?.busy)}
-        expand={draft && blocked ? undefined : () => expand(!expanded)}
+        disableZoom={draft && blocked}
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
+      {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
@@ -358,21 +364,21 @@ function CardSession(props: Props & {
   function render(projected?: NonNullable<typeof row>) {
     if (!projected || object !== 'Task' && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
-      locale={locale} expanded={expanded} grants={grants} draft={draft} onChange={change} refresh={refresh}
+      locale={locale} grants={grants} draft={draft} onChange={change} refresh={refresh}
       disabled={retiring || paused} pending={blocked || rights.isFetching}>
       {timing => contents(projected, timing)}
     </WithTaskHeader>
   }
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
-    layout={layout} onResize={props.resize} expanded={expanded} slideIn={props.slideIn}>
+    layout={layout} size={props.size} defaultSize={props.defaultSize} slideIn={props.slideIn}>
     <FieldSet usage="card" locale={locale}>
       {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
         previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]
-          if (fieldVisible(field, expanded ? 'detail' : 'compact')) return label(name, field)
+          if (fieldVisible(field, 'compact')) return label(name, field)
         }}
         onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
         paused={retiring || !snapshot || paused} access={checking ? 'checking' : currentGrants?.includes('update') ? 'granted' : 'denied'}

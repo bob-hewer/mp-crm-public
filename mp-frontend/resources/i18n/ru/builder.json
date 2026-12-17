@@ -390,8 +390,6 @@
   "builder.workflowService.publishExternal": "Публиковать во внешнем API",
   "builder.presentation": "Отображение",
   "builder.presentation.create": "Форма создания",
-  "builder.presentation.detail": "Полная карточка",
-  "builder.presentation.compact": "Компактная карточка",
   "builder.presentation.list": "Список записей",
   "builder.presentation.layoutEditor": "Редактор макета",
   "builder.presentation.copyable": "Разрешить копирование",

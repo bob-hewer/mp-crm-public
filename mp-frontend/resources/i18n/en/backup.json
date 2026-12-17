@@ -217,7 +217,7 @@
   "backup.warning.legacy_ui_translation": "Some translations refer to missing objects or fields.",
   "backup.warning.legacy_ui_caption_kept": "Some captions kept the existing or protected system translation.",
   "backup.warning.legacy_ui_caption_length": "Captions longer than 512 characters were skipped.",
-  "backup.warning.legacy_ui_card_width": "Compact card width is capped at 1280 pixels. Expanded cards fill the workspace.",
+  "backup.warning.legacy_ui_card_width": "One card column is limited to 1280 pixels. Expanded cards use the combined width of their columns.",
   "backup.warning.legacy_ui_notification": "Settings for an unknown notification category were skipped.",
   "backup.warning.legacy_ui_calendar_height": "Could not restore the all-day row height. Check the calendar settings. Supported heights range from 24 to 600 pixels.",
   "backup.warning.legacy_ui_calendar_object": "An unavailable object was skipped in the calendar settings.",

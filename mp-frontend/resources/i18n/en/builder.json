@@ -390,8 +390,6 @@
   "builder.workflowService.publishExternal": "Publish in external API",
   "builder.presentation": "Presentation",
   "builder.presentation.create": "Creation form",
-  "builder.presentation.detail": "Full card",
-  "builder.presentation.compact": "Compact card",
   "builder.presentation.list": "Record list",
   "builder.presentation.layoutEditor": "Layout editor",
   "builder.presentation.copyable": "Allow copying",

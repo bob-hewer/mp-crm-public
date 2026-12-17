@@ -47,6 +47,7 @@ export type PreviewTabs = { order: string[]; names: Record<string, string>; star
 export const initialPreviewTabs: PreviewTabs = { order: ['details', ...activityTabs], names: {}, start: 'details' }
 
 type Props = {
+  titleSlot?: ReactNode
   tabLayout?: { value: PreviewTabs; editing: boolean; change: (next: PreviewTabs) => void }
   task: boolean
   locale: InterfaceLocale
@@ -118,7 +119,7 @@ export function cardPeople(t: CardLabels) {
   }))
 }
 
-export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layout, discussion, graph, tasks, value, onChange, tabLayout }: Props) {
+export function CardPreviewBody({ task, titleSlot, locale, dark, tags, editor, stages, layout, discussion, graph, tasks, value, onChange, tabLayout }: Props) {
   const t = useCardLabels(locale)
   const choices = useCardChoiceLabels(locale)
   const date = calendarFormats[locale].format
@@ -207,7 +208,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
       {tags}
     </CrmField>
   )
-  return <CardBody layout={layout} dark={dark} locale={locale} stages={stages} tags={tagRow} editor={editor}
+  return <CardBody layout={layout} titleSlot={titleSlot} dark={dark} locale={locale} stages={stages} tags={tagRow} editor={editor}
     label={t('cardTabs')} active={activeTab} select={setTab} commentsLabel={t('comments')}
     comments={<CardComments composer={discussion.composer} t={t} dark={dark} date={date} people={people}
       messages={[
