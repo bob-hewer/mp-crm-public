@@ -192,6 +192,8 @@ Standard application scenarios should be implemented through platform configurat
 
 Equivalent operations, mechanisms, and user interface elements must behave consistently across all areas of the application.
 
+In both card layouts, editable controls use `ghost` for viewing and `none` for editing. Retain the leading segments of a value such as the URL scheme and phone country code. Keep copying inside the value on hover or focus in view mode and clearing inside editable inputs. Put other field actions to the right as separate ghost buttons. Stack collection rows with a small gap. Entering edit mode must preserve the phone control’s minimum width.
+
 Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.
 
 Button hints appear after one second of pointer hover. Tab and Shift+Tab skip the information icon on every field. Its hint appears immediately on hover and remains available as an accessible description of the control.

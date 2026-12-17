@@ -156,6 +156,13 @@ export function useFieldSession() {
   return useContext(Session)
 }
 
+// Card controls also appear in administrative dialogs and primitive previews.
+export function useCardField() {
+  const session = useFieldSession()
+  const { admin } = useFieldPresentation()
+  return !!session && !admin
+}
+
 // Collections with partially visible members must write only the changes
 // relative to the submitted baseline. Plain fields encode one PATCH payload.
 type FieldWriter<T> = ((value: T) => RecordValues) | {

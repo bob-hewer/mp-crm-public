@@ -8,13 +8,18 @@ function collection(page: Page, presentation: 'rows' | 'tags', type: 'relation_m
 
 async function expectSharedSearch(field: Locator, rowCount: number) {
   const search = field.getByRole('button', { name: 'Поиск' })
+  const rows = field.locator('[data-field-parts="vertical"]')
   await expect(search).toHaveCount(1)
-  await expect(search).toHaveCSS('height', `${rowCount * 32}px`)
-  const frame = (await field.locator('.control-frame').first().boundingBox())!
+  await expect(rows).toHaveCSS('row-gap', '4px')
+  await expect(rows).toHaveCSS('height', `${rowCount * 32 + (rowCount - 1) * 4}px`)
+  await expect(search).toHaveCSS('height', '28px')
+  await expect(search).toHaveCSS('--opacity-action-normal-fill', '0%')
+  const frame = (await rows.boundingBox())!
   const button = (await search.boundingBox())!
-  expect(button.y).toBeCloseTo(frame.y)
+  expect(button.y + button.height / 2).toBeCloseTo(frame.y + frame.height - 16)
   expect(button.x + button.width).toBeCloseTo(frame.x + frame.width)
-  expect(button.height).toBeCloseTo(frame.height)
+  const entry = (await rows.locator('input[role="combobox"]').locator('..').boundingBox())!
+  expect(button.x - entry.x - entry.width).toBeCloseTo(4)
 }
 
 test('rows keep one empty editor below the values and restore unlinked candidates', async ({ page }) => {
@@ -36,7 +41,7 @@ test('rows keep one empty editor below the values and restore unlinked candidate
   await expect(input).toHaveCSS('font-size', '16px')
   await expect(input).not.toHaveAttribute('placeholder')
   await expect(sonia).toBeVisible()
-  const group = (await field.locator('.control-frame').first().boundingBox())!
+  const group = (await field.locator('[data-field-parts="vertical"]').boundingBox())!
   await expect(page.getByRole('listbox').locator('..')).toHaveCSS('min-width', group.width + 'px')
   await expect(page.getByRole('option', { name: 'Максим Котов' })).toHaveCount(0)
   await sonia.click()
@@ -115,7 +120,7 @@ test('polymorphic rows filter only the empty editor and lock each saved type ind
   await expect(types.last()).toBeFocused()
   await expectSharedSearch(field, 4)
   await types.last().click()
-  const group = (await field.locator('.control-frame').first().boundingBox())!
+  const group = (await field.locator('[data-field-parts="vertical"]').boundingBox())!
   await expect(page.getByRole('listbox')).toHaveCSS('min-width', group.width + 'px')
   await page.getByRole('option', { name: 'Проект', exact: true }).click()
   await input.click()

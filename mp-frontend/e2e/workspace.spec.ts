@@ -441,6 +441,35 @@ test('title and linear fields fit their content in a card and the title stops at
   expect((await title.boundingBox())!.height).toBe(height)
 })
 
+test('a compact card choice opens from its separate arrow and keeps copy inside the value', async ({ page }) => {
+  const model = { ...schema, fields: { ...fields, stage: { ...fields.stage, update: true } } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.goto('/crm/Order/record/' + id)
+  const field = page.locator('[data-placement=stage] [data-field-layout=linear]')
+  const select = field.getByRole('combobox')
+  const copy = field.getByRole('button', { name: 'Copy value' })
+  const arrow = field.getByRole('button', { name: 'Stage', exact: true })
+  await expect(select).toHaveText('new')
+  await expect(copy).toHaveCSS('opacity', '0')
+  await select.hover()
+  await expect(copy).toHaveCSS('opacity', '1')
+  await expect(field.locator('.control-frame:has([role=combobox]) [data-copy-field]')).toHaveCount(1)
+  await expect(arrow).toHaveCSS('opacity', '1')
+  const before = await arrow.boundingBox()
+  await arrow.click()
+  await expect(page.getByRole('option', { name: 'work' })).toBeVisible()
+  expect(await arrow.boundingBox()).toEqual(before)
+  await expect(copy).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await expect(select).toHaveText('new')
+  await arrow.click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await arrow.click()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+})
+
 // Keep Subject editable in the body and designate a separate heading via metadata.
 async function useHeadline(page: Page) {
   // Here Stage is an ordinary enum, independent of the transition scenarios.

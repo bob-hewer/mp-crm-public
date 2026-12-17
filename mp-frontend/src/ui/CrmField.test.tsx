@@ -65,7 +65,7 @@ it.each(['tile', 'linear'] as const)('prioritizes an error over a warning and a 
   expect(screen.getByRole('button').tabIndex).toBe(-1)
 })
 
-it('links the caption to its input and reserves the outline across focus changes', async () => {
+it('links the caption to its input and switches from ghost to none without a visible stroke', async () => {
   const user = userEvent.setup()
   render(<>
     <CrmField fieldType="short_text" label="Title" required dark={false}>
@@ -77,9 +77,9 @@ it('links the caption to its input and reserves the outline across focus changes
   const input = screen.getByRole('textbox', { name: 'Title' })
   const frame = input.parentElement!
   const expectFrame = (focused: boolean) => {
-    expect(input).toHaveAttribute('data-variant', focused ? 'outline' : 'ghost')
+    expect(input).toHaveAttribute('data-variant', focused ? 'none' : 'ghost')
     expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
-    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe(focused ? '100%' : '0%')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
   }
   expect(input).toBeRequired()
   expectFrame(false)
@@ -124,12 +124,16 @@ it.each([
     const initial = rows()[0]
     const input = screen.getByRole('textbox', { name: 'List' })
     const add = screen.getByRole('button', { name: 'add' })
-    const frame = input.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
+    const frame = input.parentElement!
+    const stack = input.closest('[data-field-parts="vertical"]')!
+    expect(stack).toHaveClass('gap-1', 'flex-col')
+    expect(stack.querySelectorAll('[data-field-parts="horizontal"]')).toHaveLength(2)
+    expect(add.closest('[data-control-group]')).toBeNull()
     expect(rows()).toEqual([initial, input])
     expect(initial).not.toHaveAttribute('placeholder')
     expect(input).toHaveAttribute('placeholder', hint)
     expect(input).toHaveValue('')
-    expect(frame).toHaveClass('bg-transparent!')
+    expect(stack).not.toHaveClass('control-frame')
     for (const row of rows()) {
       expect(row.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
     }
@@ -170,7 +174,8 @@ it.each([
     expect(input).toHaveFocus()
     expect(rows()).toHaveLength(3)
     expect(rows()[1]).toHaveValue(displayed('456'))
-    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+    expect(frame).not.toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
     await user.keyboard(sample('789'))
     await user.click(screen.getByText('Next'))
     expectViewing(2, '789')
@@ -282,7 +287,7 @@ it('keeps the input after the final row is removed and skips whitespace on Enter
   expect(screen.getAllByRole('textbox')).toHaveLength(2)
 })
 
-it.each(['currency', 'contact'] as const)('shows %s separators only while the tile has focus', async fieldType => {
+it.each(['currency', 'contact'] as const)('keeps %s value prefixes together and other parts spaced in both modes', async fieldType => {
   const user = userEvent.setup()
   render(<>
     <CrmField fieldType={fieldType} label="Value" dark={false}>
@@ -291,19 +296,21 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
     <button>Next</button>
   </>)
   const group = screen.getByRole('group', { name: 'Value' })
-  const outer = fieldType === 'contact' ? group.parentElement!.closest('.control-frame')! : group
-  expect(outer).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!', '[&_.control-frame]:inset-ring-0!')
-  const separator = group.children[1]
   function checkDividers(focused: boolean) {
-    expect(separator).toHaveClass('not-first:border-s', focused ? 'border-control-border' : 'border-transparent')
-    if (fieldType === 'contact') {
-      expect(outer).toHaveClass('flex-col', 'bg-transparent!')
-      expect(outer.children[1]).toHaveClass('not-first:border-t', focused ? 'border-control-border' : 'border-transparent')
-      expect(group).toHaveClass('bg-transparent!')
-      for (const input of screen.getAllByRole('textbox')) {
-        expect(input.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
-      }
-      expect(screen.getByRole('combobox')).toHaveClass(/:hover:bg-action-hover-fill/)
+    if (fieldType === 'currency') {
+      expect(group).toHaveAttribute('data-control-group')
+      expect(group).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!')
+      expect(group.children[1]).toHaveClass('not-first:border-s', 'border-transparent')
+    } else {
+      expect(group).toHaveAttribute('data-field-parts', 'horizontal')
+      expect(group).toHaveClass('gap-1')
+      expect(group.closest('[data-field-parts="vertical"]')).toHaveClass('flex-col', 'gap-1')
+      expect(group.querySelector('[data-control-group]')).toBeNull()
+    }
+    for (const input of screen.getAllByRole('textbox')) {
+      const hover = /not-focus-within:hover:bg-action-hover-fill/
+      if (focused) expect(input.parentElement).not.toHaveClass(hover)
+      else expect(input.parentElement).toHaveClass(hover)
     }
   }
   checkDividers(false)

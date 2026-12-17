@@ -28,7 +28,7 @@ export type FieldControl = {
   label: string
   required?: boolean
   disabled?: boolean
-  appearance: ControlAppearance<'ghost' | 'outline'>
+  appearance: ControlAppearance<'ghost' | 'none' | 'outline'>
 }
 
 type Props = {
@@ -69,12 +69,13 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
   const className = frame(linear && !hideLabel, widthUnits)
   function contents(editing: boolean, saveError?: string, localWarning?: string) {
     const problem = issue || saveError
-    const outlined = admin || outline === 'always' || (editing && !disabled) || !!problem
+    const outlined = admin || outline === 'always' || !!problem
     const appearance: FieldControl['appearance'] = {
-      ...defaultAppearance, dark, variant: outlined ? 'outline' : 'ghost',
+      ...defaultAppearance, dark, variant: outlined ? 'outline' : editing && !disabled ? 'none' : 'ghost',
       border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0, tone: problem ? buttonTone(dark, 'red') : undefined },
     }
     const viewCopy = editing || admin || disabled || !copyLabels ? undefined : copyLabels
+    const reserveCopy = editing && linear && !stretch && !admin && !disabled && !!copyLabels
     const mask = linear ? dateMaskWidth(fieldType) : undefined
     const width = linear && !stretch ? mask?.width ?? (filled || fieldType === 'phone' ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
@@ -90,7 +91,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
         <div ref={control} data-field-controls={standalone ? undefined : ''} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
           <div className={`flex items-start ${mask?.minimum ?? ''}`}>
             <div className="flex min-w-0 flex-auto flex-col">
-              <FieldContent.Provider value={{ publish, copy: viewCopy }}>
+              <FieldContent.Provider value={{ publish, copy: viewCopy, reserveCopy }}>
                 {children({ label, appearance, required, disabled })}
               </FieldContent.Provider>
             </div>

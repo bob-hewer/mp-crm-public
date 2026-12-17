@@ -11,7 +11,7 @@ import { readRelationMembers, relationCandidate } from '../src/relations'
 import { RelationControl, RelationName, type RelationRecord } from '../src/ui/RelationControl'
 import { RelationSamples } from '../src/ui/RelationSamples'
 import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
-import { ControlGroup } from '../src/ui/ControlGroup'
+import { ControlGroup, FieldGroup } from '../src/ui/ControlGroup'
 import { CrmField, type FieldControl } from '../src/ui/CrmField'
 import { RecordFields, useFieldDraft } from '../src/ui/field-edit'
 import { FieldSet } from '../src/ui/field-presentation'
@@ -150,10 +150,10 @@ function Samples() {
   if (location.search === '?actions') return (
     <CrmField fieldType="short_text" label={labels.short_text} dark={false}>
       {control => (
-        <ControlGroup {...control} growIndex={0}>
+        <FieldGroup {...control} growIndex={0}>
           <InputControl {...control} defaultValue={labels.name} />
           <ToggleControl label={messages.pin} appearance={segmentButtonAppearance(control.appearance)} activeTone="accent" />
-        </ControlGroup>
+        </FieldGroup>
       )}
     </CrmField>
   )

@@ -1,9 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
+import { CrmField } from './CrmField'
 import { RelationCollection, RelationControl } from './RelationControl'
 import { RelationSamples } from './RelationSamples'
 import { defaultAppearance } from './control-appearance'
+import { FieldSet } from './field-presentation'
 
 const labels = {
   clear: 'Clear', search: 'Search', filters: 'Filters', create: 'Create', close: 'Close', apply: 'Apply', empty: 'Empty',
@@ -22,6 +24,55 @@ function expectStaticFrames(container: HTMLElement) {
     if (frame.matches('.control-frame')) expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
   }
 }
+
+it.each(['tile', 'linear'] as const)('keeps the type and clear action with the %s link and separates search', async layout => {
+  const user = userEvent.setup()
+  const onValueChange = vi.fn()
+  const polymorphic = {
+    objectLabel: 'Type', allLabel: 'All', locale: 'en',
+    objects: [{ key: 'User', label: 'User', palette: 'blue' }],
+  } as const
+  render(<FieldSet layout={layout} usage="card">
+    <CrmField label="Owner" fieldType="parent" dark={false}>
+      {control => <RelationControl {...props} {...control} polymorphic={polymorphic}
+        value={{ ...records[0], object: 'User' }} onValueChange={onValueChange} />}
+    </CrmField>
+  </FieldSet>)
+  const link = screen.getByRole('link')
+  const clear = screen.getByRole('button', { name: 'Clear' })
+  expect(link.closest('[data-control-group]')).toContainElement(screen.getByRole('combobox', { name: 'Type' }))
+  expect(link.closest('.control-frame')).toContainElement(clear)
+  expect(screen.getByRole('button', { name: 'Search' }).closest('[data-control-group]')).toBeNull()
+  await user.click(clear)
+  expect(onValueChange).toHaveBeenCalledWith(null)
+})
+
+it('keeps row removal and the picker beside separate card controls and groups them in admin forms', async () => {
+  const user = userEvent.setup()
+  const onValuesChange = vi.fn()
+  function field(usage: 'card' | 'admin') {
+    return <FieldSet usage={usage}>
+      <CrmField label="Owner" fieldType="relation_many" dark={false}>
+        {control => <RelationCollection {...props} {...control} presentation="rows" values={records}
+          removeLabel="Remove" placeholder="Add owner" onValuesChange={onValuesChange} />}
+      </CrmField>
+    </FieldSet>
+  }
+  const { rerender } = render(field('card'))
+  const group = screen.getByRole('group', { name: 'Owner' })
+  expect(group).toHaveAttribute('data-field-parts', 'vertical')
+  expect(group.querySelector('[data-control-group]')).toBeNull()
+  const remove = screen.getAllByRole('button', { name: 'Clear' })[0]
+  expect(screen.getAllByRole('link')[0].closest('.control-frame')).not.toContainElement(remove)
+  const add = screen.getByPlaceholderText('Add owner')
+  expect(add.closest('[data-field-parts="horizontal"]')).toContainElement(screen.getByRole('button', { name: 'Search' }))
+  await user.click(remove)
+  expect(onValuesChange).toHaveBeenCalledWith([records[1]])
+  rerender(field('admin'))
+  const admin = screen.getByRole('group', { name: 'Owner' })
+  expect(admin).toHaveAttribute('data-control-group')
+  expect(admin.querySelector('[data-field-parts]')).toBeNull()
+})
 
 it('keeps link and create distinct in the single heading of a related table', async () => {
   const user = userEvent.setup()

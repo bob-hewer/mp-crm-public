@@ -241,3 +241,22 @@ test('a prefix moved out of the input remains clearable and the caret stays with
   await expect(country).toHaveText('+1')
   await expect(input).toHaveValue('202 555 0129')
 })
+
+test('the card phone keeps its width when the country segment appears', async ({ page }) => {
+  await page.goto('/e2e/components.html?fields&linear')
+  const field = page.locator('[data-field-type=phone]')
+  const group = field.locator('[data-control-group]').first()
+  const input = field.getByRole('textbox')
+  const width = async () => (await group.boundingBox())!.width
+  for (const number of ['+12025550129', '+79991234567', '+442079460958', '+375291234567', '']) {
+    await replaceNumber(input, number)
+    await input.press('Enter')
+    await expect(field).toHaveAttribute('data-field-mode', 'view')
+    const before = await width()
+    await input.focus()
+    await expect(field.getByRole('combobox')).toBeVisible()
+    await expect(input).toBeFocused()
+    expect(await width()).toBe(before)
+    expect(await input.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+})

@@ -10,13 +10,13 @@ function surface(element: Element) {
   return [styles.backgroundColor, styles.color, styles.boxShadow]
 }
 
-test('read-only values stay static on hover and keep their copy action available', async ({ page }) => {
+test('read-only values stay static on hover while revealing their copy action', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
   await page.goto('/e2e/components.html?fields')
   const number = controls(page, 'auto_number')
   const copy = number.locator('[data-copy-field]')
-  await expect(copy).toHaveCSS('opacity', '1')
+  await expect(copy).toHaveCSS('opacity', '0')
   const initial = await number.evaluate(surface)
   await number.getByText('ALB-0042').hover()
   expect(await number.evaluate(surface)).toEqual(initial)

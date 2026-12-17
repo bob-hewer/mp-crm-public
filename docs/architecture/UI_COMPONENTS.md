@@ -42,7 +42,7 @@ A CRM field combines its caption, help, state and value with the appropriate con
 | State or placement | Interaction and appearance |
 | --- | --- |
 | Editable card value at rest | Start with the ghost variant. Enter editing through the control. Follow the specific [link behavior](#relations) for a filled reference. |
-| Editing | Use the outline variant. Keep one edit active across segments and their popups. Commit a valid edit on Enter or when focus leaves the field. Escape cancels. Allow editors and open pickers to handle their own keys first. |
+| Editing | Card inputs use the none variant. Administrative inputs keep their outline. Keep one edit active across all controls and their popups. Commit a valid edit on Enter or when focus leaves the field. Escape cancels. Allow editors and open pickers to handle their own keys first. |
 | Read-only or disabled | Every read-only field type uses a static value with no ghost state, hover fill, hover border or edit caret. Keep authorized navigation, viewing and copying actions independently accessible. Dim disabled controls and disable their actions. |
 | Required, visible and editable | Follow the [evaluated rules](FIELD_VALUES_GO.md#field-state-on-the-form). A setting that hides a placement can leave an authorized value available to a rule. A [hidden field](GO_METADATA.md#hidden-record-fields) or denied value must stay out of the projection. |
 | Label | Give every control an accessible name. Use the [shared field hint](CLIENT_RUNTIME.md#field-actions) at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
@@ -55,15 +55,15 @@ For a create-only value, allow changes while editing a creation draft. After the
 
 | Action | Position and behavior |
 | --- | --- |
-| Copy a value | Offer a trailing action in card view mode when a copyable value is present. Keep the action inside text inputs. In text and contact collections, copy the individual row. Rich text uses native selection and copying. |
+| Copy a value | Offer a trailing action in card view mode when a copyable value is present. Reveal it on hover or focus, including for static values. Place it inside the text or choice control. In text and contact collections, copy the individual row. Rich text uses native selection and copying. Checklists omit the copy action. |
 | Copy a title | Place one neutral icon button immediately after the title. Confirm a successful clipboard write with a check mark and a tooltip. Preserve focus and the editing mode. |
 | Open, call, email or clear | Use trailing controls with localized names. Only offer safe destinations. Offer the ghost clear action on editable text. Keep rich text free of a clear action. Validate required values before submitting. |
 | Remove an item | Use the tag's removal action or a separate row button. Preserve all remaining values and pending edits. |
-| Reference actions | Open the target through its label or tag where permitted. Place an optional clear button before Search in the link layout. Omit copying. |
+| Reference actions | Open the target through its label or tag where permitted. An optional card link has a trailing clear action inside the value and a separate Search button. Omit copying. |
 | Expression mode | Place the Fx toggle last. Preserve its pressed state on blur and keep keyboard focus distinct. |
 | Save feedback | Keep the submitted value visible without interrupting editing. Report failures and preserve newer input. Follow the [card editing lifecycle](RECORD_CARDS.md#editing-and-leaving). |
 
-Join adjacent segments with only the outer corners rounded, including nested groups. Allocate the remaining width to the value. Keep single-line icon actions square except for [ellipsis buttons](#local-icons) and stretch adjoining segments to the height of a wrapping group. Apply invalid state to the whole control. Show card actions on hover of the relevant control or row and keep them visible during editing. Retain active toggles and configured tag actions in view mode.
+On cards, keep value prefixes joined and use separate ghost buttons to the right for list, picker and row actions. Follow the [control grouping rules](CLIENT_RUNTIME.md#crm-fields) for both layouts. Join adjacent segments with only the outer corners rounded, including nested groups. Allocate the remaining width to the value. Keep single-line icon actions square except for [ellipsis buttons](#local-icons) and stretch adjoining segments to the height of a wrapping group. Apply invalid state to the whole control. Show card actions on hover of the relevant control or row and keep them visible during editing. Retain active toggles and configured tag actions in view mode.
 
 ## Text and contact fields
 
@@ -110,7 +110,7 @@ Keep the remove action visible on removable tags. A tile may wrap selected tags,
 Use the [relation response](RECORDS.md#relation-labels-and-navigation) for each displayed value. A title can be visible even when the target is closed. When `canOpen` is false show plain text and any [authorized avatar](GO_IMAGES.md#avatars-on-closed-relations). Omit target navigation and do not request the original image, a cover or additional fields from that card. A multi-relation can mix open and closed targets. Evaluate each member independently.
 
 - A single `relation` selects one target. A `parent` adds a target-object selector. Lock the type when filled. Keep the object key and identity together, since IDs can repeat across objects. A filled single tag leaves its own clear action when permitted and hides Search until cleared.
-- A `relation_many` or `parent_many` value can use rows with one shared Search segment or a combobox with tags. In the tag layout use the target's color and omit the type selector. A related table would be a separate presentation.
+- A `relation_many` or `parent_many` value can use rows with one shared Search button or a combobox with tags. In the tag layout use the target's color and omit the type selector. A related table would be a separate presentation.
 - Place the avatar before the title. Use initials and consistent fallback colors when a photo is missing. Respect the permissions on the source field, the [file grant](ACL.md#file-and-administration-permissions) and the image response.
 - Focus on an empty combobox opens suggestions. Search replaces suggestions with a [modal picker](../../mp-frontend/src/ui/RelationPicker.tsx) anchored to the button. Apply commits the proposed choice. Dismissal discards only the modal selection, preserving a prior explicit clear. Offer creation only where permitted.
 - For a partial membership list submit an [atomic delta](RECORDS.md#atomic-membership-edits). Unseen members must survive the edit. A rejected change retains the proposed selection for correction.

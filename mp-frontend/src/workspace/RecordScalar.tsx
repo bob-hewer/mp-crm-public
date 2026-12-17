@@ -13,6 +13,7 @@ import type { FieldControl } from '../ui/CrmField'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { describeIssue } from '../ui/feedback/messages'
 import { checkInput, type EditorField } from '../ui/feedback/validation'
+import { useInlineCopy } from '../ui/FieldActions'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
 import { useFieldContent } from '../ui/field-presentation'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
@@ -112,7 +113,6 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const update = (value: Value) => change({ value, unit })
   const clearLabel = editing ? t('clear') : undefined
   const clear = clearLabel ? { label: clearLabel, onClear: () => update('') } : undefined
-  const input = { ...control, value: text, onValueChange: update }
   const byKey = new Map(choices.map(item => [item.key, item]))
   function leading(key: string) {
     const name = byKey.get(key)?.icon
@@ -125,7 +125,6 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
       <span className="truncate">{itemLabels[key] ?? key}</span>
     </span>
   } : undefined
-  const select = { ...control, items, itemLabels, emptyLabel: t('empty') }
   const full = Array.isArray(value) && (value.length >= (settings.maxItems ?? 2048) ||
     value.some(key => byKey.get(key)?.active === false))
   const create = onCreateOption && !full && choices.length < 1000 ? {
@@ -145,27 +144,34 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     ? display(field, row.values, name) : undefined
   const selected = value === null ? 'unset' : value ? 'yes' : 'no'
   const shown = kind === 'phone' ? formatPhone(text) : kind === 'url' ? displayUrl(text) : view || text
-  useFieldContent({ filled: !!shown, copyText: field.booleanLabels?.[selected] ?? shown })
+  const copyText = field.booleanLabels?.[selected] ?? shown
+  const toggle = kind === 'boolean' && !field.booleanLabels && field.settings?.displayMode !== 'select'
+  const externalCopy = cardTitle || toggle
+  useFieldContent({ filled: !!shown, copyText: externalCopy ? copyText : undefined })
+  const choice = kind === 'multi_enum' || kind === 'boolean' || (kind === 'enum' && !create)
+  const endContent = useInlineCopy(externalCopy ? undefined : copyText, choice)
+  const input = { ...control, endContent, value: text, onValueChange: update }
+  const select = { ...control, endContent, items, itemLabels, emptyLabel: t('empty') }
   const boolean = { label: control.label, checked: value === true, onCheckedChange: (checked: boolean) => update(checked),
     appearance: control.appearance }
   if (cardTitle && kind === 'short_text') return <CardTitleControl control={control} value={text} onChange={update} />
   switch (kind) {
     case 'boolean':
-      if (field.booleanLabels) return <SelectControl {...control} items={field.settings?.nullable && !control.required ?
+      if (field.booleanLabels) return <SelectControl {...control} endContent={endContent} items={field.settings?.nullable && !control.required ?
         ['yes', 'no', 'unset'] : ['yes', 'no']} emptyLabel={t('empty')} itemLabels={field.booleanLabels} value={selected}
         onValueChange={choice => update(choice === null || choice === 'unset' ? null : choice === 'yes')} />
-      if (field.settings?.displayMode === 'select') return <SelectControl {...control} items={['yes', 'no']}
+      if (field.settings?.displayMode === 'select') return <SelectControl {...control} endContent={endContent} items={['yes', 'no']}
         emptyLabel={t('empty')} itemLabels={{ yes: t('yes'), no: t('no') }}
         value={value === null ? null : value ? 'yes' : 'no'}
         onValueChange={choice => update(choice === null ? null : choice === 'yes')} />
       return field.settings?.displayMode === 'checkbox' ? <CheckboxControl {...boolean} /> : <SwitchControl {...boolean} />
-    case 'enum': return create ? <ComboboxControl {...control} items={items} emptyLabel={t('empty')} create={create}
+    case 'enum': return create ? <ComboboxControl {...control} endContent={endContent} items={items} emptyLabel={t('empty')} create={create}
       itemToStringLabel={key => itemLabels[key] ?? key} renderItem={renderChoice} clearLabel={clearLabel}
       value={text || null} onValueChange={update} />
       : <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
     case 'multi_enum': return <MultiChoiceControl {...select} create={create} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
-    case 'currency': return <CurrencyControl {...control} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
+    case 'currency': return <CurrencyControl {...control} endContent={endContent} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
       value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}
       clearLabel={clearLabel} onValueChange={next => change({ value: next.amount, unit: next.unit })} />
     case 'date':

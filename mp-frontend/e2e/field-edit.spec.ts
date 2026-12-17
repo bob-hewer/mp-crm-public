@@ -285,7 +285,7 @@ test('a compound field keeps one edit across controls and a portalled choice lis
   await expect(amount).toHaveValue('1200.00')
 })
 
-test('a pressed segment stays visible in view mode and follows the field variant', async ({ page }) => {
+test('a pressed field action stays visible and ghost in view and edit modes', async ({ page }) => {
   await page.goto('/e2e/relations.html?actions')
   const field = page.locator('[data-field-type="short_text"]')
   const input = field.getByRole('textbox')
@@ -297,7 +297,7 @@ test('a pressed segment stays visible in view mode and follows the field variant
   await expect(toggle).toHaveCSS('--opacity-action-normal-fill', '0%')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  await expect(toggle).toHaveCSS('--opacity-action-normal-fill', '10%')
+  await expect(toggle).toHaveCSS('--opacity-action-normal-fill', '0%')
   await page.mouse.click(1, 1)
   await expect(field).toHaveAttribute('data-field-mode', 'view')
   await expect(toggle).toHaveCSS('opacity', '1')
@@ -319,6 +319,8 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
   const remove = aliases.getByRole('button', { name: /Удалить/ })
 
   await expect(add).toHaveCSS('opacity', '0')
+  await expect(aliases.locator('[data-field-parts=vertical]')).toHaveCSS('row-gap', '4px')
+  await expect(aliases.locator('[data-control-group]')).toHaveCount(0)
   await first.hover()
   await expect(first).not.toHaveAttribute('placeholder')
   await expect(second).toHaveAttribute('placeholder', 'Добавить строку')
@@ -333,8 +335,8 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
   await expect(add).toHaveCSS('--opacity-action-normal-fill', '0%')
   expect(await second.boundingBox()).toEqual(before)
   await second.fill('123')
-  await expect(add).toHaveCSS('--opacity-action-normal-fill', '100%')
-  await expect(remove).toHaveCSS('--opacity-action-normal-fill', '100%')
+  await expect(add).toHaveCSS('--opacity-action-normal-fill', '0%')
+  await expect(remove).toHaveCSS('--opacity-action-normal-fill', '0%')
   await page.mouse.move(1, 1)
   await expect(add).toHaveCSS('opacity', '1')
   await expect(remove).toHaveCSS('opacity', '1')
@@ -349,7 +351,7 @@ test('a collection reveals only the hovered row action in view mode', async ({ p
   await expect(remove).toHaveCount(2)
   for (const action of await remove.all()) {
     await expect(action).toHaveCSS('opacity', '1')
-    await expect(action).toHaveCSS('--opacity-action-normal-fill', '100%')
+    await expect(action).toHaveCSS('--opacity-action-normal-fill', '0%')
   }
   await input.fill('456')
   await input.press('Escape')
@@ -367,7 +369,8 @@ test('a multiple choice keeps tag actions visible and reveals its arrow on hover
   const arrow = field.getByRole('button', { name: 'Жанры' })
   const remove = field.getByRole('button', { name: 'Удалить Рок' })
   await expect(field.getByText('Рок')).toHaveCSS('opacity', '1')
-  await expect(arrow).toHaveClass(/\btext-neutral-ink\b/)
+  await expect(arrow).toHaveCSS('--opacity-action-normal-fill', '0%')
+  await expect(field.locator('[data-field-parts=horizontal]')).toHaveCSS('column-gap', '4px')
   await expect(arrow).toHaveCSS('opacity', '0')
   await expect(remove).toHaveCSS('opacity', '1')
   await input.hover()
@@ -517,7 +520,7 @@ test('schema-backed draft relations use the private revision, remote search and 
   await expect(page.locator('output')).toContainText('"people":[{"id":"' + id + '"}]')
 })
 
-test('a schema-backed linear contact keeps its three segments on one line and collections stay tiled', async ({ page }) => {
+test('a schema-backed linear contact keeps its three controls on one line and collections stay tiled', async ({ page }) => {
   await page.goto('/e2e/relations.html?schema&linear')
   const field = page.locator('[data-field-type=contact]')
   const controls = field.locator('[data-field-controls]')

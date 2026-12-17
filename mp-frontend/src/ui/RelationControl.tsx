@@ -5,10 +5,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { MemberChange } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
 import { ActionMenu } from './ActionMenu'
-import { ButtonControl, segmentButtonAppearance } from './ActionControls'
+import { ButtonControl, InputFrame, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar } from './ControlAvatar'
-import { ControlGroup, useControlDisabled } from './ControlGroup'
+import { ControlGroup, FieldGroup, useControlDisabled } from './ControlGroup'
 import { Hint } from './Hint'
 import { Modal } from './Modal'
 import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
@@ -21,7 +21,7 @@ import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
-import { useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
+import { useCardField, useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
 import { FieldSet, useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
@@ -58,7 +58,8 @@ export function RelationTableActions({ appearance, pick, create, attachLabel, cr
   createLabel: string
   moreLabel: string
 }) {
-  if (!create) return <ButtonControl appearance={appearance} leading={<IconLink />} label={attachLabel} onClick={pick} />
+  if (!create) return <ButtonControl appearance={{ ...appearance, variant: appearance.variant === 'none' ? 'ghost' : appearance.variant }}
+    leading={<IconLink />} label={attachLabel} onClick={pick} />
   const segment = { ...appearance, variant: 'subtle' } as const
   return <ControlGroup appearance={segment}>
     <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={create.open}
@@ -207,14 +208,41 @@ export function RelationCollection(props: Multiple) {
   return <RelationEditor {...props} values={shown} />
 }
 
+// The object selector identifies the value. Only actions detach from it on cards.
+function RelationRow({ appearance, label, disabled, prefix, segmentClasses, content, children }: {
+  appearance: FieldControl['appearance']
+  label: string
+  disabled?: boolean
+  prefix?: ReactNode
+  segmentClasses?: string[]
+  content: ReactNode
+  children: ReactNode
+}) {
+  const card = useCardField()
+  return (
+    <FieldGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
+      segmentClasses={card ? undefined : segmentClasses} sharePopupAnchor={card}>
+      {!card && prefix}
+      {card && prefix ? (
+        <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
+          {prefix}
+          {content}
+        </ControlGroup>
+      ) : content}
+      {children}
+    </FieldGroup>
+  )
+}
+
 // Each saved row owns its clear action. The surrounding group owns a single picker.
 function RelationRows({ options, children }: { options: Multiple & PickerCollection; children?: ReactNode }) {
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
   const field = useFieldSession()
+  const card = useCardField()
   const recordKey = identityFor(polymorphic)
   const group = readOnly ? readOnlyAppearance(appearance) : appearance
   return (
-    <ControlGroup orientation="vertical" disabled={disabled} appearance={group}>
+    <FieldGroup orientation="vertical" disabled={disabled} appearance={group} label={card ? label : undefined}>
       {values.map((member, index) => {
         const accessible = hasTarget(member, polymorphic)
         const typeKey = polymorphic && accessible && member.object
@@ -222,13 +250,14 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
         const frame = controlProps(row)
         return (
           <Field.Root key={recordKey(member) || index} data-field-controls="">
-            <ControlGroup appearance={row} label={label + ' ' + (index + 1)} growIndex={1}
-              segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}>
-              {typeKey && <RelationObjectSelect config={polymorphic} appearance={row}
-                value={typeKey} locked />}
-              <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
-                <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
-              </div>
+            <RelationRow appearance={row} label={label + ' ' + (index + 1)}
+              prefix={typeKey && <RelationObjectSelect config={polymorphic} appearance={row} value={typeKey} locked />}
+              segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}
+              content={
+                <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
+                  <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
+                </div>
+              }>
               {accessible && !readOnly && (!required || values.length > 1) && (
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
@@ -236,12 +265,12 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
                     field?.finish(true)
                   }} />
               )}
-            </ControlGroup>
+            </RelationRow>
           </Field.Root>
         )
       })}
       {children && <div data-field-controls="">{children}</div>}
-    </ControlGroup>
+    </FieldGroup>
   )
 }
 
@@ -258,6 +287,7 @@ function RelationEditor(props: Single | Multiple) {
   const recordKey = identityFor(polymorphic)
   const selected = multiple ? props.values : value ? [value] : []
   const { linear, stretch } = useFieldPresentation()
+  const card = useCardField()
   useFieldContent({ filled: selected.length > 0 })
   const editable = selected.filter(item => hasTarget(item, polymorphic))
   const selectedKeys = new Set(editable.map(recordKey))
@@ -361,16 +391,24 @@ function RelationEditor(props: Single | Multiple) {
 
   const removable = value && !staticValue && !required
   const chipLayout = linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
-  const display = (value || readOnly) && (
+  const name = value && !tag && (
+    <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />
+  )
+  const display = card && removable && !tag ? (
+    <div className="w-full min-w-0" data-field-view="">
+      <InputFrame appearance={appearance} disabled={disabled} frameClassName="cursor-default! [&>button]:ms-auto"
+        trailingAction={{ label: labels.clear, icon: <IconX />, onClick: clear }}>
+        {name}
+      </InputFrame>
+    </div>
+  ) : (value || readOnly) && (
     <div className={`${frame.className} w-full min-w-0 ${chips ? chipLayout : ''}`}
       style={frame.style} data-field-view="">
       {chips && props.values.map((member, index) => (
         <ReferenceTag key={recordKey(member) || index} options={props} value={member} />
       ))}
-      {value && (tag
-        ? <ReferenceTag value={value} options={props}
-            remove={removable ? { label: labels.clear, icon: <IconX />, onClick: clear } : undefined} />
-        : <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />)}
+      {value && tag ? <ReferenceTag value={value} options={props}
+        remove={removable ? { label: labels.clear, icon: <IconX />, onClick: clear } : undefined} /> : name}
     </div>
   )
   const table = props.presentation === 'rows' && props.renderTable
@@ -505,27 +543,42 @@ function RelationEditor(props: Single | Multiple) {
       }} />
   )
 
-  return (
-    <>
-      {props.presentation === 'rows' ? (
+  if (props.presentation === 'rows') {
+    // Keep the polymorphic input mounted when focusing it reveals its type selector.
+    const entry = polymorphic || !card ? (
+      <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
+        {typeSelector}
+        {editor}
+      </ControlGroup>
+    ) : editor
+    const rows = (
+      <RelationRows options={props}>
+        {card ? (
+          <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor>
+            {entry}
+            {searchButton}
+          </FieldGroup>
+        ) : entry}
+      </RelationRows>
+    )
+    return <>
+      {card ? rows : (
         <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={0} sharePopupAnchor>
-          <RelationRows options={props}>
-            <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
-              {typeSelector}
-              {editor}
-            </ControlGroup>
-          </RelationRows>
-          {searchButton}
-        </ControlGroup>
-      ) : (
-        <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1} segmentClasses={segmentClasses}>
-          {typeSelector}
-          {display || editor}
-          {removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
-            appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
+          {rows}
           {searchButton}
         </ControlGroup>
       )}
+      {picker}
+    </>
+  }
+  return (
+    <>
+      <RelationRow appearance={appearance} label={label} disabled={disabled} prefix={typeSelector}
+        segmentClasses={segmentClasses} content={display || editor}>
+        {!card && removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
+          appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
+        {searchButton}
+      </RelationRow>
       {picker}
     </>
   )

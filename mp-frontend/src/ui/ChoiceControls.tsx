@@ -1,15 +1,16 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconX } from '@tabler/icons-react'
-import { useContext, useRef, type FocusEventHandler, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
-import { AddHintIcon } from './ActionControls'
+import { useContext, useRef, useState, type FocusEventHandler, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { AddHintIcon, ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
 import { controlProps, iconClass, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
-import { GroupSegment, useControlDisabled } from './ControlGroup'
+import { FieldGroup, GroupSegment, useControlDisabled } from './ControlGroup'
 import { ControlPortalContext, popupSurface } from './control-portal'
 import { controlSizeClasses } from './control-size'
+import { useCardField } from './field-edit'
 import { textSize, type TextSize } from './typography'
 import { useChoiceCreation, type ChoiceCreation } from './useChoiceCreation'
 
@@ -23,6 +24,7 @@ type ChoiceProps = {
   value?: string | null
   placeholder?: string
   arrow?: TextSize | 'none'
+  endContent?: ReactNode
   emptyLabel: string
   disabled?: boolean
   name?: string
@@ -34,9 +36,42 @@ export function itemClasses({ size, fontSize }: ControlAppearance) {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-elevated/50 data-selected:font-bold`
 }
 
+// A selector forming part of a value (country, currency, scheme) keeps
+// its own arrow inside the joined prefix.
+export function useChoiceAction(appearance: ControlAppearance, label: string, arrow: TextSize | 'none') {
+  const group = useContext(GroupSegment)
+  const card = useCardField()
+  if (!card || arrow === 'none' || (group && !group.detached)) return
+  return { appearance: segmentButtonAppearance(appearance), label, iconOnly: true, iconSize: arrow, leading: <IconChevronDown /> }
+}
+
+export function ChoiceActions({ appearance, width, disabled, children, action }: {
+  appearance: ControlAppearance
+  width?: ChoiceWidth
+  disabled: boolean
+  children: ReactNode
+  action: ReactNode
+}) {
+  const sizing = useChoiceWidth(width)
+  if (!action) return children
+  // Keep the popup anchored to both parts and apply the width limit once.
+  const parts = <FieldGroup appearance={appearance} growIndex={0} disabled={disabled}>
+    <>{children}</>
+    {action}
+  </FieldGroup>
+  return sizing.auto ? <div className={sizing.className}>{parts}</div> : parts
+}
+
+function SelectPositioner({ children }: { children: ReactNode }) {
+  const anchor = useContext(GroupSegment)?.anchor
+  return <Select.Positioner anchor={anchor} alignItemWithTrigger={false} sideOffset={4} className="z-20">
+    {children}
+  </Select.Positioner>
+}
+
 export function SelectControl({
   appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
-  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, ...root
+  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, endContent, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
   onValueChange?: Select.Root.Props<string>['onValueChange']
@@ -52,47 +87,63 @@ export function SelectControl({
   const item = itemClasses(appearance)
   const sizing = useChoiceWidth(width)
   const display = renderItem ?? (itemLabels && ((value: string) => itemLabels[value] ?? value))
-  const anchor = useContext(GroupSegment)?.anchor
+  const action = useChoiceAction(appearance, label, arrow)
+  const [open, setOpen] = useState(false)
+  const arrowButton = useRef<HTMLButtonElement>(null)
   const valueLabel = root.value == null ? undefined : itemLabels?.[root.value]
   // A compact trigger (e.g. FR) needs the full option label even when it fits.
   const description = renderValue !== renderItem ? valueLabel : undefined
+  const frame = action ? 'flex h-full flex-1 items-center bg-transparent text-start focus-visible:outline-1 focus-visible:-outline-offset-1' : `${className} ${sizing.className}`
+  const trigger = <Hint content={showValueHint ? valueLabel : undefined} onlyOverflow={!description} trigger={
+    <Select.Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : style}
+      className={`${frame} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
+      <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>
+        <Select.Value className={renderValue ? decorated : 'truncate'} placeholder={placeholder}>
+          {renderValue && ((value: string | null) => value == null ? placeholder : renderValue(value))}
+        </Select.Value>
+      </ChoiceContent>
+      {!action && arrow !== 'none' && (
+        <Select.Icon className="shrink-0 text-neutral-ink field-idle:opacity-0">
+          <IconChevronDown aria-hidden className={iconClass(arrow)} />
+        </Select.Icon>
+      )}
+    </Select.Trigger>
+  } />
   return (
-    <Select.Root<string> {...root} items={itemLabels} disabled={disabled}>
-      <Hint content={showValueHint ? valueLabel : undefined} onlyOverflow={!description} trigger={
-        <Select.Trigger ref={ref} aria-label={label} aria-description={description} style={style}
-          className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
-          <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>
-            <Select.Value className={renderValue ? decorated : 'truncate'} placeholder={placeholder}>
-              {renderValue && ((value: string | null) => value == null ? placeholder : renderValue(value))}
-            </Select.Value>
-          </ChoiceContent>
-          {arrow !== 'none' && (
-            <Select.Icon className="shrink-0 text-neutral-ink field-idle:opacity-0">
-              <IconChevronDown aria-hidden className={iconClass(arrow)} />
-            </Select.Icon>
-          )}
-        </Select.Trigger>
-      } />
-      <Select.Portal container={portal}>
-        <Select.Positioner anchor={anchor} alignItemWithTrigger={false} sideOffset={4} className="z-20">
-          <Select.Popup className={popup} finalFocus={finalFocus} data-field-enter={finalFocus ? '' : undefined}>
-            {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
-            {items.map(value => (
-              <Select.Item key={value} value={value} label={itemLabels?.[value] ?? value} className={item}>
-                <Select.ItemText className={renderItem ? decorated : 'truncate'}>{display ? display(value) : value}</Select.ItemText>
-              </Select.Item>
-            ))}
-          </Select.Popup>
-        </Select.Positioner>
-      </Select.Portal>
+    <Select.Root<string> {...root} items={itemLabels} disabled={disabled} modal={!action}
+      open={action ? open : undefined} onOpenChange={action ? (next, details) => {
+        // The extra button is outside Base UI's trigger. Let its own click
+        // close the menu once, even when pointer-down happens outside.
+        if (details.reason === 'outside-press' && details.event.target instanceof Node &&
+          arrowButton.current?.contains(details.event.target)) return details.cancel()
+        setOpen(next)
+      } : undefined}>
+      <ChoiceActions {...{ appearance, width, disabled }} action={action &&
+        <ButtonControl {...action} ref={arrowButton} tabIndex={-1} aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen(!open)} />}>
+        {action ? <div style={style} className={`${className} w-full min-w-0`} data-disabled={disabled ? '' : undefined}>
+          {trigger}{endContent}
+        </div> : trigger}
+        <Select.Portal container={portal}>
+          <SelectPositioner>
+            <Select.Popup className={popup} finalFocus={finalFocus} data-field-enter={finalFocus ? '' : undefined}>
+              {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
+              {items.map(value => (
+                <Select.Item key={value} value={value} label={itemLabels?.[value] ?? value} className={item}>
+                  <Select.ItemText className={renderItem ? decorated : 'truncate'}>{display ? display(value) : value}</Select.ItemText>
+                </Select.Item>
+              ))}
+            </Select.Popup>
+          </SelectPositioner>
+        </Select.Portal>
+      </ChoiceActions>
     </Select.Root>
   )
 }
 
 export function ComboboxEntry({
   appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref,
-  inputId, onFocus, onKeyDown, inputHint, addHint, clearLabel,
-}: Pick<ChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'renderItem' | 'arrow' | 'emptyLabel' | 'placeholder'> & {
+  inputId, onFocus, onKeyDown, inputHint, addHint, clearLabel, endContent,
+}: Pick<ChoiceProps, 'appearance' | 'label' | 'items' | 'width' | 'renderItem' | 'arrow' | 'emptyLabel' | 'placeholder' | 'endContent'> & {
   ref?: Ref<HTMLInputElement>
   inputId?: string
   addHint?: boolean
@@ -131,6 +182,7 @@ export function ComboboxEntry({
         ) : input(false)}
         {hint && <AddHintIcon appearance={appearance} />}
       </ChoiceContent>
+      {endContent}
       {clearLabel && <Combobox.Clear aria-label={clearLabel}
         className={`inline-grid shrink-0 cursor-pointer place-items-center text-neutral-ink enabled:hover:bg-current/10 ${appearance.radius} ${squareClass(smallerSize(appearance.size))}`}>
         <IconX aria-hidden className={iconClass(smallerSize(appearance.size))} />
@@ -163,7 +215,7 @@ export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; ch
 }
 
 export function ComboboxControl({
-  appearance, label, items, width, renderItem, itemDescription, arrow, emptyLabel, placeholder, ref, create, clearLabel, ...root
+  appearance, label, items, width, renderItem, itemDescription, arrow = appearance.size, emptyLabel, placeholder, ref, create, clearLabel, endContent, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLInputElement>
   onValueChange?: Combobox.Root.Props<string>['onValueChange']
@@ -176,6 +228,7 @@ export function ComboboxControl({
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   const display = root.itemToStringLabel ?? ((key: string) => key)
+  const action = useChoiceAction(appearance, label, arrow)
   const creation = useChoiceCreation(items, display, create)
   // Base UI restores the selected label when items change before the first
   // non-space character. Keep the entered search intact while filtering.
@@ -188,24 +241,27 @@ export function ComboboxControl({
         if (creation && (details.reason === 'input-clear' || details.reason === 'escape-key')) return details.cancel()
         if (!creation?.handle(next)) root.onValueChange?.(next, details)
       }}>
-      <ComboboxEntry {...{ appearance, label, items, width, renderItem, arrow, emptyLabel, placeholder, ref, clearLabel }}
-        onFocus={creation ? event => event.currentTarget.select() : undefined} />
-      <ComboboxPopup emptyLabel={emptyLabel}>
-        <Combobox.List>
-          {(value: string) => {
-            const name = root.itemToStringLabel?.(value) ?? value
-            const description = itemDescription?.(value)
-            const content = creation?.caption(value) ?? (renderItem ? renderItem(value) : name)
-            return <Combobox.Item key={value} value={value} className={description ? item + ' h-auto! py-2!' : item}
-              aria-label={description ? name : undefined} aria-description={description}>
-              {description ? <span className="grid gap-1 whitespace-normal wrap-anywhere">
-                <span>{content}</span>
-                <span className="text-xs font-normal text-muted">{description}</span>
-              </span> : <span className={renderItem ? decorated : 'truncate'}>{content}</span>}
-            </Combobox.Item>
-          }}
-        </Combobox.List>
-      </ComboboxPopup>
+      <ChoiceActions {...{ appearance, width, disabled }} action={action && <Combobox.Trigger render={<ButtonControl {...action} />} />}>
+        <ComboboxEntry {...{ appearance, label, items, width, renderItem, emptyLabel, placeholder, ref, clearLabel, endContent }}
+          arrow={action ? 'none' : arrow}
+          onFocus={creation ? event => event.currentTarget.select() : undefined} />
+        <ComboboxPopup emptyLabel={emptyLabel}>
+          <Combobox.List>
+            {(value: string) => {
+              const name = root.itemToStringLabel?.(value) ?? value
+              const description = itemDescription?.(value)
+              const content = creation?.caption(value) ?? (renderItem ? renderItem(value) : name)
+              return <Combobox.Item key={value} value={value} className={description ? item + ' h-auto! py-2!' : item}
+                aria-label={description ? name : undefined} aria-description={description}>
+                {description ? <span className="grid gap-1 whitespace-normal wrap-anywhere">
+                  <span>{content}</span>
+                  <span className="text-xs font-normal text-muted">{description}</span>
+                </span> : <span className={renderItem ? decorated : 'truncate'}>{content}</span>}
+              </Combobox.Item>
+            }}
+          </Combobox.List>
+        </ComboboxPopup>
+      </ChoiceActions>
     </Combobox.Root>
   )
 }

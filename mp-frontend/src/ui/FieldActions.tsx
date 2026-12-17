@@ -1,9 +1,9 @@
 import { Button } from '@base-ui/react/button'
 import { Field } from '@base-ui/react/field'
 import { IconAlertTriangle, IconCheck, IconCopy, IconExclamationCircle, IconInfoCircle } from '@tabler/icons-react'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { Hint } from './Hint'
-import { useFieldPresentation, type FieldCopyLabels } from './field-presentation'
+import { FieldContent, useFieldPresentation, type FieldCopyLabels } from './field-presentation'
 
 type HelpProps = {
   description?: string
@@ -63,6 +63,15 @@ export function FieldControlHelp(props: HelpProps) {
       )}
     </>
   )
+}
+
+// A compact choice without a clear button would otherwise lose the width
+// of Copy on pointer-down, moving its arrow out from under the pointer.
+export function useInlineCopy(value?: string, keepSpace = false) {
+  const field = useContext(FieldContent)
+  if (!value) return
+  if (field?.copy) return <CopyFieldValue value={value} labels={field.copy} />
+  if (keepSpace && field?.reserveCopy) return <span aria-hidden className="size-control-sm shrink-0" />
 }
 
 export function CopyFieldValue({ value, labels }: { value: string | File; labels: FieldCopyLabels }) {

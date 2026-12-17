@@ -3,7 +3,7 @@ import { IconPlus, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
-import { ControlGroup } from './ControlGroup'
+import { FieldGroup } from './ControlGroup'
 import type { FieldControl } from './CrmField'
 import { useFieldDraft, useFieldSession, type PreparedDraft } from './field-edit'
 import { CopyFieldValue } from './FieldActions'
@@ -117,7 +117,7 @@ export function CollectionControl<T>({
   }
 
   return (
-    <ControlGroup orientation="vertical" disabled={disabled || readOnly} label={label} appearance={appearance}>
+    <FieldGroup orientation="vertical" disabled={disabled || readOnly} label={label} appearance={appearance}>
       {draft.rows.map(({ id, value }, index) => {
         const name = `${label} ${index + 1}`
         const text = display ? display(value) : typeof value === 'string' ? value : ''
@@ -132,7 +132,7 @@ export function CollectionControl<T>({
         }
         return (
           <Field.Root key={id} data-field-controls="">
-            <ControlGroup appearance={appearance} growIndex={0}>
+            <FieldGroup appearance={appearance} growIndex={0}>
               {children({
                 label: name, value,
                 endContent: copy && text ? <CopyFieldValue value={text} labels={copy} /> : undefined,
@@ -142,7 +142,7 @@ export function CollectionControl<T>({
                   pointer-down must not shift it before the click arrives. */}
               {!readOnly && <ButtonControl data-field-view="" label={`${removeLabel} ${name}`} appearance={action}
                 iconOnly leading={<IconX />} onClick={() => remove(id)} />}
-            </ControlGroup>
+            </FieldGroup>
           </Field.Root>
         )
       })}
@@ -152,7 +152,7 @@ export function CollectionControl<T>({
         event.preventDefault()
         add()
       }}>
-        <ControlGroup appearance={appearance} growIndex={0}>
+        <FieldGroup appearance={appearance} growIndex={0}>
           {children({
             label, ref: input, value: draft.pending.value,
             clearLabel: hasEntry ? clearLabel : undefined,
@@ -161,8 +161,8 @@ export function CollectionControl<T>({
           }, disabled || session?.editing === false)}
           <ButtonControl data-field-view="" label={addLabel} appearance={action}
             iconOnly leading={<IconPlus />} onClick={add} />
-        </ControlGroup>
+        </FieldGroup>
       </div>}
-    </ControlGroup>
+    </FieldGroup>
   )
 }
