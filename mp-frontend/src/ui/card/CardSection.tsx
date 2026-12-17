@@ -4,10 +4,13 @@ import { colorAccent } from '../catalog-colors'
 import { ButtonControl } from '../ActionControls'
 import { textClasses, textStyles } from '../typography'
 import { controlProps, defaultAppearance, iconClass } from '../control-appearance'
-import { useState, type ReactNode } from 'react'
+import { useState, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 import { sectionHeading } from './card-layout'
 
-export type SectionEdit = { label: string; rename: (name: string) => void; menu: ReactNode }
+export type SectionEdit = {
+  label: string; rename: (name: string) => void; menu: ReactNode
+  move?: { label: string; wrap: (title: ReactElement<HTMLAttributes<HTMLElement>>) => ReactElement }
+}
 export type SectionDisclosure = { open: boolean; change: (open: boolean) => void }
 
 export function CardSection({ title, children, height, color, dark, expanded, thread, disclosure, actions, count, edit }: {
@@ -27,15 +30,17 @@ export function CardSection({ title, children, height, color, dark, expanded, th
     ${textClasses(sectionHeading)} font-bold! leading-normal! text-content!`
   const minHeight = height ?? 'var(--spacing-control-sm)'
   const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
+  const caption = <button type="button" aria-description={edit?.move?.label}
+    className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}
+    onClick={() => change(title)}>{title}</button>
   const heading = edit ? (
     <div className={width + ' relative'}>
       <div className={frame.className + ' ' + classes} style={{ ...frame.style, minHeight }}>
         <Collapsible.Trigger aria-label={title} className={'group/section flex cursor-pointer ' + iconClass('xs')}>
           <IconChevronRight aria-hidden stroke={2.5} className="size-full group-aria-expanded/section:rotate-90" />
         </Collapsible.Trigger>
-        <h3 className="flex min-w-0 flex-1 items-center gap-1">
-          {name === undefined ? <button type="button" className="block max-w-full cursor-text text-start"
-            onClick={() => change(title)}>{title}</button> :
+        <h3 className="relative flex min-w-0 flex-1 items-center gap-1">
+          {name === undefined ? edit.move?.wrap(caption) ?? caption :
             <input autoFocus aria-label={edit.label} value={name} onChange={event => change(event.target.value)}
               onFocus={event => event.currentTarget.select()}
               onBlur={() => {

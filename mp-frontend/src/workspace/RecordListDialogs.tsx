@@ -5,6 +5,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { VisibleFields } from '../ui/VisibleFields'
 import { CheckboxControl } from '../ui/ValueControls'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
@@ -162,8 +163,26 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
+export function VisibleColumns({ dark, schema, available, fields, disabled, change }: {
+  dark: boolean
+  schema: Schema
+  available: readonly string[]
+  fields: readonly string[]
+  disabled?: boolean
+  change: (fields: string[]) => void
+}) {
+  const { t } = useLabels(dark)
+  const permitted = new Set(available)
+  const visible = new Set(fields.filter(key => permitted.has(key)))
+  const order = new Set([...visible, ...permitted])
+  return <VisibleFields inMenu keepOne dark={dark} disabled={disabled} label={t('visibleFields')}
+    searchLabel={t('findField')} emptyLabel={t('noFields')}
+    items={[...order].map(key => ({ key, label: label(key, schema.fields[key]), visible: visible.has(key) }))}
+    change={(key, show) => change(show ? [...visible, key] : [...visible].filter(field => field !== key))} />
+}
+
 export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, relatedTable,
-  canChoose = true, sharedVisibility, busy, apply, close }: Props & Screen & {
+  canChoose = true, canEditTotals = true, busy, apply, close }: Props & Screen & {
   available: string[]
   fields: string[]
   lines?: Appearance['lines']
@@ -171,7 +190,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   settings: ViewSettings
   relatedTable?: boolean
   canChoose?: boolean
-  sharedVisibility?: boolean
+  canEditTotals?: boolean
   busy?: boolean
   apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
 }) {
@@ -183,7 +202,7 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
   const [layout, style] = useState(styles)
   const [selected, select] = useState('')
   const [totals, setTotals] = useState<ViewSettings['totals']>()
-  const source = selected && columnTotal(schema.fields[selected])
+  const source = canEditTotals && selected && columnTotal(schema.fields[selected])
   const saved = totals ?? settings.totals
   const selectedTotal = saved?.[selected]
   const overLimit = (!!height || relatedTable) && Object.keys(saved ?? {}).length > maxTableMeasures
@@ -209,7 +228,6 @@ export function ColumnSettings({ dark, schema, available, fields, lines, styles,
     <FieldSet usage="admin">
       <div className="grid w-[30rem] max-w-full min-w-0 grid-cols-1 gap-3 p-3">
         <h2 className="font-semibold">{t('columns')}</h2>
-        {sharedVisibility && <p className="text-sm text-muted">{t('sharedColumnVisibility')}</p>}
         {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
           display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
         {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}

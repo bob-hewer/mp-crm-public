@@ -26,13 +26,14 @@ import {
   measuresFor, moveCard, readBoard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
+import { VisibleColumns } from './RecordListDialogs'
 import type { Edge } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { fieldVisible, label, type CatalogItem, type Schema } from './schema'
+import { fieldVisible, label, listFields, type CatalogItem, type Schema } from './schema'
 import { tableMeasures, type ViewSettings } from './record-view-settings'
 import type { ColorPlan } from './record-colors'
 
@@ -518,20 +519,31 @@ export function useDatasetRecords(screen: Screen, criteria: object, fields: stri
 export function Drilldown({ schema, open, csrfToken, dark, group, title, close }: Screen & {
   open: (id: string) => void; group: Group; title: string; close: () => void
 }) {
-  const { b, t } = useBoardLabels(dark)
+  const { b, t, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const key = titleKey(schema)
-  const result = useDatasetRecords({ schema, dark, csrfToken }, group.drilldown, key ? [key] : [])
+  const available = listFields(schema)
+  const [selected, select] = useState<string[]>()
+  const fields = selected?.filter(field => available.includes(field)) ?? (key ? [key] : [])
+  const result = useDatasetRecords({ schema, dark, csrfToken }, group.drilldown, fields)
   const { reload, error } = useDatasetPages(result, csrfToken)
   return <Modal title={title} open onClose={close}>
-    <section className="grid max-h-[75dvh] w-xl max-w-full gap-3 overflow-auto p-3">
-      <h2 className="font-semibold">{title}</h2>
+    <section className="grid max-h-[75dvh] w-xl max-w-full grid-cols-1 gap-3 overflow-auto p-3">
+      <header className="flex items-center justify-between gap-1">
+        <h2 className="font-semibold">{title}</h2>
+        {available.length > 0 && <ActionMenu label={t('more')} appearance={action} trigger={<MoreButton aria-label={t('more')} />}
+          items={[{ id: 'fields', content: <VisibleColumns dark={dark} schema={schema}
+            fields={fields} available={available} change={select} /> }]} />}
+      </header>
       {error ? <LoadError dark={dark} error={error} reload={reload} /> :
         !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
             rowId={row => row.id} onRowOpen={row => { close(); open(row.id) }}
-            columns={[{ id: 'title', header: key ? label(key, schema.fields[key]) : t('record'),
-              accessorFn: row => key && row.ruleStates?.[key]?.visible !== false && display(schema.fields[key], row.values, key) || row.id }]} />}
+            columns={fields.length ? fields.map(field => ({
+              id: field, header: label(field, schema.fields[field]),
+              accessorFn: (row: RecordRow) => row.ruleStates?.[field]?.visible !== false && display(schema.fields[field], row.values, field)
+                || (field === key ? row.id : ''),
+            })) : [{ id: 'record', header: t('record'), accessorFn: row => row.id }]} />}
       <footer className="flex justify-end gap-2">
         {!error && result.hasNextPage && <ButtonControl appearance={dialogSecondary(dark)} label={b('more')} disabled={result.isFetching}
           onClick={() => void result.fetchNextPage()} />}

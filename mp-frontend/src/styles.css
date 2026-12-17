@@ -206,6 +206,7 @@
     cursor: default !important;
   }
   :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
+  :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
   :root[data-record-grabbing], :root[data-record-grabbing] * {
     cursor: grabbing !important;
   }

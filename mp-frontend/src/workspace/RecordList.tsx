@@ -15,7 +15,7 @@ import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList, viewTabButt
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
-import { ActionMenu, commandGroups, type Command } from '../ui/ActionMenu'
+import { ActionMenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { listFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
@@ -35,7 +35,7 @@ import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
-import { ColumnSettings, RenameView, SearchDialog, SortDialog, ViewDialog, type ViewSubmission } from './RecordListDialogs'
+import { ColumnSettings, RenameView, SearchDialog, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
 import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
@@ -78,6 +78,7 @@ type Props = Screen & {
   onConfigure?: () => void
   kanbanWidth?: number
   panelOpen?: boolean
+  listPane?: RefObject<HTMLElement | null>
   preferences?: WorkspacePreferences
 }
 type Selection = {
@@ -252,6 +253,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const canShareFilter = canCreatePersonal && workspace?.adminActions?.sharedFilters?.includes('update') === true
   const preset = !!selected?.filter && !selected.columns?.length && !selected.sort?.length
   const editable = selected?.editable && (selected.scope === 'personal' ? canCreatePersonal : canCreateShared || canShareFilter && preset)
+  const columnsBusy = !!props.preferences && (personal.busy || !!personal.failure)
   const canChoose = personalView ? !!editable : !!(props.admin && workspace?.canManage)
   const canPublish = props.admin && workspace?.canManage && (!!builtin || selected?.scope === 'shared' && editable)
   // Publishing display options must leave shared membership and imported
@@ -332,7 +334,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const starred = favorites.includes(active)
   const tabCommands: Command[] = []
   const queryCommands: Command[] = []
-  const displayCommands: Command[] = []
+  const displayCommands: ActionMenuEntry[] = []
   const modeCommands: Command[] = []
   const dataCommands: Command[] = []
   const defaultsCommands: Command[] = []
@@ -432,7 +434,13 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       })
     }
     if (rows) {
-      if (rows !== 'list') displayCommands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
+      if (rows !== 'list') {
+        if (canChoose) displayCommands.push({
+          id: 'visibleFields', content: <VisibleColumns dark={dark} schema={schema} fields={fields} available={available}
+            disabled={columnsBusy} change={next => void applyColumns(next, styles)} />,
+        })
+        displayCommands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
+      }
       if (rows === 'list') {
         displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
         const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
@@ -483,7 +491,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
-  const commands = commandGroups(tabCommands, queryCommands, displayCommands, modeCommands, dataCommands,
+  const commands = commandGroups<ActionMenuEntry>(tabCommands, queryCommands, displayCommands, modeCommands, dataCommands,
     defaultsCommands, adminCommands, removeCommands)
   const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
@@ -506,6 +514,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
       {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
+          listPane={props.listPane}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
           {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
@@ -591,8 +600,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         close={close} apply={patch => { updateSettings(patch); close() }} />}
       {dialog === 'columns' && <ColumnSettings {...props} available={available} fields={fields} close={close}
         lines={rows === 'table' ? appearance.lines : undefined} styles={styles} settings={options}
-        canChoose={canChoose} sharedVisibility={canChoose && !personalView}
-        busy={!!props.preferences && (personal.busy || !!personal.failure)} apply={applyColumns} />}
+        canChoose={canChoose}
+        busy={columnsBusy} apply={applyColumns} />}
       {dialog === 'rename' && (builtin || editable) &&
         <RenameView key={key} initial={tabName(active)} dark={dark} pending={save.isPending} error={save.error}
           close={() => { if (!save.isPending) { save.reset(); close() } }} rename={name => {

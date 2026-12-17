@@ -15,7 +15,7 @@ import { RecordRelation } from './RecordRelation'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
 import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
-import { fieldVisible, label, type FieldInfo, type Placement, type Schema } from './schema'
+import { fieldVisible, label, type FieldInfo, type Placement, type RelationTable, type Schema } from './schema'
 
 export type RecordInputProps = {
   name: string
@@ -31,6 +31,8 @@ export type RecordInputProps = {
   relationView?: Placement['relationView']
   relationSection?: { title: string; color?: string; height: number; disclosure: SectionDisclosure; edit?: SectionEdit }
   tables?: Placement['tables']
+  relationScope?: string
+  onTableChange?: (target: string, settings: RelationTable) => void
   allowAdd?: boolean
   createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined
   relatedDrafts?: readonly RecordProjection[]

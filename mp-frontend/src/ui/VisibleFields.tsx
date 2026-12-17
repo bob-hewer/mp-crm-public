@@ -10,6 +10,8 @@ import { ControlPortalContext, popupSurface } from './control-portal'
 
 type Props = {
   inMenu?: boolean
+  keepOne?: boolean
+  disabled?: boolean
   dark: boolean
   label: string
   searchLabel: string
@@ -18,13 +20,14 @@ type Props = {
   change: (key: string, visible: boolean) => void
 }
 
-export function VisibleFields({ inMenu, dark, label, searchLabel, emptyLabel, items, change }: Props) {
+export function VisibleFields({ inMenu, keepOne, disabled, dark, label, searchLabel, emptyLabel, items, change }: Props) {
   const portal = useContext(ControlPortalContext)
   const search = useRef<HTMLInputElement>(null)
   const [open, show] = useState(false)
   const [query, filter] = useState('')
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
   const row = itemClasses(appearance) + ' w-full justify-between hover:bg-elevated focus-visible:outline-accent'
+  const last = keepOne && items.filter(item => item.visible).length === 1
   const text = query.trim().toLocaleLowerCase()
   // Keep the host's order in each group and the same keyed toggle across moves.
   const matches = items.filter(item => (item.label + ' ' + item.key).toLocaleLowerCase().includes(text))
@@ -41,7 +44,7 @@ export function VisibleFields({ inMenu, dark, label, searchLabel, emptyLabel, it
     }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && !(input && event.key === 'Enter')) return
     event.preventDefault()
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-field-key]'))
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-field-key]:not(:disabled)'))
     if (event.key === 'Enter') return buttons[0]?.click()
     const index = buttons.findIndex(button => button === event.target)
     const next = index + (event.key === 'ArrowDown' ? 1 : -1)
@@ -62,8 +65,8 @@ export function VisibleFields({ inMenu, dark, label, searchLabel, emptyLabel, it
       {matches.map(({ key, label: caption, visible }, index) => {
         const Eye = visible ? IconEye : IconEyeOff
         const separator = !visible && matches[index - 1]?.visible
-        return <Toggle key={key} data-field-key={key} pressed={visible} onPressedChange={next => change(key, next)}
-          className={row + (separator ? ' mt-1 border-t border-divider' : '')}>
+        return <Toggle key={key} data-field-key={key} pressed={visible} disabled={disabled || (last && visible)} onPressedChange={next => change(key, next)}
+          className={row + ' data-disabled:cursor-default' + (separator ? ' mt-1 border-t border-divider' : '')}>
           <span className="truncate">{caption}</span>
           <Eye aria-hidden className={'size-icon-sm shrink-0 ' + (visible ? dark ? 'text-white' : 'text-black' : dark ? 'text-neutral-400' : 'text-neutral-500')} />
         </Toggle>

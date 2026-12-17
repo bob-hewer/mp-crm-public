@@ -6,7 +6,7 @@ import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { type RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { CardSection, type SectionDisclosure } from '../ui/card/CardSection'
+import { CardSection, type SectionDisclosure, type SectionEdit } from '../ui/card/CardSection'
 import { activityTabs, CardBody } from '../ui/card/CardBody'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { CardFieldSlot, CardTitleFrame } from '../ui/card/CardFrame'
@@ -35,7 +35,7 @@ import { usePipelineLabels } from './pipeline-labels'
 import { DraftPipelineStrip } from './PipelineStrip'
 import { appendField, canAppend, cleanRows, isTileRow, prepareLayout, relationBlock, tiles } from './layout-rows'
 import { layoutCollisions, LayoutPosition, moveLayoutPosition, positionTarget, widgetKey } from './LayoutPosition'
-import { SectionDialog, LayoutFieldActions, LayoutTools, type LayoutToolsProps } from './LayoutTools'
+import { AnalyticsTableMenu, SectionDialog, LayoutFieldActions, LayoutTools, type LayoutToolsProps } from './LayoutTools'
 import { appendSection, availableRelations, sectionKind } from './layout-relations'
 import { LayoutTabMenu, tabAddMenu, type AddSectionKind } from './LayoutTabMenu'
 import { useLayoutCommands } from './layout-commands'
@@ -115,6 +115,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
   })
   const selectedTemplate = current.data?.template
   const path = layoutPath(schema, variant, selectedTemplate)
+  const [widgetColumns, setWidgetColumns] = useWorkspaceState('card.columns.' + path,
+    z.object({ version: z.number(), fields: z.record(z.string(), z.string().array().min(1)) }).optional(), undefined)
   // Prepare the same geometry for both modes. Opening the editor should
   // only add controls, even for imported rows and narrow card panels.
   const sourceLayout = useMemo(() => {
@@ -295,20 +297,19 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         move: position => reorderSections(s, sortable[position].s) } : undefined}
       onApply={(next, page) => apply(next, kind === 'main' ? index : page, kind === 'main')} />
   }
-  function editHeading(kind: 'section' | 'widget', g: number, title: string) {
+  function editHeading(kind: 'section' | 'widget', g: number, title: string, hidden = false) {
     const s = tab.groups[g].section ?? 0
+    const move: SectionEdit['move'] = kind === 'section' && sortable.length > 1 ? {
+      label: t('moveCardSection'),
+      wrap: caption => <LayoutPosition kind="section" location={{ tab: index, group: g }}
+        main={main} layout={layout} order={sortable.findIndex(item => item.s === s)}>{caption}</LayoutPosition>,
+    } : undefined
     return {
       label: t(kind === 'section' ? 'sectionName' : 'widgetName'),
+      move,
       menu: <>
-        {kind === 'section' && sortable.length > 1 &&
-          <LayoutPosition kind="section" location={{ tab: index, group: g }} main={main} layout={layout}
-            order={sortable.findIndex(item => item.s === s)}>
-            <button type="button" aria-label={t('moveCardSection') + ' · ' + title}
-              className="flex h-control-sm w-5 shrink-0 items-center justify-center rounded text-muted opacity-0
-                group-hover/layout-section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-elevated">
-              <IconGripVertical aria-hidden className="size-icon-sm" />
-            </button>
-          </LayoutPosition>}
+        {/* Titleless sections still occupy a drop slot and move via their order menu. */}
+        {hidden && move?.wrap(<span hidden />)}
         {tools(kind, { tab: index, group: g }, t(kind === 'section' ? 'sectionMenu' : 'widgetMenu') + ' · ' + title)}
       </>,
       rename(name: string) {
@@ -391,6 +392,14 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
               hideLabel={slot === 'tags' || slot === 'editor' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
               relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
               tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
+              relationScope={mode ? undefined : scope}
+              onTableChange={editing && copy && cell && options?.relationView === 'table' ? (target, settings) => {
+                const next = structuredClone(layout)
+                setPlacement(next[cell.tab].groups[cell.group], name, {
+                  ...options, tables: { ...options.tables, [target]: settings },
+                })
+                apply(next, index)
+              } : undefined}
               createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
               onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
               relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
@@ -491,6 +500,20 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     const keys = group.rows.flat().filter(visibleBodyField)
     if (keys.length === 1 && ['many', 'parents'].includes(schema.fields[keys[0]].relation ?? '')) return keys[0]
   }
+  // A reader's selection belongs to this tab and layout version. Editing
+  // always starts from the published columns, including for hidden headings.
+  const columns = !editing && widgetColumns?.version === layoutVersion ? widgetColumns.fields : {}
+  function analyticsTable(g: number) {
+    const widget = tab.groups[g].analytics
+    if (widget?.kind !== 'table' || !Object.hasOwn(columns, widget.id)) return widget
+    return { ...widget, fields: columns[widget.id] }
+  }
+  function analyticsMenu(g: number) {
+    const widget = analyticsTable(g)
+    if (editing || !version || widget?.kind !== 'table') return
+    return <AnalyticsTableMenu dark={dark} widget={widget}
+      change={fields => setWidgetColumns({ version: layoutVersion, fields: { ...columns, [widget.id]: fields } })} />
+  }
   function renderWidget(g: number, section?: RecordInputProps['relationSection']) {
     const group = tab.groups[g]
     const standalone = !layoutTitle(tab, t) && !tab.sections && tab.groups.length === 1 && !layoutTitle(group, t) && !group.collapsed
@@ -504,6 +527,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     const editWidget = editing && sectionKind(tab, group.section ?? 0) === 'ordinary' && !(main && group === first) && !isTileRow(group) && !relationBlock(group)
     const heading = widgetTitle ? { title: widgetTitle, height: metrics.sectionHeight,
       disclosure: disclosure(index + '.widget.' + g, !group.collapsed, revealWidget(group)) } : undefined
+    const analytics = analyticsTable(g)
+    const menu = sectionKind(tab, group.section ?? 0) === 'ordinary' && analyticsMenu(g)
     const tableHeading = relation && group.settings?.[relation]?.relationView === 'table'
     const content = group.widget === 'fields' || group.widget === 'relations' ?
       <FieldSet layout={group.linearBlock ? 'linear' : 'tile'} usage="card">
@@ -530,8 +555,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         group.widget === 'taskContexts' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <TaskLinks dark={dark} csrfToken={csrfToken} query={contexts} pages={contextPages} row={{ ...row, version }}
             writable={writable} pending={props.disabled} onOpen={props.onOpen} />
-        </Suspense> : group.widget === 'analytics' ? group.analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <CardAnalyticsWidget widget={group.analytics} object={schema.object} id={row.id}
+        </Suspense> : group.widget === 'analytics' ? analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <CardAnalyticsWidget widget={analytics} object={schema.object} id={row.id}
             csrfToken={csrfToken} dark={dark} onOpen={props.onOpen} />
         </Suspense> : group.widget === 'recordActions' && <CardActionWidget {...props} id={row.id} />}</div>
     const key = widgetKey(tab, g)
@@ -542,7 +567,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
       {editWidget && !heading && <div className={'absolute top-0 z-10 ' + (unnamedSection ? 'end-12' : 'end-7')}>
         {tools('widget', { tab: index, group: g }, t('widgetMenu') + ' · ' + (layoutTitle(group, t) || t(group.widget)))}
       </div>}
-      {heading && !tableHeading ? <CardSection {...heading} dark={dark}
+      {!heading && menu && <div className="flex justify-end">{menu}</div>}
+      {heading && !tableHeading ? <CardSection {...heading} dark={dark} actions={menu}
         edit={editWidget ? editHeading('widget', g, widgetTitle) : undefined}>
         {content}
       </CardSection> : content}
@@ -646,16 +672,18 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
               const empty = groups.length === 1 && isTileRow(group) && !group.rows.length
               const title = section.hideTitle ? '' : layoutTitle(section, t) ||
                 (table && relation ? label(relation, schema.fields[relation]) : section.collapsed || empty ? fallback : '')
-              const edit = editSection ? editHeading('section', anchor, title || fallback) : undefined
+              const menu = special === 'analytics' && analyticsMenu(anchor)
+              const edit = editSection ? editHeading('section', anchor, title || fallback, !title) : undefined
               const heading = title || table ? { title, color: section.color, height: metrics.sectionHeight, edit,
                 disclosure: disclosure(index + '.section.' + s, !section.collapsed, groups.some(g => revealWidget(tab.groups[g]))) } : undefined
               const content = <div className="grid min-w-0 grid-cols-1 items-start gap-1.25">
                 {groups.map(g => renderWidget(g, relation ? heading : undefined))}
                 {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
-              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="group/layout-section relative min-w-0">
+              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
                 {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center rounded bg-surface">{edit.menu}</div>}
-                {heading && !table ? <CardSection {...heading} dark={dark}>{content}</CardSection> : content}
+                {!heading && menu && <div className="flex justify-end">{menu}</div>}
+                {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
               </div>
             })}
           </>,

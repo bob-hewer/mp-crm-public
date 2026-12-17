@@ -117,6 +117,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
         taskNavigation?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
+        [key: `relatedTable.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }
       base: WorkspaceSnapshot
     }) => {

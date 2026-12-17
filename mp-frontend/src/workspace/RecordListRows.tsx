@@ -1,6 +1,6 @@
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { recordAvatar } from '../record-images'
@@ -52,6 +52,7 @@ export const initialAppearance: Appearance = { layout: 'twoLines', format: 'port
 type Source = Screen & Appearance & {
   viewKey: string
   galleryPanel?: { open: boolean; width: number }
+  listPane?: RefObject<HTMLElement | null>
   pageKey?: string
   onVisibleOrder?: (ids: string[]) => void
   mode: RowMode
@@ -416,7 +417,7 @@ function Table(props: Props) {
           },
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
-        viewport={{ height, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        viewport={{ height, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
         onRowOpen={row => open(row.id)} onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}

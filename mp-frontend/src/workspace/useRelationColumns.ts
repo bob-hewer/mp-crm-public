@@ -1,7 +1,70 @@
 import { useLingui } from '@lingui/react'
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import type { ColumnLayout } from '../ui/records/table-window'
 import { schemaQuery, useSubject } from './runtime'
 import { fieldVisible, label, objectKey, relationColumns, type RelationTable, type Schema } from './schema'
+
+export type RelationPreference = `relatedTable.${string}`
+
+export function useRelationPreference(scope: string | undefined, field: string, target: string, expanded: boolean,
+  imported?: string): RelationPreference | undefined {
+  // Keep the imported expanded key. New placements follow the layout scope
+  // and field across reordering, independently of the current source record.
+  const identity = imported ?? (scope && target ? [scope, field, target].join('.') : undefined)
+  const suffix = expanded ? '' : '.embedded'
+  const hash = !!identity && ('relatedTable.' + identity + '.embedded').length > 160
+  // One preference key may be at most 160 ASCII characters, even when the
+  // individual schema names are all valid.
+  const digest = useQuery({
+    queryKey: ['relation-preference', identity],
+    enabled: hash,
+    staleTime: Infinity,
+    queryFn: async () => {
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
+      return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
+    },
+  })
+  const id = hash ? digest.data : identity
+  return id ? `relatedTable.${id}${suffix}` : undefined
+}
+
+export function setRelationColumns(settings: RelationTable = {}, expanded: boolean,
+  selection: { available: string[]; columns: string[] }, fields: string[], styles?: ColumnLayout,
+  measures?: RelationTable['totals']): RelationTable {
+  // An inaccessible column is not an explicit removal. Keep its slot,
+  // width and total even if a linked schema is temporarily unavailable.
+  const visible = new Set(selection.available)
+  const previous = expanded ? settings.expandedColumns ?? settings.columns : settings.columns
+  const sizes = expanded ? settings.expandedWidths ?? settings.widths : settings.widths
+  const retained = [...fields]
+  previous?.forEach((key, index) => { if (!visible.has(key)) retained.splice(index, 0, key) })
+  const widths = { ...sizes }
+  if (styles) for (const key of fields) {
+    const width = styles[key]?.width
+    if (width === undefined) delete widths[key]
+    else widths[key] = width
+  }
+  const totals = { ...settings.totals }
+  if (measures) {
+    for (const key of visible) delete totals[key]
+    Object.assign(totals, measures)
+  }
+  const next = { ...settings, totals: Object.keys(totals).length ? totals : undefined }
+  if (expanded) {
+    next.expandedColumns = retained
+    if (styles) next.expandedWidths = widths
+  } else {
+    // Older layouts inherit compact defaults. Keep the existing expanded
+    // presentation when the user changes only the embedded one.
+    if (fields.length !== selection.columns.length || fields.some((key, i) => selection.columns[i] !== key)) {
+      next.expandedColumns ??= settings.columns ?? selection.columns
+    }
+    if (styles && fields.some(key => widths[key] !== sizes?.[key])) next.expandedWidths ??= sizes ?? {}
+    next.columns = retained
+    next.widths = Object.keys(widths).length ? widths : undefined
+  }
+  return next
+}
 
 // Resolve only single, unambiguous hops used in this view. A title-only
 // relation cannot authorize a query for attributes of its target.
@@ -17,14 +80,17 @@ function relatedTargets(schema?: Schema) {
   return links
 }
 
-export function useRelationColumns(schema: Schema | undefined, settings: RelationTable | undefined, expanded: boolean, include?: string) {
+export function useRelationColumns(schema: Schema | undefined, settings: RelationTable | undefined, expanded: boolean,
+  include?: string, initial: readonly string[] = []) {
   const subject = useSubject()
   const { i18n } = useLingui()
   const active = expanded && settings ? {
     ...settings, columns: settings.expandedColumns ?? settings.columns, widths: settings.expandedWidths ?? settings.widths,
   } : settings
   const options = relatedTargets(schema)
-  const paths = new Set(active?.columns?.flatMap(path => {
+  // Keep the original sources discoverable while the same menu is open,
+  // even when its last visible column from that source has been hidden.
+  const paths = new Set([...(active?.columns ?? []), ...initial].flatMap(path => {
     const [name, leaf, extra] = path.split('.')
     return leaf && extra === undefined ? [name] : []
   }))

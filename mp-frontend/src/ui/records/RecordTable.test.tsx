@@ -83,6 +83,22 @@ it('shares spare pixels among automatic columns and fills the last column when a
   expect(screen.getByRole('table')).toHaveStyle({ width: '1190px' })
 })
 
+it('fills manual widths from the whole workspace but releases pins inside a narrow pane on mount', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(340)
+  const host = document.createElement('div')
+  const pane = host.appendChild(document.createElement('div'))
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 200))
+  vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 360, 200))
+  render(<RecordTable data={[{ id: 'A', title: 'Order' }]} rowId={row => row.id}
+    label="Orders" emptyLabel="Empty" virtual={{ height: 200, columnWidth: 320, columnPane: { current: pane },
+      columnLayout: { id: { width: 320, pinned: 'left' }, title: { width: 180 } } }}
+    columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]} />)
+  expect(screen.getByRole('table')).toHaveStyle({ width: '980px' })
+  expect(screen.getByRole('columnheader', { name: /Title/ })).toHaveStyle({ width: '660px' })
+  expect(screen.getByRole('cell', { name: 'A' })).not.toHaveStyle({ position: 'sticky' })
+})
+
 it('reserves the leading controls before sizing pinned fields, totals and the last divider', () => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)

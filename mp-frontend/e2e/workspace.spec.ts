@@ -1291,26 +1291,41 @@ test('dragging a whole section retains the fields, disclosure and color on its h
   const color = await heading.evaluate(shade)
   expect(color).not.toBe(initial)
   expect(await first.locator('[data-widget]').evaluate(shade)).toBe(body)
-  const grip = first.locator('[data-layout-position=section]')
-  await grip.press('Space')
+  const caption = heading.getByRole('heading').getByRole('button', { name: 'Summary' })
+  await expect(heading.locator('.tabler-icon-grip-vertical')).toHaveCount(0)
+  await expect(caption).toHaveCSS('cursor', 'grab')
+  await caption.press('Enter')
+  const rename = card.getByRole('textbox', { name: 'Section name' })
+  await expect(rename).toHaveValue('Summary')
+  await rename.press('Escape')
+  await caption.click()
+  await expect(rename).toBeFocused()
+  await rename.press('Escape')
+  await caption.press('Space')
   await page.keyboard.press('ArrowDown')
   await expect(sections.first()).toContainText('Lines')
   await page.keyboard.press('Escape')
   await expect(sections.first()).toContainText('Summary')
   await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
+  await expect(caption).toHaveCSS('cursor', 'grab')
   await first.locator('[aria-expanded=true]').first().click()
   await expect(first.locator('[data-placement=stage]')).not.toBeVisible()
   expect(await heading.evaluate(shade)).toBe(color)
-  const source = (await grip.boundingBox())!
+  const source = (await caption.boundingBox())!
   const target = (await lines.boundingBox())!
   await page.mouse.move(source.x + 8, source.y + 10)
   await page.mouse.down()
   await page.mouse.move(source.x + 8, target.y + target.height - 4, { steps: 15 })
   await expect(sections.first()).toContainText('Lines')
   await expect(lines.locator('[data-placement=name]')).toBeVisible()
+  await expect(lines.locator('[data-placement=name]')).toHaveCSS('cursor', 'grabbing')
+  await expect(page.locator('body')).toHaveCSS('cursor', 'grabbing')
   await page.mouse.up()
   await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
   await expect(first).toHaveAttribute('data-layout-section', '1')
+  await expect(rename).toHaveCount(0)
+  await expect(caption).toHaveCSS('cursor', 'grab')
+  await expect(page.locator('body')).toHaveCSS('cursor', 'default')
   await expect(first.locator('[data-placement=stage]')).not.toBeVisible()
   await expect(lines.locator('[data-placement=name]')).toBeVisible()
   await finishLayout(page)
@@ -1368,6 +1383,16 @@ test('layout keeps linear fields full width with small editable labels and acces
   await widget.click()
   await expect(page.getByRole('menuitemcheckbox', { name: 'Hide widget title' })).toBeChecked()
   await page.keyboard.press('Escape')
+  await expect(linear.locator('[data-layout-position=section]')).toHaveCount(0)
+  await section.locator('[data-layout-position=section]').press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect(card.locator('[data-layout-section]').first()).toHaveAttribute('data-section-kind', 'linear')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
+  await expect(linear).toHaveAttribute('data-layout-section', '1')
+  await widget.click()
+  await page.getByRole('menuitem', { name: 'Move down' }).click()
+  await expect(linear).toHaveAttribute('data-layout-section', '2')
   await section.locator('[data-layout-menu=section]').click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   await tools.getByRole('button', { name: 'Subject', pressed: false }).click()
@@ -1582,6 +1607,43 @@ test('transition input stays editable after failed preview and cancel is a separ
   await expect(card.getByRole('button', { name: 'Reopen' })).toBeVisible()
 })
 
+test('the view menu filters and restores columns without losing personal widths or pinning', async ({ page }) => {
+  const personal = { 'recordViews.Order': { columnLayouts: { table: [
+    { field: 'name', width: 213, pinned: 'left' }, { field: 'stage', width: 251 },
+  ] } } }
+  const snapshot = await columnWorkspace(page, {}, personal)
+  await page.goto('/crm/Order')
+  const subject = page.getByRole('columnheader', { name: /Subject/ })
+  await expect(subject).toHaveCSS('position', 'sticky')
+  const width = (await subject.boundingBox())!.width
+  await page.getByRole('tab', { name: 'Table' }).hover()
+  await page.getByRole('tablist', { name: 'Views' }).getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const popup = page.locator('[data-visible-fields]')
+  const search = popup.getByRole('textbox')
+  const name = popup.getByRole('button', { name: 'Subject', exact: true })
+  const stage = popup.getByRole('button', { name: 'Stage', exact: true })
+  await search.fill('subj')
+  await expect(stage).toHaveCount(0)
+  await name.click()
+  await expect(subject).toHaveCount(0)
+  await expect(name).toHaveAttribute('aria-pressed', 'false')
+  await search.clear()
+  await expect(stage).toBeDisabled()
+  await expect(popup.locator('[data-field-key]').first()).toHaveText('Stage')
+  expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['stage'] } } } })
+  await name.click()
+  await expect(name).toHaveAttribute('aria-pressed', 'true')
+  await expect(subject).toHaveCSS('position', 'sticky')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await expect(subject).toHaveCSS('position', 'sticky')
+  expect((await subject.boundingBox())!.width).toBe(width)
+  expect(snapshot.personal.values).toEqual(personal)
+  expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name', 'stage'] } } } })
+})
+
 test('save columns, favorite and select the default view, then delete it', async ({ page }) => {
   const snapshot = await columnWorkspace(page)
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
@@ -1730,6 +1792,39 @@ test('table totals use the complete filtered search and refresh outside the live
   await page.reload()
   await expect(totals).toContainText('Sum · 63.8 EUR')
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
+})
+
+test('the side card narrows the scroll area but only a window resize redistributes table columns', async ({ page }) => {
+  await page.setViewportSize({ width: 1560, height: 800 })
+  await page.goto('/crm/Order')
+  const table = page.locator('[data-table-frame] table').first()
+  const widths = () => table.getByRole('columnheader', { name: /Subject|Stage/ })
+    .evaluateAll(headers => headers.map(header => header.getBoundingClientRect().width))
+  const overflow = () => table.evaluate(grid => grid.parentElement!.scrollWidth - grid.parentElement!.clientWidth)
+  const first = table.getByRole('row', { name: /First/ })
+  await expect(first).toBeVisible()
+  await expect.poll(overflow).toBe(0)
+  const initial = await widths()
+  expect(initial).toHaveLength(2)
+  await first.click()
+  const panel = page.locator('[data-record-panel]')
+  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  await expect.poll(widths).toEqual(initial)
+  await expect.poll(overflow).toBe(650)
+  await panel.getByRole('separator', { name: 'Side panel width' }).press('ArrowLeft')
+  await expect.poll(overflow).toBe(658)
+  expect(await widths()).toEqual(initial)
+  expect(await table.evaluate(grid => {
+    const viewport = grid.parentElement!
+    viewport.scrollLeft = viewport.scrollWidth
+    return viewport.scrollLeft
+  })).toBe(658)
+  await page.setViewportSize({ width: 1440, height: 800 })
+  const resized = initial.map(width => width - 60)
+  await expect.poll(widths).toEqual(resized)
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(overflow).toBe(0)
+  expect(await widths()).toEqual(resized)
 })
 
 test('the last table column fills available space and grows with the scroll position at the right edge', async ({ page }) => {
@@ -3881,6 +3976,94 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await expect(table.getByText('Restricted')).toBeVisible()
 })
 
+test('related table menus save personal columns independently and preview shared columns in the layout', async ({ page }) => {
+  const owner = { ...schema, fields: { ...fields, people: peopleField } }
+  const customer = { ...schema, object: 'Person', fields: {
+    ...fields, hidden: { ...fields.name, settings: { label: 'Private', presentation: { list: false } } },
+  } }
+  const workspace = await columnWorkspace(page, {}, { mode: 'dark' })
+  const settings = { people: { relationView: 'table', tables: { Person: { columns: ['name', 'stage'] } } } }
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+      title: 'Details', sections: [{ title: 'Contacts', columns: 1 }], groups: [{
+        title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']], settings,
+      }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const table = page.getByRole('table', { name: 'People' })
+  const menu = page.getByRole('button', { name: 'Related table options' })
+  const modal = page.getByRole('dialog', { name: 'People' })
+  const expand = page.getByRole('button', { name: 'Expand People' })
+  const close = modal.getByRole('button', { name: 'Close', exact: true })
+  const columns = table.getByRole('columnheader').filter({ hasText: /\S/ })
+  async function hide(name: string) {
+    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+    const choices = page.locator('[data-visible-fields]')
+    await expect(choices.getByRole('button', { name: 'Private' })).toHaveCount(0)
+    await choices.getByRole('textbox').fill(name.slice(0, 3))
+    await choices.getByRole('button', { name, pressed: true }).click()
+    await expect(choices.getByRole('button', { name, pressed: false })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+  await expect(columns).toHaveText(['Subject', 'Stage'])
+  await menu.click()
+  await hide('Stage')
+  await expect(columns).toHaveText(['Subject'])
+  await expand.click()
+  await expect(columns).toHaveText(['Subject', 'Stage'])
+  await modal.getByRole('button', { name: 'Related table options' }).click()
+  await hide('Subject')
+  await expect(columns).toHaveText(['Stage'])
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
+  const advanced = page.getByRole('dialog', { name: 'Columns' })
+  await advanced.getByRole('button', { name: 'Column settings · Stage' }).click()
+  await expect(advanced.getByRole('combobox', { name: 'Column total' })).toHaveCount(0)
+  // A single column stretches to the viewport while it fits inside it.
+  await advanced.getByRole('textbox', { name: 'Width in pixels' }).fill('2180')
+  await advanced.getByRole('button', { name: 'Apply' }).click()
+  await expect(advanced).toHaveCount(0)
+  await expect(columns).toHaveCSS('width', '2180px')
+  await close.click()
+  await expect(columns).toHaveText(['Subject'])
+  expect(workspace.personal.values).toMatchObject({
+    mode: 'dark',
+    'relatedTable.Order.compact.people.Person.embedded': { columns: ['name'] },
+    'relatedTable.Order.compact.people.Person': { columns: ['stage'], widths: { stage: 2180 } },
+  })
+  await editLayout(page)
+  await expect(columns).toHaveText(['Subject', 'Stage'])
+  await expect(menu).toHaveCount(0)
+  await page.locator('[data-section-kind=table] [data-layout-menu=section]').click()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Expanded table' })).toHaveCount(0)
+  await hide('Subject')
+  await expect(columns).toHaveText(['Stage'])
+  await expand.click()
+  await expect(columns).toHaveText(['Subject', 'Stage'])
+  await menu.click()
+  await hide('Stage')
+  await expect(columns).toHaveText(['Subject'])
+  await close.click()
+  await expect(columns).toHaveText(['Stage'])
+  await expand.click()
+  await expect(columns).toHaveText(['Subject'])
+  await close.click()
+  await finishLayout(page, 'Cancel')
+  await expect(columns).toHaveText(['Subject'])
+  await page.reload()
+  await expect(columns).toHaveText(['Subject'])
+  await expand.click()
+  await expect(columns).toHaveText(['Stage'])
+  await expect(columns).toHaveCSS('width', '2180px')
+  expect(workspace.personal.revision).toBe(5)
+  expect(workspace.workspace.revision).toBe(3)
+})
+
 test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
@@ -4190,9 +4373,10 @@ test('a to-many table respects the field restriction on creation independently o
 
 test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
   iam.preferences = { mode: 'dark' }
+  let color = '#16a34a'
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+    { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, color, actions },
   ] } }))
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: { ...fields.name, update: false } },
@@ -4228,6 +4412,32 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(embedded).toBeVisible()
   const heading = section.getByRole('heading', { name: 'People' })
   await expect(heading.getByText('0', { exact: true })).toBeVisible()
+  const header = section.locator('[data-section-heading]')
+  const automatic = await header.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(automatic).not.toBe('rgba(0, 0, 0, 0)')
+  await section.locator('[data-layout-menu=section]').click()
+  await page.getByRole('menuitem', { name: 'Color', exact: true }).hover()
+  async function setColor(previous: string, next: string) {
+    await expect(page.getByRole('menuitemradio', { name: previous, exact: true })).toBeChecked()
+    await page.getByRole('menuitemradio', { name: next, exact: true }).click()
+  }
+  await setColor('Object color', 'No color')
+  await expect(header).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await setColor('No color', 'rose')
+  await expect(header).not.toHaveCSS('background-color', automatic)
+  await expect(header).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await setColor('rose', 'Object color')
+  await expect(header).toHaveCSS('background-color', automatic)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  // Returning from object settings in another tab refreshes the catalog.
+  // The layout is still a draft and must not cache the previous color.
+  color = 'yellow'
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await expect(header).not.toHaveCSS('background-color', automatic)
+  await expect(header).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(header).toHaveAttribute('style', /--color-yellow-500/)
+  const refreshed = await header.evaluate(el => getComputedStyle(el).backgroundColor)
   const corners = () => embedded.evaluate(element => {
     const wrapper = element.closest('[data-related-table]')!
     const style = getComputedStyle(wrapper)
@@ -4252,7 +4462,7 @@ test('adds a to-many table and creates a linked record with the version of the o
   await page.getByRole('menuitemcheckbox', { name: 'Hide widget title' }).click()
   await expect(section.getByRole('heading', { name: 'People' })).toHaveCount(1)
   await section.locator('[data-layout-menu=section]').click()
-  await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
   await page.getByRole('dialog', { name: 'Columns' }).getByRole('button', { name: 'Cancel' }).click()
   await section.getByText('People', { exact: true }).click()
@@ -4260,6 +4470,7 @@ test('adds a to-many table and creates a linked record with the version of the o
   await finishLayout(page)
   const table = card.getByRole('table', { name: 'People' })
   await expect(table).toBeVisible()
+  await expect(header).toHaveCSS('background-color', refreshed)
   expect(await corners()).toEqual(edited)
   const toggle = heading.getByRole('button', { name: 'People', exact: true })
   await toggle.click()
@@ -4477,6 +4688,51 @@ test('editing a reopened related node replaces a required link and preserves uns
   await expect.poll(() => revision === 5 && disposed()).toBe(true)
   await expect(subject).toHaveValue('Local change')
   await expect(card.getByRole('button', { name: 'Save draft' })).toBeEnabled()
+})
+
+test('card analytics table separates the reader selection from layout edits', async ({ page }) => {
+  const title = 'Order details'
+  const widget = { id: 'summary', object: 'Order', title, kind: 'table', op: 'count', fields: ['name'], currentRecord: true }
+  const layout = { revision: 'r', version: 1, fields: [], content: [{
+    title: 'Main', sections: [{ title, columns: 1 }], groups: [{
+      title: '', hideTitle: true, style: 'tile', width: 'full', labelWidth: 160, widget: 'analytics', analytics: widget, rows: [],
+    }],
+  }] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { schema, layout } })
+  })
+  await page.route('**/api/web/presentation/analytics', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ object: 'Order', kind: 'records', recordId: id })
+    return route.fulfill({ json: {
+      scope: { revision: 'r', cursor: 1, acl: 1, objects: ['Order'] },
+      records: { total: 1, items: [{ id, version: 1, values: { name: 'First', stage: 'new' } }] },
+    } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const section = page.locator('[data-section-kind=analytics]')
+  const table = section.getByRole('table', { name: title })
+  const stage = table.getByRole('columnheader', { name: 'Stage' })
+  async function toggleStage() {
+    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+    await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
+    await expect(stage).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+  await expect(table.getByRole('cell')).toHaveText('First')
+  await section.getByRole('button', { name: 'More · ' + title }).click()
+  await toggleStage()
+  await page.reload()
+  await expect(stage).toBeVisible()
+  await editLayout(page)
+  await expect(table.getByRole('cell')).toHaveText('First')
+  await expect(stage).toHaveCount(0)
+  await section.locator('[data-layout-menu=section]').click()
+  await toggleStage()
+  await finishLayout(page, 'Cancel')
+  await expect(stage).toBeVisible()
 })
 
 for (const current of [true, false]) test('publishes a ' + (current ? 'current' : 'related') + ' card metric scoped to the open record after reload', async ({ page }) => {

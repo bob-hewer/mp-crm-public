@@ -610,6 +610,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   const visibleOrder = useCallback((ids: string[]) => {
     setOrder(current => current.length === ids.length && current.every((item, index) => ids[index] === item) ? current : ids)
   }, [])
+  const listPane = useRef<HTMLDivElement>(null)
   const refreshing = useRef<Promise<void> | undefined>(undefined)
   const refresh = () => {
     // The list and the card can receive the same resync. Join their refresh
@@ -648,11 +649,11 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   if (!showList) return editor
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
-    {showList && <div className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
+    {showList && <div ref={listPane} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
       <Suspense fallback={<PendingRecordList item={item} schema={data.data} admin={admin} createAction={createAction} dark={dark} />}>
         {/* Restart the list on publication without discarding the card's local draft. */}
         <RecordList key={catalogRevision} panelOpen={opening?.mode === 'panel'} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
-          createInLane={createInLane}
+          listPane={listPane} createInLane={createInLane}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={section === 'record' ? visibleOrder : undefined} open={open} />
       </Suspense>

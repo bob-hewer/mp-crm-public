@@ -1,3 +1,4 @@
+import { PointerActivationConstraints } from '@dnd-kit/dom'
 import { KeyboardSensor, PointerSensor, type DragDropEventHandlers, type DragDropManager, type DragEndEvent } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { cloneElement, useCallback, type ReactElement, type ReactNode, type Ref } from 'react'
@@ -8,7 +9,7 @@ import type { Layout } from './schema'
 
 type Position = { tab: number; index: number } & ({ kind: 'widget' | 'section' } | { kind: 'row'; group: number })
 type Trigger = ReactElement<{
-  children?: ReactNode; className?: string; ref?: Ref<HTMLElement>; 'data-layout-position'?: Position['kind']; 'data-drop-slot'?: boolean
+  children?: ReactNode; className?: string; hidden?: boolean; ref?: Ref<HTMLElement>; 'data-layout-position'?: Position['kind']; 'data-drop-slot'?: boolean
 }>
 
 // The same check governs collision feedback and the eventual document edit.
@@ -76,6 +77,12 @@ export const layoutCollisions: DragDropEventHandlers['onCollision'] = (event, ma
 }
 
 const sensors = [PointerSensor, KeyboardSensor]
+// A plain click or Enter starts renaming. Require movement even when the
+// pointer started directly on the handle, where dnd-kit activates immediately.
+const sectionSensors = [
+  PointerSensor.configure({ activationConstraints: () => [new PointerActivationConstraints.Distance({ value: 5 })] }),
+  KeyboardSensor.configure({ keyboardCodes: { ...KeyboardSensor.defaults.keyboardCodes, start: ['Space'] } }),
+]
 
 // Plain rows drag by the grip. A full widget participates as a drop target
 // only, so a row can pass a linear block or a table without a second grip.
@@ -91,16 +98,17 @@ export function LayoutPosition({ kind, location, layout, main, order, children }
   const scope = kind + ':' + tab + ':' + parent
   // Section moves remap section numbers, keeping the anchor group's index.
   const key = kind === 'section' ? group : kind === 'row' ? page.groups[group].rows[location.row][0] : widgetKey(page, group)
-  const draggable = kind === 'section' || location.row !== undefined
+  const draggable = kind === 'section' ? !children.props.hidden : location.row !== undefined
   const { ref, handleRef, isDragSource, isDropTarget } = useSortable({
     id: 'position:' + scope + ':' + key, group: scope, index: order, data: { position },
-    sensors, disabled: { draggable: !draggable }, transition: { duration: 150 },
+    sensors: kind === 'section' ? sectionSensors : sensors, disabled: { draggable: !draggable }, transition: { duration: 150 },
     accept: item => compatible(layout, item.data.position, position, main),
   })
   const mount = useCallback((button: HTMLElement | null) => {
     ref(button?.closest(kind === 'row' ? '[data-layout-row]' : kind === 'section' ? '[data-layout-section]' : '[data-widget]') ?? null)
     handleRef(button)
   }, [ref, handleRef, kind])
+  if (!draggable && kind === 'section') return cloneElement(children, { ref: mount })
   // The sortable preview needs the widget element for reordering. Keep
   // dnd-kit's disabled activator off the widget and its interactive content.
   if (!draggable) return cloneElement(children, { ref }, <span hidden ref={handleRef} />, children.props.children)

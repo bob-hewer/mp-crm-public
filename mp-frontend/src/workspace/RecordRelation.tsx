@@ -20,14 +20,15 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { expandedTable, label, relationModes, taskRequests, type RelationMode } from './schema'
+import { label, personalRelationTable, relationModes, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
 import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
 import { publishedViewSettings } from './record-view-settings'
 import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
-import { useRelationColumns } from './useRelationColumns'
+import { useRelationColumns, useRelationPreference } from './useRelationColumns'
+import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
 import { useRelationSelection } from './useRelationSelection'
 import { editableColumn, useRelationCell } from './useRelationCell'
@@ -297,14 +298,20 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     mode === 'table' || (mode === 'kanban' ? groups.length > 0 : schema.views?.calendarEnabled !== false)) : ['table']
   const mode = modes.includes(selected) ? selected : modes[0]
   const showTable = mode === 'table'
-  const preference = expanded && subject ? table?.preference : undefined
+  const personal = !!subject && showTable && !props.onTableChange && !props.relationSection?.edit
+  const preference = useRelationPreference(personal ? props.relationScope : undefined, props.name, object, expanded,
+    personal ? table?.preference : undefined)
   const workspace = useQuery({ ...workspaceQuery(subject), enabled: !!preference || !showTable })
   const catalog = useQuery({ ...catalogQuery(subject, locale), enabled: mode === 'kanban', refetchOnMount: false })
+  // An unfiltered polymorphic table has no single object color. Keep the
+  // resolved color out of the layout so a catalog refresh updates old cards.
+  const target = filter || (field.targets?.length === 1 ? field.targets[0] : undefined)
+  const catalogItem = catalog.data?.items.find(entry => entry.object === target)
   const snapshot = workspace.isError ? undefined : workspace.data
   const shared = snapshot?.workspace.values['recordViews.' + object]
   const tabs = !showTable ? publishedViewSettings.safeParse(shared).data?.tabs : undefined
-  const settings = showTable && preference && snapshot && table
-    ? expandedTable(table, snapshot.personal.values['relatedTable.' + preference]) : table
+  const settings = preference && snapshot
+    ? personalRelationTable(table ?? {}, snapshot.personal.values[preference], expanded) : table
   const selection = useRelationColumns(showTable ? schema : undefined, settings, expanded)
   const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, showTable, end: window?.end,
     members: polymorphic && filter ? values.filter(value => value.object === filter) : values })
@@ -359,7 +366,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
     const group = tabs?.board?.groupBy ?? schema.views?.kanbanField ?? schema.pipelines?.[0]?.field ?? groups[0]
     if (mode === 'kanban' && groups.includes(group)) {
-      return <Board {...common} editCatalog={canEditMetadata(snapshot)} item={catalog.data?.items.find(entry => entry.object === object)}
+      return <Board {...common} editCatalog={canEditMetadata(snapshot)} item={catalogItem}
         options={{ ...tabs?.board, groupBy: group, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs?.board?.boardOrder }} />
     }
     if (mode === 'calendar' && (tabs?.calendar?.calendar || schema.views?.scheduleStartField && defaultMapping(schema))) {
@@ -380,6 +387,12 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
     {!edit.active && pick && <RelationTableActions appearance={action} pick={pick} create={schema && createMember?.(schema)}
       attachLabel={t('attachRelation')} createLabel={t('create')} moreLabel={t('relationActions')} />}
+    {!edit.active && schema && showTable && expanded && props.onTableChange &&
+      <RelationTableMenu dark={dark} csrfToken={csrfToken} schema={schema} expanded settings={table}
+        change={next => props.onTableChange?.(object, next)} />}
+    {!edit.active && schema && preference && subject &&
+      <PersonalRelationMenu key={preference} subject={subject} preference={preference} dark={dark}
+        csrfToken={csrfToken} schema={schema} expanded={expanded} settings={table} />}
     {expanded && <ButtonControl appearance={action} iconOnly leading={<IconX />}
       disabled={edit.active} label={t('close')} onClick={close} />}
   </div>
@@ -440,5 +453,6 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
   </Modal>
   const panel = <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
-  return section ? <CardSection {...section} dark={dark} count={count} actions={heading}>{panel}</CardSection> : panel
+  return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}
+    dark={dark} count={count} actions={heading}>{panel}</CardSection> : panel
 }

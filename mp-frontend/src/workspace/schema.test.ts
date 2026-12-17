@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { arrows, elapsed, stageWindow } from '../ui/card/card-stages'
 import {
-  catalog, describeLayout, display, expandedTable, parseLayout, recordSchema, relationColumns, relationModes,
+  catalog, describeLayout, display, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
   translateCatalog, translateSchema,
 } from './schema'
 
@@ -22,11 +22,14 @@ it('keeps the configured order of available expanded views, even without a table
 
 it('merges personal expanded columns and widths without altering shared criteria or inline settings', () => {
   const shared = { columns: ['name'], expandedColumns: ['name', 'day'], expandedWidths: { day: 150 }, filter: { op: 'eq' } }
-  const resized = expandedTable(shared, { widths: { name: 368 } })
+  const resized = personalRelationTable(shared, { widths: { name: 368 } }, true)
   expect(resized).toEqual({ ...shared, expandedWidths: { day: 150, name: 368 } })
-  expect(expandedTable(shared, { columns: [] })).toEqual({ ...shared, expandedColumns: [] })
-  expect(expandedTable(shared, { columns: ['day'], filter: {} })).toBe(shared)
-  expect(expandedTable(shared, { widths: { day: 0 } })).toBe(shared)
+  expect(personalRelationTable(shared, { columns: [] }, true)).toEqual({ ...shared, expandedColumns: [] })
+  expect(personalRelationTable(shared, { columns: ['day'], widths: { day: 156 } }, false)).toEqual({
+    ...shared, columns: ['day'], widths: { day: 156 },
+  })
+  expect(personalRelationTable(shared, { columns: ['day'], filter: {} }, false)).toBe(shared)
+  expect(personalRelationTable(shared, { widths: { day: 0 } }, true)).toBe(shared)
   expect(shared.expandedWidths).toEqual({ day: 150 })
 })
 

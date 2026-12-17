@@ -8,10 +8,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import * as live from '../record-live'
 import type { RecordProjection, RecordRequestError } from '../records'
+import * as sectionView from '../ui/card/CardSection'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
-import { LayoutFieldActions, LayoutTools, SectionDialog } from './LayoutTools'
+import { LayoutFieldActions, LayoutTools, RelationTableMenu, SectionDialog } from './LayoutTools'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
@@ -21,7 +22,7 @@ import { recordOpening, useWorkspacePreferences } from './preferences'
 import { usePersonalDocument } from './record-view-settings'
 import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
-import { useRelationColumns } from './useRelationColumns'
+import { useRelationColumns, useRelationPreference } from './useRelationColumns'
 import { useTaskHeader } from './useTaskHeader'
 
 const field = (name: string) => ({
@@ -757,6 +758,7 @@ async function editRelations(layout: Layout, group: number, relation: 'many' | '
   if (fieldName) await click(layout[0].groups[group].settings?.tracks?.relationView === 'table' ? 'Section' : 'Field menu · ' + fieldName)
   return {
     get groups() { return latest[0].groups },
+    get sections() { return latest[0].sections },
     openField: () => click('Section'),
   }
 }
@@ -911,6 +913,62 @@ it('gives a legacy single collection one visible-fields menu and the target obje
   expect(await screen.findByRole('button', { name: 'Artists', pressed: true })).toBeVisible()
 })
 
+it.each([
+  { targets: ['Track'], relation: 'many', automatic: true },
+  { targets: ['Track'], relation: 'parents', automatic: true },
+  { targets: ['Track', 'Artist'], relation: 'parents', automatic: false },
+])('follows catalog changes for a table with an unambiguous target ($relation $targets)', async ({ targets, relation, automatic }) => {
+  const model = { ...schema, fields: { ...schema.fields, tracks: {
+    ...field('tracks'), type: 'relation_many', multiple: true, relation, targets,
+    attributes: [{ key: 'id', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const widget = { ...blank(0, 'relations'), rows: [['tracks']] }
+  setPlacement(widget, 'tracks', { relationView: 'table' })
+  const content: Layout = [{ title: 'Details', sections: [{ title: 'Songs', columns: 1 }], groups: [widget] }]
+  const client = new QueryClient()
+  const catalog = (color?: string) => client.setQueryData(['crm', 'catalog', undefined], { revision: 'r1', items: [
+    { object: 'Album', color: 'red' }, { object: 'Track', color }, { object: 'Artist', color: 'violet' },
+  ] })
+  catalog('#16a34a')
+  // The DOM emulator does not parse color-mix. Observe the input to the real heading renderer.
+  const renderSection = vi.spyOn(sectionView, 'CardSection')
+  const heading = () => renderSection.mock.calls.filter(([props]) => props.title === 'Songs').at(-1)?.[0]
+  try {
+    mount(url => url === compact ? response(content, 1, model) : Response.json(tracks),
+      false, row, model, undefined, false, undefined, client)
+    await screen.findByRole('button', { name: 'Songs' })
+    if (!automatic) {
+      expect(heading()).toHaveProperty('color', undefined)
+      await userEvent.click(screen.getByRole('combobox', { name: 'Object type' }))
+      await userEvent.click(await screen.findByRole('option', { name: 'Track' }))
+    }
+    expect(heading()).toHaveProperty('color', '#16a34a')
+    catalog('emerald')
+    await waitFor(() => expect(heading()).toHaveProperty('color', 'emerald'))
+    catalog()
+    await waitFor(() => expect(heading()).toHaveProperty('color', undefined))
+  } finally {
+    renderSection.mockRestore()
+  }
+})
+
+it.each([
+  [undefined, 'Object color', 'No color', 'neutral'],
+  ['neutral', 'No color', 'emerald', 'emerald'],
+  ['emerald', 'emerald', 'Object color', undefined],
+] as const)('changes the table section tint from %s (%s) to %s', async (color, previous, next, saved) => {
+  vi.stubGlobal('fetch', async () => Response.json(tracks))
+  const widget = { ...blank(0, 'relations'), rows: [['tracks']] }
+  setPlacement(widget, 'tracks', { relationView: 'table' })
+  const editor = await editRelations([{ title: 'Music', sections: [{ title: 'Songs', columns: 1, color }],
+    groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  await userEvent.hover(await screen.findByRole('menuitem', { name: 'Color' }))
+  expect(await screen.findByRole('menuitemradio', { name: previous })).toBeChecked()
+  await userEvent.click(screen.getByRole('menuitemradio', { name: next }))
+  if (saved) expect(editor.sections?.[0].color).toBe(saved)
+  else expect(editor.sections?.[0]).not.toHaveProperty('color')
+})
+
 it('keeps a single multi-relation field in its section without a nested disclosure', async () => {
   const model = { ...schema, fields: { ...schema.fields, tracks: {
     ...field('tracks'), type: 'relation_many', multiple: true, relation: 'many', targets: ['Track'], settings: { label: 'Artists' },
@@ -1048,6 +1106,27 @@ const artists = { ...schema, object: 'Artist', fields: {
   hidden: { ...field('hidden'), settings: { presentation: { list: false } } }, manager: artistLink,
 } }
 
+it('scopes personal relation columns by layout, target and size while retaining imported keys', async () => {
+  const client = new QueryClient()
+  const initialProps = { scope: 'Album.compact', target: 'Track', expanded: true, imported: undefined as string | undefined }
+  const { result, rerender } = renderHook(({ scope, target, expanded, imported }) =>
+    useRelationPreference(scope, 'tracks', target, expanded, imported), {
+    initialProps, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  expect(result.current).toBe('relatedTable.Album.compact.tracks.Track')
+  rerender({ ...initialProps, scope: 'Album.detail', target: 'Recording', expanded: false })
+  expect(result.current).toBe('relatedTable.Album.detail.tracks.Recording.embedded')
+  const imported = '9c62ff67-fda6-419b-bd63-619d5959c205'
+  rerender({ ...initialProps, imported })
+  expect(result.current).toBe('relatedTable.' + imported)
+  const long = { ...initialProps, scope: 'A'.repeat(120) + '.compact', target: 'B'.repeat(100) }
+  rerender(long)
+  await waitFor(() => expect(result.current).toMatch(/^relatedTable\.[0-9a-f]{64}$/))
+  const base = result.current
+  rerender({ ...long, expanded: false })
+  expect(result.current).toBe(base + '.embedded')
+})
+
 it('projects imported to-one columns with prefixed read-only attributes from the current target schema', async () => {
   const fetch = vi.fn(async (_url: string) => Response.json(artists))
   vi.stubGlobal('fetch', fetch)
@@ -1107,6 +1186,22 @@ it('lets an administrator add a related field without an imported column path', 
   expect(editor.groups[0].settings?.tracks.tables?.Track?.columns).toEqual(['title', 'artist.balance'])
 })
 
+it('keeps linked fields available after hiding them in the same column menu', async () => {
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/Track/schema') ? tracks : artists))
+  const widget = { ...blank(0), rows: [['tracks']] }
+  const settings = { columns: ['title', 'artist.hidden', 'artist.balance'], widths: { 'artist.balance': 208 } }
+  setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
+  const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
+  await command('Visible fields')
+  await click('Artist · Fee')
+  expect(editor.groups[0].settings?.tracks.tables?.Track).toMatchObject({
+    columns: ['title', 'artist.hidden'], widths: settings.widths, expandedColumns: settings.columns,
+  })
+  expect(screen.getByRole('button', { name: 'Artist · Fee', pressed: false })).toBeVisible()
+  await click('Artist · Fee')
+  expect(editor.groups[0].settings?.tracks.tables?.Track).toMatchObject(settings)
+})
+
 it('edits imported table columns independently and retains inaccessible paths, criteria and hidden widths', async () => {
   vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/Track/schema') ? tracks : artists))
   const widget = { ...blank(0), rows: [['tracks']] }
@@ -1124,7 +1219,15 @@ it('edits imported table columns independently and retains inaccessible paths, c
   expect(compact.queryByRole('combobox', { name: 'Column total' })).toBeNull()
   fill('Width in pixels', '240')
   await userEvent.click(compact.getByRole('button', { name: 'Apply' }))
-  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Expanded table' }))
+  expect(screen.queryByRole('menuitemcheckbox', { name: 'Expanded table' })).toBeNull()
+  await userEvent.keyboard('{Escape}')
+  const updated = editor.groups[0].settings?.tracks.tables?.Track
+  expect(updated).toEqual({ ...settings, widths: { ...settings.widths, 'artist.balance': 240 } })
+  const change = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <RelationTableMenu dark={false} schema={tracks} csrfToken="csrf" expanded settings={updated} change={change} />
+  </QueryClientProvider></I18nProvider>)
+  await click('Related table options')
   await command('Columns')
   const expanded = within(await screen.findByRole('dialog', { name: 'Columns' }))
   await userEvent.click(expanded.getByRole('button', { name: 'Column settings · Artist · Name' }))
@@ -1132,7 +1235,7 @@ it('edits imported table columns independently and retains inaccessible paths, c
   await userEvent.click(expanded.getByRole('button', { name: 'Reset column' }))
   await userEvent.click(expanded.getByRole('checkbox', { name: 'Artist · Fee' }))
   await userEvent.click(expanded.getByRole('button', { name: 'Apply' }))
-  expect(editor.groups[0].settings?.tracks.tables?.Track).toEqual({
+  expect(change.mock.calls[0][0]).toEqual({
     ...settings, widths: { ...settings.widths, 'artist.balance': 240 },
     expandedColumns: ['artist.title', 'title', 'artist.balance'], expandedWidths: {},
   })
@@ -1183,7 +1286,7 @@ it.each(['denied', 'outdated'])('keeps imported widths when the related schema i
   fill('Width in pixels', '215')
   await userEvent.click(columns.getByRole('button', { name: 'Apply' }))
   expect(editor.groups[0].settings?.tracks.tables?.Track).toEqual({
-    columns: settings.columns, widths: { 'artist.balance': 208, title: 215 },
+    columns: settings.columns, widths: { 'artist.balance': 208, title: 215 }, expandedWidths: settings.widths,
   })
 })
 

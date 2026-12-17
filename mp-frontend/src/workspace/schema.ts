@@ -117,7 +117,7 @@ const labelPixels = z.int().min(64).max(320)
 export { totalOperation }
 const tableColumns = z.string().array().max(1000).refine(keys => new Set(keys).size === keys.length)
 const tableWidths = z.record(z.string(), z.int().min(40).max(4096))
-const personalTable = z.strictObject({
+export const personalTable = z.strictObject({
   columns: tableColumns.optional(),
   widths: tableWidths.optional(),
 })
@@ -142,10 +142,15 @@ export function relationModes(table?: RelationTable): RelationMode[] {
   return views?.length ? views : ['table']
 }
 
-export function expandedTable(table: RelationTable, override: unknown): RelationTable {
+export function personalRelationTable(table: RelationTable, override: unknown, expanded: boolean): RelationTable {
   const personal = personalTable.safeParse(override)
   if (!personal.success) return table
   const { columns, widths } = personal.data
+  if (!expanded) return {
+    ...table,
+    columns: columns ?? table.columns,
+    widths: widths ? { ...table.widths, ...widths } : table.widths,
+  }
   return {
     ...table,
     expandedColumns: columns ?? table.expandedColumns,

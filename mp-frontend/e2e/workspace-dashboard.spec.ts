@@ -1,11 +1,11 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
 const revision = 'a'.repeat(64)
 const object = 'Deal'
 const scope = { revision, cursor: 9, acl: 1, objects: [object] }
 
-test('dashboard saves a resized metric, uses its server drilldown and keeps desktop geometry after a narrow view', async ({ iam, page }) => {
-  iam.state = 'authenticated'
+async function dashboardDeals(page: Page) {
   await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
@@ -16,9 +16,17 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
     object, revision, titleField: 'name', maxHops: 2, fields: {
       name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Name' },
         attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
+      city: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'City' },
+        attributes: [{ key: 'city', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
     },
   } }))
+}
+
+test('dashboard saves a resized metric, uses its server drilldown and keeps desktop geometry after a narrow view', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await dashboardDeals(page)
   const drilldown = { search: 'Echo', filter: { field: 'name', op: 'eq', value: 'Echo Studios' } }
+  const drilldownFields: string[][] = []
   await page.route('**/api/web/presentation/analytics', async route => {
     const body = route.request().postDataJSON()
     expect(body.object).toBe(object)
@@ -29,8 +37,9 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
     }
     expect(body.kind).toBe('records')
     expect(body.query).toMatchObject(drilldown)
+    drilldownFields.push(body.query.fields)
     await route.fulfill({ json: { scope, records: { items: [
-      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name: 'Echo Studios' } },
+      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name: 'Echo Studios', city: body.query.fields.includes('city') ? 'Paris' : undefined } },
     ] } } })
   })
   await page.setViewportSize({ width: 1400, height: 900 })
@@ -73,8 +82,21 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await button('More · Quotes').click()
   await page.getByRole('menuitem', { name: 'Expand' }).click()
   await page.getByRole('dialog').getByText('1', { exact: true }).click()
-  await expect(page.getByRole('row').filter({ hasText: 'Echo Studios' })).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: 'Echo Studios' })
+  await expect(row).toBeVisible()
+  await page.getByRole('button', { name: 'More', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.getByRole('textbox', { name: 'Find a field' }).fill('cit')
+  await page.getByRole('button', { name: 'City' }).click()
+  await expect(row).toContainText('Paris')
+  expect(drilldownFields[0]).toEqual(['name'])
+  expect(drilldownFields.at(-1)).toEqual(['name', 'city'])
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu', { name: 'Visible fields' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await button('Close').press('Escape')
+  await expect(row).toHaveCount(0)
   await button('Close').click()
   await page.setViewportSize({ width: 1400, height: 900 })
   await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(before.width + 60)
@@ -84,20 +106,72 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await expect(page.getByRole('tab', { name: 'Sales' })).toHaveCount(0)
 })
 
+test('table columns in the widget and expanded view edit the same personal dashboard draft', async ({ iam, page }) => {
+  iam.state = 'authenticated'
+  await dashboardDeals(page)
+  const widget = { id: 'rows', object, title: 'Recent deals', kind: 'table', op: 'count', fields: ['name'],
+    search: 'Echo', x: 0, y: 0, w: 6, h: 9 }
+  const dashboard = { tabs: [{ id: 'home', title: 'Home', widgets: [widget] }], startTab: 'home' }
+  const shared = { formatVersion: 1, revision: 1, values: { dashboard } }
+  const snapshot = { workspace: shared, personal: { revision: 0, values: {} }, canManage: true }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: snapshot }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const { workspaceRevision, revision, values } = route.request().postDataJSON()
+    expect({ workspaceRevision, revision }).toEqual({ workspaceRevision: 1, revision: 0 })
+    expect(values.dashboard.tabs[0].widgets).toEqual([{ ...widget, fields: ['city'] }])
+    snapshot.personal = { revision: 1, values }
+    return route.fulfill({ json: snapshot })
+  })
+  await page.route('**/api/web/presentation/analytics', route => {
+    const { query } = route.request().postDataJSON()
+    expect(query).toMatchObject({ search: 'Echo', includeTotal: true })
+    const city = query.fields.includes('city') ? 'Paris' : undefined
+    const name = query.fields.includes('name') ? 'Echo Studios' : undefined
+    return route.fulfill({ json: { scope, records: { total: 1, items: [
+      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name, city } },
+    ] } } })
+  })
+  await page.goto('/crm/dashboard')
+  const table = page.getByRole('table', { name: 'Recent deals' })
+  const more = page.getByRole('button', { name: 'More · Recent deals' })
+  const visible = page.getByRole('menuitem', { name: 'Visible fields' })
+  const menu = page.getByRole('menu', { name: 'Visible fields' })
+  const city = menu.getByRole('button', { name: 'City' })
+  const dismiss = async () => {
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+  await expect(table.getByRole('cell')).toHaveText('Echo Studios')
+  await more.click()
+  await visible.hover()
+  await expect(city).toHaveAttribute('aria-pressed', 'false')
+  await city.click()
+  await expect(table.getByRole('cell')).toHaveText(['Echo Studios', 'Paris'])
+  await expect(city).toHaveAttribute('aria-pressed', 'true')
+  await dismiss()
+  await expect(page.getByText('Customize for me', { exact: true })).toBeVisible()
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Expand' }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByRole('button', { name: 'More · Recent deals' }).click()
+  await visible.hover()
+  await menu.getByRole('button', { name: 'Name' }).click()
+  await expect(modal.getByRole('cell')).toHaveText('Paris')
+  await expect(city).toBeDisabled()
+  await dismiss()
+  await modal.getByRole('button', { name: 'Close' }).click()
+  await expect(table.getByRole('cell')).toHaveText('Paris')
+  expect(snapshot.personal.revision).toBe(0)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => snapshot.personal.revision).toBe(1)
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  await page.reload()
+  await expect(table.getByRole('cell')).toHaveText('Paris')
+})
+
 test('a compact table pages by cursor and starts at the first row after changing size', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
-    socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
-  }))
-  await page.route('**/api/web/records', route => route.fulfill({ json: {
-    revision, items: [{ object, navigation: true, label: 'Deals', actions: ['read'] }],
-  } }))
-  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object, revision, titleField: 'name', maxHops: 2, fields: {
-      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Name' },
-        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
-    },
-  } }))
+  await dashboardDeals(page)
   const widgets = [{ id: 'rows', object, title: 'Recent deals', kind: 'table', op: 'count', fields: ['name'], x: 0, y: 0, w: 6, h: 9 }]
   const dashboard = { tabs: [{ id: 'home', title: 'Home', widgets }], startTab: 'home' }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {

@@ -32,7 +32,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
   columns: (RecordColumns<RecordRow>[number] & { id: string; sortAttribute?: string })[]
-  viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout'>
+  viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout' | 'columnPane'>
   query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
 }
 

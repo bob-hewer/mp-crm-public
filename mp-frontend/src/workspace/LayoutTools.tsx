@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { colorIconLabels } from '../ui/ColorIconField'
 import { catalogColors, colorAccent } from '../ui/catalog-colors'
+import { ActionMenu } from '../ui/ActionMenu'
 import { ButtonControl } from '../ui/ActionControls'
 import { itemClasses, popup } from '../ui/ChoiceControls'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -23,12 +24,15 @@ import {
 } from './card-layout-model'
 import { cleanRows, relationBlock, sectionRows, showField, tiles } from './layout-rows'
 import { addRelationSection, appendSection, availableRelations, removeRelationSection, sectionKind, tableField } from './layout-relations'
+import type { CardAnalytics } from './dashboard-source'
 import { WidgetSettings } from './DashboardSettings'
 import { Filter } from './Filter'
-import { ColumnSettings, SortDialog } from './RecordListDialogs'
-import { label, objectKey, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
+import { ColumnSettings, SortDialog, VisibleColumns } from './RecordListDialogs'
+import { label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
-import { useRelationColumns } from './useRelationColumns'
+import { setRelationColumns, useRelationColumns, type RelationPreference } from './useRelationColumns'
+import { usePersonalDocument } from './record-view-settings'
+import { useWorkspacePreferences } from './preferences'
 
 export type LayoutToolsProps = Screen & {
   layout: Layout; location: Location; capacity: number; main: boolean; kind: 'main' | 'section' | 'widget'
@@ -41,6 +45,7 @@ const row = itemClasses({ ...defaultAppearance, size: 'sm', fontSize: 'sm' }) +
   ' gap-2 outline-none data-disabled:cursor-default data-disabled:opacity-50'
 const surface = popup + ' min-w-52 outline-none'
 const separator = <Menu.Separator className="my-1 h-px bg-divider" />
+const sectionColors = ['object', 'neutral', ...catalogColors.filter(key => key !== 'neutral')] as const
 
 function Submenu({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
   const portal = useContext(ControlPortalContext)
@@ -85,6 +90,107 @@ function toMany(relation?: string) {
   return relation === 'many' || relation === 'parents'
 }
 
+type WidgetColumnProps = { dark: boolean; widget: CardAnalytics; change: (fields: string[]) => void }
+
+function AnalyticsColumns({ dark, widget, change }: WidgetColumnProps) {
+  const { t, i18n } = useLabels(dark)
+  const source = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), refetchOnMount: false })
+  if (source.isError) return <Menu.Item className={row} onClick={() => void source.refetch()} closeOnClick={false}>{t('retry')}</Menu.Item>
+  if (!source.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  return <VisibleColumns dark={dark} schema={source.data} available={listFields(source.data)}
+    fields={widget.fields ?? []} change={change} />
+}
+
+export function AnalyticsTableMenu(props: WidgetColumnProps) {
+  const { t, action } = useLabels(props.dark)
+  const label = t('more') + ' · ' + props.widget.title
+  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label} />}
+    items={[{ id: 'fields', content: <AnalyticsColumns {...props} /> }]} />
+}
+
+type ColumnOptionsProps = Screen & {
+  settings?: RelationTable
+  expanded: boolean
+  personal?: boolean
+  change: (next: RelationTable, resized?: boolean) => void
+}
+
+function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, change }: ColumnOptionsProps) {
+  const { t } = useLabels(dark)
+  const [editing, configure] = useState<'columns' | 'filter' | 'sort'>()
+  const [include, chooseLink] = useState('')
+  const [initial] = useState(() => expanded ? settings?.expandedColumns ?? settings?.columns : settings?.columns)
+  const columns = useRelationColumns(schema, settings, expanded, include, initial)
+  const close = () => configure(undefined)
+  if (!columns || columns.loading) return <ShellLoading>{t('loading')}</ShellLoading>
+  const source = { ...schema, fields: columns.fields }
+  return <>
+    <VisibleColumns dark={dark} schema={source} fields={columns.columns} available={columns.available}
+      disabled={!columns.available.length} change={fields => change(setRelationColumns(settings, expanded, columns, fields))} />
+    <Menu.Item className={row} disabled={!columns.available.length} closeOnClick={false}
+      onClick={() => configure('columns')}>{t(columns.available.length ? 'columns' : 'noFields')}</Menu.Item>
+    {!!columns.links.length && <Options title={t('relatedColumnSource')} items={['$local', ...columns.links]}
+      value={columns.links.includes(include) ? include : '$local'}
+      display={key => key === '$local' ? t('localColumns') : label(key, columns.fields[key])} change={chooseLink} />}
+    {columns.failed && <>
+      <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
+      <Menu.Item className={row} closeOnClick={false} onClick={columns.retry}>{t('retry')}</Menu.Item>
+    </>}
+    {!expanded && !personal && <>
+      <Menu.Item className={row} closeOnClick={false} onClick={() => configure('filter')}>{t('filter')}</Menu.Item>
+      <Menu.Item className={row} closeOnClick={false} onClick={() => configure('sort')}>{t('sortOrder')}</Menu.Item>
+      {editing === 'filter' && <Filter dark={dark} csrfToken={csrfToken} schema={schema} value={settings?.filter}
+        onClose={close} onApply={filter => {
+          change({ ...settings, filter: filter && z.record(z.string(), z.json()).parse(filter) })
+          close()
+        }} />}
+      {editing === 'sort' && <SortDialog dark={dark} csrfToken={csrfToken} schema={schema}
+        available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
+        close={close} apply={sort => { change({ ...settings, sort: sort && [...sort] }); close() }} />}
+    </>}
+    {editing === 'columns' && <ColumnSettings dark={dark} csrfToken={csrfToken} schema={source}
+      available={columns.available} fields={columns.columns} relatedTable canEditTotals={!personal}
+      settings={personal ? {} : { totals: settings?.totals }} close={close}
+      styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
+      apply={(fields, styles, patch) => {
+        change(setRelationColumns(settings, expanded, columns, fields, styles, patch.totals), true)
+        close()
+      }} />}
+  </>
+}
+
+export function RelationTableMenu(props: ColumnOptionsProps) {
+  const { t, action } = useLabels(props.dark)
+  const label = t('relatedTableOptions')
+  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label} />}
+    items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} />
+}
+
+export function PersonalRelationMenu({ subject, preference, settings, ...props }: Omit<ColumnOptionsProps, 'change' | 'personal'> & {
+  subject: string; preference: RelationPreference
+}) {
+  const { t, problem, action } = useLabels(props.dark)
+  const workspace = useWorkspacePreferences(subject, props.csrfToken)
+  const document = usePersonalDocument(preference, personalTable, workspace)
+  const failure = document.failure ?? workspace.read.error
+  if (failure) return <>
+    <Alert dark={props.dark} tone="error" title={problem(failure)} />
+    <ButtonControl label={t('reload')} appearance={action} onClick={() => void document.reload()} />
+  </>
+  if (!workspace.read.data) return null
+  return <RelationTableMenu {...props} personal settings={personalRelationTable(settings ?? {}, document.current, props.expanded)}
+    change={(table, resized) => {
+      const columns = props.expanded ? table.expandedColumns : table.columns
+      let widths = document.current?.widths
+      if (resized) {
+        const sizes = props.expanded ? table.expandedWidths : table.widths
+        const base = props.expanded ? settings?.expandedWidths ?? settings?.widths : settings?.widths
+        widths = Object.fromEntries(Object.entries(sizes ?? {}).filter(([key, width]) => width !== base?.[key]))
+      }
+      document.setDraft({ columns, ...(widths && Object.keys(widths).length ? { widths } : {}) })
+    }} />
+}
+
 function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear }: Screen & {
   name: string; widget: LayoutGroup; change: (settings?: Placement) => void; linear: boolean
 }) {
@@ -94,22 +200,15 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
   const view = linear ? 'tags' : options.relationView ?? (widget.widget === 'relations' ? 'rows' : 'tags')
   const targets = field.targets ?? []
   const [selected, select] = useState('')
-  const [editing, configure] = useState<'columns' | 'filter' | 'sort'>()
-  const [expanded, expand] = useState(false)
   const target = targets.includes(selected) ? selected : targets[0] ?? ''
   const table = toMany(field.relation) && view === 'table'
   const available = objectKey.safeParse(target).success
   const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available })
-  const [include, chooseLink] = useState('')
-  const settings = options.tables?.[target]
-  const columns = useRelationColumns(table && available && !source.isError ? source.data : undefined, settings, expanded, include)
-  const close = () => configure(undefined)
   function applyTable(next: RelationTable) {
     const tables = { ...options.tables }
     if (Object.values(next).some(value => value !== undefined)) tables[target] = next
     else delete tables[target]
     change({ ...options, tables: Object.keys(tables).length ? tables : undefined })
-    close()
   }
   return <>
     {!linear && !table && <Options title={t('relationView')} items={['rows', 'tags'] as const} display={t}
@@ -118,62 +217,14 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
       change={allowAdd => change({ ...options, allowAdd })} />
     {table && <>
       {targets.length > 1 && <Options title={t('relatedObject')} items={targets} value={target} display={key => key}
-        change={target => { select(target); expand(false); chooseLink('') }} />}
-      <Check title={t('expandedTable')} checked={expanded} change={expand} />
+        change={select} />}
       {separator}
       {!available ? <p>{t('noFields')}</p> : source.isError ? <>
         <Alert dark={dark} tone="error" title={problem(source.error)} />
         <Menu.Item className={row} closeOnClick={false} onClick={() => void source.refetch()}>{t('retry')}</Menu.Item>
-      </> : !columns || columns.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
-        <Menu.Item className={row} disabled={!columns.available.length} closeOnClick={false}
-          onClick={() => configure('columns')}>{t(columns.available.length ? 'columns' : 'noFields')}</Menu.Item>}
-      {!!columns?.links.length && source.data &&
-        <Options title={t('relatedColumnSource')} items={['$local', ...columns.links]}
-          value={columns.links.includes(include) ? include : '$local'}
-          display={key => key === '$local' ? t('localColumns') : label(key, columns.fields[key])} change={chooseLink} />}
-      {columns?.failed && <>
-        <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
-        <Menu.Item className={row} closeOnClick={false} onClick={columns.retry}>{t('retry')}</Menu.Item>
-      </>}
-      {columns && source.data && <>
-        <Menu.Item className={row} closeOnClick={false} onClick={() => configure('filter')}>{t('filter')}</Menu.Item>
-        <Menu.Item className={row} closeOnClick={false} onClick={() => configure('sort')}>{t('sortOrder')}</Menu.Item>
-        {editing === 'filter' && <Filter dark={dark} csrfToken={csrfToken} schema={source.data} value={settings?.filter}
-          onClose={close} onApply={filter => applyTable({ ...settings, filter: filter && z.record(z.string(), z.json()).parse(filter) })} />}
-        {editing === 'sort' && <SortDialog dark={dark} csrfToken={csrfToken} schema={source.data}
-          available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
-          close={close} apply={sort => applyTable({ ...settings, sort: sort && [...sort] })} />}
-        {editing === 'columns' && <ColumnSettings dark={dark} csrfToken={csrfToken} schema={{ ...source.data, fields: columns.fields }}
-          available={columns.available} fields={columns.columns} relatedTable settings={{ totals: settings?.totals }} close={close}
-          styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
-          apply={(fields, styles, patch) => {
-            // An inaccessible imported column is not an explicit removal.
-            // Keep its slot and width even if a linked schema is unavailable.
-            const visible = new Set(columns.available)
-            const previous = expanded ? settings?.expandedColumns ?? settings?.columns : settings?.columns
-            const sizes = expanded ? settings?.expandedWidths ?? settings?.widths : settings?.widths
-            const retained = [...fields]
-            previous?.forEach((key, index) => { if (!visible.has(key)) retained.splice(index, 0, key) })
-            const widths = Object.fromEntries(Object.entries(sizes ?? {}).filter(([key]) => !visible.has(key)))
-            for (const key of fields) {
-              const width = styles[key]?.width
-              if (width !== undefined) widths[key] = width
-            }
-            const totals = { ...settings?.totals }
-            if (patch.totals) {
-              for (const key of visible) delete totals[key]
-              Object.assign(totals, patch.totals)
-            }
-            const other = expanded ? settings?.columns : settings?.expandedColumns
-            for (const key of columns.columns) {
-              if (!fields.includes(key) && !other?.includes(key)) delete totals[key]
-            }
-            applyTable({ ...settings, totals: Object.keys(totals).length ? totals : undefined,
-              ...(expanded ? { expandedColumns: retained, expandedWidths: widths }
-                : { columns: retained, widths: Object.keys(widths).length ? widths : undefined }),
-            })
-          }} />}
-      </>}
+      </> : !source.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+        <ColumnOptions key={target} schema={source.data} csrfToken={csrfToken} dark={dark}
+          settings={options.tables?.[target]} expanded={false} change={applyTable} />}
     </>}
   </>
 }
@@ -410,6 +461,9 @@ export function LayoutTools(props: LayoutToolsProps) {
             </Submenu>}
             {table && <RelationOptions {...props} name={table} widget={widget} linear={false}
               change={settings => edit((_, __, item) => setPlacement(item, table, settings))} />}
+            {(special === 'analytics' || kind === 'widget') && widget.analytics?.kind === 'table' &&
+              <AnalyticsColumns dark={dark} widget={widget.analytics}
+                change={fields => edit((_, __, item) => { item.analytics!.fields = fields })} />}
             {special === 'analytics' && <Menu.Item className={row} onClick={() => configure('edit')}>{t('analyticsEdit')}</Menu.Item>}
             {kind === 'section' && !fixed && <>
               {separator}
@@ -423,16 +477,17 @@ export function LayoutTools(props: LayoutToolsProps) {
                 change={value => edit((_, page) => { (page.sections ??= sections(page))[s].collapsed = !value })} />}
               {colors && !section.hideTitle &&
                 <Submenu title={t('sectionColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}>
-                  <Menu.RadioGroup value={section.color ?? 'neutral'} className="max-h-80 overflow-y-auto">
-                    {['neutral' as const, ...catalogColors.filter(key => key !== 'neutral')].map(key =>
+                  <Menu.RadioGroup value={section.color ?? (table ? 'object' : 'neutral')} className="max-h-80 overflow-y-auto">
+                    {sectionColors.filter(key => table || key !== 'object').map(key =>
                       <Menu.RadioItem key={key} value={key} className={row} onClick={() => edit((_, page) => {
                         const part = (page.sections ??= sections(page))[s]
-                        if (key === 'neutral') delete part.color
+                        if (key === 'object' || key === 'neutral' && !table) delete part.color
                         else part.color = key
                       })}>
-                        <span className="size-3 rounded-sm border border-divider"
-                          style={{ backgroundColor: key === 'neutral' ? undefined : colorAccent(key) }} />
-                        <span className="flex-1">{key === 'neutral' ? t('color.none') : colors(key)}</span>
+                        {key === 'object' ? <IconPalette aria-hidden className="size-3" /> :
+                          <span className="size-3 rounded-sm border border-divider"
+                            style={{ backgroundColor: key === 'neutral' ? undefined : colorAccent(key) }} />}
+                        <span className="flex-1">{key === 'object' ? t('color.object') : key === 'neutral' ? t('color.none') : colors(key)}</span>
                         <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>
                       </Menu.RadioItem>)}
                   </Menu.RadioGroup>

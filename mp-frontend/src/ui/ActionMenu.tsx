@@ -17,14 +17,16 @@ export type Command = {
   onClick: () => void
 }
 
-export function commandGroups(...groups: Command[][]): Command[] {
+export type ActionMenuEntry = Command | { id: string; separatorBefore?: boolean; content: ReactElement }
+
+export function commandGroups<T extends ActionMenuEntry>(...groups: T[][]): T[] {
   return groups.filter(group => group.length > 0).flatMap((group, index) =>
     index === 0 ? group : [{ ...group[0], separatorBefore: true }, ...group.slice(1)])
 }
 
 export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel, finalFocus }: {
   label: string
-  items: readonly Command[]
+  items: readonly ActionMenuEntry[]
   pendingLabel?: string
   appearance: ControlAppearance<'subtle' | 'ghost'>
   trigger?: ReactElement
@@ -48,10 +50,11 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
             {pendingLabel ? <span role="status">{pendingLabel}</span> : items.map(item => (
               <Fragment key={item.id}>
                 {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}
-                <Menu.Item className={item.tone === 'danger' ? row + ' text-danger' : row} disabled={item.disabled} onClick={item.onClick}>
+                {'content' in item ? item.content : <Menu.Item disabled={item.disabled} onClick={item.onClick}
+                  className={item.tone === 'danger' ? row + ' text-danger' : row}>
                   {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
                   <span className="truncate">{item.label}</span>
-                </Menu.Item>
+                </Menu.Item>}
               </Fragment>
             ))}
           </Menu.Popup>

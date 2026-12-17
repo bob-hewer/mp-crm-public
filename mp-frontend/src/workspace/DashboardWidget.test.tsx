@@ -17,6 +17,7 @@ import type { Schema } from './schema'
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Deal'] }
 const criteria = { search: 'Acme', filter: { field: 'name', op: 'contains', value: 'A' } }
+const refreshDenied = 'Access denied or the item is no longer available · Refresh'
 const base: Widget = {
   id: 'm', kind: 'metric', object: 'Deal', title: 'Deals', op: 'count', x: 0, y: 0, w: 4, h: 3,
 }
@@ -300,7 +301,7 @@ it('isolates a refused source, follows one object once and pages activity via a 
   fireEvent.click(changed)
   expect(open).toHaveBeenCalledWith(id)
   allowed = true
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: refreshDenied }))
   await screen.findByText('173')
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('Created')
@@ -334,7 +335,7 @@ it('drops an open drilldown after losing access and reloads the authorized selec
   expect(screen.getByText(/Access denied/)).toBeVisible()
   allowed = true
   count = 2
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  fireEvent.click(screen.getByRole('button', { name: refreshDenied }))
   await screen.findByText('2')
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(bodies().at(-1)).toMatchObject({ kind: 'metric', query: criteria })
@@ -350,7 +351,7 @@ it('discards pages with different ACL revisions and restarts the drilldown from 
   })
   fireEvent.click(await screen.findByText('2'))
   fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'The data has changed. Check the latest version before trying again. · Refresh' }))
   await waitFor(() => expect(bodies().at(-1).query.cursor).toBeUndefined())
   expect(screen.queryByText('Acme')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
@@ -369,7 +370,7 @@ it('retires revoked subscriptions, drops displayed rows and resubscribes after a
   expect(screen.queryByText('Acme')).toBeNull()
   await waitFor(() => expect(retired.close).toHaveBeenCalled())
   allowed = true
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  fireEvent.click(screen.getByRole('button', { name: refreshDenied }))
   await screen.findByText('Acme')
   await waitFor(() => expect(sockets).toHaveLength(2))
   const before = bodies().length
