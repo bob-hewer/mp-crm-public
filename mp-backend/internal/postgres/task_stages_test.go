@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/core/expressions"
@@ -42,9 +43,53 @@ func TestTaskBoardCustomStage(t *testing.T) {
 	if task.Values["status"] != "completed" || task.Values["completedAt"] == nil {
 		t.Fatal(task)
 	}
+	last, err := f.Get(ctx, f.admin, "TaskStage", last.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Update(ctx, f.admin, "TaskStage", last.ID, records.Change{Version: last.Version, Values: map[string]any{"outcome": "open"}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("changed the outcome of an occupied stage", err)
+	}
 	row, err := update(map[string]any{"boardId": other.ID})
 	if err != nil || row.Values["stageId"] != nil {
 		t.Fatal(row, err)
+	}
+}
+
+// PostgreSQL may cache a generic plan once the same status edit has run
+// several times. It must still be a lookup even if every task is in one stage.
+func TestTaskStageStatusLookup(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, nil)
+	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Recording"})
+	stage := fCreate(t, r, p, "TaskStage", map[string]any{"name": "New", "boardId": board.ID})
+	task := fCreate(t, r, p, "Task", map[string]any{"name": "Track", "boardId": board.ID, "stageId": stage.ID})
+	fields := []string{"id", attr("name"), attr("createdAt"), attr("updatedAt"), attr("createdById"), attr("updatedById"), attr("boardId"), attr("stageId"), attr("status")}
+	stmt := `WITH data AS MATERIALIZED (SELECT gen_random_uuid() id FROM generate_series(1,5000)),
+ ids AS (INSERT INTO ` + accountIdentities + `(id,object_key) SELECT id,'Task' FROM data RETURNING id),
+ versions AS (INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids)
+ INSERT INTO ` + objectTable("Task") + "(" + strings.Join(fields, ",") + `)
+ SELECT id,'Track',now(),now(),$1,$1,$2,$3,'open' FROM data`
+	if _, err := pool.Exec(ctx, stmt, p.SubjectID, board.ID, stage.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "ANALYZE "+objectTable("Task")); err != nil {
+		t.Fatal(err)
+	}
+	query, _ := taskStageValidationSQL([]string{task.ID}, nil, nil)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	// GENERIC_PLAN takes the query with unbound placeholders.
+	result, err := conn.Conn().PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN, FORMAT JSON, COSTS OFF) "+query).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := string(result[0].Rows[0][0])
+	if !strings.Contains(plan, `"Index Cond": "(id = ANY`) {
+		t.Fatal("status validation did not look up the edited task by ID", plan)
 	}
 }
 

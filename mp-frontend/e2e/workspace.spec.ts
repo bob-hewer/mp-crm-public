@@ -1647,24 +1647,50 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
 })
 
-test('card tabs share visible task and file totals and show a lower bound while history has more pages', async ({ page }) => {
-  await page.setViewportSize(twoColumnViewport)
-  await useHeadline(page)
-  const calls = { tasks: 0, files: 0, history: 0 }
-  // StrictMode cancels the probe mount before its responses reach the card.
-  page.on('response', response => {
-    const path = new URL(response.url()).pathname
-    if (path.endsWith('/tasks/query')) calls.tasks++
-    if (path.endsWith('/attachment-tree')) calls.files++
-    if (path.endsWith('/history')) calls.history++
-  })
+async function enableCardTasks(page: Page) {
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
     { object: 'Task', navigation: true, label: 'Tasks', actions },
   ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Task', fields: { name: fields.name },
+  } }))
+}
+
+test('card tabs share visible task and file totals and show a lower bound while history has more pages', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
+  await useHeadline(page)
+  await enableCardTasks(page)
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    return route.fulfill({ json: { revision: 'r', items: ids.map((id: string) => ({ id, version: 1, actions: ['read'] })) } })
+  })
+  const calls = { tasks: 0, root: 0, files: 0, history: 0 }
+  // StrictMode cancels the probe mount before its responses reach the card.
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname
+    if (path.endsWith('/tasks/query')) {
+      if (response.request().postDataJSON().scope === 'root') calls.root++
+      else calls.tasks++
+    }
+    if (path.endsWith('/attachment-tree')) calls.files++
+    if (path.endsWith('/history')) calls.history++
+  })
   await page.route('**/api/web/tasks/query', route => {
-    expect(route.request().postDataJSON()).toMatchObject({ scope: 'context', object: 'Order', id, includeTotal: true })
-    return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Call back' } }], total: 14, nextOffset: 1 } })
+    const query = route.request().postDataJSON()
+    if (query.scope === 'root') {
+      expect(query).toMatchObject({ object: 'Order', id, limit: 1 })
+      return route.fulfill({ json: { items: [] } })
+    }
+    if (query.offset === 1) {
+      expect(query).toEqual({ scope: 'card', object: 'Order', id, offset: 1 })
+      return route.fulfill({ json: { items: [
+        { id: 'b92ac30f-b9b4-43c9-b3f0-159831937f46', version: 1,
+          values: { name: 'Report outcome', parentTaskId: id, status: 'completed' } },
+      ], nextOffset: 2 } })
+    }
+    expect(query).toMatchObject({ scope: 'card', object: 'Order', id, includeTotal: true })
+    return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Call back', status: 'completed' } }], total: 14, nextOffset: 1 } })
   })
   await page.route('**/api/web/records/Order/' + id + '/attachment-tree', route => {
     expect(route.request().postDataJSON()).toEqual({ offset: 0, includeTotal: true })
@@ -1684,7 +1710,24 @@ test('card tabs share visible task and file totals and show a lower bound while 
   await expect(tab('History')).toHaveAccessibleDescription('1+')
   await card.getByRole('button', { name: 'Expand', exact: true }).click()
   await tab('Tasks').click()
-  await expect(card.getByRole('tabpanel', { name: 'Tasks' })).toContainText('Call back')
+  const tasks = card.getByRole('tabpanel', { name: 'Tasks' })
+  const task = tasks.getByRole('listitem')
+  await expect(task).toContainText('Call back')
+  await expect(task.getByRole('checkbox')).toBeDisabled()
+  await expect(task.getByRole('checkbox')).toBeChecked()
+  await expect(task.getByRole('checkbox').locator(':scope > span')).toHaveCSS('width', '16px')
+  const [before, after] = await task.evaluate(row => {
+    const mark = row.querySelector('[role=checkbox] > span')!.getBoundingClientRect()
+    return [mark.left - row.getBoundingClientRect().left, row.querySelector('[data-record-title]')!.getBoundingClientRect().left - mark.right]
+  })
+  expect(before).toBeCloseTo(after, 0)
+  await tasks.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(task.last()).toHaveAttribute('aria-level', '2')
+  await tasks.getByRole('button', { name: 'Collapse subtasks Call back · 1/1' }).click()
+  await expect(task).toHaveCount(1)
+  await expect(tab('Tasks')).toHaveText('Tasks14')
+  await tasks.getByRole('button', { name: 'Expand subtasks Call back · 1/1' }).click()
+  await expect(tasks.getByRole('button', { name: 'Report outcome' })).toBeVisible()
   await tab('Files').click()
   await expect(card.getByRole('treegrid', { name: 'Files' })).toBeVisible()
   await tab('History').click()
@@ -1693,7 +1736,7 @@ test('card tabs share visible task and file totals and show a lower bound while 
   await expect(tab('History')).toHaveText('History2')
   await tab('Main').click()
   await expect(tab('History')).toHaveAccessibleDescription('2')
-  expect(calls).toEqual({ tasks: 1, files: 1, history: 2 })
+  expect(calls).toEqual({ tasks: 2, root: 1, files: 1, history: 2 })
 })
 
 test('quick entry in a CRM card retries with the same task draft and refreshes the linked count', async ({ page }) => {
@@ -1701,6 +1744,31 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await useHeadline(page)
   const permissions = [...actions, 'relate']
   const task = { id: 'b92ac30f-b9b4-43c9-b3f0-159831937f46', version: 1, values: { name: 'Follow up' } }
+  const created = { ...task, values: { ...task.values, status: 'open' } }
+  const root = { id: 'ede08886-c59e-434d-bf36-30bf12e06c07', version: 3, values: {
+    name: 'Auto-created task', status: 'open', priority: 'urgent', deadline: '2026-03-20T08:30:00Z',
+  } }
+  const order = { id, version: 1, values: { name: 'First', headline: 'Recording' } }
+  const headerFields = ['name', 'status', 'priority', 'deadline']
+  let updateRoot: (() => void) | undefined
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    let cursor = 0
+    let row: typeof root | typeof order = order
+    const send = () => socket.send(JSON.stringify({ type: cursor ? 'update' : 'ready', selection, cursor: ++cursor,
+      page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if ('field' in request) return
+      if (request.object === 'Task') {
+        expect(request).toMatchObject({ id: root.id, query: { fields: headerFields } })
+        row = root
+        updateRoot = send
+      }
+      selection++
+      send()
+    })
+  })
   const drafts = '**/api/web/records/Task/drafts'
   let attempts = 0
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -1710,12 +1778,53 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
     revision: 'r', items: [{ id, version: 1, actions: permissions }],
   } }))
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    const body = route.request().postDataJSON()
+    const record = body.ids[0] === task.id ? created : root
+    expect(body).toEqual({ ids: [record.id] })
+    return route.fulfill({ json: { revision: 'r', items: [{ id: record.id, version: record.version, actions: permissions }] } })
+  })
+  await page.route('**/api/web/records/Task/' + root.id, route => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ version: root.version, values: { priority: 'standard' } })
+    root.version++
+    root.values.priority = 'standard'
+    updateRoot!()
+    return route.fulfill({ json: root })
+  })
+  const taskField = (key: string, type: string, settings?: object) => ({
+    ...fields.name, type, settings, attributes: [{ ...fields.name.attributes[0], key }],
+  })
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, object: 'Task', fields: { name: fields.name },
+    ...schema, object: 'Task', fields: {
+      name: fields.name, status: taskField('status', 'enum', { options: ['open', 'completed'] }),
+      priority: taskField('priority', 'enum', { label: 'Urgency', options: [
+        { key: 'standard', label: 'Standard' }, { key: 'urgent', label: 'Critical' },
+      ] }),
+      deadline: taskField('deadline', 'datetime'),
+    },
   } }))
   await page.route('**/api/web/tasks/query', route => {
-    expect(route.request().postDataJSON()).toMatchObject({ scope: 'context', object: 'Order', id })
-    return route.fulfill({ json: attempts === 2 ? { items: [task], total: 1 } : { items: [], total: 0 } })
+    const query = route.request().postDataJSON()
+    if (query.scope === 'root') {
+      expect(query).toMatchObject({ object: 'Order', id, limit: 1, fields: headerFields })
+      return route.fulfill({ json: { items: [root] } })
+    }
+    expect(query).toMatchObject({ scope: 'card', object: 'Order', id })
+    return route.fulfill({ json: attempts === 2 ? { items: [created], total: 1 } : { items: [], total: 0 } })
+  })
+  const mutations: string[] = []
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    const action = new URL(route.request().url()).pathname.split('/').at(-1)!
+    const current = mutations.length === 0 ? created : root
+    mutations.push(action)
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: current.id, version: current.version, values: { status: 'completed' } }] })
+    const next = { ...current, version: current.version + 1, values: { ...current.values, status: 'completed' } }
+    if (action === 'apply') {
+      Object.assign(current, next)
+      if (current === root) updateRoot!()
+    }
+    return route.fulfill({ json: { items: [next] } })
   })
   await page.route(drafts, route => route.fulfill({ json: { id: task.id, revision: 1, values: {} } }))
   await page.route(drafts + '/' + task.id, route => {
@@ -1730,8 +1839,20 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   const tab = card.getByRole('tab', { name: 'Tasks', exact: true })
+  const timing = card.locator('[data-card-timing]')
+  await expect(timing.getByRole('checkbox', { name: 'Complete task' })).toBeEnabled()
+  const priority = timing.getByRole('combobox', { name: 'Urgency' })
+  await expect(priority).toContainText('Critical')
+  await expect(timing.getByRole('button', { name: 'Dates and reminders' })).toBeVisible()
+  await priority.click()
+  await page.getByRole('option', { name: 'Standard' }).click()
+  await expect(priority).toContainText('Standard')
+  expect(root.version).toBe(4)
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(order.values.headline)
+  await expect(tab).toHaveText('Tasks0')
   await tab.click()
   const panel = card.getByRole('tabpanel', { name: 'Tasks' })
+  await expect(panel).not.toContainText(root.values.name)
   const input = panel.getByRole('textbox', { name: 'Add task' })
   await input.click()
   await input.fill(task.values.name)
@@ -1742,16 +1863,28 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await expect(tab).toHaveText('Tasks1')
   await expect(panel.getByRole('button', { name: task.values.name })).toBeVisible()
   await expect(input).toHaveValue('')
+  const complete = panel.getByRole('checkbox', { name: 'Complete task · Follow up' })
+  await expect(complete.locator(':scope > span')).toHaveCSS('width', '16px')
+  await complete.click()
+  await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeChecked()
+  await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeEnabled()
+  expect(mutations).toEqual(['apply'])
+  await expect(timing.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
+  await timing.getByRole('checkbox', { name: 'Complete task' }).click()
+  await expect(timing.getByRole('checkbox', { name: 'Reopen task' })).toBeChecked()
+  await expect(timing.getByRole('checkbox', { name: 'Reopen task' })).toBeEnabled()
+  expect(mutations).toEqual(['apply', 'apply'])
+  expect(root.version).toBe(5)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(tab).toHaveText('Tasks1')
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
 })
 
 test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page, iam }) => {
   await page.setViewportSize(twoColumnViewport)
   iam.preferences = { mode: 'dark' }
   await useHeadline(page)
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
-    { object: 'Task', navigation: true, label: 'Tasks', actions },
-  ] } }))
+  await enableCardTasks(page)
   await page.route('**/api/web/records/Order/' + id + '/attachment-tree', route =>
     route.fulfill({ json: { maxDepth: 3, items: [], total: 0 } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))

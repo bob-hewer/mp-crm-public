@@ -63,6 +63,7 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 // active rows, SQL permissions, the filter compiler and title search.
 func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
 	plan := t.baseSelection(object)
+	plan.taskOutcome = object == "Task"
 	plan.includeAvatar = q.IncludeAvatar
 	plan.includeCover = q.IncludeCover
 	plan.source = q.Source

@@ -59,14 +59,17 @@ type previewMetadata struct {
 
 func (s *previewMetadata) Snapshot() *metadata.Catalog { return s.current }
 func (s *previewMetadata) View(context.Context) (metadata.ManagerView, error) {
-	return s.current.ManagerView(), nil
+	return s.current.ManagerEditView(), nil
 }
 func (s *previewMetadata) PreviewObjects(_ context.Context, _ string, objects map[string]json.RawMessage) (*metadata.Catalog, error) {
 	return metadata.LoadChanges(resources.Factory(), nil, objects, nil)
 }
 
 func TestAdminMetadataObjectDeletionPreview(t *testing.T) {
-	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{}`)},
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"list:67889104-4ac7-4216-b87f-55f66b61788f"}}}`)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +82,10 @@ func TestAdminMetadataObjectDeletionPreview(t *testing.T) {
 		})
 		cookie := h.cookie(sessionCookie, "").Name + "=signed-in"
 		get := call(h, "GET", adminPath, "", "Cookie", cookie)
+		if strings.Contains(get.Body.String(), "67889104-4ac7-4216-b87f-55f66b61788f") != admin ||
+			strings.Contains(get.Body.String(), `"overrideSource"`) != admin {
+			t.Errorf("incorrect factory edit source visibility for admin=%v", admin)
+		}
 		var view metadata.ManagerView
 		if get.Code != 200 || json.Unmarshal(get.Body.Bytes(), &view) != nil ||
 			!slices.ContainsFunc(view.Objects, func(object metadata.ManagerObjectView) bool {

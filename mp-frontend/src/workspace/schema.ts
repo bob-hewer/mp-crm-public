@@ -1,3 +1,4 @@
+import taskLayout from './layouts/Task.json'
 import { z } from 'zod'
 import { englishOptionName } from '../ui/catalog-model'
 import { catalogColors } from '../ui/catalog-colors'
@@ -40,6 +41,7 @@ export function collectionLimit({ settings }: FieldInfo) {
   return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
 }
 export const recordSchema = z.object({
+  taskFieldScopes: z.record(z.string(), z.string()).optional(),
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
   descriptionField: z.string().optional(), observeView: z.boolean().optional(),
   views: z.object({
@@ -114,7 +116,7 @@ export function display(field: FieldInfo, values: RecordValues, name?: string): 
   return attrs.map(a => show(values[a.key])).filter(Boolean).join(' ')
 }
 
-const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo']).optional()
+const titleKey = z.enum(['main', 'details', 'taskOverview', 'taskRecordInfo', 'taskLinks', 'subtasks', 'resources']).optional()
 const fieldStyle = z.enum(['linear', 'tile'])
 const labelPixels = z.int().min(64).max(320)
 export { totalOperation }
@@ -189,14 +191,14 @@ export function relationColumns(schema: Schema, table?: RelationTable) {
 }
 
 const placement = z.strictObject({
-  title: z.string().optional(), style: fieldStyle.optional(), labelWidth: labelPixels.optional(),
+  title: z.string().optional(), titleKey: z.enum(['cardList', 'cardType', 'cardStage']).optional(), style: fieldStyle.optional(), labelWidth: labelPixels.optional(),
   units: z.int().min(1).max(8).optional(), relationView: z.enum(['tags', 'rows', 'table']).optional(),
   tables: z.record(objectKey, relationTable).optional(), allowAdd: z.boolean().optional(),
 })
 export const group = z.strictObject({
   title: z.string(), titleKey, style: fieldStyle, labelWidth: labelPixels,
   width: z.enum(['half', 'full', 'column']),
-  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'taskContexts', 'files', 'relations', 'recordActions', 'resources', 'analytics']),
+  widget: z.enum(['fields', 'comments', 'history', 'tasks', 'taskContexts', 'subtasks', 'files', 'relations', 'recordActions', 'resources', 'analytics']),
   analytics: cardAnalytics.safeExtend({ object: objectKey }).optional(),
   rows: z.string().array().array(), settings: z.record(z.string(), placement).optional(),
   linearBlock: z.literal(true).optional(),
@@ -207,6 +209,7 @@ const section = z.strictObject({
   title: z.string(), titleKey, hideTitle: z.literal(true).optional(), columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
 })
 const document = z.array(z.strictObject({
+  formatVersion: z.literal(2).optional(),
   title: z.string(), titleKey, groups: group.array().min(1), sections: section.array().min(1).optional(), start: z.boolean().optional(),
   tabOrder: z.int().nonnegative().optional(),
 })).min(1)
@@ -262,7 +265,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
       const section = placed[item.section ?? 0]
       if (item.linearBlock && (item.widget !== 'fields' || item.style !== 'linear')) return
       if (!section || (item.widget === 'analytics') !== !!item.analytics) return
-      if ((item.widget === 'resources' || item.widget === 'taskContexts') && schema.object !== 'Task') return
+      if ((item.widget === 'resources' || item.widget === 'taskContexts' || item.widget === 'subtasks') && schema.object !== 'Task') return
       if (item.widget !== 'fields' && item.widget !== 'relations' && item.rows.length) return
       if (item.widget === 'relations' && item.rows.some(row => row.some(name => !schema.fields[name]?.relation))) return
       // Older publications declared the heading as a body dependency. Validate the
@@ -296,7 +299,22 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
   return tileRecordInfo(data)
 }
 export const taskRequests = ['requestedPerformers', 'requestedResources']
-export const taskDependencies = ['predecessors', 'successors'] as const
+export const taskLinkFields = ['predecessors', 'successors', 'relatedTasks'] as const
+
+// A factory card is an ordinary layout document. Intersect its dependencies
+// with this reader's schema before presenting or publishing a first edit.
+const factoryLayouts: Record<string, Layout> = { Task: document.parse(taskLayout) }
+export function factoryLayout(schema: Schema) {
+  if (!Object.hasOwn(factoryLayouts, schema.object)) return
+  const layout = structuredClone(factoryLayouts[schema.object])
+  for (const tab of layout) for (const group of tab.groups) {
+    group.rows = group.rows.map(keys => keys.filter(key => Object.hasOwn(schema.fields, key))).filter(keys => keys.length)
+    for (const key of Object.keys(group.settings ?? {})) {
+      if (!Object.hasOwn(schema.fields, key)) delete group.settings![key]
+    }
+  }
+  return layout
+}
 
 export function descriptionKey(schema: Schema) {
   const key = schema.descriptionField
@@ -312,12 +330,12 @@ export function primaryChecklistKey(schema: Schema) {
 }
 
 export function describeLayout(schema: Schema): Layout {
-  const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
+  const factory = factoryLayout(schema)
+  if (factory) return factory
   const description = descriptionKey(schema)
   const checklist = primaryChecklistKey(schema)
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
-    name !== description && name !== checklist && !(resources && taskRequests.includes(name)) &&
-    !(schema.object === 'Task' && taskDependencies.some(field => field === name)))
+    name !== description && name !== checklist)
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   const info = fields.filter(isAuditField)
   const primary: Layout[number] = { title: '', groups: [
@@ -325,15 +343,13 @@ export function describeLayout(schema: Schema): Layout {
   ] }
   if (info.length) {
     primary.sections = [{ title: '', columns: 1 }, {
-      title: '', titleKey: 'taskRecordInfo', columns: 1, collapsed: schema.object === 'Task',
+      title: '', titleKey: 'taskRecordInfo', columns: 1,
     }]
     for (let i = 0; i < info.length; i += 2) {
       primary.groups.push({ ...style, style: 'tile', section: 1, widget: 'fields', rows: [info.slice(i, i + 2)] })
     }
   }
   return [primary,
-    ...(resources ? [{ title: '', groups: [{ ...style, widget: 'resources' as const, rows: [] }] }] : []),
-    ...(schema.object === 'Task' ? [{ title: '', groups: [{ ...style, widget: 'taskContexts' as const, rows: [] }] }] : []),
     ...(['files', 'tasks', 'history', 'comments'] as const).map(widget => ({ title: '', groups: [{ ...style, widget, rows: [] }] }))]
 }
 

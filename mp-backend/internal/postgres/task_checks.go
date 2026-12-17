@@ -11,7 +11,9 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func taskPrivateObject(object string) bool { return object == "Task" || object == "TaskList" }
+func taskPrivateObject(object string) bool {
+	return object == "Task" || object == "TaskList" || object == "TaskBoard" || object == "TaskStage"
+}
 
 // Imported lists may have an explicit, immutable owner. Existing and new
 // native lists use the author. Visibility and assignment use the same rule.
@@ -29,6 +31,10 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 	if !taskPrivateObject(object) || d.Admin {
 		return "TRUE"
 	}
+	board := object == "TaskBoard" || object == "TaskStage"
+	if board && !t.hasBoardOwners() {
+		return "TRUE"
+	}
 	subject := addArg(args, t.actor.SubjectID) + "::uuid"
 	allowed := func(list string) string {
 		return "(" + list + "." + attr("private") + " IS NOT TRUE OR " + t.taskListOwner(list) + "=" + subject + " OR EXISTS(SELECT FROM " + edgeTable("TaskList", "members") + " tm WHERE tm.source_id=" + list + ".id AND tm.target_id=" + subject + "))"
@@ -36,8 +42,20 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 	if object == "TaskList" {
 		return allowed("o")
 	}
-	list := "o." + attr("listId")
-	return "(" + list + " IS NULL OR EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl.id=" + list + " AND " + allowed("tl") + "))"
+	alias := "o"
+	if object == "TaskStage" {
+		alias = "owner_board"
+	}
+	list := alias + "." + attr("listId")
+	visible := "(" + list + " IS NULL OR EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl.id=" + list + " AND " + allowed("tl") + "))"
+	if board {
+		crm := alias + "." + attr("crmObject")
+		visible += " AND (" + crm + " IS NULL OR " + crm + "=ANY(" + addArg(args, t.readableBoardObjects()) + "::text[]))"
+		if object == "TaskStage" {
+			visible = "EXISTS (SELECT FROM " + objectTable("TaskBoard") + " owner_board WHERE owner_board.id=o." + attr("boardId") + " AND " + visible + ")"
+		}
+	}
+	return visible
 }
 
 // The caller may only know one side of a conflict. Report a code without
@@ -186,13 +204,18 @@ func (t *recordTx) validateTaskChanges() error {
  OR p.state IN ('completed','cancelled') AND x.state NOT IN ('completed','cancelled')))`)
 	check(predecessor, "task_dependency", `SELECT EXISTS(SELECT FROM affected x JOIN `+edges+` e ON x.id=e.source_id LEFT JOIN task p ON p.id=e.target_id
  WHERE p.id IS NULL OR x.starts<p.ends OR x.state IN ('in_progress','completed') AND p.state NOT IN ('completed','cancelled'))`)
+	boardScope := "l." + attr("boardId") + " IS NOT NULL AND x.board<>l." + attr("boardId")
+	if t.hasBoardOwners() {
+		owner := "b." + attr("listId")
+		boardScope = "(" + owner + " IS NOT NULL AND " + owner + " IS DISTINCT FROM x.list) OR (" + owner + " IS NULL AND " + boardScope + ")"
+	}
 	check(destination, "task_destination", `SELECT EXISTS(SELECT FROM affected x
  LEFT JOIN `+objectTable("TaskList")+` l ON `+activeKeyPredicate("TaskList", "l")+` l.id=x.list
  LEFT JOIN `+objectTable("TaskBoard")+` b ON `+activeKeyPredicate("TaskBoard", "b")+` b.id=x.board
  LEFT JOIN `+objectTable("TaskType")+` y ON `+activeKeyPredicate("TaskType", "y")+` y.id=x.typ
  WHERE (x.list IS NOT NULL AND l.id IS NULL) OR (x.typ IS NOT NULL AND y.id IS NULL)
- OR (x.board IS NOT NULL AND b.id IS NULL) OR (l.`+attr("boardId")+` IS NOT NULL AND x.board IS DISTINCT FROM l.`+attr("boardId")+`)
- OR (y.`+attr("boardId")+` IS NOT NULL AND x.board IS DISTINCT FROM y.`+attr("boardId")+`))`)
+ OR (x.board IS NOT NULL AND b.id IS NULL) OR (`+boardScope+`)
+ OR (y.`+attr("boardId")+` IS NOT NULL AND x.board<>y.`+attr("boardId")+`))`)
 	check(assignment, "task_assignment", `SELECT EXISTS(SELECT FROM affected x JOIN `+objectTable("TaskList")+` l ON l.id=x.list
  WHERE l.`+attr("private")+` AND x.assignee IS NOT NULL AND x.assignee IS DISTINCT FROM `+t.taskListOwner("l")+`
  AND NOT EXISTS(SELECT FROM `+edgeTable("TaskList", "members")+` m WHERE m.source_id=x.list AND m.target_id=x.assignee))`)

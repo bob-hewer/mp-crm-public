@@ -30,11 +30,16 @@ type edge struct {
 	target records.Ref
 }
 
+func (ep endpoint) symmetricTaskLink() bool {
+	return ep.anchor.Object == "Task" && ep.field == "relatedTasks"
+}
+
 // Each assignment is a replacement of one logical endpoint. Compile both
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
 	createCRMRoot   bool
+	successorDelta  bool
 	transition      *pipelines.Transition
 	transitionGraph *pipelines.Model
 	ruleEdits       map[endpoint][]endpoint
@@ -331,14 +336,30 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 		} else if old.ID == "" {
 			g.single[e] = records.Ref{}
 		}
-	} else {
-		pair := edge{e, target}
-		if old, ok := g.edges[pair]; ok && old != add {
-			return fieldIssue(local, "conflicting_relation")
-		}
-		g.edges[pair] = add
+	} else if !g.planEdge(edge{e, target}, add) {
+		return fieldIssue(local, "conflicting_relation")
+	} else if e.symmetricTaskLink() {
+		g.touchRuleInput(endpoint{target, e.field}, local)
+		g.changed[target] = true
 	}
 	return nil
+}
+
+// Both task cards expose the same writable collection. Plan both directions
+// together so ordinary edge readers, previews and history see the same peers.
+// Explicit submissions from both cards coalesce in the transaction's edge map.
+func (g *recordGraph) planEdge(pair edge, add bool) bool {
+	if old, ok := g.edges[pair]; ok && old != add {
+		return false
+	}
+	if pair.owner.symmetricTaskLink() {
+		if pair.target == pair.owner.anchor {
+			return false
+		}
+		g.edges[edge{endpoint{pair.target, pair.owner.field}, pair.owner.anchor}] = add
+	}
+	g.edges[pair] = add
+	return true
 }
 
 type relationPlan struct {

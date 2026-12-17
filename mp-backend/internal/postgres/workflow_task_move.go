@@ -242,6 +242,22 @@ func (t *recordTx) incompatibleTaskField(row records.Row, values map[string]any,
 }
 
 func (t *recordTx) taskMoveCompatible(object, id, board string) (bool, error) {
+	if board == "" && object != "TaskStage" {
+		return true, nil
+	}
+	if object == "TaskList" && t.hasBoardOwners() {
+		row, err := t.rootRow(records.Ref{Object: "TaskBoard", ID: board}, []string{"list"})
+		if err != nil {
+			return false, err
+		}
+		owner, visible := row.Values["listId"]
+		if !visible {
+			return false, records.ErrForbidden
+		}
+		if owner != nil {
+			return owner == id, nil
+		}
+	}
 	if id == "" {
 		return true, nil
 	}

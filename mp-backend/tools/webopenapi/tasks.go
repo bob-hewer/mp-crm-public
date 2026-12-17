@@ -30,6 +30,7 @@ func taskSchemas() map[string]obj {
 		"TaskContextPage": object(obj{
 			"items":      obj{"type": "array", "items": object(obj{"id": id, "object": text, "title": text, "removable": obj{"type": "boolean"}}, "id", "object")},
 			"canAttach":  obj{"type": "boolean"},
+			"scope":      obj{"type": "string", "description": "Readable task workspace on the first page, independent of template availability. One of inbox, list:<UUID> or crm:<object key>."},
 			"nextOffset": obj{"type": "integer", "minimum": 1},
 			"templates":  object(obj{"compact": text, "detail": text}),
 		}, "items"),
@@ -37,7 +38,7 @@ func taskSchemas() map[string]obj {
 		"TaskQuery": object(obj{
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
 			"relatedFields": ref("RelatedFields"),
-			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "today", "week", "overdue", "list", "board", "children", "crm", "context", "digest"}},
+			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
 			"id":            id,
 			"object":        text,
 			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to unassigned tasks."},

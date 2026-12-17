@@ -7,10 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/transfer"
+	"mpcrm/resources"
 )
 
 const scheduledDeal = `{
@@ -77,6 +79,316 @@ func TestTaskCRMRoot(t *testing.T) {
 	}
 	if list, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: "Deal"}); err != nil || len(list.Items) != 1 || list.Items[0].ID != root.ID {
 		t.Fatal(list, err)
+	}
+}
+
+func TestTaskCRMRootWithoutBindings(t *testing.T) {
+	ctx := t.Context()
+	type values = map[string]any
+	r, _, actor := recordFixture(t, pipelineFiles(`{"settings":{"tasksEnabled":true}}`))
+	deal := fCreate(t, r, actor, "Deal", values{"name": "Session"})
+	query := tasks.Query{Scope: "context", Object: "Deal", ID: deal.ID}
+	read := func() records.Row {
+		t.Helper()
+		page, err := r.TaskWorkspace(ctx, actor, query)
+		if err != nil || len(page.Items) != 1 || page.Items[0].Values["isCrmRoot"] != true {
+			t.Fatal("expected a single CRM root", page, err)
+		}
+		return page.Items[0]
+	}
+	root := read()
+	independent := values{
+		"status": "completed", "priority": "high", "deadline": "2026-03-03T00:00:00Z",
+		"start": "2026-03-01T00:00:00Z", "end": "2026-03-02T00:00:00Z", "allDay": true,
+	}
+	if _, err := r.Update(ctx, actor, "Task", root.ID, records.Change{Version: root.Version, Values: independent}); err != nil {
+		t.Fatal(err)
+	}
+	// No bound field was edited, so the owner's version is still current.
+	if _, err := r.Update(ctx, actor, "Deal", deal.ID, records.Change{Version: deal.Version, Values: values{"name": "Mix"}}); err != nil {
+		t.Fatal(err)
+	}
+	updated := read()
+	if updated.ID != root.ID || updated.Values["name"] != "Mix" {
+		t.Fatal(updated)
+	}
+	for field, expected := range independent {
+		if updated.Values[field] != expected {
+			t.Fatal("overwritten unbound task field", field, updated)
+		}
+	}
+}
+
+func TestTaskCRMRootPartialBindings(t *testing.T) {
+	ctx := t.Context()
+	type values = map[string]any
+	spec := `{"settings":{"tasksEnabled":true,"titleField":"caption","taskDeadlineField":"due","priorityEnabled":true,"priorityField":"rank"},
+		"fields":{"caption":{"type":"short_text"},"due":{"type":"datetime"},
+			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + metadata.FieldCatalogID("Task", "priority") + `"}}}}}`
+	r, _, actor := recordFixture(t, pipelineFiles(spec))
+	const due = "2026-03-02T11:00:00Z"
+	const later = "2026-03-03T11:00:00Z"
+	deal := fCreate(t, r, actor, "Deal", values{"name": "Fixed", "caption": "Session", "due": due, "rank": "high"})
+	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "context", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	if task.Values["name"] != "Session" || task.Values["priority"] != "high" || task.Values["deadline"] != due {
+		t.Fatal(task)
+	}
+	if _, err := r.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: values{
+		"name": "Mix", "priority": "medium", "deadline": later, "status": "cancelled",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := r.Get(ctx, actor, "Deal", deal.ID)
+	if err != nil || row.Values["caption"] != "Mix" || row.Values["name"] != "Fixed" || row.Values["rank"] != "medium" || row.Values["due"] != later {
+		t.Fatal(row, err)
+	}
+	if _, err := r.Update(ctx, actor, "Deal", deal.ID, records.Change{Version: row.Version, Values: values{"rank": "normal", "due": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := r.Get(ctx, actor, "Task", task.ID)
+	if err != nil || updated.Values["priority"] != "normal" || updated.Values["deadline"] != nil || updated.Values["status"] != "cancelled" {
+		t.Fatal(updated, err)
+	}
+}
+
+func TestTaskCRMRootAfterEnablingTasks(t *testing.T) {
+	ctx := t.Context()
+	type values = map[string]any
+	const spec = `{"fields":{"stage":{"type":"enum","settings":{"options":["new","won","lost"]}},"memo":{"type":"short_text"}},
+		"settings":{"tasksEnabled":false,"pipeline":{"field":"stage","stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+		"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"},{"from":"won","to":"new"},{"from":"lost","to":"new"}]}}}`
+	prior, pool, actor := recordFixture(t, pipelineFiles(spec))
+	deal := fCreate(t, prior, actor, "Deal", values{"name": "Session"})
+	source := records.Ref{Object: "Deal", ID: deal.ID}
+	linked := fCreate(t, prior, actor, "Task", values{"name": "Invoice"})
+	if err := prior.TaskContext(ctx, actor, linked.ID, linked.Version, source, false); err != nil {
+		t.Fatal(err)
+	}
+	active, err := metadata.Load(resources.Factory(), pipelineFiles(strings.Replace(spec, `"tasksEnabled":false`, `"tasksEnabled":true`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	if err = db.PublishCatalog(ctx, active, false); err != nil {
+		t.Fatal(err)
+	}
+	repo := db.Records(func() *metadata.Catalog { return active })
+	if _, err = repo.Update(ctx, actor, "Deal", deal.ID, records.Change{Version: deal.Version, Values: values{"memo": "Note"}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID == linked.ID || page.Items[0].Values["name"] != "Session" {
+		t.Fatal("expected a separate root on first edit", page, err)
+	}
+	task := page.Items[0]
+	if _, err := repo.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: values{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := repo.Pipeline(ctx, actor, source, 0)
+	if err != nil || state.Stage != "won" {
+		t.Fatal(state, err)
+	}
+	if _, err := repo.Transition(ctx, actor, source, pipelines.Command{Version: state.Version, ModelRevision: state.ModelRevision, To: "new"}, false); err != nil {
+		t.Fatal(err)
+	}
+	root, err := repo.Get(ctx, actor, "Task", task.ID)
+	if err != nil || root.Values["status"] != "open" {
+		t.Fatal(root, err)
+	}
+	other, err := repo.Get(ctx, actor, "Task", linked.ID)
+	if err != nil || other.Values["name"] != "Invoice" || other.Values["isCrmRoot"] == true {
+		t.Fatal("ordinary task was promoted", other, err)
+	}
+}
+
+func TestTaskCRMRootTrashedOwner(t *testing.T) {
+	ctx := t.Context()
+	type values = map[string]any
+	repo, pool, actor := recordFixture(t, pipelineFiles(`{"settings":{"tasksEnabled":true}}`))
+	deal := fCreate(t, repo, actor, "Deal", values{"name": "Session"})
+	page, err := repo.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	// Reproduce a deletion made before roots were included in the cascade.
+	mark := func(root bool) {
+		t.Helper()
+		tag, err := pool.Exec(ctx, "UPDATE "+taskContexts+" SET crm_root=$1 WHERE task_id=$2 AND context_id=$3", root, task.ID, deal.ID)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("expected an existing ownership edge", err)
+		}
+	}
+	mark(false)
+	if err = repo.Delete(ctx, actor, "Deal", deal.ID, deal.Version); err != nil {
+		t.Fatal(err)
+	}
+	mark(true)
+	if _, err = repo.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: values{"name": "Mix"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Get(ctx, actor, "Deal", deal.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("trashed record reappeared", err)
+	}
+}
+
+func TestTaskCRMRootBindingAccess(t *testing.T) {
+	ctx := t.Context()
+	type values = map[string]any
+	repo, _, admin := aclRecordFixture(t, pipelineFiles(`{"settings":{"tasksEnabled":true,"taskDeadlineField":"due"},
+		"fields":{"due":{"type":"datetime"},"memo":{"type":"short_text"}}}`))
+	actor := discussionMember(t, repo, admin, "reviewer@example.com")
+	role := fCreate(t, repo.RecordRepository, admin, "Role", values{"key": "reviewer", "name": "Reviewer", "users": []any{values{"id": actor.SubjectID}}})
+	const due = "2026-03-02T11:00:00Z"
+	deal := fCreate(t, repo.RecordRepository, admin, "Deal", values{"name": "Session", "due": due})
+	page, err := repo.TaskWorkspace(ctx, admin, tasks.Query{Scope: "context", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	for object, field := range map[string]string{"Task": "name", "Deal": "due"} {
+		acl := records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{field: metadata.AccessNone}},
+			{RoleID: role.ID, Action: "update", Scope: "all"},
+		}}
+		if err := repo.publishACL(ctx, admin, object, acl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Editing unrelated fields must not require access to hidden bindings.
+	saved, err := repo.Update(ctx, actor, "Deal", deal.ID, records.Change{Version: deal.Version, Values: values{"memo": "Note"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Update(ctx, actor, "Deal", deal.ID, records.Change{Version: saved.Version, Values: values{"name": "Changed"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("mirrored into a hidden task field", err)
+	}
+	if _, err = repo.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: values{"deadline": nil}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("mirrored into a hidden owner field", err)
+	}
+	owner, err := repo.Get(ctx, admin, "Deal", deal.ID)
+	if err != nil || owner.Version != saved.Version || owner.Values["name"] != "Session" || owner.Values["due"] != due {
+		t.Fatal(owner, err)
+	}
+	root, err := repo.Get(ctx, admin, "Task", task.ID)
+	if err != nil || root.Version != task.Version || root.Values["name"] != "Session" || root.Values["deadline"] != due {
+		t.Fatal(root, err)
+	}
+}
+
+func TestTaskCRMRootLifecycle(t *testing.T) {
+	ctx := t.Context()
+	r, _, actor := recordFixture(t, pipelineFiles(scheduledDeal))
+	type values = map[string]any
+	deal := fCreate(t, r, actor, "Deal", values{"name": "Session", "due": "2026-03-02T10:00:00Z"})
+	query := tasks.Query{Scope: "context", Object: "Deal", ID: deal.ID}
+	page, err := r.TaskWorkspace(ctx, actor, query)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Values["isCrmRoot"] != true {
+		t.Fatal("expected a CRM root", page, err)
+	}
+	root := page.Items[0]
+	create := func(data values) records.Row {
+		t.Helper()
+		return fCreate(t, r, actor, "Task", data)
+	}
+	linked := create(values{"name": "Invoice"})
+	if err := r.TaskContext(ctx, actor, linked.ID, linked.Version, records.Ref{Object: "Deal", ID: deal.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	linkedChild := create(values{"name": "Send invoice", "parentTaskId": linked.ID})
+	blocker := create(values{"name": "Record vocals"})
+	peer := create(values{"name": "Artwork"})
+	child := create(values{"name": "Mix", "parentTaskId": root.ID, "predecessors": []any{values{"id": blocker.ID}}})
+	leaf := create(values{"name": "Export", "parentTaskId": child.ID, "relatedTasks": []any{values{"id": peer.ID}}})
+	removed := create(values{"name": "Old take", "parentTaskId": root.ID})
+	if err := r.Delete(ctx, actor, "Task", removed.ID, removed.Version); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id string) records.Row {
+		t.Helper()
+		row, err := r.Get(ctx, actor, "Task", id)
+		if err != nil {
+			t.Fatal("expected active task", id, err)
+		}
+		return row
+	}
+	preview := func(action string, version int64) {
+		t.Helper()
+		impact, err := r.PreviewLifecycle(ctx, actor, "Deal", deal.ID, action, version)
+		if err != nil || impact.Total != 4 || impact.Counts["Deal"] != 1 || impact.Counts["Task"] != 3 {
+			t.Fatal(action, impact, err)
+		}
+	}
+	checkLink := func(items any, target string) {
+		t.Helper()
+		links, ok := items.([]any)
+		if !ok || len(links) != 1 || links[0].(values)["id"] != target {
+			t.Fatal("expected link to", target, items)
+		}
+	}
+	// A context link alone does not give a task ownership of its children.
+	var issue *records.FieldError
+	if err := r.Delete(ctx, actor, "Task", linked.ID, read(linked.ID).Version); !errors.As(err, &issue) || issue.Code != "task_parent" {
+		t.Fatal("ordinary parent deletion must still respect active children", err)
+	}
+	for _, action := range []string{"delete", "archive"} {
+		preview(action, deal.Version)
+		if action == "delete" {
+			err = r.Delete(ctx, actor, "Deal", deal.ID, deal.Version)
+		} else {
+			err = r.Archive(ctx, actor, "Deal", deal.ID, deal.Version)
+		}
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		for _, id := range []string{root.ID, child.ID, leaf.ID} {
+			if _, err := r.GetTrash(ctx, actor, "Task", id); err != nil {
+				t.Fatal(action, "missing task in trash", id, err)
+			}
+		}
+		read(linked.ID)
+		read(linkedChild.ID)
+		read(blocker.ID)
+		if refs := read(peer.ID).Values["relatedTasks"].([]any); len(refs) != 0 {
+			t.Fatal("trashed task is still visible through its peer", refs)
+		}
+		trash, err := r.GetTrash(ctx, actor, "Deal", deal.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview("restore", trash.Version)
+		deal, err = r.Restore(ctx, actor, "Deal", deal.ID, trash.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.GetTrash(ctx, actor, "Task", removed.ID); err != nil {
+			t.Fatal("revived independently deleted subtask", err)
+		}
+		page, err := r.TaskWorkspace(ctx, actor, query)
+		if err != nil || len(page.Items) != 2 || read(root.ID).Values["isCrmRoot"] != true {
+			t.Fatal("CRM links after restore", page, err)
+		}
+		mix, export := read(child.ID), read(leaf.ID)
+		if mix.Values["parentTaskId"] != root.ID || export.Values["parentTaskId"] != child.ID {
+			t.Fatal("lost task hierarchy", mix, export)
+		}
+		checkLink(mix.Values["predecessors"], blocker.ID)
+		checkLink(export.Values["relatedTasks"], peer.ID)
+		checkLink(read(peer.ID).Values["relatedTasks"], leaf.ID)
+		// A surviving peer records a link disappearing and reappearing, without
+		// a lifecycle transition of its own.
+		history, err := r.History(ctx, actor, records.Ref{Object: "Task", ID: peer.ID}, records.HistoryQuery{
+			Field: "relatedTasks", Action: "update", Limit: 2,
+		})
+		if err != nil || len(history.Items) != 2 {
+			t.Fatal("peer history", history, err)
+		}
+		checkLink(history.Items[1].Before["relatedTasks"], leaf.ID)
+		checkLink(history.Items[0].After["relatedTasks"], leaf.ID)
 	}
 }
 

@@ -27,7 +27,7 @@ func (m *Model) PrepareTaskDescriptionUpgrade(prior, candidate []byte, next Mode
 		field := d.Objects["Task"].Fields["description"]
 		policy := d.Protection["objects/Task"]
 		access, exists := policy.Fields["description"]
-		return exists && !access.Open && !policy.Open && policy.ObjectUse != nil &&
+		return exists && !access.Open && policy.ObjectUse != nil &&
 			policy.ObjectUse.ServiceOnly && field.Type == kind && len(field.Settings) == 0
 	}
 	if !factory(before, "long_text") || !factory(after, "rich_text") {

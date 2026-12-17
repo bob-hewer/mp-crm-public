@@ -566,6 +566,11 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing browser description field")
 	}
 	delete(editor["properties"].(obj), "descriptionField")
+	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||
+		!strings.Contains(dump(schemas["ManagerObject"]), `"overrideSource"`) {
+		t.Fatal("missing task field authoring contract")
+	}
+	delete(editor["properties"].(obj), "taskFieldScopes")
 	if field, ok := editor["properties"].(obj)["observeView"].(obj); !ok || field["type"] != "boolean" {
 		t.Fatal("missing card view signal")
 	}

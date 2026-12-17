@@ -74,10 +74,11 @@ export function ListLine({ row, dark, schema, fields, csrfToken, access, onTagsS
     const raw = values[key]
     if (key === model.priority && field) return <RecordPriority dark={dark} field={field} raw={raw} />
     let text = field && display(field, values, key)
-    if (!schema) {
-      if (key === 'status' && typeof raw === 'string' && ['open', 'in_progress', 'completed', 'cancelled'].includes(raw)) {
-        text = i18n._('tasks.' + raw)
-      } else if (key === 'deadline' && typeof raw === 'string' && Number.isFinite(Date.parse(raw))) {
+    if ((!schema || schema.object === 'Task' && text === raw) && key === 'status' && typeof raw === 'string' &&
+      ['open', 'in_progress', 'completed', 'cancelled'].includes(raw)) {
+      text = i18n._('tasks.' + raw)
+    } else if (!schema) {
+      if (key === 'deadline' && typeof raw === 'string' && Number.isFinite(Date.parse(raw))) {
         text = calendarFormats[locale].display(localDateTime(new Date(raw).toISOString(), timeZone))
       } else {
         const name = row.values[key + 'Name']

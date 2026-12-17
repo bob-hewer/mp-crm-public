@@ -409,6 +409,9 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 			t.Errorf("%s has no rule states", name)
 		}
 	}
+	if objectAt(t, schemas, "RuleState", "properties", "requiresOutcome")["type"] != "boolean" {
+		t.Error("missing task completion hint")
+	}
 	access := objectAt(t, schemas, "RelationAccess", "additionalProperties")
 	if !reflect.DeepEqual(access["required"], []any{"canOpen"}) || objectAt(t, access, "properties", "canOpen")["type"] != "boolean" {
 		t.Error("every single-link access hint requires canOpen")

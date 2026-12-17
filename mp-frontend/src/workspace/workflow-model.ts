@@ -192,7 +192,7 @@ export function branching(kind: Kind) {
   return kind === 'approval' || kind === 'condition'
 }
 
-// TaskList and TaskType can be shared or pinned to a single board.
+// A task type may still be restricted to a single board.
 // TaskBoard.name is required. The query language checks links with has,
 // and an absent board yields null on the related name.
 export function taskBoardFilter(board: string | null | undefined) {

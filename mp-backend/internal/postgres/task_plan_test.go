@@ -105,6 +105,86 @@ func TestTaskCompletionTime(t *testing.T) {
 	}
 }
 
+func TestTaskWorkspaceCRMTree(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, pipelineFiles(scheduledDeal))
+	deal := fCreate(t, r, p, "Deal", map[string]any{"name": "Session"})
+	source := tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID}
+	page, err := r.TaskWorkspace(ctx, p, source)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	root := page.Items[0]
+	child := fCreate(t, r, p, "Task", map[string]any{"name": "Mix", "parentTaskId": root.ID})
+	leaf := fCreate(t, r, p, "Task", map[string]any{"name": "Export", "parentTaskId": child.ID})
+	// Legacy imports can have both an explicit placement and the same link.
+	if _, err := pool.Exec(ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES ($1,$2)", child.ID, deal.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("importedLocation")+"='crm',"+attr("importedLocationObject")+"='Deal' WHERE id=$1", child.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q tasks.Query, want ...string) {
+		t.Helper()
+		q.IncludeTotal, q.Limit = true, 1
+		var got []string
+		for {
+			page, err := r.TaskWorkspace(ctx, p, q)
+			if err != nil || page.Total == nil || *page.Total != int64(len(want)) {
+				t.Fatal(q.Scope, page, err)
+			}
+			for _, row := range page.Items {
+				got = append(got, row.ID)
+			}
+			if page.NextOffset == nil {
+				break
+			}
+			q.Offset = *page.NextOffset
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatal(q.Scope, got, want)
+		}
+	}
+	crm := tasks.Query{Scope: "crm", Object: "Deal"}
+	check(crm, root.ID, child.ID, leaf.ID)
+	check(tasks.Query{Scope: "card", Object: "Deal", ID: deal.ID}, child.ID, leaf.ID)
+	check(tasks.Query{Scope: "subtree", ID: root.ID}, child.ID, leaf.ID)
+	check(tasks.Query{Scope: "children", ID: root.ID}, child.ID)
+	check(tasks.Query{Scope: "subtree", ID: child.ID}, leaf.ID)
+	canDelete := func(id string) bool {
+		t.Helper()
+		rights, err := r.Capabilities(ctx, p, "Task", []string{id}, false)
+		if err != nil || len(rights.Items) != 1 {
+			t.Fatal(rights, err)
+		}
+		return slices.Contains(rights.Items[0].Actions, "delete")
+	}
+	if canDelete(root.ID) || !canDelete(leaf.ID) {
+		t.Fatal("only the owned root is protected")
+	}
+	// Reproduce a CRM tombstone predating task cascades. The root and
+	// its descendants are still active and must be removable as a unit.
+	if _, err := pool.Exec(ctx, "UPDATE "+lifecycle+" SET deleted_at=now() WHERE id=$1", deal.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(crm)
+	if !canDelete(root.ID) {
+		t.Fatal("an orphaned root must allow deletion")
+	}
+	current, err := r.Get(ctx, p, "Task", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete(ctx, p, "Task", root.ID, current.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GetTrash(ctx, p, "Task", leaf.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, p := aclRecordFixture(t, nil)
@@ -261,7 +341,7 @@ func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 		t.Fatal("private task exposed", err)
 	}
 	links, err := repo.TaskContexts(ctx, admin, hidden.ID, 0)
-	if err != nil || len(links.Items) != 1 || links.Items[0].ID != note.ID || !links.Items[0].Removable || !links.CanAttach || links.Templates["compact"] != template {
+	if err != nil || len(links.Items) != 1 || links.Items[0].ID != note.ID || links.Items[0].Removable || links.CanAttach || links.Templates["compact"] != template || links.Scope != "list:"+list.ID {
 		t.Fatal("private list owner", links, err)
 	}
 	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
@@ -279,7 +359,7 @@ func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
-	if err != nil || len(links.Items) != 0 || links.Templates["detail"] != "detailInbox" || len(links.Templates) != 1 {
+	if err != nil || len(links.Items) != 0 || links.Templates["detail"] != "detailInbox" || len(links.Templates) != 1 || links.Scope != "inbox" {
 		t.Fatal("hidden context", links, err)
 	}
 }
@@ -310,6 +390,10 @@ func TestTaskRootContextProtected(t *testing.T) {
 	schema, err := r.RecordSchema(ctx, admin, "Task")
 	if err != nil {
 		t.Fatal(err)
+	}
+	links, err = r.TaskContexts(ctx, admin, other.ID, 0)
+	if err != nil || len(links.Items) != 0 || len(links.Templates) != 0 || links.Scope != "crm:Deal" {
+		t.Fatal("missing explicit placement without template", links, err)
 	}
 	key := tasks.LayoutKey("compact", "crm:Deal")
 	if _, err := r.PutLayout(ctx, admin, "Task", key, records.Layout{Revision: schema.Revision, Fields: []string{"name"}, Content: []byte(`[]`)}); err != nil {

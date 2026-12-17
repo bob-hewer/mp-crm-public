@@ -23,8 +23,15 @@ const managerField = z.object({
   program: z.object({ result: z.string() }).optional(),
   scopeTarget: z.enum(['User', 'Group']).optional(),
 })
+const values = z.record(z.string(), z.json())
+const definition = z.strictObject({
+  settings: values.optional(),
+  fields: z.record(z.string(), z.looseObject({ type: z.string(), settings: values.optional() })).optional(),
+  relations: values.optional(),
+})
 const managerObject = z.object({
   key: objectKey, instance: z.boolean().optional(), open: z.boolean(), addFields: z.boolean(), addRelations: z.boolean(),
+  overrideSource: definition.optional(),
   fields: managerField.array().optional(), properties: property.array().optional(),
 })
 const revision = z.string().regex(/^[0-9a-f]{64}$/)
@@ -58,12 +65,6 @@ export async function saveOptionCatalog(csrfToken: string, body: z.infer<typeof 
   return receipt.parse(await request('admin/metadata/catalogs', { method: 'PUT', csrfToken, body }))
 }
 
-const values = z.record(z.string(), z.json())
-const definition = z.strictObject({
-  settings: values.optional(),
-  fields: z.record(z.string(), z.looseObject({ type: z.string(), settings: values.optional() })).optional(),
-  relations: values.optional(),
-})
 export const exported = z.strictObject({
   format: z.literal('mpcrm.configuration'), version: z.literal(1),
   catalogs: z.record(z.guid(), optionCatalog).optional(),
@@ -342,7 +343,7 @@ export function newField() {
 // Only the builder draft carries these choices. They address separate layout
 // documents and must never become field settings in the metadata request.
 export type CardTable = { visible: boolean; version?: number }
-export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField; cardTable?: CardTable }
+export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField; cardTable?: CardTable; taskScope?: string }
 export type NewTitle = { key: string; label?: string }
 
 export function titleName(title: NewTitle, locale: string) {
@@ -398,6 +399,17 @@ export function invalidFileLimits(type: string, { minItems, maxItems }: Settings
   return type === 'attachments' && maxItems != null && maxItems !== '' && Number(minItems) > Number(maxItems)
 }
 
+export function taskScopeProblem(scope: string | undefined, settings: Settings, required = false) {
+  if (!scope || scope === 'all') return
+  if (required || settings.required === true || objectValue(settings.rules).required) return 'scopeRequired'
+  if (scope === 'board:' || scope === 'list:') return 'scopeTarget'
+}
+
+export function withTaskFieldScope(settings: Settings, key: string, scope?: string) {
+  const scopes = withSetting(objectValue(settings.taskFieldScopes), key, scope === 'all' ? undefined : scope)
+  return withSetting(settings, 'taskFieldScopes', Object.keys(scopes).length ? scopes : undefined)
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
   if (field.key === 'description' && field.automaticName !== 'description') return 'descriptionReserved'
@@ -429,6 +441,7 @@ export function fieldProblem(field: DraftField, fields: DraftField[], existing: 
   if (field.type.startsWith('relation') && !field.target) return 'missingTarget'
   if (field.type.startsWith('parent') && !field.targets.length) return 'missingTarget'
   if (field.when && (field.when === field.key || !conditions.has(field.when))) return 'missingCondition'
+  return taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
 }
 
 export function destinations(field: DraftField, keys: string[], from: string) {
@@ -448,10 +461,11 @@ function pipeline(field: DraftField, keys: string[]) {
 }
 
 export function compileFields(source: Definition, label: string, added: DraftField[]) {
-  const settings: z.infer<typeof values> = { ...source.settings, label: label.trim() }
+  let settings: z.infer<typeof values> = { ...source.settings, label: label.trim() }
   const fields = { ...source.fields }
   const relations = { ...source.relations }
   for (const field of added) {
+    if (field.taskScope) settings = withTaskFieldScope(settings, field.key, field.taskScope)
     const config: z.infer<typeof values> = { ...field.settings, label: field.label.trim() }
     if (field.type === 'image') config.mode = field.mode
     else if (field.when) config.rules = { ...objectValue(config.rules), required: [{ field: field.when, op: 'eq', value: true }] }

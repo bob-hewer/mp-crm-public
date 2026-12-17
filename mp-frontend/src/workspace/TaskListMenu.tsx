@@ -16,8 +16,7 @@ import type { ShellMenuGroup } from '../ui/shell/ShellSidebar'
 import { RecordInput } from './RecordInput'
 import { Lifecycle } from './Trash'
 import { taskField } from './TaskPlanReview'
-import { taskSections, type TaskChange } from './task-model'
-import { useTaskEditor } from './TaskEditor'
+import type { TaskChange } from './task-model'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -29,7 +28,6 @@ const filterIcons = new Map([
 ])
 const sections = {
   listAccess: ['private', 'members'],
-  listBoards: ['board'],
   listFolder: ['folder', 'position'],
   listResources: ['bookingEnabled'],
 }
@@ -49,7 +47,6 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   const lists = catalog.find(item => item.object === 'TaskList')
   const board = catalog.find(item => item.object === 'TaskBoard')
   const [target, setTarget] = useState<string>()
-  const editor = useTaskEditor({ dark, csrfToken })
   const client = useQueryClient()
   const [unavailable, setUnavailable] = useState(false)
   const move = useMutation({
@@ -62,10 +59,6 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
       await Promise.all(queries.map(queryKey => client.invalidateQueries({ queryKey })))
     },
   })
-  const loadBoard = useMutation({
-    ...quiet, mutationFn: (id: string) => getRecordFields('TaskBoard', id, taskSections.TaskBoard, csrfToken),
-    onSuccess: row => editor.show({ object: 'TaskBoard', mode: 'TaskBoard', row }),
-  })
   function menu(label: string, items: Command[]) {
     return <ActionMenu appearance={action} label={label} items={items}
       trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
@@ -77,7 +70,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
       ({ id: command, label, onClick: () => show({ command, entry }) })
     const actions = commandGroups(
       crm || update ? [edit('listAppearance', t('renameView') + ' · ' + text('iconColor'))] : [],
-      crm || !update ? [] : [edit('listAccess'), edit('listFolder'), edit('listBoards'), edit('listResources')],
+      crm || !update ? [] : [edit('listAccess'), edit('listFolder'), edit('listResources')],
       board ? [{ id: 'boards', label: text('boardView'), onClick: () => {
         setTarget(entry.id)
         go('/tasks/' + entry.id)
@@ -130,13 +123,8 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     {unavailable || move.isError ? <Alert dark={dark} tone="error"
       title={unavailable ? text('listOrderUnavailable') : problem(move.error)}
       dismiss={{ label: t('close'), onClick: () => { setUnavailable(false); move.reset() } }} /> : null}
-    {loadBoard.isError && <Alert dark={dark} tone="error" title={problem(loadBoard.error)} />}
-    {editor.content}
     {dialog && <ListDialog key={dialog.command + dialog.entry?.id} dark={dark} csrfToken={csrfToken} edit={dialog}
-      close={() => show(undefined)} done={done} editBoard={board?.actions.includes('update') ? id => {
-        show(undefined)
-        loadBoard.mutate(id)
-      } : undefined}
+      close={() => show(undefined)} done={done}
       alias={entry => {
         const { id, label, color, icon } = entry
         navigation.setDraft({ ...navigation.current, crm: { ...navigation.current?.crm, [id]: {
@@ -148,9 +136,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   return { groups, content, weekStart, crm: navigation.current?.crm, boardTarget: target, clearTarget: () => setTarget(undefined) }
 }
 
-function ListDialog({ edit, close, done, dark, csrfToken, alias, editBoard }: Screen & {
+function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   edit: Edit; close: () => void; done: (id?: string) => void
-  alias: (entry: ListEntry) => void; editBoard?: (id: string) => void
+  alias: (entry: ListEntry) => void
 }) {
   const { t, i18n, primary, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
@@ -164,7 +152,7 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias, editBoard }: Sc
   const fields = schema.data?.fields
   const section = command in sections ? sections[command as keyof typeof sections] : []
   const requested = command === 'listAppearance' ? ['name', 'icon', 'color'] : command === 'listDelete' ? ['name'] :
-    command === 'listResources' ? [...section, 'board'] : section
+    section
   const projection = requested.filter(name => fields?.[name])
   const record = useQuery({
     ...quiet, queryKey: ['crm', 'task-list', subject, entry?.id, projection], enabled: !!entry && !crm && !!projection.length,
@@ -204,7 +192,6 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias, editBoard }: Sc
   const ready = crm || fields && (create || !projection.length || row && grants)
   const basic = create || command === 'listAppearance'
   const editable = basic ? can('name') && (command !== 'createPersonal' || can('private')) : section.some(can)
-  const boardId = row?.values.boardId
   const disabled = !ready || !editable || save.isPending || basic && !name.trim() ||
     !Object.keys(patch).length || Object.values(invalid).some(Boolean)
   if (command === 'listDelete' && row && schema.data && grants?.includes('delete')) {
@@ -235,9 +222,6 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias, editBoard }: Sc
             row={{ ...row, values: { ...row.values, ...patch } }} field={taskField(key, fields[key], text)}
             onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}
             onChange={values => change(old => ({ ...old, ...values }))} />)}
-      {command === 'listResources' && editBoard && typeof boardId === 'string' && row?.ruleStates?.board?.visible !== false &&
-        <ButtonControl appearance={dialogSecondary(dark)} label={text('boardLimits') + (row?.values.boardName ? ' · ' + row.values.boardName : '')}
-          onClick={() => editBoard(boardId)} />}
       <div className="flex justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={save.isPending} onClick={close} />
         {ready && editable && <ButtonControl type="submit" label={text(create ? 'create' : 'save')} appearance={{ ...primary, size: 'md' }}

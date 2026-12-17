@@ -28,6 +28,8 @@
   "crm.expand": "Развернуть",
   "crm.collapse": "Свернуть",
   "crm.main": "Основное",
+  "crm.taskLinks": "Связанные задачи",
+  "crm.subtasks": "Подзадачи",
   "crm.taskOverview": "Задача",
   "crm.taskRecordInfo": "Сведения о записи",
   "crm.details": "Данные",

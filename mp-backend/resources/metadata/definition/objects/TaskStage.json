@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -40,7 +40,8 @@
     "board": {
       "targets": [
         "TaskBoard"
-      ]
+      ],
+      "cascadeDelete": true
     }
   }
 }

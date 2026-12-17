@@ -51,7 +51,7 @@ func attachmentTreeSchemas() map[string]obj {
 		"AttachmentTreePage": object(obj{
 			"items":      obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("AttachmentTreeItem")},
 			"total":      obj{"type": "integer", "minimum": 0, "description": "Distinct reachable originals, independent of pagination. Omitted unless includeTotal was requested."},
-			"maxDepth":   obj{"const": records.MaxAttachmentDepth},
+			"maxDepth":   obj{"type": "integer", "enum": []int{0, records.MaxAttachmentDepth}},
 			"nextOffset": obj{"type": "integer", "minimum": 0, "description": "Pass as offset for the same path and field. Absent on the last page."},
 		}, "items", "maxDepth"),
 	}

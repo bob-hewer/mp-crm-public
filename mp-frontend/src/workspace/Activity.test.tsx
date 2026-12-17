@@ -327,18 +327,25 @@ it('pages a related folder on demand and drops its whole projection on a denied 
     { path, field: 'docs', offset: 0 }, { path, field: 'docs', offset: 1 }])
 })
 
-it('renders only projected task details, pages in context and opens a task without offering a write', async () => {
+it('rebuilds the visible task tree across pages and opens a leaf without offering a write', async () => {
   const open = vi.fn()
+  const leaf = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const detached = 'ce9100b6-47f4-4d37-b6ee-000000000004'
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records') return Response.json({ revision: 'r1', items: [] })
     expect(url).toBe('/api/web/tasks/query')
     const body = JSON.parse(String(init.body))
-    expect(body).toMatchObject({ scope: 'context', object: schema.object, id })
+    expect(body).toMatchObject({ scope: 'card', object: schema.object, id })
     expect(body.includeTotal).toBe(body.offset ? undefined : true)
-    if (body.offset === 1) return Response.json({ items: [{ id: fileId, version: 1, values: { name: 'Mix' } }] })
+    if (body.offset === 2) return Response.json({ items: [
+      { id: fileId, version: 1, values: { name: 'Mix', parentTaskId: parent } },
+      { id: detached, version: 1, values: { name: 'Artwork', parentTaskId: parent, status: 'cancelled' },
+        ruleStates: { parentTask: { visible: false }, status: { visible: false } } },
+    ] })
     return Response.json({ items: [{
       id: parent, version: 1, values: { name: 'Record', status: 'in_progress', deadline: createdAt, assigneeName: 'Hidden' },
       ruleStates: { assignee: { visible: false } },
-    }], nextOffset: 1 })
+    }, { id: leaf, version: 1, values: { name: 'Master', status: 'completed', parentTaskId: fileId } }], nextOffset: 2 })
   })
   mount(<Activity {...props} widget="tasks" onOpen={open} />)
   const list = await screen.findByRole('list', { name: 'Tasks' })
@@ -346,11 +353,27 @@ it('renders only projected task details, pages in context and opens a task witho
   expect(list).toHaveTextContent('2026')
   expect(list).not.toHaveTextContent('Hidden')
   expect(list).not.toHaveTextContent('Unassigned')
-  expect(screen.queryByRole('checkbox')).toBeNull()
+  const [openTask, doneTask] = within(list).getAllByRole('checkbox')
+  expect(openTask).toBeDisabled()
+  expect(openTask).not.toBeChecked()
+  expect(doneTask).toBeDisabled()
+  expect(doneTask).toBeChecked()
+  const levels = () => within(list).getAllByRole('listitem').map(item => item.getAttribute('aria-level'))
+  expect(levels()).toEqual(['1', '1'])
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Mix' }))
-  expect(screen.getAllByRole('listitem')).toHaveLength(2)
-  expect(open).toHaveBeenCalledWith('Task', fileId)
+  await userEvent.click(await screen.findByRole('button', { name: 'Collapse subtasks Mix · 1/1' }))
+  expect(levels()).toEqual(['1', '2', '1'])
+  expect(list).not.toHaveTextContent('Master')
+  await userEvent.click(screen.getByRole('button', { name: 'Collapse subtasks Record · 0/1' }))
+  expect(list).toHaveTextContent('Artwork')
+  expect(list).not.toHaveTextContent('Mix')
+  await userEvent.click(screen.getByRole('button', { name: 'Expand subtasks Record · 0/1' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Expand subtasks Mix · 1/1' }))
+  expect(levels()).toEqual(['1', '2', '3', '1'])
+  expect(within(list).getAllByRole('checkbox')).toHaveLength(2)
+  expect(open).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Master' }))
+  expect(open).toHaveBeenCalledWith('Task', leaf)
 })
 
 it.each(['Album', 'Task'])('adds a task in the %s card and refreshes the same list', async object => {
@@ -360,7 +383,7 @@ it.each(['Album', 'Task'])('adds a task in the %s card and refreshes the same li
   let saved = false
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url.endsWith('tasks/query')) {
-      expect(JSON.parse(String(init.body))).toMatchObject(child ? { scope: 'children', id } : { scope: 'context', object, id })
+      expect(JSON.parse(String(init.body))).toMatchObject(child ? { scope: 'subtree', id } : { scope: 'card', object, id })
       return Response.json({ items: saved ? [task] : [] })
     }
     if (url.endsWith('/records')) return Response.json({

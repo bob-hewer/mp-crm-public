@@ -1,7 +1,7 @@
-import { hashKey, useMutation } from '@tanstack/react-query'
+import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
-import { RecordRequestError, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
+import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
 import type { TaskHeaderData } from '../ui/card/CardHeader'
 import { CardPriority } from '../ui/card/CardPriority'
@@ -14,10 +14,11 @@ import { PreferencesContext } from './preferences'
 import { quiet, useLabels, type Screen } from './runtime'
 import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
 import { useTaskEditor } from './TaskEditor'
-import { taskCompletion } from './task-completion'
+import { taskCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 
 type Props = Screen & {
+  linked?: boolean
   row?: RecordProjection & { version?: number }
   draft: boolean
   disabled: boolean
@@ -67,10 +68,38 @@ export function useTaskHeader(props: Props) {
   const { i18n, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const record = useRecordEditor()
+  const client = useQueryClient()
   const editor = useTaskEditor(props)
+  const completionChange = useTaskToggle({
+    schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
+    current: id => {
+      if (disabled || draft || !row?.version || row.id !== id ||
+        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
+      return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
+    },
+    saved: saved => {
+      // A linked CRM record and its root task have unrelated version queues.
+      if (props.linked || !record || record.snapshot?.id !== saved.id) return
+      record.save.observeVersion(saved.version)
+      record.diagnostics(saved)
+    },
+    conflict: props.linked ? undefined : props.refresh,
+  })
   const save = useMutation({
     ...quiet,
     mutationFn: async (changes: RecordValues) => {
+      if (props.linked && row?.version && record) {
+        const release = record.track()
+        try {
+          await createRecordPatcher({ object: 'Task', id: row.id, version: row.version, csrfToken: props.csrfToken })(changes)
+        } finally {
+          release()
+          for (const key of ['tasks', 'task-workspace', 'workspace-calendar']) {
+            void client.invalidateQueries({ queryKey: ['crm', key] })
+          }
+        }
+        return
+      }
       if (!record || !row || record.snapshot?.id !== row.id) throw new RecordRequestError(409)
       const release = record.track()
       try {
@@ -85,7 +114,7 @@ export function useTaskHeader(props: Props) {
   })
   const fields = new Set<string>()
   if (!row) return { fields, task: undefined, feedback: null, busy: false }
-  const busy = save.isPending || editor.busy
+  const busy = save.isPending || editor.busy || completionChange.pending.has(row.id)
   const pending = !disabled && (busy || props.pending)
   const task: TaskHeaderData = { recordKey: row.id, pending }
   const locked = pending || disabled
@@ -132,20 +161,23 @@ export function useTaskHeader(props: Props) {
   }
   const feedback = <>
     {editor.content}
-    {save.isError && !recordNeedsReload(save.error) && <Alert dark={dark} tone="error" title={problem(save.error)}
+    {completionChange.error && <Alert dark={dark} tone="error" title={problem(completionChange.error)}
+      description={completionChange.error instanceof RecordRequestError ? taskIssueText(completionChange.error.issues, i18n) : undefined} />}
+    {save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
       description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
   </>
   // Only a task owns the completion command and the schedule model. Other
   // records can have unrelated fields called status, start, end or deadline.
   if (schema.object !== 'Task') return { fields, task, feedback, busy }
-  const completion = taskCompletion(schema, row)
-  if (completion?.available && visible('status', 'enum') && writable('status')) {
+  const completion = taskCompletion(schema, completionChange.project(row))
+  if (completion && (draft || typeof values.status === 'string')) {
     const { checked, mode, target } = completion
+    const disabled = locked || !completion.available || !writable('status')
     task.completion = { checked, indicator: completion.cancelled ? 'cross' : undefined,
-      label: i18n._('tasks.' + mode), disabled: locked, onCheckedChange() {
-      if (locked) return
+      label: i18n._('tasks.' + mode), disabled, onCheckedChange() {
+      if (disabled) return
       if (draft) change({ status: target })
-      else if (row.version) editor.show({ object: 'Task', mode, row: { ...row, version: row.version } })
+      else if (row.version) completionChange.toggle({ id: row.id, version: row.version, status: target })
     } }
   }
   const interval = visible('start', 'datetime') && visible('end', 'datetime') && visible('duration', 'integer')

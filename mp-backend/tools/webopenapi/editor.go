@@ -88,7 +88,8 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "key", "open"))
 	s["ManagerObject"] = object(obj{
 		"key": text, "open": boolean, "addFields": boolean, "addRelations": boolean, "fields": fields, "properties": properties,
-		"instance": obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
+		"instance":       obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
+		"overrideSource": obj{"type": "object", "description": "Administrator-only editable installation overrides of an open factory object on GET. Use this document for replacement writes. Factory definitions are excluded."},
 	}, "key", "instance", "open", "addFields", "addRelations")
 	objects := array(ref("ManagerObject"))
 	catalogName := obj{"type": "string", "minLength": 1, "maxLength": 128}
@@ -125,6 +126,10 @@ func extendEditorSchemas(s map[string]obj) {
 	s["RecordSchema"]["properties"].(obj)["observeView"] = obj{"type": "boolean", "description": "Signal one view when a saved record card is opened. Do not send on background refresh or prefetch."}
 	s["RecordSchema"]["properties"].(obj)["descriptionField"] = obj{"type": "string", "const": "description",
 		"description": "Authorized rich_text document for the main card block. Apply field presentation and row visibility when rendering."}
+	s["RecordSchema"]["properties"].(obj)["taskFieldScopes"] = obj{
+		"type": "object", "additionalProperties": text,
+		"description": "Display scope by custom Task field. Missing or all applies everywhere. Other values are inbox, list:<UUID>, board:<UUID> or crm:<Object>. The read-only hidden marker replaces an unavailable target. Scope does not grant record or field access.",
+	}
 	s["RecordSchema"]["properties"].(obj)["views"] = obj{"type": "object", "additionalProperties": false, "properties": obj{
 		"historyEnabled": boolean, "priorityEnabled": boolean, "priorityField": text,
 		"calendarEnabled": boolean, "scheduleStartField": text, "scheduleEndField": text,

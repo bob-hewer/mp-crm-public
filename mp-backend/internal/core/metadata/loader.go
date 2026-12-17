@@ -56,6 +56,25 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 		return nil, err
 	}
 	catalog.installationObjects = definitions.installationObjects
+	// A factory definition must never be round-tripped as an installation
+	// object. Retain only the override already filtered by trusted policies.
+	for key := range catalog.definitions.Objects {
+		if catalog.InstanceObject(key) || !catalog.ObjectAccess(key).Open {
+			continue
+		}
+		if catalog.overrideSources == nil {
+			catalog.overrideSources = make(map[string]json.RawMessage)
+		}
+		delta := definitions.overrides[key]
+		if delta == nil {
+			delta = document{}
+		}
+		raw, err := json.Marshal(delta)
+		if err != nil {
+			return nil, err
+		}
+		catalog.overrideSources[key] = raw
+	}
 	catalog.factoryCatalogs = definitions.factoryCatalogs
 	for field, binding := range catalog.sharedOptions {
 		if source, ok := catalog.factoryCatalogs[binding.id]; ok && field != source && !catalog.listedFieldAccess(source.object, source.field).Visible {

@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getRecord, queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -9,11 +9,10 @@ import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordLabel } from '../ui/RelationPicker'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { Choice, TextEntry } from './BuilderFields'
+import { TextEntry } from './BuilderFields'
 import { quiet, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import { taskObjects, type TaskObject } from './task-model'
-import { updateTaskContext } from './task-context-model'
 import { useTaskEditor } from './TaskEditor'
 
 type Props = { dark: boolean; csrfToken: string; close: () => void }
@@ -88,43 +87,6 @@ export function TaskCatalog({ dark, csrfToken, close, item }: Props & { item: Ca
           disabled={busy} select={row => selected.mutate(row)} />}
         <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} disabled={busy} onClick={close} />
         {editor.content}
-      </div>
-    </Modal>
-  </FieldSet>
-}
-
-export function TaskContext({ dark, csrfToken, close, row, targets, attachOnly }: Props & {
-  row: RecordRow; targets: CatalogItem[]; attachOnly?: boolean
-}) {
-  const { t, i18n, primary, problem } = useLabels(dark)
-  const text = (key: string) => i18n._('tasks.' + key)
-  const [object, choose] = useState(targets[0].object)
-  const [target, select] = useState<RecordRow>()
-  const client = useQueryClient()
-  const save = useMutation({
-    ...quiet,
-    mutationFn: async (remove: boolean) => {
-      if (!target) throw new RecordRequestError(404)
-      await updateTaskContext(client, csrfToken, row, object, target.id, remove)
-    },
-    onSuccess: close,
-  })
-  return <FieldSet usage="admin" layout="tile">
-    <Modal title={text('context')} open onClose={() => { if (!save.isPending) close() }}>
-      <div className="grid w-lg max-w-full gap-3 p-3" inert={save.isPending}>
-        <h2 className="font-semibold">{text('context')}</h2>
-        <Choice dark={dark} items={targets.map(item => item.object)} value={object} change={key => { choose(key); select(undefined) }}
-          label={text('object')} display={name => targets.find(item => item.object === name)?.label || name} />
-        {target ? <>
-          <RecordLabel dark={dark} size="xs" record={{ object, id: target.id, label: recordName(target), canOpen: false }} />
-          <div className="flex flex-wrap gap-2">
-            <ButtonControl label={text('revise')} appearance={dialogSecondary(dark)} onClick={() => select(undefined)} />
-            {!attachOnly && <ButtonControl label={text('unlink')} appearance={dialogSecondary(dark)} onClick={() => save.mutate(true)} />}
-            <ButtonControl label={text('link')} appearance={{ ...primary, size: 'md' }} onClick={() => save.mutate(false)} />
-          </div>
-        </> : <Picker key={object} object={object} dark={dark} csrfToken={csrfToken} disabled={false} select={select} />}
-        {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       </div>
     </Modal>
   </FieldSet>

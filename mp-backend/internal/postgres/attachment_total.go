@@ -12,7 +12,8 @@ func (t *recordTx) attachmentTotal(root records.Ref) (int64, error) {
 	seen := map[string]bool{root.ID: true}
 	level := map[string][]string{root.Object: {root.ID}}
 	var total int64
-	for depth := 0; len(level) > 0 && depth <= records.MaxAttachmentDepth; depth++ {
+	maxDepth := attachmentDepth(root)
+	for depth := 0; len(level) > 0 && depth <= maxDepth; depth++ {
 		next := make(map[string][]string)
 		for object, ids := range level {
 			groups, err := t.attachmentBatches(object, ids)
@@ -20,7 +21,7 @@ func (t *recordTx) attachmentTotal(root records.Ref) (int64, error) {
 				return 0, err
 			}
 			for access, group := range groups {
-				folders, err := t.attachmentFolders(object, access.mask, depth < records.MaxAttachmentDepth, access.feed)
+				folders, err := t.attachmentFolders(object, access.mask, depth < maxDepth, access.feed)
 				if err != nil {
 					return 0, err
 				}

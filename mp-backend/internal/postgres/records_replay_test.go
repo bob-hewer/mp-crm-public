@@ -401,11 +401,21 @@ func TestDraftTaskContextRollsBackAndReplaysWithOriginalCard(t *testing.T) {
 	if _, err := repo.Get(ctx, p, "Task", ref.ID); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("orphaned task", err)
 	}
+	var parentID string
 	for range 2 {
 		row, err := svc.SaveTask(ctx, p, ref, d.Revision, target)
 		if err != nil || row.ID != ref.ID || row.Version != 1 {
 			t.Fatal(row, err)
 		}
+		id, _ := row.Values["parentTaskId"].(string)
+		if id == "" || parentID != "" && parentID != id {
+			t.Fatal("missing or different CRM parent", row)
+		}
+		parentID = id
+	}
+	parent, err := repo.Get(ctx, p, "Task", parentID)
+	if err != nil || parent.Values["name"] != "Source" || parent.Values["isCrmRoot"] != true {
+		t.Fatal("expected the owning task", parent, err)
 	}
 	links, err := repo.TaskContexts(ctx, p, ref.ID, 0)
 	if err != nil || len(links.Items) != 1 || links.Items[0].Object != "Note" || links.Items[0].ID != note.ID {

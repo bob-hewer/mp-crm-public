@@ -219,10 +219,11 @@ func (t *recordTx) readWithImages(ref records.Ref, warnings bool, images records
 }
 
 type recordPageRow struct {
-	row    records.Row
-	values map[string]any
-	failed map[string]bool
-	scopes metadata.RowScopes
+	row     records.Row
+	values  map[string]any
+	failed  map[string]bool
+	scopes  metadata.RowScopes
+	outcome [2]metadata.RowScopes
 }
 
 // A selection has one object, principal and ordered field list. The SQL
@@ -350,6 +351,7 @@ func (t *recordTx) projectSelection(object string, ids []string, options records
 	}
 	plan := t.baseSelection(object)
 	plan.skipHints = !hints
+	plan.taskOutcome = object == "Task" && (hints || limit > 0)
 	plan.includeAvatar = options.IncludeAvatar
 	plan.includeCover = options.IncludeCover
 	if limit == 0 {
@@ -398,6 +400,7 @@ type selection struct {
 	includeAvatar      *bool
 	includeCover       bool
 	skipHints          bool
+	taskOutcome        bool
 	liveRules          *liveRulePlan
 	usesClock          bool
 	source             *records.QuerySource
@@ -527,6 +530,18 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		expr = append(expr, col)
 	}
 	expr = append(expr, failureChecks...)
+	var outcome []taskOutcomeColumn
+	outcomeOffset := len(expr)
+	if plan.taskOutcome && plan.deletedAt == nil && (plan.fields == nil || plan.fields["status"]) {
+		var err error
+		outcome, err = t.taskOutcomeColumns(plan)
+		if err != nil {
+			return nil, err
+		}
+		for _, col := range outcome {
+			expr = append(expr, col.sql)
+		}
+	}
 	// Attachment reads require an active owner. A trash page can still
 	// display images fetched directly from its active linked records.
 	var picture recordPicture
@@ -564,6 +579,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
 		dest[0], dest[1], dest[2] = &out.row.ID, &out.row.Version, &out.scopes
+		for i := range outcome {
+			dest[outcomeOffset+i] = &out.outcome[i]
+		}
 		if len(plan.sortKeys) > 0 {
 			position := make([]*string, len(plan.sortKeys))
 			for i := range position {
@@ -740,6 +758,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		if plan.liveRules != nil {
 			plan.liveRules.removeInputs(t, object, out)
+		}
+	}
+	if len(outcome) > 0 {
+		for i := range out {
+			t.projectTaskOutcome(&out[i], &scanned[i], outcome)
 		}
 	}
 	return out, nil

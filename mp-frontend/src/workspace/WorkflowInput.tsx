@@ -141,7 +141,7 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
     const item = column.kind.replace(/\[\]$/, '')
     if (item === 'uuid' && column.target) {
-      const filter = column.target === 'TaskType' || column.target === 'TaskList' ? taskBoardFilter(taskTypeBoard)
+      const filter = column.target === 'TaskType' ? taskBoardFilter(taskTypeBoard)
         : column.target === 'TaskStage' && taskTypeBoard ? { field: 'board', op: 'has', value: taskTypeBoard }
         : bookPerson && column.target === 'PlanningResource' ? { field: 'kind', op: 'eq', value: 'person' } : undefined
       return <WorkflowTargets control={control} object={column.target} filter={filter}

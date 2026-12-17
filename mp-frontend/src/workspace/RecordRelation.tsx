@@ -1,6 +1,6 @@
 import { Button } from '@base-ui/react/button'
 import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
 import { IconUnlink, IconX } from '@tabler/icons-react'
@@ -22,7 +22,7 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { label, personalRelationTable, relationModes, taskRequests, type RelationMode } from './schema'
+import { label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
 import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
@@ -30,6 +30,7 @@ import { publishedViewSettings } from './record-view-settings'
 import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns, useRelationPreference } from './useRelationColumns'
+import { taskFieldSchema } from './task-fields'
 import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
 import { useRelationSelection } from './useRelationSelection'
@@ -42,9 +43,7 @@ type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
 type Search = { text: string; object: string }
 
-function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props,
-  fields?: string[], pending = false) {
-  const subject = useSubject()
+export function useRelationSearch() {
   const [query, setQuery] = useState<Search>()
   const [search, setSearch] = useState<Search>()
   const onSearch = useCallback((text: string, object: string) => {
@@ -55,8 +54,15 @@ function useCandidates({ row, revision, csrfToken, name, field, editable, candid
     const timer = setTimeout(() => setSearch(query), 180)
     return () => clearTimeout(timer)
   }, [query])
+  return { onSearch, search: search === query ? search : undefined }
+}
+
+function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props,
+  fields?: string[], pending = false) {
+  const subject = useSubject()
+  const { onSearch, search } = useRelationSearch()
   const source = candidateSource ?? { object: row.object, id: row.id, draftRevision: revision }
-  const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search || query !== search ? [] :
+  const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search ? [] :
     field.targets?.filter(target => !search.object || search.object === target) ?? []
   const results = useQueries({ queries: targets.map(target => ({
     ...quiet,
@@ -80,7 +86,8 @@ function DefaultRelation(props: Props) {
   const preview = props.candidatePreview
   const { onSearch, items, failed } = useCandidates(props, preview?.fields)
   // Candidate queries without fields project the permitted title only.
-  const records = items.map(item => relationCandidate(item, preview?.title ?? Object.keys(item.values)[0], t('recordLabel'), preview?.attributes))
+  const taskLink = props.row.object === 'Task' && taskLinkFields.some(key => key === props.name)
+  const records = items.filter(item => !taskLink || item.id !== props.row.id).map(item => relationCandidate(item, preview?.title ?? Object.keys(item.values)[0], t('recordLabel'), preview?.attributes))
   return <Relation {...props} onSearch={onSearch} records={records} failed={failed} />
 }
 
@@ -153,20 +160,40 @@ function ResourceRelation(props: Props) {
   return <Relation {...props} onSearch={onSearch} records={records} failed={failed} memberLabel={memberLabel} />
 }
 
+export function useReferenceOptions(targets: readonly string[], parent: boolean, failed: boolean, relatedDrafts?: Props['relatedDrafts']) {
+  const { locale, t } = useInputLabels()
+  const target = parent ? undefined : targets[0]
+  // The workspace already owns the authorized catalog. Observe its colors
+  // without starting another request for every mounted collection.
+  const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
+  const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
+  return {
+    labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
+      close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
+    recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
+    recordHref: (record: RelationRecord) => {
+      const object = record.object ?? target
+      if (relatedDrafts?.some(child => child.id === record.id && child.object === object)) return
+      return object ? '/crm/' + object + '/record/' + record.id : undefined
+    },
+    polymorphic: parent ? {
+      locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
+      objects: targets.map(key => ({ key, label: objectInfo(key)?.label || key, palette: 'sky' as const })),
+    } : undefined,
+  }
+}
+
 function Relation(props: Props & {
   onSearch: (text: string, object: string) => void; records: RelationRecord[]; failed: boolean
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
-  const { locale, t } = useInputLabels()
+  const { t } = useInputLabels()
   const fallback = t('recordLabel')
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
-  // The workspace already owns the authorized catalog. Observe its colors
-  // without starting another request for every mounted collection.
-  const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
-  const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
+  const references = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
   const binding = relationBinding(name, { ...field, relation: parent ? 'parent' : 'one', update: editable })
   const read = (source: RecordProjection) => {
     if (multiple) {
@@ -194,18 +221,7 @@ function Relation(props: Props & {
     // cannot select them a second time as new candidates.
     records: multiple && mode !== 'saved' ? records.filter(record =>
       !values.some(item => !item.canOpen && item.id === record.id && (!parent || item.object === record.object))) : records,
-    labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
-      close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
-    recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
-    recordHref: (record: RelationRecord) => {
-      const object = record.object ?? target
-      if (props.relatedDrafts?.some(child => child.id === record.id && child.object === object)) return
-      return object ? '/crm/' + object + '/record/' + record.id : undefined
-    },
-    polymorphic: parent ? {
-      locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
-      objects: (field.targets ?? []).map(key => ({ key, label: objectInfo(key)?.label || key, palette: 'sky' as const })),
-    } : undefined,
+    ...references,
   }
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
     ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
@@ -267,6 +283,10 @@ function Relation(props: Props & {
             !!binding.id && !!row.values[binding.id]}
           onValueChange={item => change(item ? [item] : [])} />
   }
+  return <RelationNavigation onOpen={onOpen}>{content}</RelationNavigation>
+}
+
+export function RelationNavigation({ onOpen, children }: { onOpen?: Props['onOpen']; children: ReactNode }) {
   return <div onClick={event => {
     if (!onOpen || event.defaultPrevented || event.button || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
         !(event.target instanceof Element)) return
@@ -274,7 +294,7 @@ function Relation(props: Props & {
     if (!anchor) return
     const match = /^\/crm\/([A-Z][A-Za-z0-9]*)\/record\/([a-f0-9-]+)$/i.exec(anchor.pathname)
     if (match) { event.preventDefault(); onOpen(match[1], match[2]) }
-  }}>{content}</div>
+  }}>{children}</div>
 }
 
 // Membership comes from the source card. Only visible, navigable members
@@ -295,7 +315,8 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const [window, show] = useState<TableWindow>()
   const object = polymorphic ? filter : field.targets?.[0] ?? ''
   const source = useQuery({ ...schemaQuery(subject, object, locale), enabled: !!object })
-  const schema = !source.isError && object ? source.data : undefined
+  const schema = useMemo(() => !source.isError && object && source.data ? taskFieldSchema(source.data, {}) : undefined,
+    [source.isError, object, source.data])
   const table = props.tables?.[object]
   const drafts = new Map(relatedDrafts?.filter(row => row.object === object).map(row => [row.id, row]))
   const version = props.mode === 'saved' ? editor?.snapshot?.version : undefined

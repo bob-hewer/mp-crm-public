@@ -70,15 +70,12 @@ export function branchIndicator<T>(
   const { completed: isDone } = hierarchy
   const completed = isDone && node.children.filter(child => isDone(child.record)).length
   const count = completed === undefined ? node.children.length : `${completed}/${node.children.length}`
-  return (
-    <Hint content={hierarchy.countLabel} trigger={
-      <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
-        onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
-        <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
-        <IconSubtask aria-hidden className="size-icon-sm" />{count}
-      </Button>
-    } />
-  )
+  const button = <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
+    onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
+    <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
+    <IconSubtask aria-hidden className="size-icon-sm" />{count}
+  </Button>
+  return hierarchy.countLabel ? <Hint content={hierarchy.countLabel} trigger={button} /> : button
 }
 
 export function SortableOutline<T>({

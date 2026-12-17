@@ -122,6 +122,8 @@ test('keeps edits and favorites per record, including a two-line title and separ
     expect(lines).toBeCloseTo(rows, 1)
     const row = (await timing.boundingBox())!
     const controls = await Promise.all([done, divider, schedule, priority].map(async el => (await el.boundingBox())!))
+    const [mark, separator] = controls
+    expect(mark.x - row.x).toBeCloseTo(separator.x - mark.x - mark.width, 0)
     let edge = row.x
     for (const box of controls) {
       expect(box.x).toBeGreaterThanOrEqual(edge)
@@ -746,6 +748,11 @@ test('task tab counts context tasks and direct children and opens the same edita
   await page.getByRole('switch', { name: 'Показывать вкладку истории' }).click()
   const list = page.getByRole('tabpanel', { name: 'Задачи' })
   await expect(list.getByRole('listitem')).toHaveCount(2)
+  const first = list.getByRole('listitem').first()
+  const line = (await first.boundingBox())!
+  const checkbox = (await first.getByRole('checkbox').boundingBox())!
+  const title = (await first.locator('[data-record-title]').boundingBox())!
+  expect(checkbox.x - line.x).toBeCloseTo(title.x - checkbox.x - checkbox.width, 0)
   await list.getByRole('checkbox').first().click()
   await list.getByRole('button', { name: 'Согласовать макет вывески' }).click()
   await expect(page.getByRole('checkbox', { name: 'Завершить' })).toBeChecked()

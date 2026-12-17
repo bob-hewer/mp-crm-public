@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { schemaQuery, useSubject } from './runtime'
 import { fieldVisible, label, objectKey, relationColumns, type RelationTable, type Schema } from './schema'
+import { taskFieldSchema } from './task-fields'
 
 export type RelationPreference = `relatedTable.${string}`
 
@@ -104,9 +105,11 @@ export function useRelatedFields(schema: Schema | undefined, paths: readonly str
         retry() { for (const query of failed) void query.refetch() },
       }
       if (!schema || !links.length) return { schema, ...status }
-      const sources = new Map([[schema.object, schema]])
+      // The target may be a task in a different list or board, including
+      // when the root record is itself a task. Its scope is unknown here.
+      const sources = new Map([[schema.object, taskFieldSchema(schema, {})]])
       for (const query of queries) {
-        if (!query.isError && query.data?.revision === schema.revision) sources.set(query.data.object, query.data)
+        if (!query.isError && query.data?.revision === schema.revision) sources.set(query.data.object, taskFieldSchema(query.data, {}))
       }
       const fields = { ...schema.fields }
       for (const [name, target] of links) {

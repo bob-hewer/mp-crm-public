@@ -9,6 +9,9 @@ func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 	if c == nil || prior == nil {
 		return false
 	}
+	if !maps.Equal(c.taskFieldScopes, prior.taskFieldScopes) {
+		return false
+	}
 	if !maps.EqualFunc(c.serviceFields, prior.serviceFields, func(a, b map[string]bool) bool { return maps.Equal(a, b) }) {
 		return false
 	}
@@ -41,7 +44,16 @@ func (v *ManagerView) RestrictAdminSettings() {
 			}
 		}
 	}
-	for _, obj := range v.Objects {
+	for i := range v.Objects {
+		obj := &v.Objects[i]
+		obj.OverrideSource = nil
+		for j := range obj.Properties {
+			property := &obj.Properties[j]
+			if property.Path == "/settings/taskFieldScopes" {
+				property.Value = nil
+				property.Editable = false
+			}
+		}
 		restrict(obj.Properties, "/settings/deleted")
 		for _, field := range obj.Fields {
 			restrict(field.Properties, "/settings/protected")

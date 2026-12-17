@@ -241,8 +241,11 @@ func relationAction(d metadata.RecordAccess, field string) string {
 }
 
 // An inverse edit changes the physical owner's field. A physical edit can also
-// change a logical group assignment on its opposite, many-to-many endpoint.
+// change a peer task or a logical group assignment on the other endpoint.
 func (t *recordTx) oppositeWriteField(anchor endpoint, target records.Ref) (string, error) {
+	if anchor.symmetricTaskLink() {
+		return anchor.field, nil
+	}
 	b, _ := t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
 	if b.Reversed {
 		return b.OwnerField, nil

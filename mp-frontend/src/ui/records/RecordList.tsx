@@ -177,7 +177,7 @@ function groupRecords<T>(data: readonly T[], grouping: RecordGrouping<T>) {
   return [...groups].sort(([, a], [, b]) => grouping.compare(a[0], b[0]))
 }
 
-function useDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: string }) {
+export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: string }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   function toggle(ids: string[], collapse: boolean) {
     setCollapsed(previous => {
@@ -205,8 +205,8 @@ function useDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: stri
 }
 
 export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface }: ListProps<T>) {
-  const groups = useDisclosure(grouping)
-  const branches = useDisclosure(hierarchy)
+  const groups = useBranchDisclosure(grouping)
+  const branches = useBranchDisclosure(hierarchy)
   const columns = grouping
     ? groupRecords(data, grouping).map(([id, records]) => ({ id, records }))
     : [{ id: 'list', records: data }]

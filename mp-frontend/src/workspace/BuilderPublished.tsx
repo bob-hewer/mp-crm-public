@@ -13,10 +13,12 @@ import { BuilderRelationTables, type TableChanges } from './BuilderRelationTable
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
+import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
   caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, multipleRelation, objectValue, relation, relationType, setting, typeOf,
-  captionTarget, withFieldTranslation, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  captionTarget, taskScopeProblem, withTaskFieldScope, withFieldTranslation,
+  type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -81,7 +83,9 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
     if (!original || !allowed(field, property)) return
     const settings = { ...original.settings, [property]: !setting(field, property)?.value }
     if (property === 'deleted') delete settings.archived
-    props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } } })
+    const removeScope = settings[property] && item.key === 'Task' && !!draft.settings?.taskFieldScopes
+    props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } },
+      ...removeScope && { settings: withTaskFieldScope(draft.settings ?? {}, field.key) } })
   }
   function actions(field: FieldSummary) {
     const archive = b(setting(field, 'archived')?.value ? 'restoreField' : 'archiveField')
@@ -135,6 +139,11 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   // Only an authored field or the generated title supports an override.
   // Never synthesize a writable definition for audit or closed fields.
   const editable = Boolean(update && field.open && (original || key === 'name' && type === 'short_text'))
+  const scoped = editable && item.key === 'Task' && setting(item, 'taskFieldScopes')?.editable
+  const originalScope = objectValue(draft.settings?.taskFieldScopes)[key]
+  const [scope, setScope] = useState(typeof originalScope === 'string' ? originalScope : 'all')
+  const activeScope = settings.hidden === true || settings.archived === true ? 'all' : scope
+  const scopeIssue = scoped ? taskScopeProblem(activeScope, settings) : undefined
   const allows = (name: string) => editable && setting(field, name)?.editable
   const canCascade = editable && draft.relations?.[key] && field.properties?.some(p => p.path === relationPath && p.editable)
   const pipeline = draft.settings?.pipeline
@@ -181,9 +190,9 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
       // Layout changes alone must not create metadata overrides, especially
       // for an inherited endpoint whose definition is read-only.
       if (!editable || settings === initial.settings && endpoint === initial.endpoint &&
-        label === caption(field) && !Object.keys(limits).length) return close()
+        label === caption(field) && !Object.keys(limits).length && activeScope === (originalScope ?? 'all')) return close()
     }
-    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
+    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings) || scopeIssue) return
     const next = configured()
     let objectSettings = draft.settings
     if (label !== caption(field)) {
@@ -192,6 +201,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
       } else next.label = label.trim()
     }
     if (edits && catalogId) editCatalog?.(catalogId, edits)
+    if (scoped && activeScope !== (originalScope ?? 'all')) objectSettings = withTaskFieldScope(objectSettings ?? {}, key, activeScope)
     if (edits && !catalogId) next.options = edits
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
     const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
@@ -199,7 +209,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     close()
   }
   return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable || tableEdit ? save : undefined}
-    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)}>
+    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
         {allows('label') && labelTarget !== 'readonly' ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={rename}
@@ -207,6 +217,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
           <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
         <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />
       </FieldBasics>
+      {scoped && settings.hidden !== true && settings.archived !== true &&
+        <TaskFieldScope dark={dark} csrfToken={csrfToken} value={scope} issue={scopeIssue} change={setScope} />}
       {choice && editable && <FieldCatalog dark={dark} objects={objects} catalogs={catalogs} id={catalogId}
         options={options} onBlocked={setBlocked} update={setEdits}
         readOnly={!!stage || (catalogId ? !editCatalog : !allows('options'))} />}

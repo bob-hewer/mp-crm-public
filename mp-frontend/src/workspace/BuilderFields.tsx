@@ -13,8 +13,9 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { BuilderRelationTables } from './BuilderRelationTables'
+import { TaskFieldScope } from './TaskFieldScope'
 import {
-  destinations, generated, multipleRelation, relation, relationType, setting, withSetting,
+  destinations, generated, multipleRelation, relation, relationType, setting, taskScopeProblem, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -125,8 +126,10 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
   const [blocked, setBlocked] = useState(false)
   const [checked, check] = useState(false)
   const issue = problem(field)
+  const scoped = object === 'Task' && setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
+  const scopeIssue = taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
   function update(patch: Partial<DraftField>) {
-    setField({ ...field, ...patch })
+    setField({ ...field, ...patch, ...patch.settings?.hidden === true && { taskScope: undefined } })
   }
   const options = field.type === 'enum' || field.type === 'multi_enum'
   const entries = field.catalog ? changed ?? catalogOptions(catalogs[field.catalog]?.options ?? []) : field.options
@@ -151,7 +154,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
     const value = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
     return value?.targets.includes(object) && !value.inverseOf
   }).map(f => f.key) ?? []
-  return <FieldDialogFrame dark={dark} title={title} close={close} blocked={blocked} save={() => {
+  return <FieldDialogFrame dark={dark} title={title} close={close} blocked={blocked || !!scopeIssue} save={() => {
     check(true)
     if (!issue && !blocked) apply(field, changed)
   }}>
@@ -169,6 +172,8 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
+    {scoped && field.settings.hidden !== true && <TaskFieldScope dark={dark} csrfToken={csrfToken} value={field.taskScope} issue={scopeIssue}
+      change={taskScope => update({ taskScope })} />}
     {field.type.startsWith('relation') && <Choice dark={dark} label={b('target')} items={targets} value={field.target}
       change={target => update({ target, inverse: '' })} />}
     {field.type.startsWith('parent') && <CrmField standalone dark={dark} widthUnits="full"

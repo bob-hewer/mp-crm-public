@@ -17,6 +17,14 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
+	scopes := query["properties"].(obj)["scope"].(obj)["enum"].([]string)
+	if !slices.Contains(scopes, "card") || !slices.Contains(scopes, "context") || !slices.Contains(scopes, "subtree") {
+		t.Fatal("card membership and raw context links require separate queries", scopes)
+	}
+	context := schemas["TaskContextPage"]
+	if context["properties"].(obj)["scope"].(obj)["type"] != "string" || slices.Contains(context["required"].([]string), "scope") {
+		t.Error("workspace scope must be optional for unreadable task placements", context)
+	}
 	paths := query["properties"].(obj)["relatedFields"].(obj)
 	if paths["$ref"] != "#/components/schemas/RelatedFields" || slices.Contains(query["required"].([]string), "relatedFields") {
 		t.Error("task projections must accept the shared optional related display paths", query)

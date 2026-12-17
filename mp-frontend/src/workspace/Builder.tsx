@@ -188,8 +188,8 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
 
 type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
 
-// The manager projection can omit authored properties. Even changing a single
-// flag requires the complete definition and the separate export grant.
+// The instance projection can omit authored properties. Read the complete
+// instance definition under the separate export grant before editing it.
 function useObjectSource(key: string, revision: string, csrfToken: string, enabled: boolean) {
   const subject = useSubject()
   return useQuery({
@@ -261,8 +261,12 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
   const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
   const access = admin && !props.localization && selectedTab === 'permissions'
   const subject = useSubject()
-  const authored = admin && canManage && item.open && item.instance !== false
-  const source = useObjectSource(item.key, data.revision, csrfToken, authored)
+  // A factory definition is not exportable. Only its explicit overrides from
+  // the authorized manager response can serve as a complete editing source.
+  const overrides = item.instance === false ? item.overrideSource : undefined
+  const authored = admin && canManage && item.open && (item.instance !== false || !!overrides)
+  const source = useObjectSource(item.key, data.revision, csrfToken, authored && !overrides)
+  const definition = overrides ?? source.data
   const acl = useQuery({
     ...editing, enabled: access, queryKey: ['crm', 'builder', 'acl', subject, item.key, data.revision],
     queryFn: async ({ signal }) => policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal)),
@@ -283,7 +287,7 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
     hold(panel.current?.offsetHeight ?? 0)
     return props.onPublished(key)
   }
-  const loading = access ? acl.isPending : authored && source.isPending
+  const loading = access ? acl.isPending : authored && !overrides && source.isPending
   return <Tabs.Root ref={panel} style={loading && height ? { minHeight: height } : undefined} value={tab} onValueChange={next => {
     // Permissions publish independently. Switching between object tabs
     // keeps the shared draft alive, crossing the boundary needs consent.
@@ -300,8 +304,8 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
         {(tab === 'fields' || tab === 'relations') && <PublishedFields fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
           dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} relations={tab === 'relations'} />}
       </div> : source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
-        !source.data ? <ShellLoading>{t('loading')}</ShellLoading> :
-          <Editor {...props} key={data.revision} onPublished={saved} source={source.data} tab={tab} />}
+        !definition ? <ShellLoading>{t('loading')}</ShellLoading> :
+          <Editor {...props} key={data.revision} onPublished={saved} source={definition} tab={tab} />}
     </Tabs.Panel>
     {admin && <Tabs.Panel value="permissions">
       {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :

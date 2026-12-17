@@ -327,13 +327,18 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 // second version bump or temporarily orphan a required relation in this batch.
 func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	restoring := action == "restore"
-	// An archived root cannot accept future schedule changes. Ordinary
-	// contexts and old scalar flags do not imply this ownership.
-	if ids := sortedKeys(p.versions["Task"]); !restoring && len(ids) != 0 {
+	if !restoring {
+		if err := t.releaseTaskBoards(p); err != nil {
+			return err
+		}
+	}
+	// A synchronized task and its source must cross the trash boundary
+	// together. Ordinary contexts and old flags do not imply ownership.
+	if ids := sortedKeys(p.versions["Task"]); len(ids) != 0 {
 		var orphan bool
 		err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" c JOIN "+lifecycle+
-			" l ON l.id=c.context_id WHERE c.crm_root AND c.task_id=ANY($1::text[]::uuid[]) AND l.deleted_at IS NULL AND NOT c.context_id=ANY($2::text[]::uuid[]))",
-			ids, sortedKeys(p.all)).Scan(&orphan)
+			" l ON l.id=c.context_id WHERE c.crm_root AND c.task_id=ANY($1::text[]::uuid[]) AND (l.deleted_at IS NOT NULL)=$3 AND NOT c.context_id=ANY($2::text[]::uuid[]))",
+			ids, sortedKeys(p.all), restoring).Scan(&orphan)
 		if err != nil {
 			return err
 		}
@@ -398,6 +403,12 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 			return err
 		}
 		t.trackChange(graph.Root().Ref()).Action = "restore"
+	}
+	if restoring {
+		// A list archived before boards had owners has no cascade to restore.
+		if err := t.ensureTaskListBoards(sortedKeys(p.versions["TaskList"])); err != nil {
+			return err
+		}
 	}
 	for binding, anchors := range required {
 		if err := t.requireMembers(binding, anchors); err != nil {

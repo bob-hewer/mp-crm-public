@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,10 +18,14 @@ import (
 func (t *recordTx) rootPeer(ref records.Ref) (records.Ref, error) {
 	var other records.Ref
 	from, to := "context_id", "task_id"
+	join := ""
 	if ref.Object == "Task" {
 		from, to = to, from
+		// Earlier versions could leave an active root with a trashed source.
+		// Editing that task must never write through to the tombstone.
+		join = " JOIN " + lifecycle + " l ON l.id=c.context_id AND l.deleted_at IS NULL"
 	}
-	err := t.QueryRow(t.ctx, "SELECT i.object_key,i.id::text FROM "+taskContexts+" c JOIN "+accountIdentities+" i ON i.id=c."+to+" WHERE c.crm_root AND c."+from+"=$1", ref.ID).Scan(&other.Object, &other.ID)
+	err := t.QueryRow(t.ctx, "SELECT i.object_key,i.id::text FROM "+taskContexts+" c JOIN "+accountIdentities+" i ON i.id=c."+to+join+" WHERE c.crm_root AND c."+from+"=$1", ref.ID).Scan(&other.Object, &other.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return records.Ref{}, nil
 	}
@@ -27,11 +33,10 @@ func (t *recordTx) rootPeer(ref records.Ref) (records.Ref, error) {
 }
 
 func (t *recordTx) rootSchedule(object string) (metadata.RecordSchedule, bool) {
-	if t.pipelines[object] == nil || !t.cat.TasksEnabled(object) {
+	if !t.cat.TasksEnabled(object) {
 		return metadata.RecordSchedule{}, false
 	}
-	s := t.cat.TaskSchedule(object)
-	return s, s.Start != "" && s.Deadline != ""
+	return t.cat.TaskSchedule(object), true
 }
 
 // Run after the final graph (including stage effects) but before returning
@@ -50,7 +55,7 @@ func (g *recordGraph) syncCRMTasks() error {
 			continue
 		}
 		if node.ref.Object == "Task" {
-			if node.create || !change.affects("start", "end", "duration", "allDay", "deadline", "status") {
+			if node.create || !change.affects("name", "priority", "start", "end", "duration", "allDay", "deadline", "status") {
 				continue
 			}
 			source, err := t.rootPeer(node.ref)
@@ -75,13 +80,6 @@ func (g *recordGraph) syncCRMTasks() error {
 		if err != nil {
 			return err
 		}
-		// Editing unrelated fields on a CRM record doesn't require access
-		// to its task. A write to a mirrored field still checks both ends.
-		model := t.pipelines[node.ref.Object]
-		if root.ID != "" && !change.affects(t.cat.TitleField(node.ref.Object), model.Field, model.Selector,
-			s.Start, s.End, s.AllDay, s.Duration, s.Deadline) {
-			continue
-		}
 		if g.nodes[root.ID] != nil {
 			return records.ErrConflict
 		}
@@ -92,8 +90,55 @@ func (g *recordGraph) syncCRMTasks() error {
 	return nil
 }
 
-func rootFields(s metadata.RecordSchedule) map[string]string {
-	return map[string]string{"start": s.Start, "end": s.End, "allDay": s.AllDay, "duration": s.Duration, "deadline": s.Deadline}
+// Only configured fields are shared. Unbound dates, priority and state
+// remain task values even when the owner is subsequently edited.
+func (t *recordTx) rootFields(object string, s metadata.RecordSchedule) map[string]string {
+	fields := map[string]string{
+		"name": t.cat.TitleField(object), "start": s.Start, "end": s.End,
+		"allDay": s.AllDay, "duration": s.Duration, "deadline": s.Deadline,
+	}
+	if string(t.defs.Objects[object].Settings["priorityEnabled"]) == "true" {
+		fields["priority"] = t.cat.PriorityField(object)
+	}
+	maps.DeleteFunc(fields, func(_, field string) bool { return field == "" })
+	return fields
+}
+
+// Use the normal row, field and attribute projection without fetching every
+// task in a large hierarchy.
+func (t *recordTx) rootRow(ref records.Ref, fields []string) (records.Row, error) {
+	if err := t.allow(ref.Object, "read"); err != nil {
+		return records.Row{}, err
+	}
+	plan := t.baseSelection(ref.Object)
+	plan.from += " AND o.id=" + addArg(&plan.args, ref.ID)
+	plan.fields = make(map[string]bool, len(fields))
+	plan.skipHints = true
+	for _, field := range fields {
+		plan.fields[field] = true
+	}
+	rows, err := t.loadSelection(ref.Object, &plan, false)
+	if err != nil {
+		return records.Row{}, err
+	}
+	if len(rows) == 0 {
+		return records.Row{}, records.ErrNotFound
+	}
+	return rows[0], nil
+}
+
+// Withheld values must never clear the other end of a shared field.
+func (t *recordTx) rootProjection(ref records.Ref, fields []string) (records.Row, error) {
+	row, err := t.rootRow(ref, fields)
+	if err != nil {
+		return records.Row{}, err
+	}
+	for _, field := range fields {
+		if _, visible := row.Values[field]; !visible {
+			return records.Row{}, records.ErrForbidden
+		}
+	}
+	return row, nil
 }
 
 // A calendar date denotes a UTC day, and the task interval has an exclusive
@@ -125,41 +170,46 @@ func (t *recordTx) rootValue(object, field string, end, fromTask bool, value any
 }
 
 func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedule) error {
-	state, mask, err := t.currentStage(source)
+	create := root.ID == ""
+	fields := t.rootFields(source.Object, s)
+	model := t.pipelines[source.Object]
+	stage := model != nil
+	if !create {
+		change := t.history[source.ID]
+		// Treat the interval as a unit: an empty end can depend on both
+		// start and duration. Independent edits must not rewrite this unit.
+		interval := change.affects(s.Start, s.End, s.Duration)
+		maps.DeleteFunc(fields, func(key, field string) bool {
+			if key == "start" || key == "end" || key == "duration" {
+				return !interval
+			}
+			return !change.affects(field)
+		})
+		stage = model != nil && change.affects(model.Field, model.Selector)
+		if !stage && len(fields) == 0 {
+			return nil
+		}
+	}
+	row, err := t.rootProjection(source, slices.Collect(maps.Values(fields)))
 	if err != nil {
 		return err
 	}
-	row, err := t.read(source)
-	if err != nil {
-		return err
-	}
-	title := t.cat.TitleField(source.Object)
-	fields := rootFields(s)
-	fields["name"] = title
 	values := map[string]any{}
-	d := t.decisions[source.Object]
 	for key, field := range fields {
-		if field == "" {
-			continue
-		}
-		value, visible := row.Values[field]
-		if !visible || !records.ReadableField(t.cat, t.actor, source.Object, field) || !d.Permits("read", mask, field) || !d.PermitsValue("read", mask, field, field) {
-			return records.ErrForbidden
-		}
-		values[key], err = t.rootValue(source.Object, field, key == "end", false, value)
+		values[key], err = t.rootValue(source.Object, field, key == "end", false, row.Values[field])
 		if err != nil {
 			return err
 		}
 	}
-	if values["name"] == nil || values["name"] == "" {
+	if (create || fields["name"] != "") && (values["name"] == nil || values["name"] == "") {
 		values["name"] = source.Object
 	}
-	if s.DateOnly {
+	if s.DateOnly && fields["start"] != "" {
 		values["allDay"] = true
 	}
 	// Match calendar projection when the end is unbound or the cell is
 	// empty. An explicit end must still pass the task's duration check.
-	if values["end"] == nil && s.Duration != "" {
+	if values["end"] == nil && fields["duration"] != "" {
 		values["end"] = nil
 		if values["duration"] != nil {
 			start, _ := values["start"].(string)
@@ -171,8 +221,22 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 			values["end"] = at.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano)
 		}
 	}
-	status := map[string]string{"success": "completed", "failure": "cancelled"}[state.Kind]
-	create := root.ID == ""
+	if stage {
+		state, _, err := t.currentStage(source)
+		if err != nil {
+			return err
+		}
+		switch state.Kind {
+		case "success":
+			values["status"] = "completed"
+		case "failure":
+			values["status"] = "cancelled"
+		default:
+			if !create {
+				values["status"] = "open"
+			}
+		}
+	}
 	var version int64
 	if create {
 		if err = t.taskContextAccess(source, true); err != nil {
@@ -183,32 +247,15 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 		}
 		root = records.Ref{Object: "Task", ID: records.NewID()}
 	} else {
-		task, err := t.read(root)
+		task, err := t.rootProjection(root, sortedKeys(values))
 		if err != nil {
 			return err
 		}
 		version = task.Version
-		if _, visible := task.Values["status"]; !visible {
-			return records.ErrForbidden
+		if values["status"] == "open" && task.Values["status"] == "in_progress" {
+			delete(values, "status")
 		}
-		if status == "" && (task.Values["status"] == "completed" || task.Values["status"] == "cancelled") {
-			status = "open"
-		}
-		if status == task.Values["status"] {
-			status = ""
-		}
-		for k, v := range values {
-			old, visible := task.Values[k]
-			if !visible {
-				return records.ErrForbidden
-			}
-			if old == v {
-				delete(values, k)
-			}
-		}
-	}
-	if status != "" {
-		values["status"] = status
+		maps.DeleteFunc(values, func(field string, value any) bool { return task.Values[field] == value })
 	}
 	if len(values) == 0 {
 		return nil
@@ -226,45 +273,65 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 		if err = t.checkAccess(root, "relate", nil); err != nil {
 			return err
 		}
-		_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+" (task_id,context_id,crm_root) VALUES ($1,$2,true)", root.ID, source.ID)
+		// With concurrent first children, let SERIALIZABLE retry against the
+		// winning root. Never commit the losing task without ownership.
+		tag, err := t.Exec(t.ctx, "INSERT INTO "+taskContexts+" (task_id,context_id,crm_root) VALUES ($1,$2,true) ON CONFLICT (context_id) WHERE crm_root DO NOTHING", root.ID, source.ID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return records.ErrConflict
+		}
 	}
 	return err
 }
 
 func (t *recordTx) mirrorFromTask(source records.Ref, node *plannedRecord, s metadata.RecordSchedule) error {
-	state, mask, err := t.currentStage(source)
-	if err != nil {
-		return err
+	fields := t.rootFields(source.Object, s)
+	maps.DeleteFunc(fields, func(key, _ string) bool {
+		_, changed := node.data.Columns[key]
+		return !changed
+	})
+	_, status := node.data.Columns["status"]
+	stage := status && t.pipelines[source.Object] != nil
+	keys := sortedKeys(fields)
+	if stage {
+		keys = append(keys, "status")
 	}
-	task, err := t.read(node.ref)
+	if _, changed := node.data.Columns["allDay"]; s.DateOnly && changed {
+		keys = append(keys, "allDay")
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	task, err := t.rootProjection(node.ref, keys)
 	if err != nil {
 		return err
 	}
 	if s.DateOnly && task.Values["allDay"] == false {
 		return taskInvalid("task_schedule")
 	}
+	owner, err := t.rootProjection(source, slices.Collect(maps.Values(fields)))
+	if err != nil {
+		return err
+	}
 	patch := map[string]any{}
-	for key, field := range rootFields(s) {
-		if _, changed := node.data.Columns[key]; !changed || field == "" {
-			continue
-		}
-		// A missing projected attribute is not a request to clear its peer.
-		value, visible := task.Values[key]
-		if !visible {
-			return records.ErrForbidden
-		}
-		patch[field], err = t.rootValue(source.Object, field, key == "end", true, value)
+	for key, field := range fields {
+		value, err := t.rootValue(source.Object, field, key == "end", true, task.Values[key])
 		if err != nil {
 			return err
 		}
+		if owner.Values[field] != value {
+			patch[field] = value
+		}
 	}
 	repo := RecordRepository{transaction: t}
-	if _, changed := node.data.Columns["status"]; changed {
-		status, visible := task.Values["status"]
-		if !visible {
-			return records.ErrForbidden
+	if stage {
+		state, mask, err := t.currentStage(source)
+		if err != nil {
+			return err
 		}
-		kind := map[any]string{"completed": "success", "cancelled": "failure"}[status]
+		kind := map[any]string{"completed": "success", "cancelled": "failure"}[task.Values["status"]]
 		final := state.Kind == "success" || state.Kind == "failure"
 		if kind != "" && kind != state.Kind || kind == "" && final {
 			model := t.pipelines[source.Object].Select(state.Pipeline)
@@ -287,6 +354,6 @@ func (t *recordTx) mirrorFromTask(source records.Ref, node *plannedRecord, s met
 	if len(patch) == 0 {
 		return nil
 	}
-	_, err = repo.Update(t.ctx, t.actor, source.Object, source.ID, records.Change{Version: state.Version, Values: patch})
+	_, err = repo.Update(t.ctx, t.actor, source.Object, source.ID, records.Change{Version: owner.Version, Values: patch})
 	return err
 }

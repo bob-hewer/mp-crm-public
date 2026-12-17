@@ -1,8 +1,16 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 8,
+  "RevisionVersion": 11,
   "visible": true,
-  "open": false,
+  "open": true,
+  "addFields": true,
+  "addRelations": true,
+  "settings": {
+    "/settings/taskFieldScopes": {
+      "visible": true,
+      "editable": true
+    }
+  },
   "objectUse": {
     "visible": true,
     "navigation": false,
@@ -18,6 +26,10 @@
       "open": false
     },
     "description": {
+      "visible": true,
+      "open": false
+    },
+    "checklist": {
       "visible": true,
       "open": false
     },
@@ -130,6 +142,10 @@
       "open": false
     },
     "predecessors": {
+      "visible": true,
+      "open": false
+    },
+    "relatedTasks": {
       "visible": true,
       "open": false
     },

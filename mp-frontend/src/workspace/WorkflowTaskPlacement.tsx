@@ -30,7 +30,7 @@ export function WorkflowTaskPlacement({ dark, csrfToken, fields, values, change 
     if (key === 'boardId') {
       preferCustom(false)
       if (value && 'json' in value && value.json === 'null') delete next.stageId
-      for (const name of ['stageId', 'status', 'listId', 'taskTypeId']) {
+      for (const name of ['stageId', 'status', 'taskTypeId']) {
         const dependent = next[name]
         if (dependent && 'literal' in dependent) delete next[name]
       }
@@ -45,7 +45,7 @@ export function WorkflowTaskPlacement({ dark, csrfToken, fields, values, change 
     const value = values[attr]
     return <BindingField dark={dark} label={label} kind="uuid" value={value} change={next => set(attr, next)}
       literal={control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken} object={object}
-        filter={attr === 'listId' || attr === 'taskTypeId' ? filter : undefined} disabled={false} multiple={false}
+        filter={attr === 'taskTypeId' ? filter : undefined} disabled={false} multiple={false}
         value={value && 'literal' in value ? value.literal : undefined} change={([id]) => set(attr, id ? { literal: id } : undefined)} />} />
   }
   const stages = useColumn ? (columns.data ?? []).map(row => ({

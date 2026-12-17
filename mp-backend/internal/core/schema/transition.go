@@ -177,6 +177,9 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			}
 		}
 		if ft == nil {
+			if object == "Task" && key == "taskFieldScopes" {
+				continue // Display scope changes preserve stored values.
+			}
 			// Only allow known changes to the object contract. In particular,
 			// implicitName affects generated storage and is fixed at creation.
 			switch key {

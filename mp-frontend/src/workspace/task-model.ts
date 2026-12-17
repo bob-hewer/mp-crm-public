@@ -18,7 +18,7 @@ export const taskSections = {
   schedule,
   move: ['list', 'board', 'stage', 'parentTask', 'position'],
   dependencies: ['predecessors'],
-  TaskList: ['name', 'folder', 'position', 'board', 'private', 'members'],
+  TaskList: ['name', 'folder', 'position', 'private', 'members'],
   TaskFolder: ['name', 'position'],
   TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources'],
   TaskType: ['name', 'board', 'personMode', 'requireOutcome'],

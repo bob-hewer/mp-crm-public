@@ -233,7 +233,7 @@ it('keeps two fields per record line in reading order and separates completion f
   const branch = <button type="button" aria-expanded={false}>Children</button>
   for (const selection of [props.selection, undefined]) {
     rerender(<RecordLine layout="twoLines" {...props} selection={selection} branch={branch} />)
-    expect(screen.getByRole('button', { name: 'Children' }).parentElement).toHaveClass('col-start-2', 'h-[1lh]')
+    expect(screen.getByRole('button', { name: 'Children' }).parentElement).toHaveClass('col-span-2', 'h-[1lh]')
   }
   rerender(<RecordLine layout="singleLine" {...props} />)
   expect(container.textContent).toBe('ProduceActiveOwnerHigh')

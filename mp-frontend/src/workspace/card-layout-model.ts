@@ -1,3 +1,4 @@
+import { upgradeLayout } from './layout-upgrade'
 import { createContext } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -40,8 +41,9 @@ async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
     if (projection.object !== schema.object || layout.revision !== schema.revision ||
       projection.revision !== schema.revision) throw new RecordRequestError(409)
     const parsed = parseLayout(layout.content, layout.fields, projection, 'read')
-    if (parsed) separateRelationTables(parsed)
-    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutDependencies(parsed), schema), template }
+    const document = parsed && upgradeLayout(parsed, schema)
+    if (document) separateRelationTables(document)
+    return { version: layout.version, layout: document && parseLayout(document, layoutDependencies(document), schema), template }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
       if (template) return readLayout(schema, variant, signal)

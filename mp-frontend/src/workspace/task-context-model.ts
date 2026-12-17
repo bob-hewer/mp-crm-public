@@ -9,6 +9,7 @@ const page = z.object({
     id: z.uuid(), object: objectKey, title: z.string().optional(), removable: z.boolean().optional(),
   })),
   canAttach: z.boolean().optional(),
+  scope: z.string().optional(),
   nextOffset: z.int().positive().optional(),
   templates: z.object({
     compact: z.string().regex(/^compact[A-Za-z0-9]+$/).optional(),
@@ -30,10 +31,10 @@ export function useTaskContexts(csrfToken: string, id: string, version?: number,
   })
 }
 
-export async function updateTaskContext(client: QueryClient, csrfToken: string, row: Pick<RecordRow, 'id' | 'version'>,
-  object: string, recordId: string, remove: boolean) {
+export async function attachTaskContext(client: QueryClient, csrfToken: string, row: Pick<RecordRow, 'id' | 'version'>,
+  object: string, recordId: string) {
   await request('tasks/context', { method: 'POST', csrfToken, body: {
-    id: row.id, version: row.version, object, recordId, remove,
+    id: row.id, version: row.version, object, recordId, remove: false,
   } })
   void client.invalidateQueries({ queryKey: ['crm', 'tasks', object] })
   void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })

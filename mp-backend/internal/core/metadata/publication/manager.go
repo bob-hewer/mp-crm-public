@@ -93,7 +93,7 @@ func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
 	if c == nil {
 		return metadata.ManagerView{}, errors.New("CRM metadata unavailable")
 	}
-	return c.ManagerView(), nil
+	return c.ManagerEditView(), nil
 }
 func (s *Service) recoverPending(ctx context.Context) error {
 	pending, err := s.instance.Pending()

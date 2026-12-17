@@ -61,7 +61,7 @@ const tab = z.strictObject({
   analyticsBy: z.union([field, z.literal('$all')]).optional(),
   measure: z.union([field, z.literal('$count')]).optional(),
 }).transform(({ laneColors: _legacy, ...view }) => view)
-const settings = z.strictObject({
+const baseSettings = z.strictObject({
   order: key.array().optional(),
   names: z.record(key, viewName).optional(),
   rowOrder: z.record(key, z.guid().array()).optional(),
@@ -69,7 +69,18 @@ const settings = z.strictObject({
   tabs: z.record(key, tab).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
-export const publishedViewSettings = settings.omit({ order: true, names: true, resources: true, rowOrder: true, columnLayouts: true })
+export const publishedViewSettings = baseSettings.omit({ order: true, names: true, resources: true, rowOrder: true, columnLayouts: true })
+// An aggregate task board has no board ID. Keep its fields separate from
+// the list's own settings and from the defaults for all tasks.
+const virtualList = z.string().regex(/^(?:inbox|crm-[A-Z][A-Za-z0-9]{0,127})$/)
+const taskList = z.union([z.guid(), virtualList])
+const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]), z.templateLiteral(['task:boards:', taskList])])
+const settings = baseSettings.extend({ tabs: z.record(personalKey, tab).optional() })
+
+export function taskBoardViewKey(scope: string, boardId?: string) {
+  return boardId ?? (taskList.safeParse(scope).success ? 'task:boards:' + scope : 'board')
+}
+
 export type ViewSettings = z.infer<typeof tab>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>

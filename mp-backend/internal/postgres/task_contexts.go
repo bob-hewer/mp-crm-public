@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"math"
 
 	"github.com/jackc/pgx/v5"
@@ -44,83 +45,63 @@ func (r *RecordRepository) TaskContexts(ctx context.Context, p access.Principal,
 	return page, nil
 }
 
+// A hidden or archived target still occupies the single link. Callers must
+// check the path and the CRM row separately before projecting its identity.
+type taskLink struct {
+	target      records.Ref
+	visiblePath bool
+	active      bool
+}
+
+// Follow parents up to the nearest CRM owner. UNION bounds malformed cycles.
+// Legacy direct links stay intact, with a stable preference for active records
+// in the former context list order when there is no inherited owner.
+func (t *recordTx) taskContextLink(id string) (taskLink, error) {
+	args := []any{id}
+	read := t.scopeFilter("Task", t.decisions["Task"], "read", &args)
+	parent := t.visibleTaskParent(&args)
+	query := `WITH RECURSIVE lineage(id,visible) AS (
+		SELECT $1::uuid,TRUE
+		UNION
+		SELECT o.` + attr("parentTaskId") + `, p.visible AND l.deleted_at IS NULL AND ` + read + ` AND ` + parent + `
+		FROM lineage p JOIN ` + objectTable("Task") + ` o ON o.id=p.id JOIN ` + lifecycle + ` l ON l.id=o.id
+		WHERE o.` + attr("parentTaskId") + ` IS NOT NULL AND NOT EXISTS (
+			SELECT FROM ` + taskContexts + ` r WHERE r.task_id=p.id AND r.crm_root)
+	)
+	SELECT i.object_key,i.id::text,p.visible AND l.deleted_at IS NULL AND ` + read + `,c.deleted_at IS NULL
+	FROM lineage p JOIN ` + taskContexts + ` tc ON tc.task_id=p.id
+	JOIN ` + objectTable("Task") + ` o ON o.id=p.id JOIN ` + lifecycle + ` l ON l.id=o.id
+	JOIN ` + accountIdentities + ` i ON i.id=tc.context_id JOIN ` + lifecycle + ` c ON c.id=i.id
+	WHERE tc.crm_root OR p.id=$1
+	ORDER BY tc.crm_root DESC,(c.deleted_at IS NULL) DESC,i.object_key,i.id LIMIT 1`
+	var link taskLink
+	err := t.QueryRow(t.ctx, query, args...).Scan(&link.target.Object, &link.target.ID, &link.visiblePath, &link.active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return taskLink{}, nil
+	}
+	return link, err
+}
+
 func (t *recordTx) readTaskContexts(task records.Ref, offset int, page *tasks.ContextPage) error {
-	rows, err := t.Query(t.ctx, "SELECT DISTINCT i.object_key FROM "+taskContexts+" tc JOIN "+accountIdentities+" i ON i.id=tc.context_id WHERE tc.task_id=$1 ORDER BY i.object_key", task.ID)
+	link, err := t.taskContextLink(task.ID)
+	if err != nil || link.target.ID == "" {
+		return err
+	}
+	page.CanAttach = false
+	ref := link.target
+	if offset > 0 || !link.visiblePath || !link.active || !t.taskContextObject(ref.Object) {
+		return nil
+	}
+	title := t.cat.TitleField(ref.Object)
+	row, err := t.rootRow(ref, []string{title})
+	if hiddenCollaborationTarget(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	objects, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	// The same target restriction as taskContextAccess, batched by object.
-	// Use a normal record selection for the row mask and lifecycle before
-	// paging. Title and unlink permissions are separate from visibility.
-	remaining := offset
-	for _, object := range objects {
-		if !t.taskContextObject(object) {
-			continue
-		}
-		if err := t.allow(object, "read"); hiddenCollaborationTarget(err) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		canRelate := page.CanAttach
-		if canRelate {
-			if err := t.allow(object, "relate"); hiddenCollaborationTarget(err) {
-				canRelate = false
-			} else if err != nil {
-				return err
-			}
-		}
-		plan := t.baseSelection(object)
-		d := t.decisions[object]
-		relation := "FALSE"
-		if canRelate {
-			relation = t.scopeFilter(object, d, "relate", &plan.args)
-		}
-		title := t.relationTitle(object)
-		label := "NULL::text"
-		if title != "" {
-			label = "o." + attr(title)
-		}
-		query := "SELECT o.id::text," + label + "," + plan.mask + ",(" + relation + ") AND NOT tc.crm_root" + plan.tables +
-			" JOIN " + taskContexts + " tc ON tc.context_id=o.id" + plan.from + " AND tc.task_id=" + addArg(&plan.args, task.ID) +
-			" ORDER BY o.id LIMIT " + addArg(&plan.args, remaining+records.DefaultPageSize+1-len(page.Items))
-		rows, err := t.Query(t.ctx, query, plan.args...)
-		if err != nil {
-			return err
-		}
-		var item tasks.Context
-		var text *string
-		var mask metadata.RowScopes
-		item.Object = object
-		for rows.Next() {
-			if err = rows.Scan(&item.ID, &text, &mask, &item.Removable); err != nil {
-				rows.Close()
-				return err
-			}
-			if remaining > 0 {
-				remaining--
-				continue
-			}
-			if len(page.Items) == records.DefaultPageSize {
-				rows.Close()
-				next := offset + len(page.Items)
-				page.NextOffset = &next
-				return nil
-			}
-			item.Title = ""
-			if text != nil && d.PermitsValue("read", mask, title, title) {
-				item.Title = *text
-			}
-			page.Items = append(page.Items, item)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-	}
+	name, _ := row.Values[title].(string)
+	page.Items = append(page.Items, tasks.Context{Object: ref.Object, ID: ref.ID, Title: name})
 	return nil
 }
 
@@ -162,12 +143,11 @@ func (t *recordTx) taskTemplates(task records.Ref, page *tasks.ContextPage) erro
 		}
 		scope = "crm:" + *crm
 	} else if location == nil && len(page.Items) > 0 {
-		object := page.Items[0].Object
-		if page.NextOffset != nil || page.Items[len(page.Items)-1].Object != object {
-			return nil
-		}
-		scope = "crm:" + object
+		scope = "crm:" + page.Items[0].Object
 	}
+	// Field availability follows the authorized workspace even when no
+	// workspace-specific card template has been published.
+	page.Scope = scope
 	compact, detail := tasks.LayoutKey("compact", scope), tasks.LayoutKey("detail", scope)
 	var keys []string
 	err = t.QueryRow(t.ctx, "SELECT ARRAY(SELECT layout_key FROM "+layouts+" WHERE object_key='Task' AND layout_key IN ($1,$2))", compact, detail).Scan(&keys)

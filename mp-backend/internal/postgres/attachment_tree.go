@@ -17,6 +17,15 @@ import (
 
 var _ records.AttachmentTreeRepository = (*RecordRepository)(nil)
 
+func attachmentDepth(root records.Ref) int {
+	// A task's Files panel belongs to that task and its discussion. A
+	// dependency graph can span several projects and unrelated CRM records.
+	if root.Object == "Task" {
+		return 0
+	}
+	return records.MaxAttachmentDepth
+}
+
 // AttachmentTree expands one folder. The client supplies a path, never a
 // previously authorized record. Check all edges in the same snapshot as the page.
 func (r *RecordRepository) AttachmentTree(ctx context.Context, p access.Principal, root records.Ref, q records.AttachmentTreeQuery) (records.AttachmentTreePage, error) {
@@ -26,7 +35,7 @@ func (r *RecordRepository) AttachmentTree(ctx context.Context, p access.Principa
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
-	if !q.Valid() || !metadata.ValidObjectKey(root.Object) || !records.ValidID(root.ID) {
+	if !q.Valid() || len(q.Path) > attachmentDepth(root) || !metadata.ValidObjectKey(root.Object) || !records.ValidID(root.ID) {
 		return records.AttachmentTreePage{}, records.ErrInvalid
 	}
 	var items []records.AttachmentTreeItem
@@ -47,7 +56,7 @@ func (r *RecordRepository) AttachmentTree(ctx context.Context, p access.Principa
 	if err != nil {
 		return records.AttachmentTreePage{}, err
 	}
-	page := records.AttachmentTreePage{Items: items, Total: total, MaxDepth: records.MaxAttachmentDepth}
+	page := records.AttachmentTreePage{Items: items, Total: total, MaxDepth: attachmentDepth(root)}
 	if len(items) > q.Limit {
 		page.Items = items[:q.Limit]
 		next := q.Offset + q.Limit
@@ -57,6 +66,7 @@ func (r *RecordRepository) AttachmentTree(ctx context.Context, p access.Principa
 }
 
 func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
+	descend := len(q.Path) < attachmentDepth(ref)
 	mask, err := t.attachmentScope(ref, endpoint{})
 	if err != nil {
 		return nil, err
@@ -78,7 +88,6 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 		}
 		ancestors = append(ancestors, ref.ID)
 	}
-	descend := len(q.Path) < records.MaxAttachmentDepth
 	if q.Field == storage.CommentField {
 		if err := t.discussionAccess(ref); err != nil {
 			if hiddenCollaborationTarget(err) {

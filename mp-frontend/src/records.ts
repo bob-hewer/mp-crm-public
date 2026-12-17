@@ -26,7 +26,7 @@ export const recordRow = recordImages.extend({
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({
     visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),
-    optionKeys: z.array(z.string()).optional(),
+    optionKeys: z.array(z.string()).optional(), requiresOutcome: z.boolean().optional(),
   })).optional(),
   relationAccess: z.record(z.string(), recordImages.extend({ canOpen: z.boolean() })).optional(),
 })
@@ -82,6 +82,7 @@ export function recordNeedsReload(reason: unknown) {
 type ImageOptions = { includeAvatar?: boolean; includeCover?: boolean }
 
 type PageQuery = ImageOptions & {
+  filter?: object
   id?: string
   fields?: readonly string[]
   relatedFields?: readonly string[]
@@ -221,7 +222,7 @@ export async function queryAttachmentTree(root: CardSource, query: AttachmentQue
 
 export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
   const id = record.shape.id.parse(root.id)
-  const scope = root.object === 'Task' ? { scope: 'children', id } : { scope: 'context', object: record.shape.object.parse(root.object), id }
+  const scope = root.object === 'Task' ? { scope: 'subtree', id } : { scope: 'card', object: record.shape.object.parse(root.object), id }
   const response = await request('tasks/query', {
     method: 'POST', body: { ...scope, ...query }, csrfToken: root.csrfToken,
   }, signal)

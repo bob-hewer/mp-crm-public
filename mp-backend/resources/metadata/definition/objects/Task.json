@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 9,
+  "RevisionVersion": 11,
   "settings": {
     "titleField": "name"
   },
@@ -13,6 +13,9 @@
     },
     "description": {
       "type": "rich_text"
+    },
+    "checklist": {
+      "type": "checklist"
     },
     "status": {
       "type": "enum",
@@ -177,6 +180,9 @@
     "predecessors": {
       "type": "relation_many"
     },
+    "relatedTasks": {
+      "type": "relation_many"
+    },
     "requestedPerformers": {
       "type": "relation_many",
       "settings": {
@@ -295,6 +301,11 @@
       ]
     },
     "predecessors": {
+      "targets": [
+        "Task"
+      ]
+    },
+    "relatedTasks": {
       "targets": [
         "Task"
       ]

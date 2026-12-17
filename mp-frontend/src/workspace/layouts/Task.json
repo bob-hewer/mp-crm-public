@@ -1,0 +1,35 @@
+[
+  {
+    "formatVersion": 2,
+    "title": "",
+    "sections": [
+      { "title": "", "columns": 1 },
+      { "title": "", "titleKey": "subtasks", "columns": 1 },
+      { "title": "", "titleKey": "taskLinks", "columns": 1 }
+    ],
+    "groups": [
+      {
+        "widget": "fields", "title": "", "section": 0, "style": "linear", "width": "full", "labelWidth": 160,
+        "rows": [["stage"], ["list"], ["taskType"], ["assignee"], ["parentTask"], ["board"]],
+        "settings": {
+          "stage": { "titleKey": "cardStage" },
+          "list": { "titleKey": "cardList" },
+          "taskType": { "titleKey": "cardType" }
+        }
+      },
+      { "widget": "taskContexts", "section": 0, "title": "", "hideTitle": true, "style": "linear", "width": "full", "labelWidth": 160, "rows": [] },
+      { "widget": "subtasks", "section": 1, "title": "", "hideTitle": true, "style": "tile", "width": "full", "labelWidth": 160, "rows": [] },
+      { "widget": "fields", "section": 2, "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [["predecessors", "successors"], ["relatedTasks"]] }
+    ]
+  },
+  {
+    "title": "", "titleKey": "resources",
+    "groups": [
+      { "widget": "fields", "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [["requestedPerformers", "requestedResources"]] },
+      { "widget": "resources", "title": "", "hideTitle": true, "style": "tile", "width": "full", "labelWidth": 160, "rows": [] }
+    ]
+  },
+  { "title": "", "groups": [{ "widget": "files", "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [] }] },
+  { "title": "", "groups": [{ "widget": "history", "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [] }] },
+  { "title": "", "groups": [{ "widget": "comments", "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [] }] }
+]

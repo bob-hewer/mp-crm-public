@@ -24,6 +24,7 @@ type Props = {
   disabled: boolean
   compact?: boolean
   parentTitle?: string
+  context?: ReactNode
   ready: boolean
   prepare: () => void
   available: (name: string) => boolean
@@ -58,7 +59,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
   return value
 }
 
-export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
+export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, context, ready, prepare, available, render, change,
   submit, discard, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
@@ -157,6 +158,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
             options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
             disabled={busy} onChange={(priority: string) => change({ priority })} />}
         </div>
+        {expanded && context}
         {expanded && available('stage') && render('stage')}
         {expanded && <div className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}

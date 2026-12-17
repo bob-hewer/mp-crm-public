@@ -327,3 +327,23 @@ func TestRecordImageSchema(t *testing.T) {
 		t.Error("unreadable image in record schema")
 	}
 }
+
+func TestTaskStateControlsReceiveChoices(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, field := range map[string]string{"Task": "status", "TaskStage": "outcome"} {
+		tx := &recordTx{recordModel: newRecordModel(c), decisions: map[string]metadata.RecordAccess{object: {Admin: true}}}
+		out, err := tx.describeRecordField(object, field, tx.editorFields[object][field], true)
+		var options []string
+		if err != nil || !out.Update || json.Unmarshal(out.Settings["options"], &options) != nil ||
+			!slices.Contains(options, "completed") || !slices.Contains(options, "open") || !slices.Contains(options, "cancelled") {
+			t.Errorf("%s.%s: editable=%v, choices=%s, error=%v", object, field, out.Update, out.Settings["options"], err)
+		}
+		delete(tx.decisions, object)
+		if out, err := tx.describeRecordField(object, field, tx.editorFields[object][field], false); err != nil || out.Settings["options"] != nil {
+			t.Fatal("unauthorized choices", err)
+		}
+	}
+}

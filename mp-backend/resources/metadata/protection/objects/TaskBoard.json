@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -14,6 +14,14 @@
   },
   "fields": {
     "name": {
+      "visible": true,
+      "open": false
+    },
+    "list": {
+      "visible": true,
+      "open": false
+    },
+    "crmObject": {
       "visible": true,
       "open": false
     },

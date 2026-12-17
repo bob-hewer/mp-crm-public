@@ -42,7 +42,16 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 }
 
 func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
-	return t.projectSchema(object, canWrite, nil)
+	view, err := t.projectSchema(object, canWrite, nil)
+	if err != nil {
+		return records.RecordSchema{}, err
+	}
+	scopes, err := t.visibleTaskFieldScopes(object)
+	if err != nil {
+		return records.RecordSchema{}, err
+	}
+	attachTaskFieldScopes(&view, scopes)
+	return view, nil
 }
 
 func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
@@ -304,9 +313,10 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	if t.actor.KeyID == "" && out.Settings["allowCustomOptions"] != nil && t.cat.CustomOptionCatalog(object, key) == "" {
 		delete(out.Settings, "allowCustomOptions")
 	}
-	// The factory Task definition stays closed. Its priority picker uses
-	// the same installation choices as an ordinary priority field.
-	if t.actor.KeyID == "" && object == "Task" && key == "priority" && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
+	// Task state and priority are closed factory dictionaries. Browser
+	// controls need their choices even when their definitions cannot be edited.
+	if t.actor.KeyID == "" && ((object == "Task" && (key == "priority" || key == "status")) ||
+		(object == "TaskStage" && key == "outcome")) && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
 		out.Settings["options"] = f.Settings["options"]
 	}
 	if key == t.cat.TagField(object) {

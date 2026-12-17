@@ -198,6 +198,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.syncCRMTasks(); err != nil {
 		return nil, err
 	}
+	if err := g.syncTaskBoards(); err != nil {
+		return nil, err
+	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
 		if id != root.ID {

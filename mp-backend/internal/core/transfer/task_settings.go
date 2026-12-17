@@ -216,6 +216,19 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 	plan.taskHistory = map[string]map[string]string{"boardId": {}, "typeId": {}, "stageId": {}}
 	boards := map[string]any{}
 	listBoard, typeBoard := map[string]string{}, map[string]string{}
+	// Board and owner rows may arrive in either order. The v1 list key
+	// names a TaskList UUID or the CRM object validated by bookingSources.
+	crmOwners := map[string]string{}
+	for key, raw := range settings {
+		if !strings.HasPrefix(key, "mp_task_board_list/") {
+			continue
+		}
+		row, _ := raw.(map[string]any)
+		owner := stringValue(row, "crm_owner")
+		if owner != "" && plan.Sections["entity:"+owner] != nil && !factoryObject(owner) {
+			crmOwners[stringValue(row, "list_id")] = DestinationObject(owner)
+		}
+	}
 	types := map[string]oldTaskType{}
 	catalog := false
 	for key, row := range settings {
@@ -254,6 +267,13 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			dst := taskCatalogueRow(src.ID, src.Definition.Name)
 			boards[src.ID] = dst
 			plan.taskHistory["boardId"][src.ID] = src.ID
+			if lists[src.List] != nil {
+				if err := taskLink(dst, "list", src.List); err != nil {
+					return err
+				}
+			} else if object := crmOwners[src.List]; object != "" {
+				property(dst, "values")["crmObject"] = object
+			}
 			if src.Definition.WipLimit != nil {
 				property(dst, "values")["wipLimit"] = *src.Definition.WipLimit
 			}

@@ -412,24 +412,25 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 }
 
 func (t *recordTx) copyTaskContexts(from, to string) error {
-	rows, err := t.Query(t.ctx, "SELECT i.object_key,i.id::text FROM "+taskContexts+" c JOIN "+accountIdentities+" i ON i.id=c.context_id JOIN "+lifecycle+" l ON l.id=i.id WHERE c.task_id=$1 AND l.deleted_at IS NULL", from)
-	if err != nil {
+	// Recurrence already copies the parent. Never duplicate its inherited
+	// context, or revive additional links from a legacy multi-link task.
+	current, err := t.taskContextLink(to)
+	if err != nil || current.target.ID != "" {
 		return err
 	}
-	contexts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[records.Ref])
-	if err != nil || len(contexts) == 0 {
+	source, err := t.taskContextLink(from)
+	if err != nil || !source.active {
 		return err
+	}
+	if !source.visiblePath {
+		return records.ErrForbidden
 	}
 	if err = t.checkTaskContextUpdate(records.Ref{Object: "Task", ID: to}); err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(contexts))
-	for _, target := range contexts {
-		if err = t.taskContextAccess(target, true); err != nil {
-			return err
-		}
-		ids = append(ids, target.ID)
+	if err = t.taskContextAccess(source.target, true); err != nil {
+		return err
 	}
-	_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+"(task_id,context_id) SELECT $1,unnest($2::text[])::uuid", to, ids)
+	_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES($1,$2)", to, source.target.ID)
 	return err
 }

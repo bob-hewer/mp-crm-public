@@ -55,7 +55,8 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   tags, topRight, bottomRight, onOpen, selection, completion }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
-      <Button type="button" data-record-title="" className="min-w-0 cursor-pointer truncate text-start font-medium text-role-primary no-underline"
+      <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium text-role-primary
+        ${completion?.checked && !completion.cancelled ? 'line-through' : 'no-underline'}`}
         onClick={onOpen}>{title}</Button>
     } />
   )
@@ -63,10 +64,9 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   const fixedFields = reference !== undefined || detail !== undefined || person !== undefined || date !== undefined || amount !== undefined
   if (!fixedFields || tags !== undefined || topRight || bottomRight || completion) {
     const controls = selection || completion
-    // The branch arrow aligns under the selection mark in an outline.
-    // Completion owns its full column, including the space below the mark.
-    const lower = selection && !completion && branch
-      ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]'
+    // The second row starts at the left edge of the first checkbox glyph.
+    const lower = controls && branch
+      ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-sm))/2)]'
       : controls ? 'col-start-2' : ''
     return (
       <div className={`@container/line grid min-w-0 flex-1 items-center gap-1 whitespace-nowrap ${controls ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>

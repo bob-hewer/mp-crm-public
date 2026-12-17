@@ -224,7 +224,11 @@ For example, the following instance fields make a reason mandatory when closing 
 
 A matching condition flips its base flag. An optional field becomes mandatory, a required one becomes optional, an ordinary visible field becomes hidden and an editable field becomes read-only. Visibility affects presentation. A rule can never override a field type restriction, static write protection or an access policy.
 
-Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on detail GET and the saved record. A private creation draft can also carry it on the root. Use [`relatedRuleStates`](#browser-editor) to match child states by object and UUID. Ordinary HTTP list and query projections skip this evaluation. A [live page](LIVE_UPDATES.md#live-pages) can include the available states for requested fields on a card or table row. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
+Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on detail GET and the saved record. A private creation draft can also carry it on the root. Use [`relatedRuleStates`](#browser-editor) to match child states by object and UUID. Ordinary HTTP list and query projections skip dynamic rule evaluation. A [live page](LIVE_UPDATES.md#live-pages) can include the available states for requested fields on a card or table row. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values.
+
+Task projections that include `status` can also return `ruleStates.status.requiresOutcome: true`, including HTTP lists, task workspace queries and live pages. This lets a client request a missing result when completing the task. The page query checks the readable task type and board settings alongside the task, using their respective row and field permissions. A hidden relationship, setting or outcome cannot supply this hint. The write still validates completion against current settings even if the hint was absent.
+
+An example excerpt for a closed ticket follows.
 
 ```json
 {

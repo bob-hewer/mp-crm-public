@@ -28,13 +28,14 @@ type ManagerOptionCatalog struct {
 	FactoryField  string `json:"factoryField,omitempty"`
 }
 type ManagerObjectView struct {
-	Key          string             `json:"key"`
-	Instance     bool               `json:"instance"`
-	Open         bool               `json:"open"`
-	AddFields    bool               `json:"addFields"`
-	AddRelations bool               `json:"addRelations"`
-	Properties   []ManagerProperty  `json:"properties,omitempty"`
-	Fields       []ManagerFieldView `json:"fields,omitempty"`
+	OverrideSource json.RawMessage    `json:"overrideSource,omitempty"`
+	Key            string             `json:"key"`
+	Instance       bool               `json:"instance"`
+	Open           bool               `json:"open"`
+	AddFields      bool               `json:"addFields"`
+	AddRelations   bool               `json:"addRelations"`
+	Properties     []ManagerProperty  `json:"properties,omitempty"`
+	Fields         []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
 	ScopeTarget string                 `json:"scopeTarget,omitempty"`
@@ -75,6 +76,17 @@ type ManagerProperty struct {
 
 // ValidObjectKey is the common identifier check for metadata authoring boundaries.
 func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
+
+// ManagerEditView supplies replacement documents only on the manager GET.
+// Preview and public schemas use the filtered descriptions alone.
+func (c *Catalog) ManagerEditView() ManagerView {
+	view := c.ManagerView()
+	for i := range view.Objects {
+		obj := &view.Objects[i]
+		obj.OverrideSource = bytes.Clone(c.overrideSources[obj.Key])
+	}
+	return view
+}
 
 func (c *Catalog) ManagerView() ManagerView {
 	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}

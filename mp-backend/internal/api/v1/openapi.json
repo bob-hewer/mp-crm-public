@@ -5439,6 +5439,10 @@
           "editable": {
             "type": "boolean"
           },
+          "requiresOutcome": {
+            "type": "boolean",
+            "description": "On Task.status, a result is missing and must be supplied to complete the task. This hint does not grant permission to update it."
+          },
           "optionKeys": {
             "type": "array",
             "items": {

@@ -40,11 +40,11 @@ func (q Query) Valid() bool {
 	switch q.Scope {
 	case "inbox", "all", "digest", "mine", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
-	case "list", "children", "board":
+	case "list", "children", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
 	case "crm":
 		return q.ID == "" && metadata.ValidObjectKey(q.Object)
-	case "context":
+	case "context", "card", "root":
 		return records.ValidID(q.ID) && metadata.ValidObjectKey(q.Object)
 	}
 	return false
@@ -140,5 +140,6 @@ type ContextPage struct {
 	Items      []Context         `json:"items"`
 	NextOffset *int              `json:"nextOffset,omitempty"`
 	CanAttach  bool              `json:"canAttach,omitempty"`
+	Scope      string            `json:"scope,omitempty"`
 	Templates  map[string]string `json:"templates,omitempty"`
 }

@@ -14,11 +14,12 @@ import { RecordScalar, scalarTypes } from './RecordScalar'
 import { RecordInputOptions, writableCatalog } from './RecordInputOptions'
 import { RecordTags } from './RecordTags'
 import { RecordRelation } from './RecordRelation'
+import { TaskCardStage } from './TaskCardStage'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
 import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
 import { displayValues } from './display-path'
-import { fieldVisible, label, type FieldInfo, type Placement, type RelationTable, type Schema } from './schema'
+import { fieldVisible, label, taskLinkFields, type FieldInfo, type Placement, type RelationTable, type Schema } from './schema'
 
 export type RecordInputProps = {
   name: string
@@ -30,6 +31,10 @@ export type RecordInputProps = {
   cardTitle?: boolean
   cardTags?: boolean | 'compact'
   cardDescription?: boolean
+  cardSchema?: Schema
+  canRelate?: boolean
+  writable?: boolean
+  disabled?: boolean
   publishing?: (busy: boolean) => void
   hideLabel?: boolean
   relationView?: Placement['relationView']
@@ -67,7 +72,14 @@ export function RecordInput(props: RecordInputProps) {
   if (hints?.visible === false) return null
   const admin = mode === 'transition' || mode === 'admin' || mode === 'createMember'
   const kind = field.component ?? field.type
-  const editable = canEditInput(field, mode, hints?.editable)
+  let editable = canEditInput(field, mode, hints?.editable)
+  if (props.cardSchema?.object === 'Task' && mode === 'saved' && taskLinkFields.some(key => key === name)) {
+    // The inverse collection cannot be replaced. The saved relation control
+    // edits membership through deltas on the writable forward relation.
+    const inverse = name === 'successors' && props.cardSchema.fields.predecessors?.update
+    editable = !!props.writable && !!props.canRelate &&
+      canEditInput(inverse ? { ...field, update: true } : field, mode, hints?.editable)
+  }
   const required = mode === 'transition' || (hints?.required ?? field.settings?.required === true)
   const warning = props.warning ?? (row.warnings && fieldFeedback(row.warnings, {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
@@ -125,6 +137,11 @@ export function RecordInput(props: RecordInputProps) {
   // A related projection carries display values only. In particular it
   // cannot open a file control bound to the source record's identity.
   if (name.includes('.')) return readOnly()
+  if (props.cardSchema && name === 'stage' && field.targets?.[0] === 'TaskStage') {
+    return <TaskCardStage schema={props.cardSchema} row={row} dark={props.dark} csrfToken={props.csrfToken}
+      caption={shared.label} draft={mode === 'create'} writable={mode === 'create' || editable && !!props.canRelate}
+      disabled={props.disabled} onChange={props.onChange} />
+  }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
     {files || tags || relation || ((editable || readableControl) && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required} disabled={readableControl && !editable}>

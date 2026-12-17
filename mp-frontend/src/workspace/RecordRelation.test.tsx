@@ -1,11 +1,15 @@
+import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
 import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordInput } from './RecordInput'
+import { LayoutTools } from './LayoutTools'
+import { blank, setPlacement } from './card-layout-model'
 
 const task = 'ce9100b6-47f4-4d37-b6ee-000000000001'
 const person = 'ce9100b6-47f4-4d37-b6ee-000000000002'
@@ -55,6 +59,38 @@ function mount(name: string, saved?: { name: string; id: string; canOpen: boolea
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('omits task fields limited to a list or board from embedded table columns and the layout menu', async () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
+  const taskField = (label: string) => ({ ...nameField, settings: { label } })
+  const target = { ...schema, object: 'Task', fields: {
+    name: taskField('Summary'), notes: taskField('Public notes'), take: taskField('Take'), blocked: taskField('Private'),
+  }, taskFieldScopes: { notes: 'all', take: 'board:' + other, blocked: 'hidden' } }
+  vi.stubGlobal('fetch', async () => Response.json(target))
+  const links = { ...field, targets: ['Task'] }
+  const source = { ...schema, object: 'Deal', fields: { name: nameField, jobs: links } }
+  const tables = { Task: { columns: ['name', 'notes', 'take', 'blocked'] } }
+  const group = { ...blank(0, 'relations'), rows: [['jobs']] }
+  setPlacement(group, 'jobs', { relationView: 'table', tables })
+  const row = { object: 'Deal', id: person, version: 1, values: { jobs: [] } }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale="en"><RecordInput dark={false} csrfToken="csrf" name="jobs" field={links} row={row}
+      mode="saved" relationView="table" tables={tables} /></FieldSet>
+    <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={[{ title: 'Deals', groups: [group] }]}
+      location={{ tab: 0, group: 0 }} main={false} capacity={4} kind="section" onApply={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  try {
+    await screen.findByText('Public notes')
+    expect(screen.queryByText(/Take|Private/)).toBeNull()
+  } finally {
+    width.mockRestore()
+  }
+  await userEvent.click(screen.getByRole('button', { name: 'Section' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Visible fields' }))
+  const menu = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(menu.getByRole('button', { name: 'Public notes', pressed: true })).toBeVisible()
+  expect(menu.queryByRole('button', { name: /Take|Private/ })).toBeNull()
+})
 
 it('keeps task candidate checks, disambiguates two roles of a person and submits only the chosen resource ID', async () => {
   const { bodies, change } = mount('requestedPerformers')

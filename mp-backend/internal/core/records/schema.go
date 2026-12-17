@@ -21,6 +21,7 @@ type WorkflowFields struct {
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	TaskFieldScopes  map[string]string           `json:"taskFieldScopes,omitempty"`
 	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`
 	Views            *ViewDefaults               `json:"views,omitempty"`
 	RelatedFields    map[string]FieldDescription `json:"relatedFields,omitempty"`

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,6 +16,31 @@ func (t *recordTx) boardHasStages(board string) (bool, error) {
 	var exists bool
 	err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+objectTable("TaskStage")+" s WHERE "+activeKeyPredicate("TaskStage", "s")+" s."+attr("boardId")+"=$1)", board).Scan(&exists)
 	return exists, err
+}
+
+// On entry into a list's board, prefer its first column with the existing
+// outcome. Never replace a chosen column on a same-board edit. Standalone
+// boards retain their explicit placement contract.
+func (t *recordTx) initialTaskStage(task, board, state string) (string, error) {
+	if !t.hasBoardOwners() || !records.ValidID(board) {
+		return "", nil
+	}
+	query := `SELECT s.id::text FROM ` + objectTable("TaskBoard") + ` b
+		JOIN ` + objectTable("TaskStage") + ` s ON s.` + attr("boardId") + `=b.id
+		LEFT JOIN ` + objectTable("Task") + ` x ON x.id=$1
+		WHERE ` + activeKeyPredicate("TaskStage", "s") + activeKeyPredicate("TaskBoard", "b") + ` b.id=$2
+		AND (b.` + attr("listId") + ` IS NOT NULL OR b.` + attr("crmObject") + ` IS NOT NULL)
+		AND x.` + attr("boardId") + ` IS DISTINCT FROM b.id
+		AND coalesce(s.` + attr("outcome") + `,'open')=CASE coalesce(nullif($3,''),x.` + attr("status") + `,'open')
+		  WHEN 'completed' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' ELSE 'open' END
+		ORDER BY s.` + attr("position") + `,s.id LIMIT 1`
+	var id string
+	if err := t.QueryRow(t.ctx, query, task, board, state).Scan(&id); errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	return id, t.planningRead("TaskStage", []string{id}, "position")
 }
 
 // Resolve the column before the decoder checks write permissions and rules.
@@ -32,6 +58,17 @@ func (t *recordTx) taskPlacements(input *records.Graph) (*records.Graph, error) 
 		values := rec.Assignments()
 		stage, explicit := values["stageId"]
 		patch := map[string]any{}
+		if board, ok := values["boardId"].(string); ok && stage == nil && (!explicit || rec.IsDraft()) {
+			status, _ := values["status"].(string)
+			id, err := t.initialTaskStage(rec.Ref().ID, board, status)
+			if err != nil {
+				return nil, err
+			}
+			if id != "" {
+				stage, explicit = id, true
+				patch["stageId"] = id
+			}
+		}
 		if explicit && stage != nil {
 			id, ok := stage.(string)
 			if !ok || !records.ValidID(id) {
@@ -113,23 +150,41 @@ func (t *recordTx) validateTaskStages() error {
 	if len(touched)+len(columns) == 0 {
 		return nil
 	}
+	sql, args := taskStageValidationSQL(touched, columns, moved)
 	var invalid bool
-	sql := `WITH stages AS NOT MATERIALIZED (
- SELECT s.id,s.` + attr("boardId") + ` board, coalesce(s.` + attr("outcome") + `,'open') state
- FROM ` + objectTable("TaskStage") + ` s WHERE ` + activeKeyPredicate("TaskStage", "s") + ` TRUE)
- SELECT EXISTS (SELECT FROM ` + objectTable("Task") + ` t
- LEFT JOIN stages s ON s.id=t.` + attr("stageId") + `
- WHERE ` + activeKeyPredicate("Task", "t") + `
- ((t.` + attr("stageId") + ` IS NOT NULL AND
-    (t.id=ANY($1::text[]::uuid[]) OR t.` + attr("stageId") + `=ANY($2::text[]::uuid[]))
-    AND (s.id IS NULL OR t.` + attr("boardId") + ` IS DISTINCT FROM s.board OR t.` + attr("status") + ` IS DISTINCT FROM s.state))
- OR (t.id=ANY($3::text[]::uuid[]) AND t.` + attr("stageId") + ` IS NULL
-    AND EXISTS (SELECT FROM stages a WHERE a.board=t.` + attr("boardId") + `))))`
-	if err := t.QueryRow(t.ctx, sql, touched, columns, moved).Scan(&invalid); err != nil {
+	if err := t.QueryRow(t.ctx, sql, args...).Scan(&invalid); err != nil {
 		return err
 	}
 	if invalid {
 		return taskInvalid("task_stage")
 	}
 	return nil
+}
+
+func taskStageValidationSQL(touched, columns, moved []string) (string, []any) {
+	// An empty stage-ID array is still an unknown parameter in a generic
+	// plan. Including it in an OR can scan every task on a populated board
+	// for a single status edit. Restrict the input before testing outcomes.
+	var scope []string
+	var args []any
+	if len(touched) > 0 {
+		scope = append(scope, "t.id=ANY("+addArg(&args, touched)+"::text[]::uuid[])")
+	}
+	if len(columns) > 0 {
+		scope = append(scope, "t."+attr("stageId")+"=ANY("+addArg(&args, columns)+"::text[]::uuid[])")
+	}
+	invalid := `(t.` + attr("stageId") + ` IS NOT NULL AND
+    (s.id IS NULL OR t.` + attr("boardId") + ` IS DISTINCT FROM s.board OR t.` + attr("status") + ` IS DISTINCT FROM s.state))`
+	// Board moves and creations are always a subset of touched tasks.
+	if len(moved) > 0 {
+		invalid += ` OR (t.id=ANY(` + addArg(&args, moved) + `::text[]::uuid[]) AND t.` + attr("stageId") + ` IS NULL
+    AND EXISTS (SELECT FROM stages a WHERE a.board=t.` + attr("boardId") + `))`
+	}
+	sql := `WITH stages AS NOT MATERIALIZED (
+ SELECT s.id,s.` + attr("boardId") + ` board, coalesce(s.` + attr("outcome") + `,'open') state
+ FROM ` + objectTable("TaskStage") + ` s WHERE ` + activeKeyPredicate("TaskStage", "s") + ` TRUE)
+ SELECT EXISTS (SELECT FROM ` + objectTable("Task") + ` t
+ LEFT JOIN stages s ON s.id=t.` + attr("stageId") + `
+ WHERE ` + activeKeyPredicate("Task", "t") + ` (` + strings.Join(scope, " OR ") + `) AND (` + invalid + `))`
+	return sql, args
 }

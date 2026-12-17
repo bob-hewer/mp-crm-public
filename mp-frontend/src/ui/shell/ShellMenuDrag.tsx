@@ -1,9 +1,10 @@
-import { Accessibility, defaultPreset, PointerActivationConstraints } from '@dnd-kit/dom'
+import { Accessibility, defaultPreset, PointerActivationConstraints, type Draggable } from '@dnd-kit/dom'
 import { DragDropProvider, DragOverlay, PointerSensor, useDraggable } from '@dnd-kit/react'
 import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ShellMenuGroup, ShellMenuItem } from './ShellSidebar'
 
 type Row = { group: ShellMenuGroup; item?: ShellMenuItem }
+type Preview = { preview: ReactNode }
 type Point = { x: number; y: number }
 type Mark = { key: string; side: 'top' | 'bottom' | 'inside' }
 const Indicator = createContext<Mark | undefined>(undefined)
@@ -141,26 +142,22 @@ export function MenuDrag({ groups, compact, children, className, label }: {
     <Indicator.Provider value={mark}>
       <nav ref={nav} className={className} aria-label={label} onKeyDown={event => !compact && step(rows, event)}>{children}</nav>
     </Indicator.Provider>
-    <DragOverlay dropAnimation={null}>{source => {
-      const row = rows.find(row => rowKey(row) === source.id)
-      if (!row) return null
-      const Icon = row.item?.icon
-      return <div inert data-menu-preview="" className="pointer-events-none mx-auto flex h-6 w-fit max-w-40 items-center gap-1.5 rounded-md
-        bg-(--shell-menu-bg) px-2 text-sm text-(color:--shell-menu-text) opacity-65 shadow-sm">
-        {Icon && !row.item?.separator && <Icon aria-hidden stroke={1.75} className="size-icon-sm shrink-0" color={row.item?.color} />}
-        {!compact && <span className="truncate">{row.item?.label ?? row.group.label}</span>}
-      </div>
-    }}</DragOverlay>
+    <DragOverlay<Preview, Draggable<Preview>> dropAnimation={null}>{source =>
+      <div inert data-menu-preview="" className="pointer-events-none flex size-full items-center rounded-md
+        bg-(--shell-menu-bg) text-(color:--shell-menu-text) opacity-80 shadow-sm">
+        {source.data.preview}
+      </div>}
+    </DragOverlay>
   </DragDropProvider>
 }
 
-export function MenuSlot({ group, item, compact, className, children }: Row & {
+export function MenuSlot({ group, item, compact, className, children, preview }: Row & Preview & {
   compact: boolean; className: string; children: ReactNode
 }) {
   const mark = useContext(Indicator)
   const id = rowKey({ group, item })
   const enabled = !compact && (group.place ? !!item || !group.fixed : !!group.move && !!item?.draggable)
-  const { ref, isDragSource } = useDraggable({ id, disabled: !enabled })
+  const { ref, isDragSource } = useDraggable<Preview>({ id, disabled: !enabled, data: { preview } })
   const side = mark?.key === id ? mark.side : undefined
   return <div ref={ref} data-menu-slot={id} className={`relative min-w-0 ${className}
     ${enabled ? 'touch-pan-y cursor-grab [&>button]:cursor-grab! active:cursor-grabbing [&>button]:active:cursor-grabbing!' : ''}

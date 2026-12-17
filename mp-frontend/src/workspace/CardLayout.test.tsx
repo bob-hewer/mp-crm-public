@@ -536,7 +536,7 @@ it('adds service counts to a field-only layout and hides a forbidden file tree w
   expect(screen.getByRole('tab', { name: 'Intro' })).toBeVisible()
 })
 
-it('renders imported task placements in the shared card', async () => {
+it('uses the primary fields and a single links section even for imported task layouts', async () => {
   const many = { type: 'relation_many', multiple: true, create: true, update: true,
     relation: 'many', attributes: [], targets: ['PlanningResource'] }
   const dependency = { ...many, targets: ['Task'] }
@@ -546,7 +546,7 @@ it('renders imported task placements in the shared card', async () => {
     isCrmRoot: { ...field('isCrmRoot'), type: 'boolean', update: false, create: false },
     status: { ...field('status'), type: 'enum', settings: { options: ['open', 'in_progress', 'completed'] } },
     requestedPerformers: many, requestedResources: many,
-    predecessors: dependency, successors: { ...dependency, update: false, create: false },
+    relatedTasks: dependency, predecessors: dependency, successors: { ...dependency, update: false, create: false },
   } }, 'en')
   const layout: Layout = [{ title: '', groups: [
     { ...blank(0), rows: [['status'], ['isCrmRoot'], ['predecessors']], settings: { predecessors: { title: 'After' } } },
@@ -565,64 +565,79 @@ it('renders imported task placements in the shared card', async () => {
     if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
     throw new Error(url)
   }, false, record, model)
-  await screen.findByText('Deal · Design')
-  for (const name of ['completedAt', 'isCrmRoot', 'status', 'requestedPerformers', 'requestedResources']) {
-    expect(document.querySelector('[data-placement="' + name + '"]')).toBeVisible()
+  await screen.findByText('Design')
+  for (const name of ['completedAt', 'isCrmRoot', 'status']) {
+    expect(document.querySelector('[data-placement="' + name + '"]')).toBeNull()
   }
-  expect(document.querySelector('[data-placement="completedAt"]')).toHaveTextContent('2026')
-  expect(document.querySelector('[data-placement="isCrmRoot"]')).toHaveTextContent('Yes')
+  expect(document.querySelector('[data-placement="requestedPerformers"]')).toBeNull()
+  expect(await screen.findByText('Proofread')).toBeVisible()
+  expect(screen.getByText('Blocking tasks')).toBeVisible()
+  expect(document.querySelectorAll('[data-placement="relatedTasks"]')).toHaveLength(1)
+  expect(screen.getByText('Waiting tasks')).toBeVisible()
+  expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: 'Add waiting task' })).toBeNull()
+  expect(screen.queryByText('Completed')).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Resources' }))
   await screen.findByText('Director')
   await screen.findByText('Studio')
-  expect(await screen.findByText('Proofread')).toBeVisible()
-  expect(screen.getByText('After')).toBeVisible()
-  expect(screen.getByText('Dependent tasks')).toBeVisible()
-  expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
-  expect(screen.queryByRole('button', { name: 'Add dependent task' })).toBeNull()
-  expect(screen.getByText('Completed')).toBeVisible()
+  for (const name of ['requestedPerformers', 'requestedResources']) {
+    expect(document.querySelector('[role=tabpanel] [data-placement="' + name + '"]')).toBeVisible()
+  }
 })
 
 it('opens and edits a task list template independently from the common card and keeps the root link intact', async () => {
   const task = { ...schema, object: 'Task' }
   const project = '2f3dbe68-bb32-48a5-b80a-123456789ac1'
   const note = '2f3dbe68-bb32-48a5-b80a-123456789ac2'
-  const layout: Layout = [{ title: '', sections: [{ title: '', columns: 1 }], groups: [blank(0), blank(0, 'taskContexts')] }]
-  expect(parseLayout(layout, [], schema)).toBeUndefined()
-  expect(parseLayout(layout, [], task)).toEqual(layout)
-  let attached = true
+  const layout: Layout = [{ formatVersion: 2, title: '', sections: [{ title: '', columns: 1 }, { title: 'Details', columns: 1 }],
+    groups: [blank(0), blank(0, 'taskContexts'), { ...blank(1), rows: [['author']] }] }]
+  expect(parseLayout(layout, ['author'], schema)).toBeUndefined()
+  expect(parseLayout(layout, ['author'], task)).toEqual(layout)
   const open = vi.fn()
   const path = '/api/web/records/Task/layouts/compactList' + row.id.replaceAll('-', '')
   const fetch = mount((url, init) => {
     if (url === '/api/web/tasks/contexts') return Response.json({
       items: [{ id: project, object: 'Project', title: 'Moon' },
-        ...(attached ? [{ id: note, object: 'Note', title: 'Bluebird', removable: true }] : [])],
+        { id: note, object: 'Note', title: 'Bluebird', removable: true }],
       templates: { compact: path.split('/').at(-1) },
     })
     if (url === '/api/web/records') return Response.json({ revision: task.revision, items: [] })
-    if (url === '/api/web/tasks/context') {
-      expect(JSON.parse(String(init.body))).toEqual({ id: row.id, version: 2, object: 'Note', recordId: note, remove: true })
-      attached = false
-      return new Response(null, { status: 204 })
-    }
     if (url !== path) throw new Error(url)
     if (init.method === 'GET') return response(layout, 8, task)
     return Response.json({ ...JSON.parse(String(init.body)), version: 9 })
   }, true, { ...row, object: 'Task' }, task, open)
-  await click('Project · Moon')
+  await userEvent.click(await screen.findByRole('link', { name: 'Moon' }))
   expect(open).toHaveBeenCalledWith('Project', project)
-  await click('Unlink')
-  await waitFor(() => expect(screen.queryByText('Note · Bluebird')).toBeNull())
+  expect(screen.getByText('Moon').closest('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
+  expect(screen.queryByText('Bluebird')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Unlink' })).toBeNull()
   await click('Layout settings')
-  await userEvent.click(document.querySelector('[data-widget=taskContexts] h3 button')!)
-  fill('Widget name', 'Location')
+  expect(document.querySelector('[data-widget=taskContexts]')).toBeNull()
+  await userEvent.click(within(document.querySelector<HTMLElement>('[data-layout-section="1"]')!).getByText('Details'))
+  fill('Section name', 'Location')
   await userEvent.keyboard('{Enter}')
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
   const [, write] = fetch.mock.calls.find(([url, init]) => url === path && init.method === 'PUT')!
   const body = JSON.parse(String(write.body))
   expect(body.version).toBe(8)
-  expect(body.content[0].groups[1]).toMatchObject({ title: 'Location', widget: 'taskContexts' })
+  expect(body.content[0].sections[1].title).toBe('Location')
+  expect(body.content[0].groups[1].widget).toBe('taskContexts')
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/layouts/compact'))).toBe(false)
+})
+
+it.each(['crm:Deal', 'inbox', undefined])('respects authorized task scope %s without a link or a template', async scope => {
+  const model = { ...schema, object: 'Task', fields: { ...schema.fields, note: field('note'), shared: field('shared') },
+    taskFieldScopes: { author: 'crm:Deal', note: 'inbox' } }
+  const layout: Layout = [{ title: '', groups: [{ ...blank(0), rows: [['shared'], ['author'], ['note']] }] }]
+  mount(url => {
+    if (url === '/api/web/tasks/contexts') return Response.json({ items: [], scope })
+    if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
+    throw new Error(url)
+  }, false, { ...row, object: 'Task', values: { ...row.values, note: 'Personal', shared: 'Common' } }, model)
+  await screen.findByText('Common')
+  expect(!!screen.queryByText('K.')).toBe(scope === 'crm:Deal')
+  expect(!!screen.queryByText('Personal')).toBe(scope === 'inbox')
 })
 
 it('falls back to the common task layout if the template is no longer available', async () => {

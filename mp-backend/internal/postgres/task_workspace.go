@@ -63,6 +63,30 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
 				return err
 			}
+		case "subtree":
+			if err := t.readableTarget(records.Ref{Object: "Task", ID: q.ID}); err != nil {
+				return err
+			}
+			anchor := addArg(&plan.args, q.ID) + "::uuid"
+			plan.from += " AND o.id<>" + anchor + " AND " + t.inTaskTree(&plan, "SELECT "+anchor)
+		case "card", "root":
+			source := records.Ref{Object: q.Object, ID: q.ID}
+			if !t.cat.TasksEnabled(q.Object) {
+				return records.ErrInvalid
+			}
+			if err := t.taskContextAccess(source, false); err != nil {
+				return err
+			}
+			context := addArg(&plan.args, q.ID)
+			roots := "SELECT task_id FROM " + taskContexts + " WHERE crm_root AND context_id=" + context
+			if q.Scope == "root" {
+				plan.from += " AND o.id IN (" + roots + ")"
+			} else {
+				// Count and page the same set. A child may also have an
+				// explicit context from quick entry or a legacy import.
+				plan.from += " AND o.id NOT IN (" + roots + ") AND (" + t.inTaskTree(&plan, roots) +
+					" OR EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND tc.context_id=" + context + "))"
+			}
 		case "context":
 			if err := t.taskContextAccess(records.Ref{Object: q.Object, ID: q.ID}, false); err != nil {
 				return err
@@ -250,20 +274,57 @@ func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id 
 }
 
 func (t *recordTx) taskContextObject(object string) bool {
-	return metadata.ValidObjectKey(object) && t.cat.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
+	return eligibleTaskContext(t.cat, object)
+}
+
+func eligibleTaskContext(c *metadata.Catalog, object string) bool {
+	return metadata.ValidObjectKey(object) && c.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
+}
+
+func (t *recordTx) visibleTaskParent(args *[]any) string {
+	for _, a := range t.cat.Attributes("Task") {
+		if a.Key == "parentTaskId" {
+			if visible, err := t.queryVisibility("Task", a, args); err == nil {
+				return visible
+			}
+			break
+		}
+	}
+	return "FALSE"
+}
+
+// Traverse only readable tasks and visible parent links. Apply the workspace
+// filters (dates, board, etc.) afterwards so a parent outside the window
+// doesn't hide a matching child. UNION also terminates on repeated IDs.
+func (t *recordTx) inTaskTree(plan *selection, roots string) string {
+	read := t.scopeFilter("Task", t.decisions["Task"], "read", &plan.args)
+	parent := t.visibleTaskParent(&plan.args)
+	return `o.id IN (WITH RECURSIVE visible AS NOT MATERIALIZED (
+		SELECT o.id, CASE WHEN ` + parent + ` THEN o.` + attr("parentTaskId") + ` END AS parent
+		FROM ` + objectTable("Task") + ` o JOIN ` + lifecycle + ` l USING(id)
+		WHERE l.deleted_at IS NULL AND ` + read + `
+	), tree(id) AS (
+		SELECT id FROM visible WHERE id IN (` + roots + `)
+		UNION SELECT v.id FROM visible v JOIN tree ON v.parent=tree.id
+	) SELECT id FROM tree)`
 }
 
 func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
-	if !t.cat.TasksEnabled(object) || !t.cat.ObjectUse(object).ManualRelationTarget {
+	if !taskBoardObject(t.cat, object) {
 		return records.ErrInvalid
 	}
 	if err := t.allow(object, "read"); err != nil {
 		return err
 	}
-	// An explicit workspace placement is independent of the number of
-	// linked records. For new tasks use only live, readable context rows.
+	// Older imports can place a task directly in a workspace, with no
+	// record link. An explicitly linked, trashed owner is not a placement.
 	permitted := t.scopeFilter(object, t.decisions[object], "read", &plan.args)
-	plan.from += " AND (o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object) + " OR (o." + attr("importedLocation") + " IS NULL AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND EXISTS (SELECT FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) WHERE o.id=tc.context_id AND l.deleted_at IS NULL AND " + permitted + "))))"
+	placement := "o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object)
+	links := "SELECT tc.task_id FROM " + taskContexts + " tc JOIN " + objectTable(object) + " o ON o.id=tc.context_id"
+	active := links + " JOIN " + lifecycle + " l ON l.id=o.id WHERE l.deleted_at IS NULL AND " + permitted
+	tree := t.inTaskTree(plan, active+" AND tc.crm_root")
+	plan.from += " AND ((" + placement + " AND o.id NOT IN (" + links + ")) OR ((" + placement +
+		" OR o." + attr("importedLocation") + " IS NULL) AND (o.id IN (" + active + ") OR " + tree + ")))"
 	return nil
 }
 
@@ -290,8 +351,8 @@ func (t *recordTx) checkTaskContextUpdate(task records.Ref) error {
 	return t.checkAccess(task, "update", nil)
 }
 
-// CRM contexts are keyed by both identities. A custom object never needs
-// to author a relation targeting the protected factory task object.
+// The first attachment reserves the task's only CRM link. Previously saved
+// links, including hidden ones, cannot be removed or replaced here.
 func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, id string, version int64, target records.Ref, remove bool) error {
 	if !records.ValidID(id) || version < 1 {
 		return records.ErrInvalid
@@ -311,20 +372,17 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if current != version {
 			return records.ErrVersionConflict
 		}
-		stmt := "INSERT INTO " + taskContexts + " (task_id,context_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
 		if remove {
-			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
+			return records.ErrForbidden
 		}
-		tag, err := t.Exec(ctx, stmt, id, target.ID)
-		if err == nil && remove && tag.RowsAffected() == 0 {
-			var root bool
-			if err := t.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" WHERE task_id=$1 AND context_id=$2 AND crm_root)", id, target.ID).Scan(&root); err != nil {
-				return err
-			}
-			if root {
-				return records.ErrForbidden
-			}
+		link, err := t.taskContextLink(id)
+		if err != nil {
+			return err
 		}
+		if link.target.ID != "" {
+			return records.ErrForbidden
+		}
+		_, err = t.Exec(ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES($1,$2)", id, target.ID)
 		return err
 	})
 }

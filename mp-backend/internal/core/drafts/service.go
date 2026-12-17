@@ -10,7 +10,6 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/core/tasks"
 )
 
 type Backend interface {
@@ -167,8 +166,14 @@ func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref,
 	return s.save(ctx, p, ref, revision, records.Ref{})
 }
 
-// SaveTask attaches the new task to its originating card inside the draft's
-// transaction. A lost permission or a deleted card must not leave an orphan.
+// The transaction owning the draft receipt also resolves the card's task
+// hierarchy. Only explicitly created card tasks use this operation.
+type crmTaskWriter interface {
+	CreateCRMSubtask(records.Ref, records.Change) (records.Row, error)
+}
+
+// SaveTask creates a child of the originating card's owning task. A lost
+// permission or a deleted card must not leave either task behind.
 func (s *Service) SaveTask(ctx context.Context, p access.Principal, ref records.Ref, revision int64, target records.Ref) (records.Row, error) {
 	if ref.Object != "Task" || p.KeyID != "" || !metadata.ValidObjectKey(target.Object) || !records.ValidID(target.ID) {
 		return records.Row{}, records.ErrInvalid
@@ -190,21 +195,22 @@ func (s *Service) save(ctx context.Context, p access.Principal, ref records.Ref,
 		if err = newNodesOnly(frozen.Related); err != nil {
 			return records.MutationResponse{}, err
 		}
-		row, err := tx.Create(ctx, p, ref.Object, records.Change{ID: ref.ID, Values: frozen.Root.Values, Related: frozen.Related})
-		if err != nil {
-			return records.MutationResponse{}, err
-		}
-		if target != (records.Ref{}) {
+		change := records.Change{ID: ref.ID, Values: frozen.Root.Values, Related: frozen.Related}
+		var row records.Row
+		if target == (records.Ref{}) {
+			row, err = tx.Create(ctx, p, ref.Object, change)
+		} else {
 			if !catalog.TasksEnabled(target.Object) {
 				return records.MutationResponse{}, records.ErrInvalid
 			}
-			links, ok := tx.(tasks.Repository)
+			writer, ok := tx.(crmTaskWriter)
 			if !ok {
 				return records.MutationResponse{}, records.ErrUnavailable
 			}
-			if err := links.TaskContext(ctx, p, row.ID, row.Version, target, false); err != nil {
-				return records.MutationResponse{}, err
-			}
+			row, err = writer.CreateCRMSubtask(target, change)
+		}
+		if err != nil {
+			return records.MutationResponse{}, err
 		}
 		raw, err := json.Marshal(row)
 		return records.MutationResponse{Status: 201, Body: raw}, err

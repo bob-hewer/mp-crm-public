@@ -30,6 +30,7 @@ import { RelatedVisibleFields, SortDialog, VisibleColumns } from './RecordListDi
 import { descriptionKey, label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 import { setRelationColumns, useRelationColumns, type RelationPreference } from './useRelationColumns'
+import { taskFieldSchema } from './task-fields'
 import { usePersonalDocument } from './record-view-settings'
 import { useWorkspacePreferences } from './preferences'
 
@@ -209,7 +210,7 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
         <Alert dark={dark} tone="error" title={problem(source.error)} />
         <Menu.Item className={row} closeOnClick={false} onClick={() => void source.refetch()}>{t('retry')}</Menu.Item>
       </> : !source.data ? <ShellLoading>{t('loading')}</ShellLoading> :
-        <ColumnOptions key={target} schema={source.data} csrfToken={csrfToken} dark={dark}
+        <ColumnOptions key={target} schema={taskFieldSchema(source.data, {})} csrfToken={csrfToken} dark={dark}
           settings={options.tables?.[target]} expanded={false} change={applyTable} />}
     </>}
   </>
@@ -402,7 +403,7 @@ export function LayoutTools(props: LayoutToolsProps) {
   const containers = wide ? sectionRows(tab, s, pinned) : [g]
   const shown = new Set(containers.flatMap(i => tab.groups[i].rows.flat()))
   const fieldSource = wide ? tiles(s) : widget
-  const types = ['recordActions', ...(schema.object === 'Task' ? ['resources', 'taskContexts'] as const : [])] as const
+  const types = ['recordActions', ...(schema.object === 'Task' ? ['resources', 'subtasks', 'taskContexts'] as const : [])] as const
 
   function edit(update: (next: Layout, page: Layout[number], item: LayoutGroup) => Location | void) {
     const next = structuredClone(layout)
@@ -449,6 +450,12 @@ export function LayoutTools(props: LayoutToolsProps) {
                 }
                 cleanRows(page, pinned)
               })} />}
+            {kind === 'main' && schema.object === 'Task' &&
+              <Check title={i18n._('tasks.crmRecord')} checked={neighbors.some(i => tab.groups[i].widget === 'taskContexts')}
+                change={value => edit((_, page) => {
+                  if (value) page.groups.push({ ...blank(s, 'taskContexts'), hideTitle: true })
+                  else page.groups = page.groups.filter(group => (group.section ?? 0) !== s || group.widget !== 'taskContexts')
+                })} />}
             {wide && <Submenu title={t('addWidget')} icon={<IconLayoutGridAdd aria-hidden className="size-icon-sm" />}>
               {types.map(type => <Menu.Item key={type} className={row} onClick={() => edit((_, page) => {
                 page.groups.push(blank(s, type))

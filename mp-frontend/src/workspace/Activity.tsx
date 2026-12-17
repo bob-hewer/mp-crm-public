@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useContext, useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -21,9 +21,12 @@ import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, schemaQuery, type Screen, useLabels, useSubject } from './runtime'
 import { display, label } from './schema'
 import { localDateTime, useFieldDisplay } from './field-display'
-import { subtaskInitial } from './task-model'
+import { canPlanTaskField, subtaskInitial } from './task-model'
+import { taskCompletion, useTaskToggle } from './task-completion'
+import { useTaskRights } from './task-rights'
+import { taskIssueText } from './TaskPlanReview'
+import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 
-const TaskQuickEntry = lazy(() => import('./TaskEditor').then(module => ({ default: module.TaskQuickEntry })))
 
 type Props = Screen & {
   id: string; focusComments?: string; onOpen?: (object: string, id: string) => void
@@ -153,9 +156,22 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const { timeZone } = useContext(PreferencesContext)
   const tasks = useTasks(schema.object, id, csrfToken, true)
-  const catalog = useQuery({ ...catalogQuery(useSubject(), i18n.locale), enabled: !!canRelate, refetchOnMount: false })
+  const subject = useSubject()
+  const pages = tasks.data?.pages ?? []
+  const hasState = pages.some(page => page.items.some(task => typeof task.values.status === 'string'))
+  const catalog = useQuery({ ...catalogQuery(subject, i18n.locale), enabled: !!canRelate || hasState, refetchOnMount: false })
   const actions = catalog.data?.items.find(entry => entry.object === 'Task')?.actions
   const child = schema.object === 'Task'
+  const editable = hasState && !!actions?.includes('update')
+  const taskSchema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: editable && !child, refetchOnMount: false })
+  const model = child ? schema : taskSchema.data
+  const { rights, grants } = useTaskRights(editable ? model : undefined, pages, csrfToken)
+  const editor = useTaskEditor({ dark, csrfToken })
+  const rows = new Map(pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
+  if (child) rows.delete(id)
+  const toggle = useTaskToggle({ schema: model, csrfToken, show: editor.show,
+    current: id => ({ row: rows.get(id), grant: grants.get(id) }) })
+  const failure = toggle.error ?? rights.find(result => result.error)?.error ?? taskSchema.error ?? catalog.error
   const allowCreate = canRelate && actions?.includes('create') && actions.includes('relate') &&
     (child || actions.includes('update'))
   if (tasks.isError) return <>
@@ -163,29 +179,45 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
     <ButtonControl label={t('retry')} appearance={action} disabled={tasks.isFetching} onClick={() => void tasks.refetch()} />
   </>
   if (!tasks.data) return null
-  const rows = new Map(tasks.data.pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
   return <div className="grid gap-1">
-    {allowCreate && row?.id === id && <Suspense fallback={null}><div inert={disabled}>
+    {editor.content}
+    {failure && <Alert dark={dark} tone="error" title={failure instanceof RecordRequestError && failure.issues.length ?
+      taskIssueText(failure.issues, i18n) : problem(failure)} />}
+    {allowCreate && row?.id === id && <div inert={disabled}>
       <TaskQuickEntry key={schema.object + id} dark={dark} csrfToken={csrfToken}
         initial={child ? subtaskInitial(row) : {}} taskContext={child ? undefined : { object: schema.object, id }} />
-    </div></Suspense>}
-    <CardTasks dark={dark} t={frameLabels[locale]} tasks={[...rows.values()].map(({ id, values, ruleStates }) => {
-      const visible = (field: string) => ruleStates?.[field]?.visible !== false
-      const status = visible('status') && values.status
-      const assignee = visible('assignee') && values.assigneeName
-      const deadline = visible('deadline') && values.deadline
-      const due = typeof deadline === 'string' ? Date.parse(deadline) : NaN
-      return {
-        id, title: visible('name') && typeof values.name === 'string' ? values.name :
-          visible('title') && typeof values.title === 'string' ? values.title : i18n._('tasks.untitled'),
-        complete: status === 'completed', cancelled: status === 'cancelled', hasState: !!status,
-        stage: typeof status === 'string' && ['open', 'in_progress', 'cancelled'].includes(status)
-          ? i18n._('tasks.' + status) : undefined,
-        assignee: typeof assignee === 'string' ? assignee : undefined,
-        date: Number.isFinite(due) ? calendarFormats[locale].display(localDateTime(new Date(due).toISOString(), timeZone)) : undefined,
-        onOpen: () => onOpen?.('Task', id),
-      }
-    })} />
+    </div>}
+    <CardTasks key={schema.object + id} dark={dark} t={frameLabels[locale]} label={child ? i18n._('tasks.field.subtasks') : undefined}
+      hierarchy={{
+        completed: task => task.complete,
+        toggleLabel: (task, expanded) => i18n._(expanded ? 'tasks.collapse' : 'tasks.expand') + ' ' + task.title,
+      }}
+      tasks={[...rows.values()].map(source => {
+        const task = toggle.project(source)
+        const { id, values, ruleStates, relationAccess } = task
+        const visible = (field: string) => ruleStates?.[field]?.visible !== false
+        const parent = visible('parentTask') && relationAccess?.parentTask?.canOpen !== false && values.parentTaskId
+        const status = visible('status') && values.status
+        const assignee = visible('assignee') && values.assigneeName
+        const deadline = visible('deadline') && values.deadline
+        const due = typeof deadline === 'string' ? Date.parse(deadline) : NaN
+        const title = visible('name') && typeof values.name === 'string' ? values.name :
+          visible('title') && typeof values.title === 'string' ? values.title : i18n._('tasks.untitled')
+        const completion = status && model ? taskCompletion(model, task) : undefined
+        const allowed = editable && completion?.available && model && canPlanTaskField(model, task, grants.get(id), 'status')
+        return {
+          id, parentId: typeof parent === 'string' ? parent : undefined, title,
+          completionLabel: completion && i18n._('tasks.' + completion.mode) + ' · ' + title,
+          completionDisabled: disabled || toggle.pending.has(id),
+          onComplete: allowed && completion ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
+          complete: status === 'completed', cancelled: status === 'cancelled', hasState: !!status,
+          stage: typeof status === 'string' && ['open', 'in_progress', 'cancelled'].includes(status)
+            ? i18n._('tasks.' + status) : undefined,
+          assignee: typeof assignee === 'string' ? assignee : undefined,
+          date: Number.isFinite(due) ? calendarFormats[locale].display(localDateTime(new Date(due).toISOString(), timeZone)) : undefined,
+          onOpen: () => onOpen?.('Task', id),
+        }
+      })} />
     {tasks.hasNextPage && <ButtonControl appearance={action} label={t('more')} disabled={tasks.isFetching} onClick={() => void tasks.fetchNextPage()} />}
   </div>
 }

@@ -28,7 +28,8 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	root := graph.Root()
 	ref := root.Ref()
-	if !records.ReadableField(t.cat, t.actor, owner, key) || !records.WritableField(t.cat, t.actor, owner, key, root.IsDraft()) {
+	successors := !root.IsDraft() && t.taskSuccessorDelta(owner, key)
+	if !records.ReadableField(t.cat, t.actor, owner, key) || !successors && !records.WritableField(t.cat, t.actor, owner, key, root.IsDraft()) {
 		return "", records.ErrForbidden
 	}
 	mask, _, err := t.draftReadScope(graph, root)
@@ -36,7 +37,7 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		return "", err
 	}
 	d := t.decisions[owner]
-	if !d.Permits("read", mask, key) {
+	if !d.Permits("read", mask, key) || successors && !t.relationIdentityVisible(owner, key, mask) {
 		return "", records.ErrForbidden
 	}
 	_, ft, _ := t.cat.RecordField(owner, key)
@@ -87,6 +88,12 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	required := t.relationFilter(owner, key, target)
 	inverse := t.relationFilter(target, b.InverseField, owner)
+	if owner == "Task" && (key == "relatedTasks" || key == "predecessors" || key == "successors") {
+		plan.from += " AND o.id<>" + addArg(&plan.args, ref.ID) + "::uuid"
+	}
+	if (endpoint{ref, key}).symmetricTaskLink() {
+		inverse = required
+	}
 	user, err := expressions.Parse(q.Filter, q.FilterText)
 	if err != nil {
 		return "", err

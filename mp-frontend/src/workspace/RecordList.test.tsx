@@ -17,7 +17,7 @@ import { listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
 import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
-  resolvePrimaryBoard, usePersonalDocument, useViewSettings } from './record-view-settings'
+  resolvePrimaryBoard, taskBoardViewKey, usePersonalDocument, useViewSettings } from './record-view-settings'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
 import { cardSections } from './card-layout-model'
 import { describeLayout, layoutFields, translateSchema, type Schema } from './schema'
@@ -507,6 +507,38 @@ it('finishes saving shared visibility when leaving the table before the administ
   expect(fields.queryByRole('button', { name: 'name' })).toBeNull()
   expect(fields.getByRole('button', { name: 'code', pressed: true })).toBeDisabled()
   expect(fields.queryByRole('button', { name: 'extra' })).toBeNull()
+})
+
+it('keeps the fields for each aggregate task board separate from its list, named boards and shared defaults', async () => {
+  const { people } = columnPreferences()
+  const stored = {
+    board: { extra: ['priority'] }, [first]: { layout: 'singleLine' }, [second]: { extra: ['take'] },
+    'task:inbox': { layout: 'twoLines' }, 'task:crm-Deal': { layout: 'singleLine' },
+  }
+  people.admin.values['recordViews.Task'] = { tabs: stored }
+  function visit() {
+    const client = new QueryClient()
+    return renderHook(() => useViewSettings('Task', useWorkspacePreferences('admin', 'session')), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+  }
+  const current = visit()
+  await waitFor(() => expect(current.result.current.tabs).toEqual(stored))
+  const fields: Record<string, string> = { [first]: 'brief', 'crm-Deal': 'price', inbox: 'reference' }
+  for (const [scope, field] of Object.entries(fields)) {
+    act(() => current.result.current.update(taskBoardViewKey(scope), { extra: [field] }))
+    await waitFor(() => expect(current.result.current.busy).toBe(false))
+    expect(current.result.current.failure).toBeFalsy()
+  }
+  current.unmount()
+  const next = visit()
+  await waitFor(() => expect(next.result.current.tabs).toEqual({
+    ...stored, ['task:boards:' + first]: { extra: ['brief'] }, 'task:boards:crm-Deal': { extra: ['price'] },
+    'task:boards:inbox': { extra: ['reference'] },
+  }))
+  expect(taskBoardViewKey(first, second)).toBe(second)
+  expect(taskBoardViewKey('all')).toBe('board')
+  expect(publishedViewSettings.safeParse({ tabs: next.result.current.tabs }).success).toBe(false)
 })
 
 it('keeps personal names separate from published appearance and supports restoring the system name', async () => {

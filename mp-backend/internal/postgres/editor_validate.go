@@ -35,7 +35,7 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 			if err != nil {
 				return err
 			}
-			if err = t.checkProposedGraph(graph); err != nil {
+			if err = t.newGraph(graph.Root().Ref()).checkProposedGraph(graph); err != nil {
 				return err
 			}
 		}
@@ -64,14 +64,14 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 // Share the command planner and authorized relation projection without
 // running save hooks, allocating identities, or executing writes and rolling
 // them back. A successful preview cannot reserve a unique value.
-func (t *recordTx) checkProposedGraph(graph *records.Graph) error {
+func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
+	t := plan.t
 	if _, err := t.applyDefaults(graph); err != nil {
 		return err
 	}
 	if err := t.authorizePreviewRows(graph); err != nil {
 		return err
 	}
-	plan := t.newGraph(graph.Root().Ref())
 	if err := plan.planGraphNodes(graph); err != nil {
 		return err
 	}
@@ -117,7 +117,19 @@ func (t *recordTx) checkProposedGraph(graph *records.Graph) error {
 	return t.ruleInputs(graph).validateRules(prior, nil)
 }
 
-func (t *recordTx) membershipGraph(ref records.Ref, version int64, edits []records.MembershipEdit) (*records.Graph, error) {
+// Only an explicit membership delta on a saved task may edit this inverse.
+// Replacement, draft and integration writes retain the field's read-only policy.
+func (t *recordTx) taskSuccessorDelta(object, field string) bool {
+	if t.actor.KeyID != "" || object != "Task" || field != "successors" {
+		return false
+	}
+	b, ok := t.cat.RelationBinding(object, field)
+	return ok && b.Reversed && b.OwnerObject == "Task" && b.OwnerField == "predecessors" && b.OwnerCardinality == "many" &&
+		records.WritableField(t.cat, t.actor, b.OwnerObject, b.OwnerField, false)
+}
+
+func (plan *recordGraph) membershipGraph(version int64, edits []records.MembershipEdit) (*records.Graph, error) {
+	t, ref := plan.t, plan.root
 	if version < 1 || len(edits) == 0 || len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid
 	}
@@ -135,8 +147,18 @@ func (t *recordTx) membershipGraph(ref records.Ref, version int64, edits []recor
 	if !exists || ft.Relation != "many" && ft.Relation != "parents" {
 		return nil, records.ErrInvalid
 	}
-	if !records.ReadableField(t.cat, t.actor, ref.Object, field) || !records.WritableField(t.cat, t.actor, ref.Object, field, false) {
+	plan.successorDelta = t.taskSuccessorDelta(ref.Object, field)
+	if !records.ReadableField(t.cat, t.actor, ref.Object, field) || !plan.successorDelta && !records.WritableField(t.cat, t.actor, ref.Object, field, false) {
 		return nil, records.ErrForbidden
+	}
+	if plan.successorDelta {
+		visible, err := t.canAddressRelation(endpoint{ref, field})
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
+			return nil, records.ErrForbidden
+		}
 	}
 	graph, err := records.NewGraph(t.cat, ref.Object, records.Row{ID: ref.ID, Version: version})
 	if err != nil {
@@ -144,7 +166,7 @@ func (t *recordTx) membershipGraph(ref records.Ref, version int64, edits []recor
 	}
 	seen := map[string]bool{}
 	for _, e := range edits {
-		if e.Anchor != ref || e.Field != field || seen[e.Target.ID] {
+		if e.Anchor != ref || e.Field != field || seen[e.Target.ID] || plan.successorDelta && e.Target == ref {
 			return nil, records.ErrInvalid
 		}
 		seen[e.Target.ID] = true
@@ -161,11 +183,12 @@ func (t *recordTx) membershipGraph(ref records.Ref, version int64, edits []recor
 func (r *RecordRepository) CheckMembership(ctx context.Context, p iam.Principal, ref records.Ref, version int64, edits []records.MembershipEdit) (records.ValidationResult, error) {
 	var result records.ValidationResult
 	err := r.run(ctx, p, func(t *recordTx) error {
-		graph, err := t.membershipGraph(ref, version, edits)
+		plan := t.newGraph(ref)
+		graph, err := plan.membershipGraph(version, edits)
 		if err != nil {
 			return err
 		}
-		if err = t.checkProposedGraph(graph); err != nil {
+		if err = plan.checkProposedGraph(graph); err != nil {
 			return err
 		}
 		result.Version = version
@@ -183,11 +206,12 @@ func (r *RecordRepository) CheckMembership(ctx context.Context, p iam.Principal,
 func (r *RecordRepository) ApplyMembership(ctx context.Context, p iam.Principal, ref records.Ref, version int64, edits []records.MembershipEdit) (records.Row, error) {
 	var row records.Row
 	err := r.runMutation(ctx, p, ref.Object, func(t *recordTx) error {
-		graph, err := t.membershipGraph(ref, version, edits)
+		plan := t.newGraph(ref)
+		graph, err := plan.membershipGraph(version, edits)
 		if err != nil {
 			return err
 		}
-		if _, err = t.persistGraph(graph); err != nil {
+		if _, err = plan.persistGraph(graph); err != nil {
 			return err
 		}
 		row, err = t.readLinkResult(ref)

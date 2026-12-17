@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import type { RecordRow } from '../records'
+import { type RecordRow } from '../records'
+import { TaskContextField } from './TaskContextField'
 import { ButtonControl } from '../ui/ActionControls'
+import { RelationNavigation } from './RecordRelation'
+import { useInputLabels } from './input-labels'
+import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { contextTargets, TaskContext } from './TaskCatalog'
+import { contextTargets } from './TaskCatalog'
 import { catalogQuery, quiet, useLabels, useSubject } from './runtime'
-import { updateTaskContext, type useTaskContexts } from './task-context-model'
+import { attachTaskContext, type useTaskContexts } from './task-context-model'
 
 export default function TaskLinks({ dark, csrfToken, query, pages, row, writable, pending, onOpen }: {
   dark: boolean; csrfToken: string; query: ReturnType<typeof useTaskContexts>; row: RecordRow; writable: boolean
@@ -15,39 +18,34 @@ export default function TaskLinks({ dark, csrfToken, query, pages, row, writable
   onOpen?: (object: string, id: string) => void
 }) {
   const { t, i18n, action, problem } = useLabels(dark)
-  const [adding, add] = useState(false)
+  const { t: input } = useInputLabels()
+  const subject = useSubject()
   const client = useQueryClient()
-  const catalog = useQuery({ ...catalogQuery(useSubject(), i18n.locale), refetchOnMount: false })
-  const targets = contextTargets(catalog.data?.items ?? [])
-  const detach = useMutation({
+  const catalog = useQuery({ ...catalogQuery(subject, i18n.locale), refetchOnMount: false,
+    enabled: !!pages?.[0]?.items.length || writable && !!pages?.[0]?.canAttach, })
+  const objects = catalog.data?.items ?? []
+  const attach = useMutation({
     ...quiet,
     mutationFn: ({ object, id }: { object: string; id: string }) =>
-      updateTaskContext(client, csrfToken, row, object, id, true),
+      attachTaskContext(client, csrfToken, row, object, id),
   })
+  const first = pages?.[0]
+  const item = first?.items[0]
+  const targets = item ? [item.object] : writable && first?.canAttach ? contextTargets(objects).map(entry => entry.object) : []
   if (query.isError) return <>
     <Alert dark={dark} tone="error" title={problem(query.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void query.refetch()} />
   </>
   if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
-  const first = pages[0]
-  const locked = pending || query.isPending
-  return <div className="grid gap-1" inert={locked}>
-    {!first.items.length && <p className="p-1 text-sm text-muted">{t('empty')}</p>}
-    {pages.flatMap(page => page.items).map(item => {
-      const caption = catalog.data?.items.find(entry => entry.object === item.object)?.label || item.object
-      const label = item.title ? caption + ' · ' + item.title : caption
-      return <div className="flex min-w-0 items-center justify-between gap-1" key={item.id}>
-        <ButtonControl appearance={action} label={label} disabled={!onOpen} onClick={() => onOpen?.(item.object, item.id)} />
-        {writable && item.removable && <ButtonControl appearance={action} label={i18n._('tasks.unlink')}
-          disabled={detach.isPending} onClick={() => detach.mutate(item)} />}
-      </div>
-    })}
-    {detach.isError && <Alert dark={dark} tone="error" title={problem(detach.error)} />}
-    {query.hasNextPage && <ButtonControl appearance={action} label={t('more')} disabled={query.isFetching}
-      onClick={() => void query.fetchNextPage()} />}
-    {writable && first.canAttach && targets.length > 0 && <>
-      <ButtonControl appearance={action} label={i18n._('tasks.context')} disabled={detach.isPending} onClick={() => add(true)} />
-      {adding && !locked && <TaskContext dark={dark} csrfToken={csrfToken} row={row} targets={targets} attachOnly close={() => add(false)} />}
-    </>}
-  </div>
+  const locked = pending || attach.isPending || query.isFetching
+  return <FieldSet usage="card" layout="linear">
+    <RelationNavigation onOpen={onOpen}>
+      <TaskContextField dark={dark} csrfToken={csrfToken} targets={targets} readOnly={!!item || !targets.length}
+        value={item ? { id: item.id, object: item.object, label: item.title || input('recordLabel'), canOpen: true } : null}
+        disabled={!item && locked} change={record => {
+          if (!item && record?.object && !locked) attach.mutate({ object: record.object, id: record.id })
+        }} />
+    </RelationNavigation>
+    {attach.isError && <Alert dark={dark} tone="error" title={problem(attach.error)} />}
+  </FieldSet>
 }

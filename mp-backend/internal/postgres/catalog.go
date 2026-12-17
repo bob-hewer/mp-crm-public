@@ -77,13 +77,17 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 }
 
 // A metadata update grant allows authoring definitions. Only a live human
-// administrator can delete objects or change protected field access.
+// administrator can delete objects, change protected field access or scope
+// task fields to private lists and boards.
 // Check the effective catalog even when a full document omits a previous flag.
 func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal, active, next *metadata.Catalog) error {
 	if next.HasSameAdminSettings(active) {
 		return nil
 	}
-	return lockAdministrator(ctx, tx, actor, records.ErrForbidden)
+	if err := lockAdministrator(ctx, tx, actor, records.ErrForbidden); err != nil {
+		return err
+	}
+	return validateTaskFieldTargets(ctx, tx, active, next)
 }
 
 type catalogOperation struct {
@@ -181,8 +185,21 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := storeCatalogSources(ctx, tx, c); err != nil {
 			return err
 		}
+		var imported error
 		if operation.importRows != nil {
-			return operation.importRows(tx)
+			imported = operation.importRows(tx)
+			if imported != nil && !errors.Is(imported, rollbackPreview) {
+				return imported
+			}
+		}
+		// An archive can supply its own boards. Resolve missing owners only
+		// after those records and their links are present. Exercise the same
+		// inserts before rolling back a successful archive preview.
+		if err := reconcileTaskBoards(ctx, tx, c); err != nil {
+			return err
+		}
+		if imported != nil {
+			return imported
 		}
 		if prepared != nil {
 			return prepared.finish(ctx, tx)

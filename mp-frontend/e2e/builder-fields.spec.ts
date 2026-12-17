@@ -13,6 +13,71 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('Task fields use admin overrides and attach custom fields to one list or board', async ({ page }) => {
+  const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
+  const board = '7edf48d1-ec71-4383-8120-c0a2004ead72'
+  const existing = { type: 'short_text', settings: { label: 'Client brief' } }
+  const property = { path: '/settings/required', editable: true }
+  const item = { key: 'Task', instance: false, open: true, addFields: true, addRelations: true,
+    overrideSource: { fields: { brief: existing }, settings: { taskFieldScopes: { brief: 'inbox' } } },
+    properties: [{ path: '/settings/taskFieldScopes', editable: true, value: { brief: 'inbox' } }],
+    fields: [{ key: 'name', open: false, properties: [{ path: '/type', editable: false, value: 'short_text' }] },
+      { key: 'brief', open: true, properties: [
+        { path: '/type', editable: false, value: existing.type },
+        { path: '/settings/label', editable: true, value: existing.settings.label }, property,
+      ] }] }
+  const posted: unknown[] = []
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision, relationTargets: [], objects: [item],
+      fieldTypes: [{ key: 'short_text', instanceOpen: true, properties: [property] }],
+    } })
+    posted.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: 'b'.repeat(64) } })
+  })
+  await page.route('**/admin/configuration/export', () => { throw Error('Factory objects cannot be exported') })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
+    { object: 'Deal', navigation: true, tasksEnabled: true, label: 'Sales', actions: ['read'] },
+  ] } }))
+  await page.route('**/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Production' } }],
+  } }))
+  await page.route('**/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: board, version: 1, values: { name: 'Review', listId: list, listName: 'Production' } }],
+  } }))
+  await page.goto('/crm/settings/Task')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Client brief', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  const mode = dialog.getByRole('combobox', { name: 'Field availability' })
+  const target = dialog.getByRole('combobox', { name: 'Task list' })
+  await expect(target).toHaveValue('Inbox')
+  await target.click()
+  await expect(page.getByRole('option', { name: 'Sales' })).toBeVisible()
+  await page.getByRole('option', { name: 'Production' }).click()
+  await apply.click()
+  await page.getByRole('button', { name: 'Add field' }).click()
+  await dialog.getByRole('textbox', { name: 'Field name' }).fill('Take')
+  await dialog.getByRole('textbox', { name: 'Field key' }).fill('take')
+  await mode.click()
+  await page.getByRole('option', { name: 'Board', exact: true }).click()
+  await expect(apply).toBeDisabled()
+  await dialog.getByRole('combobox', { name: 'Board', exact: true }).click()
+  await page.getByRole('option', { name: 'Production · Review' }).click()
+  const required = dialog.getByRole('switch', { name: 'Required' })
+  await required.click()
+  await expect(apply).toBeDisabled()
+  await expect(dialog.getByText('A required field must be available to all tasks.')).toBeVisible()
+  await required.click()
+  await apply.click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => posted).toEqual([{ revision, objects: { Task: {
+    settings: { taskFieldScopes: { brief: 'list:' + list, take: 'board:' + board } },
+    fields: { brief: existing, take: { type: 'short_text', settings: { label: 'Take' } } },
+  } } }])
+})
+
 test('relation settings add a table to the shared card layout in all sizes', async ({ page }) => {
   const field = { type: 'relation_many', settings: { label: 'Contacts' } }
   const relation = { targets: ['Contact'] }

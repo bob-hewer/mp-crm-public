@@ -10,7 +10,9 @@ import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, layoutFields, recordSchema, translateCatalog, translateSchema, type Layout } from './schema'
-import { catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
+import {
+  catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor, taskScopeProblem, withTaskFieldScope,
+} from './builder-model'
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
 vi.mock('../ui/MonacoEditor', () => ({
@@ -28,6 +30,19 @@ const metadata = { revision, relationTargets: [], fieldTypes: [{ key: 'short_tex
 const path = '/api/web/admin/metadata'
 const tagsPath = '/api/web/tags'
 const emptyTags = { version: 0, items: [] }
+
+it('keeps task field bindings independent and removes empty maps on reset or archive', () => {
+  const current = { taskFieldScopes: { brief: 'inbox', client: 'crm:Deal' } }
+  const reset = withTaskFieldScope(current, 'client', 'all')
+  expect(reset).toEqual({ taskFieldScopes: { brief: 'inbox' } })
+  expect(withTaskFieldScope(reset, 'brief')).toEqual({})
+  expect(current.taskFieldScopes).toEqual({ brief: 'inbox', client: 'crm:Deal' })
+  expect(taskScopeProblem('list:', {})).toBe('scopeTarget')
+  expect(taskScopeProblem('board:', {})).toBe('scopeTarget')
+  expect(taskScopeProblem('inbox', { rules: { required: [{ field: 'urgent', op: 'eq', value: true }] } })).toBe('scopeRequired')
+  expect(taskScopeProblem('crm:Deal', { required: true })).toBe('scopeRequired')
+  expect(taskScopeProblem('all', { required: true })).toBeUndefined()
+})
 
 function mount(handler: (url: string, init: RequestInit) => Response, object?: string,
   rights: { admin?: boolean; canManage?: boolean } = {}, locale = 'en') {

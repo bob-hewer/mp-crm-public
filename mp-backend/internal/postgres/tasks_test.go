@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ func TestTaskGraphChecksAllMutations(t *testing.T) {
 	schema, err := repo.RecordSchema(ctx, p, "Task")
 	if err != nil || schema.Fields["assignee"].Relation == "" || schema.Fields["start"].Type != "datetime" {
 		t.Fatal(schema, err)
+	}
+	if field := schema.Fields["checklist"]; field.Type != "checklist" || !field.Multiple || !field.Create || !field.Update {
+		t.Fatal("factory task checklist", field)
 	}
 	a := fCreate(t, repo, p, "Task", map[string]any{"name": "Book hall", "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
 	if a.Values["status"] != "open" {
@@ -173,7 +177,7 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	}
 	defs := next.Definitions()
 	for object, fields := range map[string][]string{
-		"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority"},
+		"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority", "relatedTasks", "checklist"},
 	} {
 		for _, field := range fields {
 			delete(defs.Objects[object].Fields, field)
@@ -200,7 +204,13 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	r := newACLFixture(db, old, nil)
 	folder := fCreate(t, r.RecordRepository, admin, "TaskFolder", map[string]any{"name": "Team"})
 	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{"name": "Private", "private": true, "folderId": folder.ID})
-	task := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Check", "listId": list.ID, "assigneeId": user})
+	board := fCreate(t, r.RecordRepository, admin, "TaskBoard", map[string]any{"name": "Review"})
+	stage := fCreate(t, r.RecordRepository, admin, "TaskStage", map[string]any{"name": "Pending", "boardId": board.ID})
+	blocker := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Prepare", "listId": list.ID})
+	task := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{
+		"name": "Check", "listId": list.ID, "assigneeId": user, "boardId": board.ID, "stageId": stage.ID,
+		"predecessors": []any{map[string]any{"id": blocker.ID}},
+	})
 	if err = db.PublishCatalog(ctx, next, false); err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +224,29 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	if err != nil || previous.Values["priority"] != nil || previous.Values["allDay"] != nil {
 		t.Fatal(err, previous.Values)
 	}
+	if previous.Version != task.Version || previous.Values["listId"] != list.ID ||
+		previous.Values["boardId"] != board.ID || previous.Values["stageId"] != stage.ID {
+		t.Fatal("upgrade moved or rewrote an existing task", previous)
+	}
+	if links, ok := previous.Values["predecessors"].([]any); !ok || len(links) != 1 || links[0].(map[string]any)["id"] != blocker.ID {
+		t.Fatal("upgrade lost a task dependency", previous.Values)
+	}
+	if links, ok := previous.Values["relatedTasks"].([]any); !ok || len(links) != 0 {
+		t.Fatal("existing tasks must start with an empty independent relation", previous.Values)
+	}
+	if items, ok := previous.Values["checklist"].([]any); !ok || len(items) != 0 {
+		t.Fatal("existing tasks must start with an empty checklist", previous.Values)
+	}
+	checklist := []any{map[string]any{"text": "Prepare", "checked": true}, map[string]any{"text": "Verify", "checked": false}}
 	updated, err := r.Update(ctx, admin, "Task", task.ID, records.Change{Version: previous.Version, Values: map[string]any{
-		"priority": "high", "allDay": true,
+		"priority": "high", "allDay": true, "checklist": checklist,
 	}})
 	if err != nil || updated.Values["priority"] != "high" || updated.Values["allDay"] != true {
 		t.Fatal(err, updated.Values)
+	}
+	persisted, err := r.Get(ctx, admin, "Task", task.ID)
+	if err != nil || !reflect.DeepEqual(persisted.Values["checklist"], checklist) {
+		t.Fatal("upgraded task checklist", persisted.Values["checklist"], err)
 	}
 	if _, err := r.Update(ctx, admin, "TaskList", list.ID, records.Change{Version: got.Version, Values: map[string]any{"ownerId": user}}); err == nil {
 		t.Fatal("an ordinary write replaced a restored owner")

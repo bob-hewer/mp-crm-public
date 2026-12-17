@@ -75,6 +75,7 @@ export function ShellSidebar({
   const ToggleIcon = compact ? IconMenu2 : IconLayoutSidebarLeftCollapse
   const [brand] = t('brand').split(' ')
   const itemGroup = 'flex flex-col gap-(--shell-menu-gap)'
+  const heading = 'min-w-0 truncate px-2 text-xs font-semibold text-muted'
   const menuIcon = 'size-(--shell-menu-icon) shrink-0'
   const itemSize = compact ? 'size-(--shell-menu-button) justify-center self-center' : 'h-(--shell-menu-button) w-full gap-2.5 px-2.5'
 
@@ -132,8 +133,9 @@ export function ShellSidebar({
             ? 'px-1 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-20 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-20'
             : 'px-3 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-12 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-12'}`}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
-            {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1">
-              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`min-w-0 truncate px-2 text-xs font-semibold text-muted ${group.actions
+            {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1"
+              preview={<span className={heading}>{group.label}</span>}>
+              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions
                 ? 'me-6 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.editor ?? group.label}</h2>
               {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
                 {group.actions}
@@ -176,12 +178,21 @@ export function ShellSidebar({
                 const glyph = <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />
                 const active = key === current ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : ''
                 const padding = nested && !compact ? 'ps-7!' : ''
+                const rowStyle = `relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
+                  ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'hover:bg-(--shell-menu-hover)'}`
+                const content = <>
+                  {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
+                    ? 'me-5 menu-idle:me-0' : ''}`}>{label}</span>}
+                  {expanded !== undefined && <IconChevronDown aria-hidden
+                    className={`shrink-0 motion-safe:transition-transform ${compact ? 'absolute end-0 bottom-0 size-3' : 'ms-auto size-icon-sm'}
+                      ${actions && !compact ? 'invisible menu-idle:visible' : ''} ${expanded ? '' : '-rotate-90'}`} />}
+                </>
                 const item = row.editor && !compact ? (
                   <div data-menu-actions="" className={`flex min-h-(--shell-menu-button) items-center gap-2.5 rounded-md px-2.5 text-base ${active} ${padding}`}>
                     {glyph}{row.editor}
                   </div>
                 ) : row.separator ? <div role="separator" aria-label={label} tabIndex={group.place && !compact ? 0 : undefined}
-                  className={`flex h-6 items-center px-2 ${nested && !compact ? 'ps-7' : ''}`}>
+                  className={`flex h-6 w-full items-center px-2 ${nested && !compact ? 'ps-7' : ''}`}>
                   <div className="w-full border-t border-current/20" />
                 </div> : (
                   <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
@@ -195,19 +206,14 @@ export function ShellSidebar({
                         const target = index + offset
                         if (group.items[target]) movable(key, target)
                       }}
-                      className={`relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                        ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'hover:bg-(--shell-menu-hover)'}`}
-                      onClick={select}>
+                      className={rowStyle} onClick={select}>
                       {picker ? <span aria-hidden className={menuIcon} /> : glyph}
-                      {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
-                        ? 'me-5 menu-idle:me-0' : ''}`}>{label}</span>}
-                      {expanded !== undefined && <IconChevronDown aria-hidden
-                        className={`shrink-0 motion-safe:transition-transform ${compact ? 'absolute end-0 bottom-0 size-3' : 'ms-auto size-icon-sm'}
-                          ${actions && !compact ? 'invisible menu-idle:visible' : ''} ${expanded ? '' : '-rotate-90'}`} />}
+                      {content}
                     </Button>
                   } />
                 )
-                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'w-(--shell-menu-button) self-center' : ''}>
+                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'w-(--shell-menu-button) self-center' : ''}
+                  preview={row.separator ? item : <div className={rowStyle}>{glyph}{content}</div>}>
                   {item}
                   {picker && <div data-menu-actions="" className="absolute inset-y-0 start-2.5 flex items-center">
                     <IconPickerButton {...picker} dark={dark} disabled={disabled}

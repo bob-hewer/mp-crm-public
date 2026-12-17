@@ -7,4 +7,6 @@ type RuleState struct {
 	Required   *bool     `json:"required,omitempty"`
 	Editable   *bool     `json:"editable,omitempty"`
 	OptionKeys *[]string `json:"optionKeys,omitempty"`
+	// Task.status can request a result before the next completion attempt.
+	RequiresOutcome bool `json:"requiresOutcome,omitempty"`
 }

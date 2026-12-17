@@ -79,6 +79,15 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
+		scopes, err := t.visibleTaskFieldScopes(object)
+		if err != nil {
+			return err
+		}
+		if len(scopes) != 0 {
+			// Private list membership can change independently of the catalog.
+			raw, _ := json.Marshal(scopes)
+			prefix += fmt.Sprintf("%x-", sha256.Sum256(raw))
+		}
 		observe := false
 		if write {
 			processes, err := t.viewWorkflows(object)
@@ -125,6 +134,7 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
+		attachTaskFieldScopes(&page.Schema, scopes)
 		page.Schema.ObserveView = observe
 		if err := t.describeRelated(&page.Schema, relatedFields); err != nil {
 			return err

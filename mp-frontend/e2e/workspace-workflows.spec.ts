@@ -371,8 +371,7 @@ test('a task move prompts the initiator for the destination list and stage, then
     await targetSchema(page, step.object)
     await page.route('**/api/web/records/' + step.object + '/query', route => {
       const board = { field: 'board', op: 'has', value: boardId }
-      expect(route.request().postDataJSON().filter).toEqual(step.object === 'TaskStage'
-        ? board : { op: 'or', args: [{ field: 'board.name', op: 'isNull' }, board] })
+      expect(route.request().postDataJSON().filter).toEqual(step.object === 'TaskStage' ? board : undefined)
       return route.fulfill({ json: { items: [{ id: step.id, version: 2, values: { name: step.name } }] } })
     })
   }
@@ -941,17 +940,25 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
         attributes: [{ key: 'status', role: 'value', kind: 'text', sortable: true }] },
       board: { ...field, type: 'relation', relation: 'one', targets: ['TaskBoard'],
         attributes: [{ key: 'boardId', role: 'id', kind: 'uuid', sortable: false }] },
+      list: { ...field, type: 'relation', relation: 'one', targets: ['TaskList'],
+        attributes: [{ key: 'listId', role: 'id', kind: 'uuid', sortable: false }] },
       taskType: { ...field, type: 'relation', relation: 'one', targets: ['TaskType'],
         attributes: [{ key: 'taskTypeId', role: 'id', kind: 'uuid', sortable: false }] },
     },
   } }))
   const boardId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
   const typeId = '36a79714-db3e-454d-bbee-f10713421297'
+  const listId = '7cd8a443-f597-458d-8af7-2e0499efb2e2'
   await targetSchema(page, 'TaskBoard')
+  await targetSchema(page, 'TaskList')
   await targetSchema(page, 'TaskType')
   await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
     items: [{ id: boardId, version: 1, values: { name: 'Dispatch' } }],
   } }))
+  await page.route('**/api/web/records/TaskList/query', route => {
+    expect(route.request().postDataJSON().filter).toBeUndefined()
+    return route.fulfill({ json: { items: [{ id: listId, version: 1, values: { name: 'Invoices' } }] } })
+  })
   await page.route('**/api/web/records/TaskType/query', route => {
     expect(route.request().postDataJSON().filter.args).toContainEqual({ field: 'board', op: 'has', value: boardId })
     return route.fulfill({ json: { items: [{ id: typeId, version: 1, values: { name: 'Delivery' } }] } })
@@ -964,7 +971,7 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
   await block.dragTo(edge('inside:next'))
   await expect(diagram.locator('[data-id="inside:next"]')).toHaveAttribute('aria-label', /Update task/)
   await expect(diagram.locator('[data-id="updateTask:next"]')).toHaveAttribute('aria-label', /Loop/)
-  for (const [label, option] of [['Destination board', 'Task board'], ['Task board', 'Dispatch'],
+  for (const [label, option] of [['Destination list', 'Invoices'], ['Destination board', 'Task board'], ['Task board', 'Dispatch'],
     ['Task type', 'Delivery'], ['Task stage', 'In progress']]) {
     await page.getByRole('combobox', { name: label, exact: true }).click()
     await page.getByRole('option', { name: option, exact: true }).click()
@@ -988,7 +995,7 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
     foreach: { next: 'end', body: { start: 'inside', nodes: {
       inside: { next: 'updateTask' },
       updateTask: { commands: [{ op: 'update', object: 'Task', id: { ref: 'loop.item.id' }, version: { ref: 'loop.item.version' },
-        values: { boardId: { literal: boardId }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } } }] },
+        values: { listId: { literal: listId }, boardId: { literal: boardId }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } } }] },
     } } },
   } })
 })

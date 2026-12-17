@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
 import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
-  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues,
+  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, taskPage, type RecordRow, type RecordValues,
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -40,7 +40,7 @@ import { DatasetSubscriptions } from './DatasetSubscriptions'
 import { useCardDisplay, useCardRelations } from './useCardRelations'
 import { detachedMembers, type MemberPatch } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
-import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
+import { quiet, schemaQuery, type Screen, useCapabilities, useLabels, useSubject } from './runtime'
 import { fieldVisible, label, priorityKey } from './schema'
 
 type Props = Screen & {
@@ -99,12 +99,40 @@ function OpenedCard(props: Props & { onEnter?: () => void }) {
 }
 
 type Timing = ReturnType<typeof useTaskHeader>
-function WithTaskHeader({ children, ...props }: Parameters<typeof useTaskHeader>[0] & {
+function WithTaskHeader({ children, crm, ...props }: Parameters<typeof useTaskHeader>[0] & {
+  crm?: boolean
   children: (timing: Timing) => ReactNode
 }) {
-  const timing = useTaskHeader(props)
-  return children(timing)
+  const { csrfToken, schema, locale, row, dark } = props
+  const subject = useSubject()
+  const enabled = !!crm && !props.draft && !!row
+  const model = useQuery({ ...schemaQuery(subject, 'Task', locale), enabled })
+  const root = useQuery({
+    ...quiet, enabled: enabled && !!model.data,
+    queryKey: ['crm', 'tasks', schema.object, row?.id, 'root', subject, model.data?.revision, row?.version],
+    queryFn: async ({ signal }) => taskPage.parse(await request('tasks/query', {
+      method: 'POST', csrfToken, body: { scope: 'root', object: schema.object, id: row!.id, limit: 1,
+        fields: taskHeaderFields.filter(name => model.data!.fields[name]) },
+    }, signal)).items[0] ?? null,
+  })
+  const peer = enabled ? root.data : undefined
+  const stream = useLiveRecords(peer && model.data ? {
+    object: 'Task', id: peer.id, csrfToken, query: { fields: taskHeaderFields.filter(name => model.data!.fields[name]) },
+    onReset: () => void root.refetch(),
+  } : null)
+  const current = stream.status === 'ready' ? stream.rows[0] : stream.status === 'connecting' ? peer : undefined
+  const rights = useCapabilities(enabled && model.data ? { schema: model.data, dark, csrfToken } : undefined,
+    current ? [current.id] : [], false, current?.version)
+  const grant = rights.data?.find(entry => entry.id === current?.id && entry.version === current.version)
+  const timing = useTaskHeader(current && model.data ? {
+    ...props, schema: model.data, row: { ...current, object: 'Task' }, grants: grant?.actions ?? [],
+    pending: props.pending || rights.isFetching, linked: true,
+  } : props)
+  // The task's field keys never suppress unrelated placements on a CRM record.
+  return children(current ? { ...timing, fields: new Set<string>() } : timing)
 }
+
+const taskHeaderFields = ['name', 'status', 'priority', 'start', 'end', 'duration', 'deadline', 'milestone', 'allDay', 'outcome']
 
 function CardSession(props: Props & {
   onEnter?: () => void
@@ -410,8 +438,9 @@ function CardSession(props: Props & {
     </>
   }
   function render(projected?: NonNullable<typeof row>) {
-    if (!projected || object !== 'Task' && !priorityKey(schema)) return contents(projected)
+    if (!projected || object !== 'Task' && !props.tasksEnabled && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
+      crm={object !== 'Task' && props.tasksEnabled}
       locale={locale} grants={grants} draft={draft} onChange={change} refresh={refresh}
       disabled={retiring || paused} pending={blocked || rights.isFetching}>
       {timing => contents(projected, timing)}

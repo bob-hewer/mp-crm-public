@@ -150,7 +150,7 @@ export const test = base.extend<{ iam: BrowserIAM }>({
             await route.fulfill({ json: { maxDepth: 3, items: [], total: 0 } })
             break
           }
-          if (key === 'POST /api/web/tasks/query' && ['context', 'children'].includes(req.postDataJSON().scope)) {
+          if (key === 'POST /api/web/tasks/query' && ['card', 'subtree'].includes(req.postDataJSON().scope)) {
             expect(iam.state).toBe('authenticated')
             expect(req.headers()['x-csrf-token']).toBe(csrfToken)
             expect(req.postDataJSON()).toMatchObject({ offset: 0, includeTotal: true })

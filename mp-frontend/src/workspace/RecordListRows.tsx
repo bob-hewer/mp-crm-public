@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { recordAvatar } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
-import { createRecordPatcher, type RecordRow } from '../records'
+import { createRecordPatcher, RecordRequestError, type RecordRow } from '../records'
 import { relationBinding } from '../relations'
 import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
@@ -32,7 +32,8 @@ import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { ListLine, RecordPriority } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
 import { TableSurface } from './PendingRecordList'
-import { taskLineCompletion } from './task-completion'
+import { taskLineCompletion, useTaskToggle } from './task-completion'
+import { taskIssueText } from './TaskPlanReview'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
 import { label, priorityKey } from './schema'
@@ -165,6 +166,8 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   const tagEdit = source.layout === 'twoLines' && tags && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
   const grants = useCapabilities(source, needGrants ? rows.map(rowId) : [], false, rows.map(row => row.version))
+  const toggle = useTaskToggle({ schema, csrfToken, show: editor.show, conflict: source.reloadRows,
+    current: id => ({ row: rows.find(row => row.id === id), grant: grants.data?.find(entry => entry.id === id) }) })
   const move = useMutation({
     ...quiet,
     mutationFn: async ({ row, parent }: { row: RecordRow; parent?: RecordRow; order?: string[] }) => {
@@ -201,13 +204,16 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
   const open = (row: RecordRow) => source.open(row.id)
-  const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
+  const list = { label: source.label, emptyLabel: t('empty'),
+    data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
+    rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
       const grant = grants.data?.find(item => item.id === row.id && item.version === row.version)
-      const access = grants.isFetching ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
+      const checking = grants.isFetching || schema.object === 'Task' && toggle.pending.has(row.id)
+      const access = checking ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
-        dark: source.dark, show: editor.show, busy: editor.busy || grants.isFetching, text: key => i18n._('tasks.' + key),
+        dark: source.dark, toggle: toggle.toggle, busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
       return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} dark={source.dark} title={title} layout={source.layout}
         selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
@@ -223,6 +229,8 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
       }} />
     </div>}
     {editor.content}
+    {toggle.error && <Alert dark={source.dark} tone="error" title={toggle.error instanceof RecordRequestError && toggle.error.issues.length
+      ? taskIssueText(toggle.error.issues, i18n) : problem(toggle.error)} />}
     {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
       <List {...list} moveLabel={row => t('moveRecord') + ' ' + headline(source, row).title} onReorder={reorder}
         hierarchy={hierarchy && { ...hierarchy, canMove, rootLabel: t('moveToRoot') }} />}

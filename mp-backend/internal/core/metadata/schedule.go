@@ -6,8 +6,8 @@ import (
 	"slices"
 )
 
-// Schedule fields live on the business record even when it has no task or
-// pipeline. Only a complete binding participates in root task synchronization.
+// Schedule fields belong to the business record independently of tasks and
+// pipelines. With tasks enabled, the root shares the configured roles only.
 type RecordSchedule struct {
 	Start, End, AllDay, Duration, Deadline string
 	DateOnly                               bool

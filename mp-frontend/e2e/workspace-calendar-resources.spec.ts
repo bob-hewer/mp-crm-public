@@ -165,10 +165,11 @@ test('imported task card keeps requests separate from bookings and allows one bo
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
   await page.goto('/crm/Task/record/' + task)
-  const section = page.locator('[data-widget=resources]')
-  await expect(page.locator('[data-widget=fields]')).toContainText('Technician')
+  await page.getByRole('tab', { name: 'Resources' }).click()
+  const section = page.getByRole('tabpanel', { name: 'Resources' })
+  await expect(section).toContainText('Technician')
   await expect(page.locator('[data-placement=requestedPerformers]')).toHaveCount(1)
-  await expect(section).toContainText('Requested resources')
+  await expect(section).toContainText('Places and equipment')
   expect(saved).toBeUndefined()
   await section.getByRole('button', { name: 'New booking' }).click()
   const form = page.getByRole('dialog', { name: 'New booking' })
@@ -189,7 +190,7 @@ test('imported task card keeps requests separate from bookings and allows one bo
   await release.getByRole('button', { name: 'Release booking' }).click()
   await expect(section.getByRole('button', { name: 'New booking' })).toBeEnabled()
   await expect(section).not.toContainText('Sound check')
-  await expect(page.locator('[data-widget=fields]')).toContainText('Technician')
+  await expect(section).toContainText('Technician')
 })
 
 test('booking choices distinguish roles by folder and omit ongoing work', async ({ page }) => {

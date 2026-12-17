@@ -253,14 +253,22 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(reports.getByRole('button', { name: 'Order', exact: true })).toBeVisible()
   const source = (await order.boundingBox())!
   const target = (await folder.boundingBox())!
+  const rowStyle = (item: Locator) => item.evaluate(node => {
+    const text = getComputedStyle(node.querySelector('.truncate')!)
+    const { width, height } = node.querySelector('svg')!.getBoundingClientRect()
+    return { size: text.fontSize, weight: text.fontWeight, lineHeight: text.lineHeight, width, height }
+  })
+  const style = await rowStyle(order)
   await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
   await page.mouse.down()
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
   const preview = page.locator('[data-menu-preview]')
   await expect(preview).toBeVisible()
-  expect((await preview.boundingBox())!.width).toBeLessThan(source.width)
-  expect((await preview.boundingBox())!.height).toBeLessThan(source.height)
-  expect(await preview.evaluate(row => Number(getComputedStyle(row).opacity))).toBeLessThan(1)
+  const bounds = (await preview.boundingBox())!
+  expect(bounds.width).toBeCloseTo(source.width)
+  expect(bounds.height).toBeCloseTo(source.height)
+  expect(await rowStyle(preview)).toEqual(style)
+  await expect(preview).toHaveCSS('opacity', '0.8')
   await page.mouse.up()
   await expect(folder).toHaveAttribute('aria-expanded', 'true')
   await folder.click()

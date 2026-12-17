@@ -77,23 +77,25 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
       className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition}
         data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
         ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
-      {/* A disabled drag handle also marks its nested actions as aria-disabled. */}
-      <header ref={move ? drag.handleRef : undefined} role="group" aria-label={column.label} data-board-handle={move ? '' : undefined} tabIndex={move ? 0 : undefined}
-        aria-keyshortcuts={move ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
-        className={`-mx-2 -mt-2 mb-1 flex flex-wrap items-center gap-1.5 rounded-t-lg px-3 pt-3 pb-2
-          ${move ? 'touch-none cursor-grab focus-visible:outline-record-selection active:cursor-grabbing' : ''}`}
-        onKeyDown={event => {
-          if (!move || event.target !== event.currentTarget || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-          event.preventDefault()
-          move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
-        }}>
+      <header role="group" aria-label={column.label}
+        className="relative -mx-2 -mt-2 mb-1 flex flex-wrap items-center gap-1.5 rounded-t-lg px-3 pt-3 pb-2">
+        {/* During drop animation dnd-kit retains the lane element. Keep its
+            activator mounted so aria-disabled never lands on the lane. */}
+        <button ref={drag.handleRef} type="button" aria-label={column.label} hidden={!move}
+          data-board-handle={move ? '' : undefined} aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
+          className="absolute inset-0 touch-none cursor-grab rounded-t-lg focus-visible:outline-record-selection active:cursor-grabbing"
+          onKeyDown={event => {
+            if (!move || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+            event.preventDefault()
+            move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
+          }} />
         <h2 aria-label={column.label} className={`flex min-w-0 max-w-full items-center gap-2 wrap-anywhere ${textClasses('h6')}`}>
-          {column.colorPicker ?? (column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline"
-            style={{ backgroundColor: column.color }} />)}
+          {column.colorPicker ? <span className="relative flex">{column.colorPicker}</span> : column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline"
+            style={{ backgroundColor: column.color }} />}
           {column.heading}
         </h2>
         <span className={`text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>
-        <span className={`ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
+        <span className={`relative ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
       </header>
       {column.quickEntry}
       <div ref={drop.ref} data-items className="relative grid grow content-start gap-2">

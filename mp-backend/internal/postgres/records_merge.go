@@ -299,6 +299,12 @@ func (g *recordGraph) prepareMerge() error {
 	object := g.root.Object
 	g.changed[g.root] = true
 	if !m.sourceDeleted {
+		// A merge permanently removes the source outside the trash planner.
+		if object == "TaskBoard" && t.hasBoardOwners() {
+			if err := t.checkTaskBoardRemoval([]string{m.source.ID}, nil); err != nil {
+				return err
+			}
+		}
 		required, err := t.lifecyclePeers(object, []string{m.source.ID}, map[string]int64{m.source.ID: 1}, g, false)
 		if err != nil {
 			return err

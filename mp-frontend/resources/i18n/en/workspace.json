@@ -28,6 +28,8 @@
   "crm.expand": "Expand",
   "crm.collapse": "Collapse",
   "crm.main": "Main",
+  "crm.taskLinks": "Related tasks",
+  "crm.subtasks": "Subtasks",
   "crm.taskOverview": "Task",
   "crm.taskRecordInfo": "Record information",
   "crm.details": "Details",
