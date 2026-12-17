@@ -1,5 +1,7 @@
+import { workspaceSideInset } from '../workspace-spacing'
+
 // The card canvas is four half-units. The host adds its outer inset separately.
-export const panelInset = 10
+export const panelInset = 2 * workspaceSideInset
 export const sectionHeading = 'h6'
 export const cardMetrics = {
   width: [640, 640, 1280],
@@ -7,7 +9,7 @@ export const cardMetrics = {
   padding: [5, 0, 24],
   gap: [5, 0, 24],
   headerHeight: [36, 28, 72],
-  headerInset: [5, 0, 36],
+  headerInset: [0, 0, 36],
   buttonSize: [28, 22, 40],
   iconSize: [16, 12, 22],
   buttonGap: [2, 0, 12],

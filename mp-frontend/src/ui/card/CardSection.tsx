@@ -13,6 +13,16 @@ export type SectionEdit = {
 }
 export type SectionDisclosure = { open: boolean; change: (open: boolean) => void }
 
+// Base UI measures both ends and restores auto height. Clip immediately on
+// close, then release the clip after opening so layout handles can move freely.
+const panelMotion = `h-(--collapsible-panel-height) data-starting-style:h-0 data-ending-style:h-0
+  data-starting-style:overflow-clip data-ending-style:overflow-clip motion-safe:transition-[height,overflow]
+  motion-safe:[transition-behavior:normal,allow-discrete] motion-safe:duration-150
+  ease-[ease-out,step-end] data-ending-style:ease-[ease-out,step-start]`
+
+// Measure the thread at its natural height before flex starts fitting it to the dock.
+const threadPanel = 'flex min-h-0 flex-col data-starting-style:*:shrink-0'
+
 export function CardSection({ title, children, height, color, dark, expanded, thread, disclosure, actions, count, edit }: {
   title: string; children: ReactNode; height?: number; color?: string; dark: boolean; expanded?: boolean; thread?: boolean
   disclosure?: SectionDisclosure
@@ -29,6 +39,9 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
     ${textClasses(sectionHeading)} font-bold! leading-normal! text-content!`
   const minHeight = height ?? 'var(--spacing-control-sm)'
+  const animate = disclosure || thread
+  const arrow = 'group-aria-expanded/section:rotate-90' +
+    (animate ? ' motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out' : '')
   const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
   const caption = <button type="button" aria-description={edit?.move?.label}
     className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}
@@ -37,7 +50,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
     <div className={width + ' relative'}>
       <div className={frame.className + ' ' + classes} style={{ ...frame.style, minHeight }}>
         <Collapsible.Trigger aria-label={title} className={'group/section flex cursor-pointer ' + iconClass('xs')}>
-          <IconChevronRight aria-hidden stroke={2.5} className="size-full group-aria-expanded/section:rotate-90" />
+          <IconChevronRight aria-hidden stroke={2.5} className={'size-full ' + arrow} />
         </Collapsible.Trigger>
         <h3 className="relative flex min-w-0 flex-1 items-center gap-1">
           {name === undefined ? edit.move?.wrap(caption) ?? caption :
@@ -68,7 +81,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
           onMouseDown={thread ? event => event.preventDefault() : undefined}
           className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
           style={{ minHeight }}
-          leading={<IconChevronRight stroke={2.5} className="text-content group-aria-expanded/section:rotate-90" />} />
+          leading={<IconChevronRight stroke={2.5} className={'text-content ' + arrow} />} />
       } />
       {counter}
     </h3>
@@ -83,7 +96,9 @@ export function CardSection({ title, children, height, color, dark, expanded, th
         {heading}
         {disclosure?.open !== false && actions}
       </div>
-      <Collapsible.Panel keepMounted className={thread ? 'flex min-h-0 flex-col' : undefined}>{children}</Collapsible.Panel>
+      <Collapsible.Panel keepMounted className={(thread ? threadPanel + ' ' : '') + (animate ? panelMotion : '')}>
+        {children}
+      </Collapsible.Panel>
     </Collapsible.Root>
   )
 }

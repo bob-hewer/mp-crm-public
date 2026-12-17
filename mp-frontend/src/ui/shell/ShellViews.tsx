@@ -1,15 +1,17 @@
 import { Tabs } from '@base-ui/react/tabs'
 import {
-  IconCalendarMonth, IconCopy, IconLayoutKanban, IconList, IconPencil, IconSettings, IconTable, IconTrash,
+  IconCalendarMonth, IconCopy, IconLayoutKanban, IconList, IconPencil, IconPlus, IconSettings, IconTable, IconTrash,
 } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
-import { ActionMenu, commandGroups } from '../ActionMenu'
+import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry } from '../ActionMenu'
 import { defaultAppearance } from '../control-appearance'
 import { MoreButton } from '../MoreButton'
+import { useLabels as usePrimitiveLabels } from '../primitive-preview'
 import { CalendarToolbarContext, nextViewName, ViewTabList, viewTabButton } from '../ViewTabs'
 import { SortableViewTab, SortableViewTabs } from '../SortableViewTab'
 import type { ShellContext } from './ShellChrome'
 import { RemoveView, ViewEditor } from './ShellForms'
+import { sectionOf } from './shell-labels'
 import type { ObjectKey } from './search-data'
 import { availableKinds, newView, type ShellView, type useShellViews } from './shell-views'
 
@@ -43,6 +45,8 @@ export function ShellViews({ context, object, views, createAction, children }: {
   children: ReactNode
 }) {
   const { t, viewer, dark } = context
+  const primitive = usePrimitiveLabels(context.locale)
+  const crm = sectionOf(object) === 'crm'
   const { view, tabs, select, canEdit, remove } = views
   const [editor, setEditor] = useState<Editor>()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
@@ -67,7 +71,13 @@ export function ShellViews({ context, object, views, createAction, children }: {
       name: (view.name ?? t(view.kind)) + ' · ' + t('privateCopy'),
     } })
   }]
-  const actions = <ActionMenu label={t('viewSettings')} items={commands}
+  const menu = crm ? {
+    label: t('viewSettings'),
+    items: commandGroups<ActionMenuEntry>([{
+      id: 'add', content: <ActionSubmenu label={primitive('add')} icon={<IconPlus />} dark={dark} items={items} />,
+    }], commands),
+  } : undefined
+  const actions = !crm && <ActionMenu label={t('viewSettings')} items={commands}
     appearance={{ ...defaultAppearance, variant: 'ghost', dark, size: 'sm' }}
     trigger={<MoreButton {...viewTabButton} aria-label={t('viewSettings')} />} />
   const close = () => setEditor(undefined)
@@ -77,7 +87,8 @@ export function ShellViews({ context, object, views, createAction, children }: {
       className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       <SortableViewTabs moveTab={views.moveTab}>
         <ViewTabList reveal={view.id} data-shell="views" label={t('views')} endActions={createAction}
-          calendarRef={calendar ? setToolbar : undefined} dark={dark} add={{ label: t('addView'), items }}>
+          variant={crm ? 'subtle-pill' : 'underline'} calendarRef={calendar ? setToolbar : undefined} dark={dark}
+          menu={menu} add={crm ? undefined : { label: t('addView'), items }}>
           {tabs.map((item, index) => (
             <ShellTab key={item.id} context={context} item={item} index={index} active={item.id === view.id}
               moveTab={views.moveTab} actions={actions} />

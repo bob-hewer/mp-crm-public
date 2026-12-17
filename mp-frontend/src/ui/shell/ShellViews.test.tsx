@@ -7,20 +7,42 @@ import { administrator, availableKinds, availableViews, newView, useShellViews }
 
 afterEach(() => localStorage.removeItem('mp-crm.storybook.views.v1'))
 
-function TaskViews() {
-  const views = useShellViews('personal', administrator)
+function SampleViews({ object }: { object: 'personal' | 'contacts' }) {
+  const views = useShellViews(object, administrator)
   const context = {
     t: useShellLabels('en'), dark: false, locale: 'en', viewer: administrator,
     setLocale: vi.fn(), setDark: vi.fn(), setViewer: vi.fn(),
   } as const
-  return <ShellViews object="personal" context={context} views={views}>
-    {views.view.hierarchical ? 'Nested tasks' : 'Flat tasks'}
+  return <ShellViews object={object} context={context} views={views}>
+    {object === 'contacts' ? 'Contacts' : views.view.hierarchical ? 'Nested tasks' : 'Flat tasks'}
   </ShellViews>
 }
 
+it('adds a CRM view with the keyboard and offers commands for the new selection in the same menu', async () => {
+  const user = userEvent.setup()
+  render(<SampleViews object="contacts" />)
+  const settings = screen.getByRole('button', { name: 'View settings' })
+  expect(screen.getByRole('tablist')).not.toContainElement(settings)
+  expect(screen.queryByRole('button', { name: 'Add view' })).toBeNull()
+  settings.focus()
+  await user.keyboard('{Enter}')
+  await screen.findByRole('menuitem', { name: 'Add' })
+  await user.keyboard('{ArrowRight}')
+  await screen.findByRole('menuitem', { name: 'Table' })
+  expect(screen.queryByRole('menuitem', { name: 'Calendar' })).toBeNull()
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(await screen.findByRole('tab', { name: 'List 2', selected: true })).toBeVisible()
+  await user.click(settings)
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+    'Add', 'Rename tab', 'View settings', 'Delete view',
+  ])
+  expect(screen.getAllByRole('separator')).toHaveLength(2)
+})
+
 it('creates a personal task list from the keyboard with its preset and restores the selected tab', async () => {
   const user = userEvent.setup()
-  const { unmount } = render(<TaskViews />)
+  const { unmount } = render(<SampleViews object="personal" />)
+  expect(screen.getByRole('tablist')).toContainElement(screen.getByRole('button', { name: 'View settings' }))
   screen.getByRole('button', { name: 'Add view' }).focus()
   await user.keyboard('{Enter}')
   await screen.findByRole('menuitem', { name: 'List' })
@@ -29,7 +51,7 @@ it('creates a personal task list from the keyboard with its preset and restores 
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByText('Nested tasks')).toBeVisible()
   unmount()
-  render(<TaskViews />)
+  render(<SampleViews object="personal" />)
   expect(screen.getByRole('tab', { name: 'List 2', selected: true })).toBeVisible()
   expect(screen.getByText('Nested tasks')).toBeVisible()
 })

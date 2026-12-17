@@ -1,7 +1,9 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconTable } from '@tabler/icons-react'
+import { IconFilter, IconSearch, IconSortAscending, IconTable } from '@tabler/icons-react'
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
+import { ButtonControl } from '../ui/ActionControls'
+import { ControlGroup } from '../ui/ControlGroup'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useWorkspaceStorage } from './workspace-state'
@@ -46,10 +48,27 @@ export function TableSurface({ children }: { children: ReactNode }) {
     }
   }, [dimensions])
   return <div ref={mount} className="group/surface relative isolate flex min-h-0 flex-1 flex-col">
-    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-b-lg border-x border-b border-record-divider bg-surface
+    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border-x border-b border-record-divider bg-surface
       group-has-[[data-record-pages]]/surface:hidden" />
     {children}
   </div>
+}
+
+export function ViewQueryActions({ dark, filterActive, sortable, open }: {
+  dark: boolean
+  filterActive?: boolean
+  sortable: boolean
+  open?: (dialog: 'search' | 'filter' | 'sort') => void
+}) {
+  const { t, action } = useLabels(dark)
+  const appearance = { ...action, variant: 'subtle' } as const
+  return <ControlGroup label={t('views')} appearance={appearance}>
+    <ButtonControl label={t('search')} iconOnly leading={<IconSearch />} appearance={appearance} onClick={() => open?.('search')} />
+    <ButtonControl label={t(filterActive ? 'filterActive' : 'filter')} iconOnly leading={<IconFilter />} appearance={appearance}
+      onClick={() => open?.('filter')} />
+    {sortable && <ButtonControl label={t('sortOrder')} iconOnly leading={<IconSortAscending />} appearance={appearance}
+      onClick={() => open?.('sort')} />}
+  </ControlGroup>
 }
 
 // Every record list offers Table. Keep the toolbar inert until this object's
@@ -62,20 +81,21 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
   const view = useWorkspaceStorage().read('records.' + item.object + '.view', z.string()) ?? 'table'
   const exchange = item.object !== 'User' && !view.startsWith('pipeline:') && !['calendar', 'board', 'analytics'].includes(view)
   const canImport = item.actions.includes('create') && (!schema || admin || Object.values(schema.fields).some(field => field.create))
-  const actions = (exchange || createAction) && <>
+  const actions = <>
+    <ViewQueryActions dark={dark} sortable={exchange} />
     {exchange && <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />}
     {createAction}
   </>
   const barRef = useViewBarHeight(true)
   return <>
     <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
-      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} endActions={actions}>
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={actions}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
     </Tabs.Root>
     <div className="shell-inset flex min-h-0 flex-1 flex-col">
       <TableSurface>
-        <div aria-hidden className="box-content h-control-sm border-x border-b border-record-divider bg-record-header py-1" />
+        <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />
         <ShellLoading>{t('loading')}</ShellLoading>
       </TableSurface>
     </div>

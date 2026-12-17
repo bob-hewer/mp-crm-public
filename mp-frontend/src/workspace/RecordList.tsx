@@ -1,8 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
-  IconCalendarMonth, IconChartBar, IconColumns, IconFilter, IconLayoutKanban, IconList, IconPhoto,
-  IconPencil, IconSearch, IconTable,
+  IconCalendarMonth, IconChartBar, IconChecks, IconLayoutKanban, IconList, IconPhoto,
+  IconPencil, IconPlus, IconTable, IconX,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
@@ -10,12 +10,12 @@ import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
-import { MoreButton } from '../ui/MoreButton'
-import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
+import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
+import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
-import { ActionMenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
+import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { listFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
@@ -36,7 +36,7 @@ import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, t
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { ColumnSettings, RenameView, SearchDialog, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
-import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
+import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { RecordColors } from './RecordColors'
 import { colorPlan } from './record-colors'
@@ -131,7 +131,9 @@ function savedColumns(selected: Saved | undefined, fields: string[], available: 
 function RecordViews(props: Props & { list: Views; loading: boolean; reload: () => Promise<unknown> }) {
   const { item, schema, csrfToken, dark, list, loading, reload } = props
   const { t, i18n, action, problem } = useLabels(dark)
-  const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const labels = useShellLabels(locale)
+  const primitive = usePrimitiveLabels(locale)
   const barRef = useViewBarHeight()
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
@@ -333,7 +335,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const saveDisabled = busy || !!search || unavailable || !fields.length
   const starred = favorites.includes(active)
   const tabCommands: Command[] = []
-  const queryCommands: Command[] = []
   const displayCommands: ActionMenuEntry[] = []
   const modeCommands: Command[] = []
   const dataCommands: Command[] = []
@@ -418,13 +419,10 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   </div>
   if (builtin || editable) tabCommands.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />,
     disabled: busy, onClick: () => { save.reset(); show('rename') } })
-  if (!unavailable && (presentation !== 'calendar' || hasDates)) {
-    queryCommands.push({ id: 'search', label: t('search'), icon: <IconSearch />, onClick: () => show('search') })
-    if (search) queryCommands.push({ id: 'clear', label: t('clearSearch'), onClick: () => change({ search: undefined, checked: undefined }) })
-    queryCommands.push({ id: 'filter', label: t(filter ? 'filterActive' : 'filter'), icon: <IconFilter />, onClick: () => show('filter') })
-    if ((rows || presentation === 'board') && (order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))) {
-      queryCommands.push({ id: 'sort', label: t('sortOrder'), onClick: () => show('sort') })
-    }
+  const canQuery = !unavailable && (presentation !== 'calendar' || hasDates)
+  const sortable = !!(rows || presentation === 'board') &&
+    (!!order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
+  if (canQuery) {
     if (selected) {
       for (const next of modes) if (next !== presentation) modeCommands.push({
         id: next, label: t(next) + ' · ' + t('localMode'), onClick: () => {
@@ -434,12 +432,13 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       })
     }
     if (rows) {
-      if (rows !== 'list') {
-        if (canChoose) displayCommands.push({
-          id: 'visibleFields', content: <VisibleColumns dark={dark} schema={schema} fields={fields} available={available}
-            disabled={columnsBusy} change={next => void applyColumns(next, styles)} />,
+      if (rows === 'table' || (rows === 'gallery' && canChoose)) {
+        displayCommands.push({
+          id: 'visibleFields', content: <VisibleColumns dark={dark} schema={schema} fields={fields}
+            available={canChoose ? available : fields} disabled={columnsBusy || !canChoose}
+            settings={rows === 'table' ? () => show('columns') : undefined}
+            change={next => void applyColumns(next, styles)} />,
         })
-        displayCommands.push({ id: 'columns', label: t('columns'), icon: <IconColumns />, onClick: () => show('columns') })
       }
       if (rows === 'list') {
         displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
@@ -456,9 +455,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
           displayCommands.push({ id: 'format', label: t(format), onClick: () => updateSettings({ format }) })
         }
       }
-      if (exchange || bulk || workflows.canSelect || checked) dataCommands.push({ id: 'selection', label: t(checked ? 'stopSelecting' : 'selectRows'),
-        onClick: () => change({ checked: checked ? undefined : { items: new Map() } }) })
-      if (exchange) dataCommands.push(exchange.command)
       if (bulk) dataCommands.push({ ...bulk.command, disabled: bulk.command.disabled || status !== 'ready' || !fields.length })
     } else {
       displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
@@ -491,12 +487,19 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
-  const commands = commandGroups<ActionMenuEntry>(tabCommands, queryCommands, displayCommands, modeCommands, dataCommands,
-    defaultsCommands, adminCommands, removeCommands)
-  const menu = !!commands.length && <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
-    trigger={<MoreButton {...viewTabButton} aria-label={t('viewOptions')} />} />
+  const commands = commandGroups<ActionMenuEntry>(
+    canCreate ? [{ id: 'add', content: <ActionSubmenu label={primitive('add')} dark={dark} icon={<IconPlus />}
+      disabled={saveDisabled} items={addItems} /> }] : [],
+    tabCommands, displayCommands, modeCommands, dataCommands, defaultsCommands, adminCommands, removeCommands)
   const rowExchange = !unavailable && rows && exchange
-  const viewActions = (rowExchange || props.createAction) && <>
+  // Tables expose checkboxes directly. Lists and galleries need an explicit
+  // selection mode so opening a record remains the default row action.
+  const toggleSelection = canQuery && rows && rows !== 'table' && (exchange || bulk || workflows.canSelect || checked)
+  const viewActions = (canQuery || rowExchange || props.createAction) && <>
+    {toggleSelection && <ButtonControl label={t(checked ? 'stopSelecting' : 'selectRows')} iconOnly
+      leading={checked ? <IconX /> : <IconChecks />} appearance={action}
+      onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
+    {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show} />}
     {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
@@ -523,13 +526,14 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}
-          label={item.label || item.object} status={setStatus} checked={checked} check={checked => change({ checked })} />}
+          label={item.label || item.object} status={setStatus} checked={checked} check={checked =>
+            change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList barRef={barRef} data-shell="views" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
         calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        add={canCreate ? { label: t('addView'), disabled: saveDisabled, items: addItems } : undefined}>
+        menu={commands.length ? { label: t('viewOptions'), items: commands } : undefined}>
         {tabKeys.map((key, index) => {
           const tab = saved.get(key)
           const shared = tab?.scope === 'shared'
@@ -537,7 +541,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
           const kind = builtin?.mode ?? savedMode(key)
           return <SortableViewTab key={key} index={index} moveTab={moveTab} value={key}
             name={tabName(key)} icon={icons[kind]} active={active === key}
-            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} actions={menu} />
+            description={tab ? t(shared ? 'sharedView' : 'personalView') : undefined} />
         })}
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}
       </ViewTabList>

@@ -2,9 +2,10 @@ import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconPlus, type Icon } from '@tabler/icons-react'
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
-import { ActionMenu, type Command } from './ActionMenu'
+import { ActionMenu, type ActionMenuEntry, type Command } from './ActionMenu'
 import { Hint } from './Hint'
-import { colorTransition } from './button-preview'
+import { MoreButton } from './MoreButton'
+import { colorTransition, stateClasses } from './button-preview'
 import { controlFrame, defaultAppearance } from './control-appearance'
 
 // Undefined keeps standalone calendars inline. Null waits for the tab bar to mount.
@@ -20,12 +21,15 @@ export function nextViewName(label: string, names: string[]) {
   return name
 }
 
-type Variant = 'underline' | 'pill'
+type Variant = 'underline' | 'pill' | 'subtle-pill'
 const TabVariant = createContext<Variant>('underline')
 export const SortingTabsContext = createContext(false)
 
 const underline = 'after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-(--shell-tab-line)'
 const hover = 'hover:text-content hover:after:bg-(--shell-tab-hover)'
+const subtleHover = 'hover:text-content hover:bg-(--shell-tab-hover) hover:inset-ring hover:inset-ring-(--color-control-border)'
+const subtleFill = `inset-ring-(length:--shell-tab-line) ${stateClasses.normal}`
+const solidFill = 'bg-action-normal-fill shadow-sm'
 const addWidth = 'w-[min(calc(var(--shell-tab-height)-0.5rem),2.5rem)]'
 export const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
 export const viewTabButton = {
@@ -50,17 +54,21 @@ type ViewTabProps = {
 
 export function ViewTab({ ref, value, name, active, icon: Leading, badge, description, actions, dragging, onKeyDownCapture }: ViewTabProps) {
   const sortable = dragging !== undefined
-  const pill = useContext(TabVariant) === 'pill'
+  const variant = useContext(TabVariant)
+  const pill = variant !== 'underline'
+  const subtle = variant === 'subtle-pill'
   const sorting = useContext(SortingTabsContext)
-  const mode = !pill ? underline : sorting ? '' : colorTransition
-  const moving = pill && sorting && active ? 'rounded-md bg-action-normal-fill shadow-sm'
-    : dragging && pill ? 'rounded-md bg-(--pill-fill) shadow-sm'
+  // Stop painting the hover fill on selection. Only the sliding indicator
+  // should occupy the destination while it travels from the previous tab.
+  const mode = !pill ? underline : sorting || (subtle && active) ? '' : colorTransition
+  const moving = pill && sorting && active ? (subtle ? subtleFill : solidFill)
+    : dragging && pill ? 'bg-(--pill-fill) shadow-sm'
       : dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''
   const selected = pill ? 'text-action-normal-ink' : 'text-(color:--shell-tab-selected) after:bg-(--shell-tab-active)'
-  const idle = pill ? 'hover:text-content' : hover
+  const idle = subtle ? subtleHover : pill ? 'hover:text-content' : hover
   return (
     <div ref={ref} role="presentation" tabIndex={sortable ? -1 : undefined} onKeyDownCapture={onKeyDownCapture}
-      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${mode}
+      className={`group/tab relative flex h-full shrink-0 items-center font-medium ${pill ? 'rounded-md' : ''} ${mode}
         ${moving} ${active ? selected : idle}`}>
       <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
         <Tabs.Tab value={value} aria-label={name} aria-description={description}
@@ -81,7 +89,10 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
-export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, reveal, tools, endActions, children, variant = 'underline', tone = 'primary', dark = false, ...attributes }: {
+export function ViewTabList({
+  ref, barRef, calendarRef, label, add, menu, reserveAdd, reveal, tools, endActions, children,
+  variant = 'underline', tone = variant === 'subtle-pill' ? 'neutral' : 'primary', dark = false, ...attributes
+}: {
   ref?: Ref<HTMLDivElement>
   barRef?: Ref<HTMLDivElement>
   calendarRef?: Ref<HTMLDivElement>
@@ -90,13 +101,15 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, 
   tone?: 'primary' | 'neutral'
   dark?: boolean
   add?: { label: string; disabled?: boolean } & ({ onClick: () => void } | { items: readonly Command[] })
+  menu?: { label: string; items: readonly ActionMenuEntry[] }
   reserveAdd?: boolean
   tools?: ReactNode
   endActions?: ReactNode
   reveal?: string
   children: ReactNode
 }) {
-  const pill = variant === 'pill'
+  const pill = variant !== 'underline'
+  const subtle = variant === 'subtle-pill'
   const sorting = useContext(SortingTabsContext)
   const strip = useRef<HTMLDivElement>(null)
   useImperativeHandle(ref, () => strip.current!, [])
@@ -119,37 +132,61 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, 
     return () => observer.disconnect()
   }, [reveal, label])
   const colors = pill && controlFrame({
-    ...defaultAppearance, variant: 'solid', dark, tone: tone === 'primary' ? 'accent' : 'content',
+    ...defaultAppearance, variant: subtle ? 'subtle' : 'solid', dark, tone: tone === 'neutral' ? 'content' : 'accent',
   }, 'button')
-  // Reserve space for the active tab when a side card leaves a narrow pane.
-  // Let the action group move as a unit if it no longer fits beside the tabs.
-  const narrowBar = endActions ? '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0' : ''
-  const narrowTabs = endActions ? '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]' : ''
+  // Keep the add menu visible when a side card narrows the scrolling strip.
+  const narrowBar = subtle
+    ? '@max-[28rem]:h-auto @max-[28rem]:flex-wrap @max-[28rem]:gap-y-0'
+    : '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0'
+  const narrowTabs = [
+    endActions && (subtle
+      ? '@max-[28rem]:h-(--shell-tab-height) @max-[28rem]:flex-1 @max-[28rem]:min-w-[min(8rem,100%)]'
+      : '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]'),
+    calendarRef && '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max',
+    tools && '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1',
+  ].filter(Boolean).join(' ')
   const addButton = add && <Button aria-label={add.label} onClick={'onClick' in add ? add.onClick : undefined} disabled={add.disabled}
     className={`relative grid h-full shrink-0 cursor-pointer place-items-center disabled:cursor-default disabled:opacity-50
       ${pill ? 'hover:text-content' : underline + ' ' + hover} ${colorTransition} ${addWidth}
       ${endActions ? '@max-[18rem]:h-(--shell-tab-height)' : ''} ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height)' : ''}`}>
     <IconPlus aria-hidden className={viewTabIcon} />
   </Button>
+  const stripStyle = variant === 'pill'
+    ? `rounded-lg bg-(--pill-fill) gap-1 p-1 ${dark
+      ? '[--pill-fill:color-mix(in_srgb,var(--color-page),white_10%)]'
+      : '[--pill-fill:color-mix(in_srgb,var(--color-page),black_6%)]'}`
+    : 'gap-(--shell-tab-gap)'
+  const tabs = (
+    <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
+      className={`flex h-full min-w-0 items-center overflow-x-auto ${stripStyle} ${pill ? 'relative isolate' : ''}
+        ${subtle ? 'group/views' : narrowTabs}`}>
+      {/* During a drag dnd-kit positions the tab outside its layout slot. Let
+          the tab carry its fill, then measure the indicator in its new slot. */}
+      {pill && !sorting && <Tabs.Indicator data-tab-pill="" className={`pointer-events-none absolute top-(--active-tab-top) left-0
+        h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md
+        ${subtle ? subtleFill + ' group-has-[[aria-selected=true]:hover]/views:bg-action-hover-fill/(--opacity-action-hover-fill)' : solidFill}
+        motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out`} />}
+      <TabVariant value={variant}>{children}</TabVariant>
+    </Tabs.List>
+  )
   return (
-    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${narrowBar}
+    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text) ${endActions ? narrowBar : ''}
       ${calendarRef ? '@max-[62rem]:h-auto @max-[62rem]:flex-wrap @max-[62rem]:gap-y-0' : ''}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
-      ${pill ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) border-b border-divider bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
-      <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
-        className={`flex h-full min-w-0 items-center overflow-x-auto ${narrowTabs}
-          ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max' : ''} ${tools ? '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1' : ''} ${pill
-          ? `relative isolate gap-1 rounded-lg bg-(--pill-fill) p-1 ${dark
-            ? '[--pill-fill:color-mix(in_srgb,var(--color-page),white_10%)]'
-            : '[--pill-fill:color-mix(in_srgb,var(--color-page),black_6%)]'}`
-          : 'gap-(--shell-tab-gap)'}`}>
-        {/* During a drag dnd-kit positions the tab outside its layout slot. Let
-            the tab carry its fill, then measure the indicator in its new slot. */}
-        {pill && !sorting && <Tabs.Indicator data-tab-pill="" className="pointer-events-none absolute top-(--active-tab-top) left-0
-          h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md bg-action-normal-fill shadow-sm
-          motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out" />}
-        <TabVariant value={variant}>{children}</TabVariant>
-      </Tabs.List>
+      ${variant === 'pill' ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}
+      ${variant === 'underline' ? 'border-b border-divider' : ''}`}>
+      {subtle ? (
+        // The single menu stays visible while the view names scroll. It is
+        // outside the tablist so it never participates in selection or sorting.
+        <div className={`flex h-full min-w-0 max-w-max items-center rounded-lg border-y-3 border-transparent
+          bg-(--pill-fill) bg-clip-padding p-0.5
+          [--pill-fill:color-mix(in_srgb,var(--shell-tab-bg),var(--color-content)_6%)] ${narrowTabs}`}>
+          {tabs}
+          {menu && <ActionMenu {...menu} placement={{ side: 'bottom', align: 'start' }}
+            appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }}
+            trigger={<MoreButton aria-label={menu.label} iconClassName={viewTabIcon} className="h-full" />} />}
+        </div>
+      ) : tabs}
       {reserveAdd && !add && <span aria-hidden className={`shrink-0 ${addWidth}`} />}
       {add && addButton && ('items' in add
         ? <ActionMenu label={add.label} trigger={addButton} items={add.items} placement={{ side: 'bottom', align: 'start' }}
@@ -162,8 +199,9 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, 
       {tools && <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 @max-2xl:order-last @max-2xl:basis-full @max-2xl:justify-end @max-2xl:pb-1">
         {tools}
       </div>}
-      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden @max-[18rem]:h-(--shell-tab-height)
-        @max-[18rem]:max-w-full @max-[18rem]:overflow-x-auto @max-[18rem]:[&>button]:shrink-0 ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}`}>
+      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}
+        ${subtle ? '@max-[28rem]:max-w-full @max-[28rem]:flex-wrap @max-[28rem]:justify-end @max-[28rem]:py-1'
+          : '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:max-w-full @max-[18rem]:overflow-x-auto @max-[18rem]:[&>button]:shrink-0'}`}>
         {endActions}
       </div>}
     </div>

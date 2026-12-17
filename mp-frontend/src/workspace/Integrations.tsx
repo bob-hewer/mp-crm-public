@@ -37,7 +37,7 @@ export function Integrations(props: Props & { admin: boolean; canRead: boolean; 
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   const close = () => show(undefined)
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)" aria-label={text('title')}>
+    <section className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={text('title')}>
       <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-3">
         <header className="flex flex-wrap items-end gap-2">
           {canRead && <>

@@ -355,11 +355,11 @@ export function RecordTable<T extends object>({
     </div>
   )
   // Keep the focused page button outside the scrolling rows so Tab cannot undo a scroll reset.
-  // The tabs already draw the top edge. Overlay the other three edges so
-  // the outline never takes space from pinned columns or the resize handle.
+  // Compact tables join the widget heading. Clip the standalone header to
+  // the same radius as the footer without adding a rule below the view tabs.
   const body = framed ? <div data-table-frame="" style={{ maxHeight: virtual?.height }}
-    className="relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden rounded-b-lg
-      after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-x after:border-b after:border-record-divider">
+    className={`relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden ${pagination?.compact ? 'rounded-b-lg' : 'rounded-lg'}
+      after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-x after:border-b after:border-record-divider`}>
     {content}
     {navigation}
   </div> : content

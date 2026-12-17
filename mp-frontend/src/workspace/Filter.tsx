@@ -74,7 +74,7 @@ export function FilterTags({ dark, schema, value, favorites, active, search, cha
     return prefix + [draft.leftFx ? draft.leftExpression : attr.title, operator(op), values.join(', ')].filter(Boolean).join(' · ')
   }
   return <div role="group" aria-label={f('quickFilters')}
-    className="flex max-h-32 shrink-0 flex-wrap items-center gap-1 overflow-y-auto px-(--shell-gutter) py-1">
+    className="flex max-h-32 shrink-0 flex-wrap items-center gap-1 overflow-y-auto shell-inset-x py-1">
     {choices.map(item => {
       const quick = [...active, item]
       const combined = combineFilter(value, quick)

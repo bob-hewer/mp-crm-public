@@ -232,7 +232,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     replace(mappings.map((row, i) => i === index ? { ...row, ...patch } : row))
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto p-(--shell-gutter)'} aria-label={b('title')}>
+    <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)'} aria-label={b('title')}>
       <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-4">
         {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
         {!receipt && <header className="grid gap-2">

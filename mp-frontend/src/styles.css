@@ -160,13 +160,17 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
-/* The table meets the tab bar. Other views use the same inset on all sides. */
+/* The table meets the tab bar. Other views keep their vertical gutter above the content. */
 @utility shell-inset-top {
   padding-top: var(--shell-gutter);
 }
 
+@utility shell-inset-x {
+  padding-inline: min(var(--shell-side-gutter), 6cqw);
+}
+
 @utility shell-inset {
-  padding-inline: var(--shell-gutter);
+  @apply shell-inset-x;
   padding-bottom: var(--shell-gutter);
   background-color: var(--shell-header-bg);
 }

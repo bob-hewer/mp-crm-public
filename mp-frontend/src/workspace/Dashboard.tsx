@@ -183,7 +183,7 @@ export function Dashboard(props: Props) {
   </ViewTabList>
   return <Tabs.Root value={tab.id} onValueChange={key => pick(String(key))} className="@container flex min-h-0 flex-1 flex-col">
     {editing ? <SortableViewTabs moveTab={moveTab}>{headers}</SortableViewTabs> : headers}
-    {editor && <div className="flex flex-wrap items-center justify-end gap-2 px-(--shell-gutter) py-1">
+    {editor && <div className="flex flex-wrap items-center justify-end gap-2 shell-inset-x py-1">
       <span className="me-auto text-sm text-muted">{editor.layer === 'workspace' && personal !== undefined ?
         d('personalHint') : d(editor.layer === 'workspace' ? 'shared' : 'personal')}</span>
       <ButtonControl appearance={input} label={t('cancel')} disabled={pending} onClick={() => { edit(undefined); save.reset() }} />

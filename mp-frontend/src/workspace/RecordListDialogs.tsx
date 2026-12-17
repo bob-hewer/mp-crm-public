@@ -163,19 +163,21 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function VisibleColumns({ dark, schema, available, fields, disabled, change }: {
+export function VisibleColumns({ dark, schema, available, fields, disabled, settings, change }: {
   dark: boolean
   schema: Schema
   available: readonly string[]
   fields: readonly string[]
   disabled?: boolean
+  settings?: () => void
   change: (fields: string[]) => void
 }) {
   const { t } = useLabels(dark)
   const permitted = new Set(available)
   const visible = new Set(fields.filter(key => permitted.has(key)))
   const order = new Set([...visible, ...permitted])
-  return <VisibleFields inMenu keepOne dark={dark} disabled={disabled} label={t('visibleFields')}
+  return <VisibleFields inMenu keepOne dark={dark}
+    action={settings && { label: t('tableColumnSettings'), onClick: settings }} disabled={disabled} label={t('visibleFields')}
     searchLabel={t('findField')} emptyLabel={t('noFields')}
     items={[...order].map(key => ({ key, label: label(key, schema.fields[key]), visible: visible.has(key) }))}
     change={(key, show) => change(show ? [...visible, key] : [...visible].filter(field => field !== key))} />

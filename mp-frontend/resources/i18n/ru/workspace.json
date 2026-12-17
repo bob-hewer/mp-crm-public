@@ -232,6 +232,7 @@
   "crm.visibleLanes": "Видимые колонки",
   "crm.newField": "Создать поле",
   "crm.confirmFields": "При импорте будут созданы поля",
+  "crm.tableColumnSettings": "Настройки столбцов",
   "crm.columnSettings": "Настройки столбца",
   "crm.columnWidth": "Ширина в пикселях",
   "crm.widthHint": "Укажите от 40 до 4096 или оставьте поле пустым для автоматической ширины.",

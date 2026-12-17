@@ -13,6 +13,7 @@ import type { FrameLabels } from './card-frame-labels'
 import type { FieldControl } from '../CrmField'
 import { FieldSet } from '../field-presentation'
 import { TextareaControl } from '../ValueControls'
+import { workspaceSideInset } from '../workspace-spacing'
 import { cardMetrics, changeMetric, initialCardLayout, panelInset as inset, type CardLayout } from './card-layout'
 
 type PanelProps = {
@@ -70,8 +71,8 @@ export function CardPanel({ label, resizeLabel, children, layout, onResize, expa
         initial={slideIn && !expanded && !reduced ? offscreen : false}
         animate={{ marginInlineEnd: 0 }} exit={expanded || reduced ? undefined : offscreen}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        style={{ width: expanded ? '100%' : layout.width + inset }}
-        className={'relative ms-auto h-full max-w-full shrink-0 bg-page p-1.25 shadow-lg ring-1 ring-divider ' +
+        style={{ width: expanded ? '100%' : layout.width + inset, paddingInline: workspaceSideInset }}
+        className={'relative ms-auto h-full max-w-full shrink-0 bg-page py-1.25 shadow-lg ring-1 ring-divider ' +
           (resizing ? '' : 'motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-out')}>
         {children}
       </motion.section>

@@ -27,11 +27,16 @@ export function ExchangeActions(props: { dark: boolean; t: ShellLabels } & (
 )) {
   const { dark, t } = props
   const appearance = { ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'subtle' } as const
-  const command = (label: string, Icon: typeof IconFileImport, onClick: (() => void) | undefined, iconOnly: boolean) =>
+  const command = (label: string, Icon: typeof IconFileImport, onClick: (() => void) | undefined, iconOnly: boolean, className?: string) =>
     <Hint content={label} hoverable={false} placement={{ side: 'bottom' }} trigger={
-      <ButtonControl label={label} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
+      <ButtonControl label={label} className={className} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
     } />
-  const download = command(t('exportRecords'), IconFileExport, props.pending ? undefined : props.onExport, false)
+  const onExport = props.pending ? undefined : props.onExport
+  // Keep the responsive alternatives in the same segment as the pane narrows.
+  const download = <>
+    {command(t('exportRecords'), IconFileExport, onExport, false, '@max-sm:hidden')}
+    {command(t('exportRecords'), IconFileExport, onExport, true, '@sm:hidden')}
+  </>
   if (props.pending ? !props.canImport : !props.onImport) return download
   return <ControlGroup label={t('exchange')} appearance={appearance}>
     {download}

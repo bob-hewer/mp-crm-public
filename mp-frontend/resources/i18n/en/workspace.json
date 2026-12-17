@@ -232,6 +232,7 @@
   "crm.visibleLanes": "Visible columns",
   "crm.newField": "Create a field",
   "crm.confirmFields": "These fields will be created during import",
+  "crm.tableColumnSettings": "Column settings",
   "crm.columnSettings": "Column settings",
   "crm.columnWidth": "Width in pixels",
   "crm.widthHint": "Enter 40–4096 or leave blank for automatic width.",

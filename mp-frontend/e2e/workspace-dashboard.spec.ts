@@ -198,6 +198,7 @@ test('a compact table pages by cursor and starts at the first row after changing
   const table = page.getByRole('table', { name: 'Recent deals' })
   const pager = page.getByRole('navigation', { name: 'Record pages' })
   await expect(pager).toContainText('Total records 31')
+  await expect(page.locator('[data-table-frame]').filter({ has: table })).toHaveCSS('border-radius', '0px 0px 8px 8px')
   await expect(table.getByRole('cell')).toHaveCount(10)
   await pager.getByRole('button', { name: 'Page 2' }).click()
   await expect(table.getByRole('cell').first()).toHaveText('Deal 11')

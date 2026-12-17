@@ -10,6 +10,7 @@ import { ControlPortalContext, popupSurface } from './control-portal'
 
 type Props = {
   inMenu?: boolean
+  action?: { label: string; onClick: () => void }
   keepOne?: boolean
   disabled?: boolean
   dark: boolean
@@ -20,7 +21,7 @@ type Props = {
   change: (key: string, visible: boolean) => void
 }
 
-export function VisibleFields({ inMenu, keepOne, disabled, dark, label, searchLabel, emptyLabel, items, change }: Props) {
+export function VisibleFields({ inMenu, action, keepOne, disabled, dark, label, searchLabel, emptyLabel, items, change }: Props) {
   const portal = useContext(ControlPortalContext)
   const search = useRef<HTMLInputElement>(null)
   const [open, show] = useState(false)
@@ -44,8 +45,8 @@ export function VisibleFields({ inMenu, keepOne, disabled, dark, label, searchLa
     }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && !(input && event.key === 'Enter')) return
     event.preventDefault()
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-field-key]:not(:disabled)'))
-    if (event.key === 'Enter') return buttons[0]?.click()
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-field-key]:not(:disabled), [data-fields-action]'))
+    if (event.key === 'Enter') return buttons.find(button => button.hasAttribute('data-field-key'))?.click()
     const index = buttons.findIndex(button => button === event.target)
     const next = index + (event.key === 'ArrowDown' ? 1 : -1)
     if (next < 0) search.current?.focus()
@@ -83,6 +84,8 @@ export function VisibleFields({ inMenu, keepOne, disabled, dark, label, searchLa
       <Menu.Positioner {...position}>
         <Menu.Popup data-visible-fields="" aria-label={label} onKeyDown={navigate} className={className}>
           {contents}
+          {action && <Menu.Item data-fields-action="" className={row + ' shrink-0 border-t border-divider'}
+            onClick={action.onClick}>{action.label}</Menu.Item>}
         </Menu.Popup>
       </Menu.Positioner>
     </Menu.Portal>

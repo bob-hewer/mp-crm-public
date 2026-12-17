@@ -36,7 +36,7 @@ export function Navigation(props: Props) {
   if (!read.data) return <ShellLoading>{t('loading')}</ShellLoading>
   if (!read.data.canManage) return <Alert dark={dark} tone="error" title={t('denied')} />
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="min-h-0 flex-1 overflow-auto p-(--shell-gutter)" aria-label={text('title')}>
+    <section className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={text('title')}>
       <MenuEditor {...props} data={read.data} items={items.filter(item => item.navigation)} />
     </section>
   </FieldSet>

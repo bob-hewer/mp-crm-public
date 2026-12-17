@@ -1,6 +1,6 @@
 import { expect, test } from './iam'
 import { openUserMenu } from './user-menu'
-import type { Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const actions = ['read', 'create', 'update', 'delete', 'restore']
@@ -243,7 +243,7 @@ async function observeCardMotion(page: Page) {
         const width = panel.offsetWidth
         const margin = parseFloat(getComputedStyle(panel).marginInlineEnd)
         if (margin < -1 && margin > -width) motion[panel.inert ? 'leaving' : 'entering'] = true
-        if (width > 650 && width < panel.parentElement!.clientWidth) {
+        if (width > 660 && width < panel.parentElement!.clientWidth) {
           motion[panel.querySelector('[role=separator][aria-orientation=vertical]') ? 'collapsing' : 'expanding'] = true
         }
       }
@@ -269,7 +269,7 @@ for (const reduced of [false, true]) {
     const collapse = panel.getByRole('button', { name: 'Collapse', exact: true })
     await expect(collapse.locator('svg.tabler-icon-layout-sidebar-right-collapse')).toBeVisible()
     await collapse.click()
-    await expect(panel).toHaveCSS('width', '650px')
+    await expect(panel).toHaveCSS('width', '660px')
     await panel.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(panel).toHaveCount(0)
     expect(await motion.jsonValue()).toEqual({ entering: !reduced, leaving: !reduced, expanding: !reduced, collapsing: !reduced })
@@ -340,7 +340,7 @@ test('the card follows the live window order and keeps its size when paging and 
   const title = card.locator('[data-card-title]').getByRole('textbox')
   const handle = card.getByRole('separator', { name: 'Side panel width' })
   await expect(title).toHaveValue('First')
-  await expect(card).toHaveCSS('width', '650px')
+  await expect(card).toHaveCSS('width', '660px')
   await expect(canvas).toHaveCSS('width', '640px')
   await expect(canvas.locator('header').first()).toHaveCSS('height', '36px')
   await expect(previous).toBeDisabled()
@@ -473,6 +473,19 @@ test('relation folders use the localized field and target names while keeping th
   await expect.poll(() => [...visited]).toEqual(['artistsSync', 'orders'])
 })
 
+function observeSectionMotion(toggle: Locator) {
+  return toggle.evaluateHandle(button => {
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)!
+    const motion: string[] = []
+    panel.addEventListener('transitionrun', event => {
+      if (event.target === panel && event.propertyName === 'height') {
+        motion.push(button.getAttribute('aria-expanded') === 'true' ? 'opening' : 'closing')
+      }
+    })
+    return motion
+  })
+}
+
 test('imported card sections align with widgets and remember the bottom discussion per layout', async ({ page }) => {
   const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [] }
   const layout = { revision: 'r', version: 3, fields: ['stage'], content: [{
@@ -502,11 +515,13 @@ test('imported card sections align with widgets and remember the bottom discussi
   await editor.press('ControlOrMeta+a')
   await editor.press('Backspace')
   const headings = ['Data', 'More', 'Comments'].map(name => card.getByRole('button', { name, exact: true }))
+  const motions = await Promise.all(headings.map(observeSectionMotion))
   const saved = page.waitForResponse(response => response.url().endsWith('/workspace/preferences') &&
     response.request().postDataJSON().values.cardSections?.['Order.compact']?.open.comments === false)
   for (const heading of headings) await heading.click()
   expect((await saved).ok()).toBe(true)
   for (const section of sections) await expect(section).toHaveCSS('height', '36px')
+  for (const motion of motions) expect(await motion.jsonValue()).toEqual(['closing'])
   const chevrons = await Promise.all(headings.map(heading => heading.locator('svg').boundingBox()))
   expect(chevrons.map(icon => icon!.x)).toEqual([chevrons[0]!.x, chevrons[0]!.x, chevrons[0]!.x])
   await page.reload()
@@ -630,8 +645,8 @@ test('imported table defaults and creation form use the current schema', async (
   const area = page.getByTestId('work-area')
   const box = (await area.boundingBox())!
   const viewport = (await page.getByRole('table').locator('..').boundingBox())!
-  expect(viewport.x).toBeCloseTo(box.x + 5, 0)
-  expect(viewport.width).toBeCloseTo(box.width - 10, 0)
+  expect(viewport.x).toBeCloseTo(box.x + 10, 0)
+  expect(viewport.width).toBeCloseTo(box.width - 20, 0)
   const frame = area.locator('[data-table-frame]')
   const panel = (await pager.boundingBox())!
   const grid = (await page.getByRole('table').boundingBox())!
@@ -642,7 +657,7 @@ test('imported table defaults and creation form use the current schema', async (
   const tabs = (await page.locator('[data-shell=views]').boundingBox())!
   expect(bounds.y).toBe(tabs.y + tabs.height)
   for (const side of ['left', 'right']) {
-    await expect(frame).toHaveCSS('border-top-' + side + '-radius', '0px')
+    await expect(frame).toHaveCSS('border-top-' + side + '-radius', '8px')
     await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
   }
   expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderWidth)).toBe('0px 1px 1px')
@@ -650,7 +665,8 @@ test('imported table defaults and creation form use the current schema', async (
     await page.locator('[data-shell=header]').evaluate(node => getComputedStyle(node).backgroundColor))
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
   const columns = page.getByRole('dialog', { name: 'Columns' })
   await columns.getByRole('checkbox', { name: 'Stage' }).click()
   await columns.getByRole('button', { name: 'Move up · Stage' }).click()
@@ -1628,7 +1644,7 @@ test('the view menu filters and restores columns without losing personal widths 
   await expect(subject).toHaveCSS('position', 'sticky')
   const width = (await subject.boundingBox())!.width
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('tablist', { name: 'Views' }).getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   const popup = page.locator('[data-visible-fields]')
   const search = popup.getByRole('textbox')
@@ -1686,12 +1702,13 @@ test('save columns, favorite and select the default view, then delete it', async
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  const menu = page.getByRole('tablist', { name: 'Views' }).getByRole('button', { name: 'View options' })
+  const menu = page.getByRole('button', { name: 'View options' })
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
   const modal = page.getByRole('dialog')
-  await modal.getByRole('checkbox', { name: 'Stage' }).click()
-  await modal.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
   expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name'] } } } })
   await page.getByRole('tab', { name: 'Table' }).hover()
@@ -1705,9 +1722,10 @@ test('save columns, favorite and select the default view, then delete it', async
   await page.getByRole('tab', { name: 'Table', exact: true }).click()
   await page.getByRole('tab', { name: 'Table', exact: true }).hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
-  await modal.getByRole('checkbox', { name: 'Stage' }).click()
-  await modal.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toBeVisible()
   await saved.click()
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
@@ -1768,17 +1786,14 @@ test('table totals use the complete filtered search and refresh outside the live
       groups: [{ keys: [], values: [current], drilldown: body.query }],
     } })
   })
-  const options = async (label: string) => {
-    await page.getByRole('tab', { name: 'Prices' }).hover()
-    await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: label, exact: true }).click()
-    return page.getByRole('dialog')
-  }
   await page.goto('/crm/Order')
-  const dialog = await options('Search records')
+  await page.getByRole('button', { name: 'Search records' }).click()
+  const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox').fill('First')
   await dialog.getByRole('button', { name: 'Apply' }).click()
-  await options('Columns')
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
   expect(requests).toEqual([])
   await dialog.getByRole('button', { name: 'Column settings · Price' }).click()
   await dialog.getByRole('combobox', { name: 'Column total' }).click()
@@ -1821,15 +1836,15 @@ test('the side card narrows the scroll area but only a window resize redistribut
   const panel = page.locator('[data-record-panel]')
   await expect(panel).toHaveCSS('margin-inline-end', '0px')
   await expect.poll(widths).toEqual(initial)
-  await expect.poll(overflow).toBe(650)
+  await expect.poll(overflow).toBe(660)
   await panel.getByRole('separator', { name: 'Side panel width' }).press('ArrowLeft')
-  await expect.poll(overflow).toBe(658)
+  await expect.poll(overflow).toBe(668)
   expect(await widths()).toEqual(initial)
   expect(await table.evaluate(grid => {
     const viewport = grid.parentElement!
     viewport.scrollLeft = viewport.scrollWidth
     return viewport.scrollLeft
-  })).toBe(658)
+  })).toBe(668)
   await page.setViewportSize({ width: 1440, height: 800 })
   const resized = initial.map(width => width - 60)
   await expect.poll(widths).toEqual(resized)
@@ -2043,7 +2058,16 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   })
   await page.goto('/crm/Order')
   const bar = page.locator('[data-shell=views]')
-  await bar.getByRole('button', { name: 'Add view' }).click()
+  const more = bar.getByRole('button', { name: 'View options' })
+  await expect(bar).toHaveCSS('border-bottom-width', '0px')
+  await expect(more.locator('.tabler-icon-dots-vertical')).toBeVisible()
+  await expect(bar.locator('[data-tab-pill]')).toBeVisible()
+  await more.click()
+  await expect(bar.getByRole('tab', { name: 'Table', selected: true })).toBeVisible()
+  await expect(page.getByRole('menuitem').first()).toHaveText('Add')
+  await expect(page.getByRole('menuitem', { name: /^(Columns|Import and export|Search records|Filter|Sort order|Select records)$/ })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
+  await expect(page.getByRole('menu', { name: 'Add' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Calendar' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Gallery' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -2051,9 +2075,17 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect(gallery.locator('svg')).toHaveCount(1)
   await expect(page.getByRole('article')).toContainText('First')
   await expect.poll(() => snapshot.personal.revision).toBe(3)
-  await gallery.hover()
-  await bar.getByRole('button', { name: 'View options' }).click()
-  await expect(page.getByRole('menuitem').first()).toHaveText('Rename')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const commands = ['Select records', 'Search records', 'Filter', 'Sort order', 'Export', 'Import', 'New record']
+  const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
+  for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
+  const boxes = await Promise.all(actions.map(control => control.boundingBox()))
+  expect(new Set(boxes.map(box => box!.y + box!.height / 2)).size).toBe(1)
+  await more.click()
+  await expect(page.getByRole('menuitem').first()).toHaveText('Add')
+  await expect(page.getByRole('menuitem').nth(1)).toHaveText('Rename')
+  await expect(page.getByRole('menuitem', { name: 'Columns' })).toHaveCount(0)
   await expect(page.getByRole('menu').getByRole('separator').first()).toBeVisible()
   await page.getByRole('menuitem', { name: 'Rename' }).click()
   const name = page.getByRole('textbox', { name: 'View name' })
@@ -2076,12 +2108,11 @@ test('tab order and list layout survive a reload without persisting search or ro
   await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
   await expect.poll(() => snapshot.personal.revision).toBe(3)
   await list.hover()
-  await tabs.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Search records' }).click()
+  await page.getByRole('button', { name: 'Search records' }).click()
   await page.getByRole('dialog').getByRole('textbox').fill('Sensitive text')
   await page.getByRole('button', { name: 'Apply' }).click()
   await list.hover()
-  await tabs.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Single line' }).click()
   await expect.poll(() => snapshot.personal.revision).toBe(4)
   expect(snapshot.personal.values).toEqual({ 'recordViews.Order': {
@@ -2092,9 +2123,9 @@ test('tab order and list layout survive a reload without persisting search or ro
   await expect(tabs.getByRole('tab').first()).toHaveAccessibleName('List')
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await list.hover()
-  await tabs.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
   await expect(page.getByRole('menuitem', { name: 'Two lines' })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: 'Clear search' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Clear search' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   const rail = page.locator('[data-shell=rail]')
   await rail.getByRole('button', { name: 'Settings' }).click()
@@ -2130,10 +2161,11 @@ test('one Shell view bar navigates saved table presets with the keyboard and res
   await expect(team).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toHaveCount(0)
   await page.keyboard.press('Tab')
-  const settings = tabs.getByRole('button', { name: 'View options' })
+  const settings = page.getByRole('button', { name: 'View options' })
   await expect(settings).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('menuitem', { name: 'Columns' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Add', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'Set as default' })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'Delete view' })).toHaveCount(0)
   await page.keyboard.press('Escape')
@@ -2219,8 +2251,7 @@ test('a long table keeps numbered pages visible, changes size and restores its c
   await page.reload()
   await confirm(3, 25)
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Sort order' }).click()
+  await page.getByRole('button', { name: 'Sort order' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Add field' }).click()
   await dialog.getByRole('button', { name: 'Apply' }).click()
@@ -2298,8 +2329,7 @@ test('a pending search cannot select records from the previous table result', as
   const all = table.getByRole('checkbox', { name: 'Select all' })
   await expect(first).toBeEnabled()
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Search records' }).click()
+  await page.getByRole('button', { name: 'Search records' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox').fill('Updated')
   await dialog.getByRole('button', { name: 'Apply' }).click()
@@ -2529,6 +2559,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   const paintedHeight = footer.y + footer.height - before.y
   const checkBackdrop = async () => {
     await expect(backdrop).toHaveCSS('background-color', background)
+    await expect(backdrop).toHaveCSS('border-radius', '8px')
     expect(await backdrop.boundingBox()).toEqual({ ...before, width: surfaceBox!.width, height: paintedHeight })
   }
   const exchange = bar.locator('[aria-label="Import and export"]')
@@ -2540,11 +2571,15 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
     await expect(header.getByRole('heading', { name: 'Clients' })).toBeVisible()
     await expect(row).toHaveCount(0)
     await expect(bar).toBeVisible()
+    await expect(bar.locator('[data-tab-pill]')).toBeVisible()
     expect(await bar.boundingBox()).toEqual(bounds)
     const area = page.getByTestId('work-area')
     await expect(area.getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
     expect(await exchange.boundingBox()).toEqual(exchangeBounds)
-    await expect(exchange.locator('button')).toHaveCount(2)
+    await expect(exchange.locator('button:visible')).toHaveCount(2)
+    const pendingHeader = page.locator('[data-table-backdrop] + div')
+    await expect(pendingHeader).toHaveCSS('border-top-left-radius', '8px')
+    await expect(pendingHeader).toHaveCSS('border-top-right-radius', '8px')
     // The toolbar and column backdrop stay put even before the schema is available.
     const color = await page.evaluate(({ x, y, height }) =>
       getComputedStyle(document.elementFromPoint(x + 10, y + height / 2)!).backgroundColor, before)
@@ -2624,13 +2659,14 @@ test('one live row can be selected in a table and opened from the line or galler
   await savedRowViews(page)
   await page.goto('/crm/Order')
   const tabs = page.getByRole('tablist', { name: 'Views' })
-  const menu = tabs.getByRole('button', { name: 'View options' })
+  const menu = page.getByRole('button', { name: 'View options' })
   const table = tabs.getByRole('tab', { name: 'Table' })
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
   const panel = page.getByRole('tabpanel').filter({ has: page.locator('article, table, [role=listitem]') }).first()
   await expect(panel).toHaveCSS('padding-top', '0px')
-  const inset = await panel.evaluate(node => getComputedStyle(node).paddingLeft)
-  expect(parseFloat(inset)).toBeGreaterThan(0)
+  await expect(panel).toHaveCSS('padding-left', '10px')
+  const inset = await panel.evaluate(node => getComputedStyle(node).paddingBottom)
+  expect(inset).toBe('5px')
   // Give the selected palette a predictable RGB serialization independent of Tailwind's OKLCH values.
   await page.addStyleTag({ content: ':root { --color-teal-500: #108060 }' })
   const link = page.getByRole('link', { name: 'First', exact: true })
@@ -2652,8 +2688,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(panel).toHaveCSS('padding-top', inset)
   await expect(row.getByRole('checkbox')).toHaveCount(0)
   await list.hover()
-  await menu.click()
-  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  await page.getByRole('button', { name: 'Select records' }).click()
   await expect(row.getByRole('checkbox')).not.toBeChecked()
   await row.getByRole('checkbox').check()
   await expect(page).toHaveURL('/crm/Order')
@@ -2677,8 +2712,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(card.locator('img')).toHaveCount(0)
   await expect(card.getByRole('checkbox')).toHaveCount(0)
   await tabs.getByRole('tab', { name: 'Gallery' }).hover()
-  await menu.click()
-  await page.getByRole('menuitem', { name: 'Select records' }).click()
+  await page.getByRole('button', { name: 'Select records' }).click()
   await expect(card.getByRole('checkbox')).not.toBeChecked()
   await card.getByRole('checkbox').check()
   await expect(tabs.getByRole('tab', { name: 'Gallery' })).toHaveText('Gallery')
@@ -2753,7 +2787,8 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   expect(Math.abs(initial.area - 1943)).toBeLessThan(32)
   await tiles.first().getByRole('button', { name: 'Order 1', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
-  await expect(panel).toBeVisible()
+  // Four columns already fit before the slide finishes. Measure at the final dock width.
+  await expect(panel).toHaveCSS('margin-inline-end', '0px')
   expect(await measure(4)).toMatchObject({ width: initial.width, height: initial.height })
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(panel).toBeHidden()
@@ -3788,8 +3823,7 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   await modal.getByRole('button', { name: 'Insert field or dynamic value' }).click()
   await page.getByRole('menuitem', { name: 'Current user' }).click()
@@ -3836,8 +3870,7 @@ test('filter switches between the literal, a compatible field and two independen
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   const operands = modal.locator('[data-field-type=dynamicFilter]')
   const lhs = operands.first()
@@ -4488,15 +4521,21 @@ test('adds a to-many table and creates a linked record with the version of the o
   const count = (await heading.getByText('0', { exact: true }).boundingBox())!
   expect(count.x - area.x).toBeLessThan(area.width / 4)
   const blank = { position: { x: area.width - 12, y: area.height / 2 } }
+  const motion = await observeSectionMotion(toggle)
   await heading.click(blank)
   await expect(table).toBeHidden()
   await heading.click(blank)
   await expect(table).toBeVisible()
+  await expect(section.locator('[data-section-heading] + div')).toHaveCSS('overflow', 'visible')
+  expect(await motion.jsonValue()).toEqual(['closing', 'opening'])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await toggle.click()
   await expect(table).toBeHidden()
   await expect(heading.getByText('0', { exact: true })).toBeVisible()
   await toggle.click()
   await expect(table).toBeVisible()
+  expect(await motion.jsonValue()).toEqual(['closing', 'opening'])
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const split = section.locator('[data-control-group]').filter({ has: page.getByRole('button', { name: 'Create', exact: true }) })
   const more = split.getByRole('button', { name: 'More relation actions' })
   await toggle.blur()
