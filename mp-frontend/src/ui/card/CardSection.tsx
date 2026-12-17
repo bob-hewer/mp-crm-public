@@ -36,18 +36,22 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const [name, change] = useState<string>()
   const width = actions ? 'min-w-0 grow basis-32' : 'shrink-0'
   const frame = controlProps(appearance, 'button')
+  const ink = accent ? 'text-(color:--section-ink)!' : 'text-content!'
   const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
-    ${textClasses(sectionHeading)} font-bold! leading-normal! text-content!`
+    ${textClasses(sectionHeading)} font-bold! leading-normal! ${ink}`
   const minHeight = height ?? 'var(--spacing-control-sm)'
   const standalone = thread === 'column'
   const open = standalone || disclosure?.open
   const animate = !standalone && (disclosure || thread)
   const arrow = 'group-aria-expanded/section:rotate-90' +
     (animate ? ' motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out' : '')
-  const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
+  const counter = count != null && <span className={`shrink-0 text-sm font-normal tabular-nums ${accent ? ink : 'text-muted'}`}>
+    {count}
+  </span>
   const caption = <button type="button" aria-description={edit?.move?.label}
     className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}
     onClick={() => change(title)}>{title}</button>
+  const hover = accent ? '' : dark ? 'hover:text-white!' : 'hover:text-content/85!'
   const heading = standalone ? (
     <h3 className={`flex items-center bg-elevated px-3 ${textClasses(sectionHeading)}`}
       style={{ minHeight }}>{title}</h3>
@@ -84,9 +88,9 @@ export function CardSection({ title, children, height, color, dark, expanded, th
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
+          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${hover}`}
           style={{ minHeight }}
-          leading={<IconChevronRight stroke={2.5} className={'text-content ' + arrow} />} />
+          leading={<IconChevronRight stroke={2.5} className={arrow} />} />
       } />
       {counter}
     </h3>
@@ -100,6 +104,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
         (open === false ? 'rounded-lg' : 'rounded-t-lg')}
         style={accent ? {
           '--section-accent': accent,
+          '--section-ink': 'color-mix(in srgb, var(--section-accent) 40%, var(--color-content))',
           backgroundColor: 'color-mix(in srgb, var(--section-accent) 18%, var(--color-surface))',
         } as CSSProperties : undefined}>
         {heading}

@@ -52,15 +52,19 @@ export type RelationTableSlot = (props: {
 
 // Only the button sits above the section's stretched disclosure target.
 // The count and unused space in the heading still toggle the section.
+// Fade a fixed stroke separately so the button's shadow transition cannot
+// clear the border midway through a hover.
 export function RelationTableCount({ count, dark, expandLabel, disabled, onExpand }: {
   count: ReactNode; dark: boolean; expandLabel: string; disabled?: boolean; onExpand: () => void
 }) {
   return <span className="flex items-center gap-1">
     <span>{count}</span>
-    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, dark, variant: 'outline', size: 'sm', tone: 'content' }}
-      className="group/expand relative shrink-0 bg-transparent! inset-ring-current/20! hover:inset-ring-current/30!
-        opacity-0 group-hover/card-section:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-      style={{ color: 'color-mix(in srgb, var(--section-accent, var(--color-content)) 40%, var(--color-content))' }}
+    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'xs', tone: 'content' }}
+      className="group/expand relative shrink-0 bg-transparent! opacity-0 group-hover/card-section:opacity-100
+        focus-visible:opacity-100 [@media(hover:none)]:opacity-100 after:pointer-events-none after:absolute
+        after:inset-0 after:rounded-[inherit] after:border after:border-current after:opacity-0
+        not-data-disabled:hover:after:opacity-30 motion-safe:after:transition-opacity"
+      style={{ color: 'var(--section-ink, var(--color-content))' }}
       iconOnly leading={<IconArrowsMaximize className="-translate-y-px opacity-65 group-hover/expand:opacity-80
         motion-safe:transition-opacity motion-safe:duration-150" />}
       label={expandLabel} disabled={disabled} onClick={onExpand} />

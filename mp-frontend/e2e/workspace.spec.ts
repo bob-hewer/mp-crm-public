@@ -1700,6 +1700,8 @@ test('dragging a whole section retains the fields, disclosure and color on its h
   const heading = first.locator('[data-section-heading]')
   const shade = (node: Element) => getComputedStyle(node).backgroundColor
   const initial = await heading.evaluate(shade)
+  const caption = heading.getByRole('heading').getByRole('button', { name: 'Summary' })
+  const neutral = await caption.evaluate(element => getComputedStyle(element).color)
   const body = await first.locator('[data-widget]').evaluate(shade)
   async function palette() {
     await first.locator('[data-layout-menu=section]').click()
@@ -1711,7 +1713,8 @@ test('dragging a whole section retains the fields, disclosure and color on its h
   const color = await heading.evaluate(shade)
   expect(color).not.toBe(initial)
   expect(await first.locator('[data-widget]').evaluate(shade)).toBe(body)
-  const caption = heading.getByRole('heading').getByRole('button', { name: 'Summary' })
+  await expect(caption).not.toHaveCSS('color', neutral)
+  await expectTintedHeading(caption)
   await expect(heading.locator('.tabler-icon-grip-vertical')).toHaveCount(0)
   await expect(caption).toHaveCSS('cursor', 'grab')
   await caption.press('Enter')
@@ -4638,6 +4641,26 @@ const peopleField = {
   ],
 }
 
+async function expectTintedHeading(title: Locator) {
+  const ratio = await title.evaluate(element => {
+    const pixel = document.createElement('canvas').getContext('2d')!
+    function luminance(color: string) {
+      pixel.fillStyle = color
+      pixel.fillRect(0, 0, 1, 1)
+      const [r, g, b] = Array.from(pixel.getImageData(0, 0, 1, 1).data, value => {
+        const channel = value / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const header = element.closest('[data-section-heading]')!
+    const ink = luminance(getComputedStyle(element).color)
+    const fill = luminance(getComputedStyle(header).backgroundColor)
+    return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05)
+  })
+  expect(ratio).toBeGreaterThanOrEqual(4.5)
+}
+
 async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
   const icon = button.locator('svg')
   await expect(button).toHaveCSS('opacity', '0')
@@ -4645,17 +4668,33 @@ async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
   await toggle.hover()
   await expect(button).toHaveCSS('opacity', '1')
   await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  await expect(button).toHaveCSS('--border-width-action', '1px')
+  expect([bounds.width, bounds.height]).toEqual([24, 24])
+  const border = () => button.evaluate(element => getComputedStyle(element, '::after').opacity)
+  await expect.poll(border).toBe('0')
   await expect(icon).toHaveCSS('opacity', '0.65')
   const glyph = (await icon.boundingBox())!
   expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
-  const outline = await button.evaluate(element => getComputedStyle(element).boxShadow)
-  const color = await icon.evaluate(element => getComputedStyle(element).color)
+  expect([glyph.width, glyph.height]).toEqual([14, 14])
+  await expectTintedHeading(toggle)
+  const color = await toggle.evaluate(element => getComputedStyle(element).color)
+  await expect(icon).toHaveCSS('color', color)
+
   await button.hover()
+  const frames = await button.evaluate(async element => {
+    const samples = []
+    do {
+      await new Promise(requestAnimationFrame)
+      samples.push(Number(getComputedStyle(element, '::after').opacity))
+    } while (element.getAnimations({ subtree: true }).some(animation => animation.playState === 'running'))
+    return samples
+  })
+  expect(frames.at(-1)).toBe(0.3)
+  expect(frames).toEqual([...frames].sort((a, b) => a - b))
   await expect(icon).toHaveCSS('opacity', '0.8')
   await expect(icon).toHaveCSS('color', color)
-  await expect(button).not.toHaveCSS('box-shadow', outline)
   await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await toggle.hover()
+  await expect.poll(border).toBe('0')
   expect(await button.boundingBox()).toEqual(bounds)
 }
 
