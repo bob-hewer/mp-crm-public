@@ -141,6 +141,12 @@ export function ViewTabList({
   const colors = pill && controlFrame({
     ...defaultAppearance, variant: subtle ? 'subtle' : 'solid', dark, tone: tone === 'neutral' ? 'content' : 'accent',
   }, 'button')
+  // Keep the selected pill close to its resting fill in either palette.
+  const pillHover = tone !== 'neutral'
+    ? 'group-has-[[aria-selected=true]:hover]/views:bg-action-hover-fill/(--opacity-action-hover-fill)'
+    : dark
+      ? 'group-has-[[aria-selected=true]:hover]/views:bg-[color-mix(in_srgb,var(--color-action-normal-fill)_70%,var(--color-action-hover-fill))]'
+      : 'group-has-[[aria-selected=true]:hover]/views:bg-[color-mix(in_srgb,var(--color-action-normal-fill)_70%,var(--color-surface))]'
   // Keep the add menu visible when a side card narrows the scrolling strip.
   const narrowBar = subtle
     ? '@max-[28rem]:h-auto @max-[28rem]:flex-wrap @max-[28rem]:gap-y-0'
@@ -171,7 +177,7 @@ export function ViewTabList({
           the tab carry its fill, then measure the indicator in its new slot. */}
       {pill && !sorting && <Tabs.Indicator data-tab-pill="" className={`pointer-events-none absolute top-(--active-tab-top) left-0
         h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-md
-        ${subtle ? subtleFill + ' group-has-[[aria-selected=true]:hover]/views:bg-action-hover-fill/(--opacity-action-hover-fill)' : solidFill}
+        ${subtle ? subtleFill + ' ' + pillHover : solidFill}
         motion-safe:transition-[translate,width,background-color] motion-safe:duration-200 motion-safe:ease-out`} />}
       <TabVariant value={variant}>{children}</TabVariant>
     </Tabs.List>

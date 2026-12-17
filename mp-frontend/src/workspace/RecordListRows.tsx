@@ -52,6 +52,7 @@ export const initialAppearance: Appearance = { layout: 'twoLines', format: 'port
 type Source = Screen & Appearance & {
   viewKey: string
   galleryPanel?: { open: boolean; width: number }
+  openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
   pageKey?: string
   onVisibleOrder?: (ids: string[]) => void
@@ -289,7 +290,7 @@ function Page(props: Props) {
               {checkbox(props, row, title)}
             </div>
             return <GalleryCard key={row.id} title={title} mode={preview?.mode} coverFormat={format}
-              onOpen={() => open(row.id)} action={selectionSlot}
+              current={row.id === props.openRecordId} onOpen={() => open(row.id)} action={selectionSlot}
               image={avatar && <ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)" avatar={avatar} />}
               fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({
                 key: name, label: label(name, schema.fields[name]), value: value(props, row, name),

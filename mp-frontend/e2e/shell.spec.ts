@@ -503,6 +503,34 @@ async function editView(page: Page, name: string) {
   await expect(page.getByRole('dialog', { name: 'Настройки представления' })).toBeVisible()
 }
 
+test('active view tabs keep a softer hover than the raised control color in both themes', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const tabs = viewTabs(page)
+  const indicator = tabs.locator('[data-tab-pill]')
+  for (const dark of [false, true]) {
+    if (dark) {
+      await page.getByRole('button', { name: 'Открыть настройки макета' }).click()
+      await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+    }
+    const selected = tabs.getByRole('tab', { selected: true })
+    await viewTab(page, 'Список').hover()
+    const fill = () => indicator.evaluate(el => {
+      // Read pixels in sRGB regardless of the theme's CSS color notation.
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.fillStyle = getComputedStyle(el).backgroundColor
+      ctx.fillRect(0, 0, 1, 1)
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+    })
+    const rest = await fill()
+    await selected.hover()
+    const active = await fill()
+    const delta = active.slice(0, 3).map((channel, i) => channel - rest[i])
+    expect(delta.every(change => change > 0 && change < 12)).toBe(true)
+    expect(active[3]).toBe(255)
+    await expect(selected.locator('..')).toHaveCSS('background-color', transparent)
+  }
+})
+
 test('CRM view tabs share a single trailing menu and switch the same records with mouse or keyboard', async ({ page }) => {
   const tabs = viewTabs(page)
   const settings = button(tabs, 'Настройки представления')

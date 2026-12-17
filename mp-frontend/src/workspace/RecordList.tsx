@@ -79,6 +79,7 @@ type Props = Screen & {
   onConfigure?: () => void
   kanbanWidth?: number
   panelOpen?: boolean
+  openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
   preferences?: WorkspacePreferences
 }
@@ -527,7 +528,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
       {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
-          listPane={props.listPane}
+          listPane={props.listPane} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
           {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}

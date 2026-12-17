@@ -42,16 +42,20 @@ export function RecordCard({ title, color, subtitle, reference, action, summary,
 type Detail = { key: string; label: string; value: ReactNode }
 
 type GalleryProps = Pick<CardProps, 'title' | 'action' | 'onOpen'> & {
+  current?: boolean
   image?: ReactNode
   mode?: 'avatar' | 'cover'
   coverFormat?: CoverFormat
   fields: readonly Detail[]
 }
 
-export function GalleryCard({ title, action, image, mode, coverFormat, fields, onOpen }: GalleryProps) {
+export function GalleryCard({ title, action, current, image, mode, coverFormat, fields, onOpen }: GalleryProps) {
+  // The theme can hide card borders. An inset outline survives that setting
+  // without changing the tile's dimensions when the record opens.
   return (
-    <article className={`relative flex min-w-0 flex-col overflow-hidden rounded-lg border-card border-outline
-      bg-surface hover:border-control-border focus-within:border-accent ${colorTransition}`}>
+    <article aria-current={current || undefined}
+      className={`relative flex min-w-0 flex-col overflow-hidden rounded-lg border-card bg-surface hover:bg-record-hover
+        ${current ? 'border-accent outline-2 -outline-offset-2 outline-accent' : 'border-outline focus-within:border-accent'} ${colorTransition}`}>
       {mode && image && <div data-image-mode={mode} className={`relative shrink-0 overflow-hidden bg-elevated ${mode === 'cover'
         ? coverAspect(coverFormat) : 'mx-auto mt-4 size-28 rounded-full'}`}>
         <div className="absolute inset-0 [&_img]:size-full [&_img]:object-cover">{image}</div>
