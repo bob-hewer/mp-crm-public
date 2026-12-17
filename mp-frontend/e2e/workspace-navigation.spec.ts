@@ -71,7 +71,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await page.goto('/crm/Order')
   const menu = page.locator('[data-shell=menu]')
   const logo = menu.locator('[data-shell=logo]')
-  const layout = page.locator('[data-shell=layout] [data-layout-actions]')
+  const layout = menu.locator('[data-shell=layout]')
   const cancel = layout.getByRole('button', { name: 'Cancel' })
   const save = layout.getByRole('button', { name: 'Save' })
   const button = (name: string) => menu.getByRole('button', { name, exact: true })
@@ -85,13 +85,30 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const reportActions = button('More · Reports')
   const nameInput = menu.getByRole('textbox', { name: 'Menu label', exact: true })
   const shown = (action: Locator) => action.evaluate(node => node.checkVisibility({ checkOpacity: true }))
-  const geometry = () => Promise.all([menu, objects.getByRole('heading'), order, button('Customer')].map(row => row.boundingBox()))
+  const avatar = button('User menu')
+  const views = page.locator('[data-shell=views]')
+  const geometry = (rows = [objects.getByRole('heading'), order, button('Customer')]) =>
+    Promise.all([menu, avatar, views, ...rows].map(row => row.boundingBox()))
+  async function checkMenuEnd() {
+    const viewport = page.viewportSize()!
+    await page.setViewportSize({ ...viewport, height: 260 })
+    const nav = menu.getByRole('navigation')
+    await nav.evaluate(node => { node.scrollTop = node.scrollHeight })
+    const last = (await nav.getByRole('button').last().boundingBox())!
+    expect(last.y + last.height).toBeLessThan((await layout.boundingBox())!.y)
+    await page.setViewportSize(viewport)
+  }
   async function edit() {
     const account = await openUserMenu(page)
     await account.getByRole('button', { name: 'Layout settings' }).click()
     await expect(cancel).toBeVisible()
     await expect(save).toBeVisible()
-    await expect(menu.locator('[data-layout-actions]')).toHaveCount(0)
+    await expect(layout.getByRole('button')).toHaveCount(2)
+    const toolbar = (await layout.boundingBox())!
+    const sidebar = (await menu.boundingBox())!
+    expect(toolbar.y + toolbar.height).toBeLessThan((await avatar.boundingBox())!.y)
+    expect(toolbar.x).toBeGreaterThanOrEqual(sidebar.x)
+    expect(toolbar.x + toolbar.width).toBeLessThanOrEqual(sidebar.x + sidebar.width)
     await expect(page).toHaveURL(/\/crm\/Order$/)
   }
   async function addNamed(trigger: Locator, kind: 'Section' | 'Folder', label: string, finish: 'Enter' | 'Escape' | 'blur' = 'Enter') {
@@ -119,6 +136,8 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await page.mouse.move(0, 0)
   for (const action of [save, cancel]) await expect.poll(() => shown(action)).toBe(true)
   expect(await geometry()).toEqual(initial)
+  expect((await cancel.boundingBox())!.y).toBe((await save.boundingBox())!.y)
+  await checkMenuEnd()
   await expect.poll(() => shown(add)).toBe(false)
   await expect.poll(() => shown(more)).toBe(false)
   await objects.getByRole('heading').hover()
@@ -276,6 +295,13 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(button('User')).toHaveCount(0)
   await button('Collapse menu').click()
   await expect(reports.getByRole('separator').locator('div')).toBeVisible()
+  const collapsed = await geometry([folder])
+  await edit()
+  expect(await geometry([folder])).toEqual(collapsed)
+  expect((await cancel.boundingBox())!.y).toBeLessThan((await save.boundingBox())!.y)
+  await checkMenuEnd()
+  await cancel.click()
+  await expect(layout).toHaveCount(0)
   await button('Expand menu').click()
   await folder.click()
   await expect(folder).toHaveAttribute('aria-expanded', 'false')

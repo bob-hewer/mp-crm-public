@@ -22,7 +22,6 @@ type Props = {
   label: string
   enabled: boolean
   dark: boolean
-  expand: () => void
 }
 
 type Draft = {
@@ -39,7 +38,7 @@ function parseNavigation(data?: WorkspaceSnapshot) {
 
 const disclosures = z.record(z.string(), z.boolean())
 
-export function useNavigation({ preferences, items, current, go, iconFor, label, enabled, dark, expand }: Props) {
+export function useNavigation({ preferences, items, current, go, iconFor, label, enabled, dark }: Props) {
   const { i18n, t, problem } = useLabels(dark)
   const { read, save } = preferences
   const data = read.data
@@ -75,7 +74,6 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
     const source = parseNavigation(base)
     fail(undefined)
     update({ base, rows: source.data ?? [], folders: {} })
-    expand()
   }
   function change(rows: NavigationEntry[], reset = false) {
     update(previous => {

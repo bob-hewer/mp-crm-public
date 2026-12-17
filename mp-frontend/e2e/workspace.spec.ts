@@ -34,15 +34,14 @@ async function filterView(page: Page, text: string) {
 
 const layoutActions = (page: Page) => page.locator('[data-shell=layout] [data-layout-actions]')
 
-// The workspace toolbar moves the panel down. Its contents keep their positions inside the panel.
+// Entering layout mode must preserve the screen coordinates of the card contents.
 function cardGeometry(items: Locator, measure: 'box' | 'text' = 'box') {
   return items.evaluateAll((nodes, mode) => nodes.map(node => {
-    const panel = node.closest('[data-record-panel]')!.getBoundingClientRect()
     const target = mode === 'text' ? document.createRange() : node
     if (target instanceof Range) target.selectNodeContents(node.lastChild!)
     if (!target.getClientRects().length) return null
     const { x, y, width, height } = target.getBoundingClientRect()
-    return { x: x - panel.x, y: y - panel.y, width, height }
+    return { x, y, width, height }
   }), measure)
 }
 
@@ -1243,14 +1242,14 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   const field = card.locator('[data-field-type=short_text]').first()
   await expect(field).toBeVisible()
   const before = await cardGeometry(field)
+  const bounds = await card.boundingBox()
   await card.getByRole('button', { name: 'Tab options' }).click()
   await page.getByRole('menuitem', { name: 'Layout settings' }).click()
   await expect(card.locator('[data-layout-menu=main]')).toBeVisible()
   await expect(layoutActions(page)).toBeVisible()
   await expect(card.locator('[data-layout-actions]')).toHaveCount(0)
-  const header = (await page.locator('[data-shell=layout]').boundingBox())!
-  expect(header.y).toBe(0)
-  expect((await card.boundingBox())!.y).toBe(header.height)
+  expect(await card.boundingBox()).toEqual(bounds)
+  await expect(page.locator('[data-shell=menu] [data-shell=layout]')).toBeVisible()
   await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Add · Objects' })).toHaveCount(1)
   expect(await cardGeometry(field)).toEqual(before)
   await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
@@ -2242,7 +2241,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   const menu = page.locator('[data-shell=menu]')
   const separator = menu.getByRole('group', { name: 'Objects' }).getByRole('separator')
   async function addSeparator() {
-    await expect(menu.locator('[data-layout-actions]')).toHaveCount(0)
+    await expect(menu.locator('[data-layout-actions]')).toBeVisible()
     await menu.getByRole('button', { name: 'Add · Objects' }).click()
     await page.getByRole('menuitem', { name: 'Add separator' }).click()
   }

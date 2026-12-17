@@ -50,7 +50,12 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
-  account: { name: string; avatar?: AvatarValue; content: (close: () => void) => ReactNode }
+  account: {
+    name: string
+    avatar?: AvatarValue
+    content: (close: () => void) => ReactNode
+    toolbar?: ReactNode
+  }
   sizes: ShellSettingsValue['sizes']
   collapsed: boolean
   setCollapsed: (collapsed: boolean) => void
@@ -104,7 +109,7 @@ export function ShellSidebar({
         className="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize touch-none" />}>
       <aside data-shell="menu" id={menuId} aria-label={t('sidebar')}
         style={drag === undefined ? undefined : { width }}
-        className={`relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
+        className={`group/sidebar relative z-10 flex h-full max-w-[calc(100dvw-var(--shell-rail))] shrink-0 flex-col bg-(--shell-menu-bg) text-(color:--shell-menu-text)
           shadow-[4px_0_8px_-4px] ${dark ? 'shadow-black/25' : 'shadow-black/15'}
           ${compact ? 'w-(--shell-compact)' : 'w-(--shell-menu)'}`}>
         <div data-shell="logo" className={`@container flex h-(--shell-rail) shrink-0 items-center ${compact ? 'flex-col justify-center' : 'justify-between gap-2 ps-5 pe-3'}`}>
@@ -121,7 +126,11 @@ export function ShellSidebar({
             </Button>
           } />
         </div>
-        <MenuDrag groups={groups} compact={compact} className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact ? 'px-1' : 'px-3'}`} label={t('sidebar')}>
+        {/* Let the last menu item scroll clear of the floating actions. */}
+        <MenuDrag groups={groups} compact={compact} label={t('sidebar')}
+          className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact
+            ? 'px-1 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-20 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-20'
+            : 'px-3 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-12 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-12'}`}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
             {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1">
               <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`min-w-0 truncate px-2 text-xs font-semibold text-muted ${group.actions
@@ -214,9 +223,14 @@ export function ShellSidebar({
             </div>
           </div>)}
         </MenuDrag>
-        <ShellAction action="account" t={t} avatar={account.avatar} sidebar={{ name: account.name, compact }}>
-          {account.content}
-        </ShellAction>
+        <div className="@container relative flex shrink-0 flex-col">
+          <div data-shell="toolbar" className={`absolute bottom-full z-10 mb-2 w-fit empty:hidden ${compact ? 'self-center' : 'start-3'}`}>
+            {account.toolbar}
+          </div>
+          <ShellAction action="account" t={t} avatar={account.avatar} sidebar={{ name: account.name, compact }}>
+            {account.content}
+          </ShellAction>
+        </div>
       </aside>
     </Resizable>
   )

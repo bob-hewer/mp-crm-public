@@ -3,6 +3,7 @@ import { IconArrowBackUp, IconCheck, IconLayoutDashboard } from '@tabler/icons-r
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import type { AvatarValue } from '../ui/ControlAvatar'
+import { popupSurface } from '../ui/control-portal'
 import { profileAction, ShellAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useLabels } from './runtime'
@@ -59,7 +60,7 @@ export function WorkspaceLayouts({ admin, csrfToken, navigation, ...props }: Pro
         finish()
         return true
       } catch {
-        // The global header reports the failed publication even if the
+        // The workspace reports the failed publication even if the
         // edited card has since closed. Successful documents stay saved.
         return false
       } finally {
@@ -102,27 +103,23 @@ export function LayoutCommandsProvider({ children, avatar, suspended, workspace 
   </Register.Provider>
 }
 
-export function LayoutHeader({ dark }: { dark: boolean }) {
+export function LayoutToolbar({ dark }: { dark: boolean }) {
   const { commands } = useContext(Current)
   const layouts = useContext(LayoutDraftsContext)
   const { t, problem } = useLabels(dark)
   if (commands?.host !== 'panel' || !commands.editing) return null
-  return <header data-shell="layout" className="flex shrink-0 items-center justify-between gap-2 border-b border-divider bg-page px-2.5 py-1.5">
-    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-      <IconLayoutDashboard className="size-icon-sm shrink-0" aria-hidden />
-      <span className="truncate">{t('layoutSettings')}</span>
-    </span>
+  return <div data-shell="layout" role="group" aria-label={t('layoutSettings')} className={`rounded-lg p-1 ${popupSurface}`}>
     {layouts && (!layouts.valid || layouts.publish.isError) && <Alert dark={dark} tone="error"
       title={layouts.publish.isError ? problem(layouts.publish.error) : t('layoutInvalid')} />}
     <LayoutActions dark={dark} />
-  </header>
+  </div>
 }
 
 export function useLayoutCommands(commands?: Commands) {
   const register = useContext(Register)
   const active = useContext(Current).commands
   const host = useContext(LayoutCommandHost)
-  // Only header state needs to propagate. Each click uses the latest committed
+  // Only button state needs to propagate. Each click uses the latest committed
   // working copy even if a drag or rename left the button states unchanged.
   const latest = useRef(commands)
   useLayoutEffect(() => { latest.current = commands })
@@ -166,9 +163,11 @@ export function LayoutActions({ dark }: { dark: boolean }) {
       </ShellAction>
     </div>
   ) : null
-  // Keep the header on one line when only the navigation and icon actions fit.
-  const compact = '@min-[24rem]:[&>span]:hidden @max-[24rem]:w-control-xs @max-[24rem]:gap-0! @max-[24rem]:px-0! @max-[24rem]:text-[0px]!'
-  return <div data-layout-actions="" className="flex shrink-0 items-center gap-1">
+  // Dialog actions share the header with record navigation. The sidebar has its own width.
+  const compact = host === 'dialog'
+    ? '@min-[24rem]:[&>span]:hidden @max-[24rem]:w-control-xs @max-[24rem]:gap-0! @max-[24rem]:px-0! @max-[24rem]:text-[0px]!'
+    : '@min-[13rem]:[&>span]:hidden @max-[13rem]:w-control-sm @max-[13rem]:gap-0! @max-[13rem]:px-0! @max-[13rem]:text-[0px]!'
+  return <div data-layout-actions="" className={`flex shrink-0 items-center gap-1 ${host === 'panel' ? '@max-[6rem]:flex-col' : ''}`}>
     <ButtonControl label={labels('cancel')} leading={<IconArrowBackUp />} className={compact} appearance={action}
       disabled={commands.disabled} onClick={commands.cancel} />
     <ButtonControl label={labels('save')} leading={<IconCheck />} className={compact} appearance={primary}

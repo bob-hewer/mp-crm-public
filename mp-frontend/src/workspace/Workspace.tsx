@@ -39,7 +39,7 @@ import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
-import { LayoutHeader, LayoutSettings, WorkspaceLayouts } from './layout-commands'
+import { LayoutSettings, LayoutToolbar, WorkspaceLayouts } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -252,7 +252,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   })
   const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'),
-    enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark, expand: () => menu.setCollapsed(false) })
+    enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
 
@@ -471,10 +471,10 @@ function WorkspaceContent({ session, appearance }: Props) {
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
         setWidth,
         account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
+          toolbar: <LayoutToolbar dark={dark} />,
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
-      <LayoutHeader dark={dark} />
       <h1 className="sr-only" aria-current="page">{pageTitle}</h1>
       {inTasks && taskNavigation.content}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}

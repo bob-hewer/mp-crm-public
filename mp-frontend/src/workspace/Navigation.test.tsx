@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { WorkspaceLayouts, LayoutHeader, LayoutSettings } from './layout-commands'
+import { WorkspaceLayouts, LayoutSettings, LayoutToolbar } from './layout-commands'
 import { useNavigation } from './navigation'
 import { useWorkspacePreferences } from './preferences'
 
@@ -26,9 +26,9 @@ const snapshot = {
 function Workspace({ settings }: { settings: boolean }) {
   const preferences = useWorkspacePreferences('staff', 'csrf')
   const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
-    go: vi.fn(), label: 'Objects', enabled: true, dark: false, expand: vi.fn() })
+    go: vi.fn(), label: 'Objects', enabled: true, dark: false })
   return <WorkspaceLayouts admin csrfToken="csrf" navigation={menu.commands}>
-    {settings && <><LayoutSettings /><LayoutHeader dark={false} /></>}
+    {settings && <><LayoutSettings /><LayoutToolbar dark={false} /></>}
     {menu.error && <div role="alert">{menu.error}</div>}
     {menu.reload && <button onClick={menu.reload}>Reload</button>}
     {menu.groups.map(group => <section key={group.id}>
