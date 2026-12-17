@@ -376,6 +376,52 @@ test('card header context menu sets the current size and the personal default in
   await expectColumns(panel, 2)
 })
 
+test('the card snaps smoothly within 50 pixels while the pointer is held', async ({ page }) => {
+  await page.setViewportSize({ width: 2520, height: 980 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.locator('[data-record-panel]')
+  await expect(panel.getByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  await expect(panel).toHaveCSS('margin-inline-end', '0px')
+  const edge = (await panel.getByRole('separator', { name: 'Side panel width' }).boundingBox())!
+  const start = edge.x + edge.width / 2
+  const drag = (width: number) => page.mouse.move(start + 660 - width, edge.y + 120)
+  await drag(660)
+  await page.mouse.down()
+  await drag(680)
+  await expect(panel).toHaveCSS('width', '680px')
+  await drag(1254)
+  await expect(panel).toHaveCSS('width', '1254px')
+
+  // Hold the pointer still just inside the boundary. The last 50 px come from the animation.
+  const frames = await panel.evaluateHandle(element => {
+    const widths: number[] = []
+    function sample() {
+      const width = element.getBoundingClientRect().width
+      widths.push(width)
+      if (width < 1305) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+    return widths
+  })
+  await drag(1255)
+  await expectColumns(panel, 2)
+  expect((await frames.jsonValue()).some(width => width > 1255 && width < 1305)).toBe(true)
+  await frames.dispose()
+  await drag(1345)
+  await expectColumns(panel, 2)
+  await drag(1500)
+  await expect(panel).toHaveCSS('width', '1500px')
+  await drag(1900)
+  await expectColumns(panel, 3)
+  await drag(1355)
+  await expectColumns(panel, 2)
+  await drag(710)
+  await expectColumns(panel, 1)
+  await page.mouse.up()
+  await expectColumns(panel, 1)
+})
+
 test('the card snaps across three widths and remembers the chosen columns without losing the discussion draft', async ({ page }) => {
   const wide = { width: 2520, height: 980 }
   await page.setViewportSize(wide)

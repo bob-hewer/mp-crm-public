@@ -87,6 +87,20 @@ test('resizing keeps the 640px canvas plus 10px per side until constrained by th
   await expect(canvas).toHaveCSS('width', '1285px')
   expect((await modal.boundingBox())!.height).toBe(height)
   await expectCardInsets(modal, 2)
+
+  // Both edges move in a centred dialog. A 50 px pointer gap is 100 px in width.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const edge = (await modal.getByRole('separator', { name: 'Ширина боковой панели' }).boundingBox())!
+  const drag = (distance: number) => page.mouse.move(edge.x + edge.width / 2 + distance, edge.y + 120)
+  await drag(0)
+  await page.mouse.down()
+  await drag(271)
+  await expect(modal).toHaveCSS('width', '763px')
+  await drag(273)
+  await expect(modal).toHaveCSS('width', '660px')
+  expect(await canvas.evaluate(node => node.parentElement!.getAnimations().length)).toBe(0)
+  await page.mouse.up()
+  await expectCardInsets(modal)
 })
 
 test('keeps edits and favorites per record, including a two-line title and separate task controls', async ({ page }) => {

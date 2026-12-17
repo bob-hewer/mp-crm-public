@@ -17,8 +17,11 @@ import { TextareaControl } from '../ValueControls'
 import { workspaceSideInset } from '../workspace-spacing'
 import { panelInset, type CardLayout } from './card-layout'
 import {
-  CardColumnsContext, CardSizingContext, cardPanelWidth, fittingColumns, type CardColumns, type CardDefault, type useCardSize,
+  CardColumnsContext, CardSizingContext, cardPanelWidth, fittingColumns, nearestColumns,
+  type CardColumns, type CardDefault, type useCardSize,
 } from './card-columns'
+
+const snapDistance = 50
 
 type PanelProps = {
   label: string
@@ -37,7 +40,7 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   const panel = useRef<HTMLElement>(null)
   const [available, setAvailable] = useState(window.innerWidth)
   const [limit, setLimit] = useState<CardColumns>(3)
-  const [dragWidth, setDragWidth] = useState<number>()
+  const [drag, setDrag] = useState<{ pointer: number; snap?: number }>()
   const { modal } = layout
   useLayoutEffect(() => {
     // A docked card shares the work area with the sidebar. A dialog is
@@ -54,9 +57,25 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   const resting = preferred > maximum ? maximum : preferred
   const minWidth = Math.min(available, cardPanelWidth(layout, 1))
   const maxWidth = Math.min(available, cardPanelWidth(layout, maximum))
-  const width = Math.min(maxWidth, dragWidth ?? cardPanelWidth(layout, resting))
-  // While dragging, introduce a column only when it has room. On release
-  // finish the gesture at the nearest complete arrangement.
+  const width = Math.min(maxWidth, drag?.snap ?? drag?.pointer ?? cardPanelWidth(layout, resting))
+  // A centred dialog grows equally on both sides. Measure the 50 px zone
+  // at the dragged edge and keep the raw pointer independent of the frame.
+  const scale = modal ? 0.5 : 1
+  function resize(pointer: number) {
+    const target = cardPanelWidth(layout, nearestColumns(layout, pointer, maximum))
+    const inside = (value: number) => Math.abs(value - target) * scale <= snapDistance
+    // Follow the pointer immediately on pickup. Only latch on entering a
+    // zone, then hold until the pointer leaves it in either direction.
+    const snap = inside(pointer) && (drag?.snap === target || !inside(drag?.pointer ?? width)) ? target : undefined
+    if (snap !== drag?.snap && panel.current && !reduced) {
+      // The implicit end keyframe follows the live width, including when
+      // the user keeps dragging as the edge disengages.
+      panel.current.animate([{ offset: 0, width: getComputedStyle(panel.current).width }], {
+        duration: 150, easing: 'ease-out',
+      })
+    }
+    setDrag({ pointer, snap })
+  }
   const columns = fittingColumns(layout, width, maximum)
   const controls = useMemo(() => ({
     setLimit, defaultSize,
@@ -81,15 +100,15 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
     ...(modal ? { width: contentWidth, height: layout.modalHeight - 10 } : { width, paddingInline: workspaceSideInset }),
     '--card-content-width': contentWidth + 'px',
   }
-  const transition = dragWidth === undefined ? 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out' : ''
+  const transition = drag ? '' : 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out'
   return (
-    <Resizable axis="x" width={width} height={0} minConstraints={[minWidth, 0]}
-      maxConstraints={[maxWidth, 0]} resizeHandles={['w']} transformScale={modal ? 0.5 : 1}
-      onResizeStart={() => setDragWidth(width)}
-      onResize={(_, { size }) => setDragWidth(size.width)}
+    <Resizable axis="x" width={drag?.pointer ?? width} height={0} minConstraints={[minWidth, 0]}
+      maxConstraints={[maxWidth, 0]} resizeHandles={['w']} transformScale={scale}
+      onResizeStart={() => setDrag({ pointer: width })}
+      onResize={(_, { size }) => resize(size.width)}
       onResizeStop={(_, { size: final }) => {
-        setDragWidth(undefined)
-        const nearest = fittingColumns(layout, final.width + (layout.width + layout.gap) / 2, maximum)
+        setDrag(undefined)
+        const nearest = nearestColumns(layout, final.width, maximum)
         if (nearest !== resting) size.select(nearest)
       }}
       handle={<div role="separator" aria-controls={panelId} aria-label={resizeLabel} aria-orientation="vertical"

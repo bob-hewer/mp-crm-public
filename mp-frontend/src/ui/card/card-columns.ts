@@ -47,3 +47,9 @@ export function fittingColumns(layout: Measurements, available: number, limit: C
   if (limit >= 2 && available >= cardPanelWidth(layout, 2)) return 2
   return 1
 }
+
+// Adjacent arrangements differ by one column and one gap. Shifting the
+// thresholds by half that step gives the nearest available arrangement.
+export function nearestColumns(layout: Measurements, width: number, limit: CardColumns) {
+  return fittingColumns(layout, width + (layout.width + layout.gap) / 2, limit)
+}
