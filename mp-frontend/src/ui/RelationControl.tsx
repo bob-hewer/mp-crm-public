@@ -57,9 +57,12 @@ export function RelationTableCount({ count, dark, expandLabel, disabled, onExpan
 }) {
   return <span className="flex items-center gap-1">
     <span>{count}</span>
-    <ButtonControl data-expand-relation="" className="relative shrink-0"
-      appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm', tone: { palette: 'neutral', shade: 'black' } }}
-      iconOnly leading={<IconArrowsMaximize className="-translate-y-px text-content opacity-75" />}
+    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, dark, variant: 'outline', size: 'sm', tone: 'content' }}
+      className="group/expand relative shrink-0 bg-transparent! inset-ring-current/20! hover:inset-ring-current/30!
+        opacity-0 group-hover/card-section:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+      style={{ color: 'color-mix(in srgb, var(--section-accent, var(--color-content)) 40%, var(--color-content))' }}
+      iconOnly leading={<IconArrowsMaximize className="-translate-y-px opacity-65 group-hover/expand:opacity-80
+        motion-safe:transition-opacity motion-safe:duration-150" />}
       label={expandLabel} disabled={disabled} onClick={onExpand} />
   </span>
 }

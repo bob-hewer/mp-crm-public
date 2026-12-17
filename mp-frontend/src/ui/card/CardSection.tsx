@@ -4,7 +4,7 @@ import { colorAccent } from '../catalog-colors'
 import { ButtonControl } from '../ActionControls'
 import { textClasses, textStyles } from '../typography'
 import { controlProps, defaultAppearance, iconClass } from '../control-appearance'
-import { useState, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
+import { useState, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 import { sectionHeading } from './card-layout'
 
 export type SectionEdit = {
@@ -95,10 +95,13 @@ export function CardSection({ title, children, height, color, dark, expanded, th
     <Collapsible.Root render={<section />} defaultOpen={disclosure ? undefined : expanded}
       open={open} onOpenChange={disclosure?.change}
       aria-label={standalone ? title : undefined} data-thread={thread}
-      className={thread ? 'group/thread flex max-h-full min-h-0 flex-col' : undefined}>
+      className={thread ? 'group/thread flex max-h-full min-h-0 flex-col' : 'group/card-section'}>
       <div data-section-heading="" className={(actions ? 'flex min-w-0 flex-wrap items-center gap-1 ' : '') +
         (open === false ? 'rounded-lg' : 'rounded-t-lg')}
-        style={accent ? { backgroundColor: 'color-mix(in srgb, ' + accent + ' 18%, var(--color-surface))' } : undefined}>
+        style={accent ? {
+          '--section-accent': accent,
+          backgroundColor: 'color-mix(in srgb, var(--section-accent) 18%, var(--color-surface))',
+        } as CSSProperties : undefined}>
         {heading}
         {open !== false && actions}
       </div>
