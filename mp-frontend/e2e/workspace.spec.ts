@@ -4645,8 +4645,9 @@ async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
   const bounds = (await button.boundingBox())!
   const glyph = (await icon.boundingBox())!
   expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
-  await expect(button).toHaveCSS('--opacity-action-normal-fill', '10%')
-  await expect(button).toHaveCSS('--opacity-action-hover-fill', '15%')
+  await expect(button).toHaveCSS('--border-width-action', '0px')
+  await expect(button).toHaveCSS('--opacity-action-normal-fill', '0%')
+  await expect(button).toHaveCSS('--opacity-action-hover-fill', '10%')
   const background = await button.evaluate(element => getComputedStyle(element).backgroundColor)
   await button.hover()
   await expect(button).not.toHaveCSS('background-color', background)
