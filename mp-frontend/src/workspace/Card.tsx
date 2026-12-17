@@ -290,6 +290,21 @@ function CardSession(props: Props & {
     if (!presented) onEnter?.()
     if (presented !== 'ready') setPresented(row && !waiting ? 'ready' : 'recovery')
   }, [leaving, preparing, presented, onReady, onEnter, id, row, waiting])
+  // A view is a deliberate opening of a visible, authorized card. Live
+  // refreshes, resizing and retries must never launch a second workflow.
+  const observed = useRef(false)
+  const { mutate: observe, error: observeError } = useMutation({
+    ...quiet, retry: 1,
+    mutationFn: (idempotencyKey: string) => request('records/' + object + '/' + id + '/view', {
+      method: 'POST', csrfToken, idempotencyKey,
+    }),
+  })
+  const visible = presented === 'ready' && !props.covered && !leaving && !draft && !failed && !!snapshot && !!currentGrants
+  useEffect(() => {
+    if (!visible || observed.current) return
+    observed.current = true
+    if (schema.observeView) observe(crypto.randomUUID())
+  }, [visible, schema.observeView, observe])
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
@@ -377,6 +392,7 @@ function CardSession(props: Props & {
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
+      {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}

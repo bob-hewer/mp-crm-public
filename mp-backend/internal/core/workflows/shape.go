@@ -1,9 +1,11 @@
 package workflows
 
 import (
+	"math"
 	"slices"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -15,8 +17,8 @@ func (d Definition) ValidateDraft() error {
 	if !slices.Contains([]string{"", "object", "record", "selection"}, d.Scope) {
 		return bad("scope")
 	}
-	if d.Nodes == nil || len(d.Nodes) > MaxNodes {
-		return bad("nodes")
+	if !d.TriggerPosition.valid() {
+		return bad("triggerPosition")
 	}
 	if !validParams(d.Parameters) {
 		return bad("parameters")
@@ -44,26 +46,67 @@ func (d Definition) ValidateDraft() error {
 	if key := d.Trigger.WebhookKey; key != "" && !records.ValidID(key) {
 		return bad("trigger.webhookKey")
 	}
-	for _, event := range d.Trigger.Events {
-		if !slices.Contains([]string{"create", "update", "restore", "delete"}, event) && !(d.Object == "Task" && slices.Contains([]string{"task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled"}, event)) {
-			return bad("trigger.events")
-		}
+	if issue := d.Trigger.draftIssue(d.Object); issue != "" {
+		return bad("trigger." + issue)
 	}
 	if d.Compensation != "" && !ValidName(d.Compensation) {
 		return bad("compensation")
 	}
-	for id, n := range d.Nodes {
-		if !ValidName(id) {
+	return (Graph{Start: d.Start, Nodes: d.Nodes}).checkShape(map[string]bool{}, 0)
+}
+
+func (p *Position) valid() bool {
+	return p == nil || !(math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) || math.IsNaN(p.X) || math.IsNaN(p.Y))
+}
+
+func (g Graph) checkShape(seen map[string]bool, depth int) error {
+	if g.Nodes == nil || len(seen)+len(g.Nodes) > MaxNodes || depth >= MaxDepth {
+		return &Issue{Input: "nodes"}
+	}
+	for id := range g.Nodes {
+		if !ValidName(id) || seen[id] {
 			return &Issue{Node: id, Input: "key"}
 		}
+		seen[id] = true
+	}
+	for id, n := range g.Nodes {
 		if field := n.draftIssue(); field != "" {
 			return &Issue{Node: id, Input: field}
+		}
+		if n.Body != nil {
+			if n.Kind != "foreach" || n.Process != "" || len(n.With) > 0 {
+				return &Issue{Node: id, Input: "body"}
+			}
+			if err := n.Body.checkShape(seen, depth+1); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 func (n Node) draftIssue() string {
+	if n.Mode != "" && (n.Kind != "call" || n.Mode != "inputs" && n.Mode != "context" || n.Mode == "context" && len(n.With) != 0) {
+		return "mode"
+	}
+	if n.Delivery != "" && (n.Kind != "form" || n.Delivery != "inline" && n.Delivery != "task") {
+		return "delivery"
+	}
+	if n.Task.Decision != "" && (n.Kind != "approval" || n.Task.Decision != "approve" && n.Task.Decision != "reject") {
+		return "task"
+	}
+	if n.Query != nil && (n.Kind != "read" || !n.Query.valid()) {
+		return "query"
+	}
+	if utf8.RuneCountInString(n.Label) > 120 {
+		return "label"
+	}
+	if !n.Position.valid() {
+		return "position"
+	}
+	if !n.Result.validOptional() || n.Kind != "end" && !n.Result.empty() {
+		return "result"
+	}
 	switch n.Kind {
 	case "read", "command", "compound-command", "condition", "call", "foreach", "http", "wait", "approval", "form", "end":
 	default:
@@ -90,6 +133,9 @@ func (n Node) draftIssue() string {
 	if !validParams(n.Form) {
 		return "form"
 	}
+	if n.Kind == "approval" && (n.Form["approved"].Kind != "" || n.Form["comment"].Kind != "") {
+		return "form"
+	}
 	if n.Kind != "form" && n.Kind != "approval" && n.Task != (Task{}) {
 		return "task"
 	}
@@ -106,6 +152,9 @@ func (n Node) draftIssue() string {
 	if !n.Test.validOptional() {
 		return "test"
 	}
+	if n.Condition != nil && (n.Kind != "condition" || !n.Test.empty() || !n.Condition.validDraft()) {
+		return "condition"
+	}
 	if !n.Items.validOptional() {
 		return "items"
 	}
@@ -115,17 +164,29 @@ func (n Node) draftIssue() string {
 	if !n.With.validDraft() {
 		return "with"
 	}
+	if n.HTTP != nil && (n.Kind != "http" || !n.HTTP.validDraft() || !n.HTTP.Body.empty() && len(n.With) != 0) {
+		return "http"
+	}
 	if n.Commands != nil && (len(n.Commands) == 0 || len(n.Commands) > 32) {
 		return "commands"
 	}
 	for _, cmd := range n.Commands {
 		switch cmd.Op {
-		case "create", "update", "delete", "transition", "link", "unlink":
+		case "create", "update", "delete", "restore", "transition", "link", "unlink":
 		default:
 			return "commands"
 		}
 		if !cmd.ID.validOptional() || !cmd.Version.validOptional() || !cmd.TargetID.validOptional() || !cmd.Values.validDraft() {
 			return "commands"
+		}
+		if cmd.MoveResponsible != nil && (n.Kind != "command" || !cmd.MovesTask() || !cmd.MoveResponsible.validOptional()) {
+			return "moveResponsible"
+		}
+		if src := cmd.TaskSource; src != nil {
+			if cmd.Object != "Task" || cmd.Op != "update" || !src.ListID.validOptional() || !src.BoardID.validOptional() ||
+				src.CRMObject != "" && (!src.ListID.empty() || !metadata.ValidObjectKey(src.CRMObject)) {
+				return "taskSource"
+			}
 		}
 	}
 	return ""

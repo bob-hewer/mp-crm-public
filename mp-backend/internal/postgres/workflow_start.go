@@ -57,6 +57,15 @@ func (t *recordTx) beginProcess(d process, f workflows.Frame, in launch) (workfl
 		return receipt, records.ErrConflict
 	}
 	f.Put("context.actor", "uuid", t.actor.SubjectID)
+	// An event or pipeline hook can start without fetching the record. Pin
+	// its version here, never when a worker resumes after a human answer.
+	if record, ok := f["context.id"].Data.(string); ok && f["context.version"].Data == nil {
+		var version int64
+		if err := t.QueryRow(t.ctx, "SELECT version FROM "+lifecycle+" WHERE id=$1", record).Scan(&version); err != nil {
+			return receipt, err
+		}
+		f.Put("context.version", "integer", version)
+	}
 	raw, err := json.Marshal(f)
 	if err != nil || len(raw) > workflows.MaxBytes {
 		return receipt, records.ErrInvalid
@@ -145,19 +154,22 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			return records.ErrReplayKeyConflict
 		}
 		f := d.InitialFrame()
-		if err := d.Parameters.Bind(f, "input", input.Values); err != nil {
-			return err
+		if input.InputBindings != nil && (p.KeyID != "" || mode == "webhook") {
+			return records.ErrInvalid
 		}
+		f.Put("context.actor", "uuid", t.actor.SubjectID)
 		if d.Scope != "record" && input.ID != "" || d.Scope != "selection" && input.IDs != nil {
 			return records.ErrInvalid
 		}
 		repo := &RecordRepository{transaction: t}
 		switch d.Scope {
 		case "record":
-			if _, err := repo.Get(ctx, p, d.Object, input.ID); err != nil {
+			row, err := repo.Get(ctx, p, d.Object, input.ID)
+			if err != nil {
 				return err
 			}
 			f.Put("context.id", "uuid", input.ID)
+			f.Put("context.version", "integer", row.Version)
 		case "selection":
 			if len(input.IDs) == 0 || !validRecordIDs(input.IDs) {
 				return records.ErrInvalid
@@ -170,6 +182,12 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 				return records.ErrForbidden
 			}
 			f.Put("context.ids", "uuid[]", input.IDs)
+		}
+		if err := d.Parameters.BindInput(f, input); err != nil {
+			return err
+		}
+		if err := t.checkWorkflowTargets(d.Parameters, f, "input"); err != nil {
+			return err
 		}
 		if mode == "preview" {
 			out = workflows.Receipt{Version: d.Version}

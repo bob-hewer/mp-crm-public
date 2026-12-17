@@ -26,6 +26,13 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
+		if p.KeyID == "" && canWrite {
+			processes, err := t.viewWorkflows(object)
+			if err != nil {
+				return err
+			}
+			view.ObserveView = len(processes) > 0
+		}
 		return t.describeRelated(&view, relatedFields)
 	})
 	if err != nil {

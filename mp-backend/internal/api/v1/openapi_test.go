@@ -221,6 +221,15 @@ func TestOpenAPIWorkflowContracts(t *testing.T) {
 		t.Fatal(key)
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
+	if params := objectAt(t, schemas, "WorkflowParameter", "properties"); len(params) != 2 || params["kind"] == nil || params["required"] == nil {
+		t.Fatal("integration summaries should contain only the binding kind and required flag", params)
+	}
+	run := objectAt(t, schemas, "WorkflowRun", "properties")
+	for _, name := range []string{"result", "root", "task", "approval", "delivery", "taskMove"} {
+		if run[name] != nil {
+			t.Errorf("browser-only property %s in API key run schema", name)
+		}
+	}
 	input := objectAt(t, schemas, "WorkflowInput")
 	ids := objectAt(t, input, "properties", "ids")
 	if ids["maxItems"] != float64(200) || ids["uniqueItems"] != true || input["additionalProperties"] != false ||

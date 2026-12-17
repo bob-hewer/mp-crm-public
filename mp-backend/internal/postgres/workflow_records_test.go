@@ -1,0 +1,301 @@
+package postgres
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/records"
+	wf "mpcrm/internal/core/workflows"
+)
+
+func TestWorkflowRecordVersionPinnedBeforeWorkerStarts(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Original"})
+	f.publish("rename", `{"label":"Rename","object":"Note","scope":"record","placements":["button"],"start":"change",
+	"nodes":{"change":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},
+	"version":{"ref":"context.version"},"values":{"name":{"literal":"Automatic"}}}]}}}`)
+	start := func(key string) string {
+		t.Helper()
+		run, err := f.StartWorkflow(ctx, f.admin, "rename", "run", wf.Input{ID: row.ID}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	stale := start("stale")
+	if _, err := f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": "Manual"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if f.run(stale).Status != "failed" || f.rows()[0].Values["name"] != "Manual" {
+		t.Fatal("a delayed command overwrote a newer record")
+	}
+	current := start("current")
+	f.drain()
+	if f.run(current).Status != "completed" || f.rows()[0].Values["name"] != "Automatic" {
+		t.Fatal("the current record version was not captured")
+	}
+}
+
+func TestWorkflowRestoreChecksVersionAndGrant(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, q}
+	actor := discussionMember(t, r, p, "reader@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	row := fCreate(t, r, p, "Note", map[string]any{"name": "Archived"})
+	if err := r.Delete(ctx, p, "Note", row.ID, row.Version); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := r.GetTrash(ctx, p, "Note", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.publish("recover", fmt.Sprintf(`{"label":"Recover","object":"Note","scope":"object","placements":["button"],
+	"parameters":{"version":{"kind":"integer","required":true}},"start":"recover","nodes":{
+	"recover":{"kind":"command","commands":[{"op":"restore","object":"Note","id":{"literal":"%s"},"version":{"ref":"input.version"}}],"next":"rename"},
+	"rename":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"recover.id"},"version":{"ref":"recover.version"},"values":{"name":{"literal":"Recovered"}}}],"next":"done"},
+	"done":{"kind":"end"}}}`, row.ID))
+	input := wf.Input{Values: map[string]any{"version": deleted.Version}}
+	if _, err := f.StartWorkflow(ctx, actor, "recover", "run", input, "denied"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("reader could start a restore", err)
+	}
+	stale, err := f.StartWorkflow(ctx, p, "recover", "run", wf.Input{Values: map[string]any{"version": row.Version}}, "stale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if run := f.run(stale.ID); run.Status != "failed" || run.Node != "recover" || len(f.rows()) != 0 {
+		t.Fatal("stale version must leave the record in the trash", run)
+	}
+	result, err := f.StartWorkflow(ctx, p, "recover", "run", input, "recover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if rows := f.rows(); f.run(result.ID).Status != "completed" || len(rows) != 1 || rows[0].ID != row.ID || rows[0].Values["name"] != "Recovered" {
+		t.Fatal(f.run(result.ID), rows)
+	}
+}
+
+func TestWorkflowTaskMoveChecksSourceAndBoardRules(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"settings":{"tasksEnabled":true}}`)}})
+	q, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r, pool, p, q}
+	list := fCreate(t, r, p, "TaskList", map[string]any{"name": "List"})
+	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Target", "requireOutcome": true})
+	task := fCreate(t, r, p, "Task", map[string]any{"name": "Task", "listId": list.ID})
+	move := func(key, source, status, want string) {
+		t.Helper()
+		f.publish(key, fmt.Sprintf(`{"label":"Move","object":"Task","scope":"record","placements":["button"],"start":"move","nodes":{
+		"move":{"kind":"command","commands":[{"op":"update","object":"Task","id":{"ref":"context.id"},"version":{"literal":%d},
+		"taskSource":%s,"values":{"boardId":{"literal":"%s"},"assigneeId":{"ref":"context.actor"},"status":{"literal":"%s"}}}],"next":"done"},
+		"done":{"kind":"end"}}}`, task.Version, source, board.ID, status))
+		run, err := f.StartWorkflow(ctx, p, key, "run", wf.Input{ID: task.ID}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		if result := f.run(run.ID); result.Status != want {
+			t.Fatal(key, result)
+		}
+		after, err := r.Get(ctx, p, "Task", task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want != "completed" && after.Version != task.Version {
+			t.Fatal("failed move changed the task", after)
+		}
+		if want == "completed" && (after.Values["boardId"] != board.ID || after.Values["assigneeId"] != p.SubjectID) {
+			t.Fatal("missing destination or assignee", after)
+		}
+		task = after
+	}
+	backlog := fmt.Sprintf(`{"listId":{"literal":"%s"},"boardId":{"literal":null}}`, list.ID)
+	move("wrongBoard", fmt.Sprintf(`{"boardId":{"literal":"%s"}}`, board.ID), "open", "failed")
+	move("missingOutcome", backlog, "completed", "waiting")
+	move("missingCRM", `{"crmObject":"Note"}`, "open", "failed")
+	move("fromBacklog", backlog, "open", "completed")
+	move("alreadyMoved", backlog, "open", "failed")
+	note := fCreate(t, r, p, "Note", map[string]any{"name": "Context"})
+	if err := r.TaskContext(ctx, p, task.ID, task.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	move("fromCRM", `{"crmObject":"Note"}`, "in_progress", "completed")
+	inbox, err := f.WorkflowInbox(ctx, p)
+	if err != nil || len(inbox) != 1 {
+		t.Fatal(inbox, err)
+	}
+	stale := inbox[0]
+	if err := f.RespondWorkflow(ctx, p, stale.ID, "answer", wf.Answer{Node: stale.Node, Values: map[string]any{"outcome": "Done"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if run := f.run(stale.ID); run.Status != "failed" {
+		t.Fatal("a response cannot bypass a stale version", run)
+	}
+}
+
+func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, q}
+	reviewer := discussionMember(t, r, p, "move-reviewer@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": reviewer.SubjectID}}})
+	for _, obj := range []string{"Task", "TaskBoard", "TaskType"} {
+		grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
+		if err := r.publishACL(ctx, p, obj, records.ObjectACL{Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeRow := func(obj string, values map[string]any) records.Row {
+		return fCreate(t, f.RecordRepository, f.admin, obj, values)
+	}
+	from := makeRow("TaskBoard", map[string]any{"name": "First"})
+	to := makeRow("TaskBoard", map[string]any{"name": "Second"})
+	old := makeRow("TaskType", map[string]any{"name": "Source only", "boardId": from.ID})
+	next := makeRow("TaskType", map[string]any{"name": "Delivery", "boardId": to.ID, "requireOutcome": true})
+	task := makeRow("Task", map[string]any{"name": "Review", "boardId": from.ID, "taskTypeId": old.ID, "assigneeId": f.admin.SubjectID})
+	f.publish("move", fmt.Sprintf(`{"label":"Move","object":"Task","scope":"record","placements":["button"],"start":"move","nodes":{
+	"move":{"kind":"command","commands":[{"op":"update","object":"Task","id":{"ref":"context.id"},"version":{"literal":%d},
+	"taskSource":{"boardId":{"literal":"%s"}},"moveResponsible":{"literal":"%s"},"values":{"boardId":{"literal":"%s"},"status":{"literal":"completed"}}}],"next":"done"},
+	"done":{"kind":"end"}}}`, task.Version, from.ID, reviewer.SubjectID, to.ID))
+	receipt, err := f.StartWorkflow(ctx, f.admin, "move", "run", wf.Input{ID: task.ID}, "move")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(field string) {
+		t.Helper()
+		f.drain()
+		run := f.run(receipt.ID)
+		if run.Status != "waiting" || run.TaskMove == nil || run.TaskMove.Field != field || !run.Form[field].Required {
+			t.Fatal("missing move form", run)
+		}
+		inbox, err := f.WorkflowInbox(ctx, reviewer)
+		if err != nil || len(inbox) != 1 || inbox[0].TaskMove == nil || *inbox[0].TaskMove != *run.TaskMove || !inbox[0].Form[field].Required {
+			t.Fatal("inbox", inbox, err)
+		}
+		if row, err := f.Get(ctx, f.admin, "Task", task.ID); err != nil || row.Version != task.Version {
+			t.Fatal("a wait committed a partial task change", row, err)
+		}
+	}
+	answer := func(field, value string, accept bool) {
+		t.Helper()
+		err := f.RespondWorkflow(ctx, reviewer, receipt.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{field: value}})
+		if accept && err != nil || !accept && !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("unexpected response", field, err)
+		}
+	}
+	check("taskTypeId")
+	if err := f.RespondWorkflow(ctx, f.admin, receipt.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"taskTypeId": next.ID}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("only the chosen reviewer may respond", err)
+	}
+	shared := makeRow("TaskType", map[string]any{"name": "Shared"})
+	available, err := f.Query(ctx, reviewer, "TaskType", records.Query{Filter: []byte(fmt.Sprintf(
+		`{"op":"or","args":[{"field":"board.name","op":"isNull"},{"field":"board","op":"has","value":"%s"}]}`, to.ID))})
+	if err != nil || len(available.Items) != 2 || available.Items[0].ID != next.ID && available.Items[1].ID != next.ID ||
+		available.Items[0].ID != shared.ID && available.Items[1].ID != shared.ID {
+		t.Fatal("board-compatible choices", available, err)
+	}
+	answer("taskTypeId", old.ID, false)
+	answer("taskTypeId", next.ID, true)
+	check("outcome")
+	answer("taskTypeId", next.ID, false)
+	answer("outcome", "   ", false)
+	answer("outcome", "Ready", true)
+	f.drain()
+	if run := f.run(receipt.ID); run.Status != "completed" || run.TaskMove != nil {
+		t.Fatal(run)
+	}
+	if row, err := f.Get(ctx, f.admin, "Task", task.ID); err != nil || row.Version != task.Version+1 ||
+		row.Values["taskTypeId"] != next.ID || row.Values["boardId"] != to.ID || row.Values["status"] != "completed" || row.Values["outcome"] != "Ready" {
+		t.Fatal(row, err)
+	}
+}
+
+func TestWorkflowReadRelationColumns(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
+	"fields":{"peer":{"type":"relation"},"markers":{"type":"relation_many"},"qty":{"type":"integer"}},
+	"relations":{"peer":{"targets":["Note"]},"markers":{"targets":["Note"]}}}`)}})
+	q, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r, pool, p, q}
+	a := fCreate(t, r, p, "Note", map[string]any{"name": "A", "qty": 1})
+	b := fCreate(t, r, p, "Note", map[string]any{"name": "B", "qty": 2})
+	card := fCreate(t, r, p, "Note", map[string]any{"name": "Card", "qty": 3, "peerId": a.ID, "markers": []any{map[string]any{"id": b.ID}}})
+	f.publish("relations", `{"label":"Read related notes","object":"Note","scope":"record","placements":["button"],"start":"card","nodes":{
+	"card":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["peer","markers"],"next":"page"},
+	"page":{"kind":"read","object":"Note","fields":["peer","markers"],"query":{"filter":{"field":"qty","op":"gt","value":2}},"next":"each"},
+	"each":{"kind":"foreach","items":{"ref":"page.items"},"limit":1,"body":{"start":"rename","nodes":{
+		"rename":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"loop.item.peer.id"},"version":{"literal":1},"values":{"name":{"literal":"Peer"}}}],"next":"nested"},
+		"nested":{"kind":"foreach","items":{"ref":"loop.item.markers.ids"},"limit":1,"body":{"start":"edit","nodes":{
+			"edit":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"loop.item"},"version":{"literal":1},"values":{"name":{"literal":"Marker"}}}]}
+		}}}
+	}},"next":"done"},"done":{"kind":"end","result":{"ref":"card.peer.id"}}}}`)
+	run, err := f.StartWorkflow(ctx, p, "relations", "run", wf.Input{ID: card.ID}, "edit-related")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if result := f.run(run.ID); result.Status != "completed" || result.Result != a.ID {
+		t.Fatal(result)
+	}
+	for id, expected := range map[string]string{a.ID: "Peer", b.ID: "Marker"} {
+		if row, err := r.Get(ctx, p, "Note", id); err != nil || row.Values["name"] != expected {
+			t.Fatal(row, err)
+		}
+	}
+}
+
+func TestWorkflowReadPageFeedsInlineLoop(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	for i := 1; i <= 6; i++ {
+		fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": fmt.Sprint(i), "qty": i})
+	}
+	f.publish("selectNotes", `{"label":"Select notes","object":"Note","scope":"object","placements":["button"],"start":"page","nodes":{
+	"page":{"kind":"read","object":"Note","fields":["name","qty"],"query":{"filter":{"field":"qty","op":"lt","value":6},"sort":[{"field":"qty","desc":true}],"offset":1,"limit":2},"next":"each"},
+	"each":{"kind":"foreach","items":{"ref":"page.items"},"limit":2,"body":{"start":"edit","nodes":{
+		"edit":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"loop.item.id"},"version":{"ref":"loop.item.version"},"values":{"qty":{"ref":"page.count"},"name":{"ref":"loop.item.name"}}}]}
+	}},"next":"done"},"done":{"kind":"end","result":{"ref":"page.total"}}}}`)
+	run, err := f.StartWorkflow(ctx, f.admin, "selectNotes", "run", wf.Input{}, "edit-page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if result := f.run(run.ID); result.Status != "completed" || fmt.Sprint(result.Result) != "5" {
+		t.Fatal(result)
+	}
+	for _, row := range f.rows() {
+		name := row.Values["name"].(string)
+		if name == "3" || name == "4" {
+			if row.Version != 2 || row.Values["qty"] != int64(2) {
+				t.Fatal("selected row", row)
+			}
+		} else if row.Version != 1 {
+			t.Fatal("unexpected update", row)
+		}
+	}
+}

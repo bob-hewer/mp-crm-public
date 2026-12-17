@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { IconArrowLeft, IconCheck, IconGripVertical, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute } from '@tabler/icons-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { IconArrowLeft, IconCheck, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute } from '@tabler/icons-react'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useLinkedCard } from './card-navigation'
@@ -15,17 +15,19 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog, type WorkflowSelection } from './Actions'
+import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog, workflowTaskTitle, type WorkflowSelection } from './Actions'
 import { Choice } from './BuilderFields'
 import { LaunchButton } from './WorkflowButton'
 import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowHistory } from './WorkflowHistory'
+import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
-import { quiet, type Screen, useSubject } from './runtime'
+import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import {
-  addNode, branching, catalog, draftSchema, graphProblem, newDraft, nextStepKey, removeNode, saveDefinition, stepGroups,
-  targets, triggerId, triggerKind, workflowKey, type Definition, type Draft, type Kind, type Target,
+  addNode, branching, canConnect, catalog, changeGraph, draftSchema, graphProblem, moveSteps, newDraft, nextStepKey,
+  removeNode, saveDefinition, stepGroups, stepLocations, targets, triggerId, triggerKind, workflowKey,
+  type Block, type Branch, type Definition, type Draft, type Point,
 } from './workflow-model'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
@@ -118,7 +120,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
   const current = tasks ? inbox : actions
   const [picked, pick] = useState<WorkflowSelection>()
   const rows: WorkflowSelection[] = tasks ? (inbox.data ?? []).filter(task => task.status === 'waiting')
-    .map(task => ({ title: task.task?.title || [task.process, task.node].join(' · '), task })) :
+    .map(task => ({ title: workflowTaskTitle(task, w) || [task.process, task.node].join(' · '), task })) :
     (actions.data ?? []).map(action => ({ title: action.label || action.key, action }))
   return <div className="grid gap-2">
     <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
@@ -148,6 +150,18 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
   </div>
 }
 
+type Activity = 'publish' | 'resume' | 'deactivate'
+type Publication = Pick<Draft, 'revision' | 'published' | 'previousVersion'>
+
+function activity(row: Publication): Activity {
+  return row.published ? 'deactivate' : row.previousVersion ? 'resume' : 'publish'
+}
+
+function publicationRequest(row: Publication, operation: Activity) {
+  return { revision: row.revision, active: operation !== 'deactivate',
+    ...(operation === 'resume' ? { resumeVersion: row.previousVersion } : {}) }
+}
+
 function List(props: Props) {
   const { dark, csrfToken, actionsOnly, items, admin, canRead, canCreate } = props
   const { w, t, action, problem, primary } = useWorkflowLabels(dark)
@@ -161,10 +175,11 @@ function List(props: Props) {
     ...quiet,
     mutationFn: async (row: NonNullable<typeof pending>) =>
       draftSchema.parse(await request(endpoint + '/' + row.key + '/publish', {
-        method: 'POST', csrfToken, body: { revision: row.revision, active: !row.published },
+        method: 'POST', csrfToken, body: publicationRequest(row, activity(row)),
       })),
     onSuccess: async () => {
       void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
+      void client.invalidateQueries({ queryKey: ['crm', 'schema'] })
       await list.refetch()
     },
   })
@@ -189,8 +204,9 @@ function List(props: Props) {
   columns.push({ id: 'active', header: w('active'), cell: ({ row }) => row.original.published || w('inactive') })
   if (canPublishWorkflow(props)) columns.push(
     { id: 'activity', header: w('activity'), cell: ({ row }) =>
-      canPublishWorkflow(props, row.original.publishedWebhook || !row.original.published && row.original.webhook) &&
-      <ButtonControl label={w(row.original.published ? 'deactivate' : 'publish')} appearance={action}
+      canPublishWorkflow(props, row.original.published ? row.original.publishedWebhook :
+        row.original.previousVersion ? row.original.previousWebhook : row.original.webhook) &&
+      <ButtonControl label={w(activity(row.original))} appearance={action}
         disabled={activate.isPending || list.isFetching} onClick={() => confirm(row.original)} /> },
   )
   if (!actionsOnly) columns.push({ id: 'history', header: w('history'), cell: ({ row }) =>
@@ -214,7 +230,8 @@ function List(props: Props) {
       onClick={() => void list.fetchNextPage()} />}
     {history && <WorkflowHistory process={history} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
     {pending && <MessageDialog open dark={dark} size="md" tone="warning" onClose={() => confirm(undefined)}
-      title={w(pending.published ? 'confirmStop' : 'confirmPublish')} description={(pending.label || pending.key) + ' · ' + w('revision') + ' ' + pending.revision}
+      title={w(pending.published ? 'confirmStop' : pending.previousVersion ? 'confirmResume' : 'confirmPublish')}
+      description={(pending.label || pending.key) + ' · ' + w('revision') + ' ' + (pending.previousVersion ?? pending.revision)}
       cancelLabel={t('cancel')} confirm={{ label: t('confirm'), onClick: () => { activate.mutate(pending); confirm(undefined) } }} />}
   </div>
 }
@@ -222,7 +239,7 @@ function List(props: Props) {
 function Editor(props: Props & { source: Draft }) {
   const { dark, csrfToken, items, workflowKey: initial, source, actionsOnly, admin, canRead, canCreate, canUpdate } = props
   const writable = admin || !!(initial ? canUpdate : canCreate)
-  const { w, t, problem, primary, action } = useWorkflowLabels(dark)
+  const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
   const navigate = useNavigate()
   const location = useLocation()
   const root = actionsOnly ? location.pathname : workflows
@@ -234,13 +251,21 @@ function Editor(props: Props & { source: Draft }) {
   const editAction = admin || !!actionsOnly || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
   // An empty schedule, date or webhook has no wire representation yet.
   const [launchSource, selectSource] = useState(() => triggerKind(source.definition))
-  const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'reload'>()
+  const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'resume' | 'reload' | 'deleteLoop'>()
   const [selected, select] = useState(definition.start || triggerId)
-  const [branch, choose] = useState<Target>('next')
+  const [branch, choose] = useState<Branch>('next')
   const [name, rename] = useState('')
-  const nodeKeys = Object.keys(definition.nodes)
+  const locations = stepLocations(definition)
+  const objects = [...new Set([...locations.values()].flatMap(({ step }) =>
+    step.kind === 'read' && step.object && step.fields?.length ? [step.object] : []))]
+  const sources = useQueries({ queries: objects.map(object => schemaQuery(subject, object, i18n.locale)) })
+  const schemas = new Map(objects.map((object, i) => [object, sources[i].data]))
+  const nodeKeys = [...locations.keys()]
   const atTrigger = selected === triggerId
-  const node = Object.hasOwn(definition.nodes, selected) ? definition.nodes[selected] : undefined
+  const current = locations.get(selected)
+  const node = current?.step
+  const scope = current?.graph ?? definition
+  const local = { ...definition, ...scope }
   const dirty = !base.revision || base.definition !== definition
   useDraftGuard(base.definition !== definition || !initial && !!key)
   const validKey = workflowKey.safeParse(key).success
@@ -249,14 +274,15 @@ function Editor(props: Props & { source: Draft }) {
   const invalid = graphProblem(definition)
   const validName = !name || workflowKey.safeParse(name).success && !['loop', 'context', 'input', ...nodeKeys].includes(name)
   const canInsert = writable && validName && nodeKeys.length < 64
-  const edge = node && branching(node.kind) ? branch : 'next'
+  const edge = branch === 'body' && node?.body ? 'body' : branch === 'else' && node && branching(node.kind) ? 'else' : 'next'
+  const canFinish = edge === 'body' ? !node?.body?.start : node ? node.kind !== 'end' && !node[edge] : !definition.start
   const path = endpoint + '/' + key
   const execute = useMutation({
     ...quiet,
-    mutationFn: async (operation: 'save' | 'publish' | 'deactivate' | 'reload') => {
+    mutationFn: async (operation: 'save' | Activity | 'reload') => {
       if (operation === 'reload') return draftSchema.parse(await request(path, { method: 'GET' }))
       const body = operation === 'save' ? { revision: base.revision, definition: saveDefinition(definition) }
-        : { revision: base.revision, active: operation === 'publish' }
+        : publicationRequest(base, operation)
       return draftSchema.parse(await request(operation === 'save' ? path : path + '/publish', {
         method: operation === 'save' ? 'PUT' : 'POST', body, csrfToken,
       }))
@@ -264,7 +290,10 @@ function Editor(props: Props & { source: Draft }) {
     onSuccess: (next, operation) => {
       client.setQueryData(['crm', 'workflow', subject, key, readsGraph(props)], next)
       void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
-      if (operation !== 'save') void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
+      if (operation !== 'save') {
+        void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
+        void client.invalidateQueries({ queryKey: ['crm', 'schema'] })
+      }
       if (!initial) {
         const nextPath = actionsOnly ? '?edit=' + key : root + '/' + key
         return navigate(admin || canRead ? nextPath : root, { replace: true })
@@ -272,11 +301,11 @@ function Editor(props: Props & { source: Draft }) {
       saved(next)
       set(next.definition)
       selectSource(triggerKind(next.definition))
-      if (!atTrigger && !Object.hasOwn(next.definition.nodes, selected)) focusStep(next.definition.start)
+      if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
     onError: error => {
       const name = error instanceof RecordRequestError && error.workflowIssue?.node
-      if (name && Object.hasOwn(definition.nodes, name)) focusStep(name)
+      if (name && locations.has(name)) focusStep(name)
     },
   })
   const published = usePublishedActions(admin && !!base.published)
@@ -295,19 +324,54 @@ function Editor(props: Props & { source: Draft }) {
     launch.reset()
     set(value)
   }
-  const focusStep = useCallback((name: string, branch: Target = 'next') => {
+  const focusStep = useCallback((name: string, branch: Branch = 'next') => {
     select(name || triggerId)
     choose(branch)
   }, [])
-  function connect(source: string, branch: Target, target: string) {
-    if (source === triggerId) edit({ ...definition, start: target })
-    else edit({ ...definition, nodes: { ...definition.nodes, [source]: { ...definition.nodes[source], [branch]: target } } })
+  function connect(source: string, branch: Branch, target?: string) {
+    if (target && !canConnect(definition, locations, source, branch, target)) return
+    const location = locations.get(source)
+    const graph = branch === 'body' ? location?.step.body : location?.graph ?? definition
+    if (!graph) return
+    edit(changeGraph(definition, graph, local => branch === 'body' || source === triggerId
+      ? { ...local, start: target ?? '' }
+      : { ...local, nodes: { ...local.nodes, [source]: { ...local.nodes[source], [branch]: target } } }))
     focusStep(source, branch)
   }
-  function insert(kind: Kind) {
+  function removeSelected() {
+    const next = removeNode(local, selected)
+    edit(changeGraph(definition, scope, () => next))
+    focusStep(next.start || current?.owner || triggerId)
+  }
+  function insert(kind: Block, source = selected, branch: Branch = edge, positions?: Map<string, Point>, point?: Point) {
     if (!canInsert || busy) return
     const id = name || nextStepKey(kind, nodeKeys)
-    edit(addNode(definition, selected, edge, id, kind))
+    const origin = locations.get(source)
+    const graph = branch === 'body' ? origin?.step.body : origin?.graph ?? definition
+    if (!graph) return
+    const next = changeGraph(definition, graph, local => {
+      const updated = addNode(local, branch === 'body' ? '' : source, branch === 'else' ? 'else' : 'next', id, kind)
+      const owner = branch === 'body' ? origin?.step : origin?.owner && locations.get(origin.owner)?.step
+      if (owner && owner.items && 'ref' in owner.items) {
+        const [key, list] = owner.items.ref.split('.')
+        const query = locations.get(key)?.step
+        const ids = owner.items.ref === 'context.ids' || list === 'ids' && query?.query
+        const rows = list === 'items' && query?.query
+        const added = updated.nodes[id]
+        const command = added.commands?.[0]
+        if ((ids || rows) && (query?.object ?? definition.object) === (added.object ?? command?.object)) {
+          const ref = { ref: rows ? 'loop.item.id' : 'loop.item' }
+          if (added.kind === 'read' && !added.query) added.id = ref
+          if (command && !['create', 'restore'].includes(command.op)) {
+            command.id = ref
+            if (rows) command.version = { ref: 'loop.item.version' }
+          }
+        }
+      }
+      return updated
+    })
+    if (positions && point) positions.set(id, point)
+    edit(positions ? moveSteps(next, positions) : next)
     focusStep(id)
     rename('')
     return id
@@ -332,7 +396,7 @@ function Editor(props: Props & { source: Draft }) {
     issue ? [issue.node, issue.input].filter(Boolean).join(' · ') : undefined
   const close = () => show(undefined)
   const leave = () => void navigate(root)
-  const stepLabel = (key: string) => describeStep(definition, key, w)
+  const stepLabel = (key: string) => describeStep({ ...definition, ...locations.get(key)?.graph }, key, w)
   const feedback = <>
     {error && <Alert tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
     {invalid && !!base.revision && !dirty && <Alert tone="warning" dark={dark} title={w(invalid)} />}
@@ -340,7 +404,7 @@ function Editor(props: Props & { source: Draft }) {
   </>
   const processKey = <Entry dark={dark} label={w('key')} required value={key} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
-  const settings = <Settings dark={dark} value={definition} source={launchSource} selectSource={selectSource}
+  const settings = <Settings dark={dark} csrfToken={csrfToken} value={definition} source={launchSource} selectSource={selectSource}
     actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
   return <div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
     <header className="flex flex-wrap items-center gap-2">
@@ -355,6 +419,8 @@ function Editor(props: Props & { source: Draft }) {
       </>}
       {!!base.published && canPublishWorkflow(props, base.publishedWebhook) &&
         <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || dirty} onClick={() => show('stop')} />}
+      {!!base.previousVersion && !base.published && canPublishWorkflow(props, base.previousWebhook) &&
+        <ButtonControl label={w('resume')} appearance={action} disabled={busy || dirty} onClick={() => show('resume')} />}
       {admin && launchable && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
         onClick={() => launch.mutate()} />}
       {writable && <ButtonControl label={t('draft')} disabled={busy || !ready || !dirty} appearance={action} onClick={() => execute.mutate('save')} />}
@@ -377,13 +443,17 @@ function Editor(props: Props & { source: Draft }) {
           description={w('stepKeyHelp')} issue={!validName ? w('keyRules') : undefined} />
         {node && branching(node.kind) && <Choice dark={dark} label={w('branch')} items={targets} value={branch}
           display={key => w(key === 'next' ? 'yes' : 'no')} change={key => choose(key === 'next' ? 'next' : 'else')} />}
+        {node?.body && <Choice dark={dark} label={w('branch')} items={['next', 'body']} value={edge}
+          display={key => w(key === 'body' ? 'loopBody' : 'loopExit')} change={key => choose(key === 'body' ? 'body' : 'next')} />}
+        {current?.owner && <ButtonControl label={w('exitLoop') + ' · ' + stepLabel(current.owner)} appearance={action}
+          className="w-full" onClick={() => focusStep(current.owner!)} />}
         {nodeKeys.length >= 64 && <p role="status">{w('stepLimit')}</p>}
         {Object.entries(stepGroups).map(([group, types]) => <section key={group}>
           <h3 className="mt-3 mb-1 text-sm font-semibold text-muted">{w('group.' + group)}</h3>
-          <ul>{types.map(kind => <li key={kind}>
-            <ButtonControl label={w(kind)} appearance={{ ...action, variant: 'ghost' }} leading={<IconGripVertical />}
-              className="w-full cursor-grab! justify-start! py-1 text-start whitespace-normal! active:cursor-grabbing!"
-              data-workflow-kind={kind} disabled={!canInsert} onClick={() => insert(kind)} />
+          <ul className="grid gap-1">{types.map(kind => <li key={kind}>
+            <ButtonControl label={w(kind)} appearance={{ ...action, variant: 'outline' }} leading={<WorkflowBlockIcon block={kind} />}
+              className="h-auto! min-h-control-md w-full cursor-grab! justify-start! py-2 text-start whitespace-normal! active:cursor-grabbing!"
+              data-workflow-kind={kind} disabled={!canInsert || busy || (kind === 'end' && !canFinish)} onClick={() => insert(kind)} />
           </li>)}</ul>
         </section>)}
         <p className="mt-3 text-xs text-muted">{w('canvas')}</p>
@@ -391,7 +461,8 @@ function Editor(props: Props & { source: Draft }) {
       <div className="min-w-0 overflow-hidden rounded-lg border border-divider @max-[1100px]:h-[65dvh]">
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <Canvas dark={dark} graph={definition} triggerType={launchSource} selected={selected} select={focusStep} connect={writable ? connect : undefined}
-            insert={canInsert ? insert : undefined} />
+            insert={canInsert ? insert : undefined} locations={locations}
+            move={writable ? positions => edit(moveSteps(definition, positions)) : undefined} />
         </Suspense>
       </div>
       <Tabs.Root value="settings"
@@ -407,15 +478,22 @@ function Editor(props: Props & { source: Draft }) {
           </div>
           <fieldset disabled={!writable} className="contents">
           {node ? <WorkflowNode dark={dark} csrfToken={csrfToken} name={selected} current={key}
-            definition={definition} items={items} change={step => edit({ ...definition, nodes: { ...definition.nodes, [selected]: step } })}
-            remove={() => {
-              const next = removeNode(definition, selected)
-              edit(next)
-              focusStep(next.start)
-            }} /> : <>
+            definition={local} items={items} locations={locations} schemas={schemas} inherited={current?.inherited} canCreate={admin || canCreate}
+            onAddToLoop={node.body ? () => { choose('body'); palette.current?.scrollTo({ top: 0 }) } : undefined}
+            change={step => edit(changeGraph(definition, scope, graph =>
+              ({ ...graph, nodes: { ...graph.nodes, [selected]: step } })))}
+            convertLoop={node.kind === 'foreach' && !node.body && !!node.process && nodeKeys.length < 64 ? () => {
+              const id = nextStepKey('call', nodeKeys)
+              const body = { start: id, nodes: { [id]: { kind: 'call', process: node.process, with: node.with } as const } }
+              edit(changeGraph(definition, scope, local => ({ ...local, nodes: {
+                ...local.nodes, [selected]: { ...node, body, process: undefined, with: undefined },
+              } })))
+              focusStep(id)
+            } : undefined}
+            remove={() => node.body && Object.keys(node.body.nodes).length ? show('deleteLoop') : removeSelected()} /> : <>
             {settings}
             {nodeKeys.length > 0 && <div className="p-[5px]">
-              <Choice dark={dark} label={w('start')} items={nodeKeys} display={stepLabel} value={definition.start}
+              <Choice dark={dark} label={w('start')} items={Object.keys(definition.nodes)} display={stepLabel} value={definition.start}
                 change={start => edit({ ...definition, start })} />
             </div>}
           </>}
@@ -424,15 +502,18 @@ function Editor(props: Props & { source: Draft }) {
       </Tabs.Root>
     </div>}
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} close={close} />}
-    {dialog === 'run' && launch.data && <WorkflowDialog dark={dark} csrfToken={csrfToken}
+    {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
-    {(dialog === 'leave' || dialog === 'stop' || dialog === 'reload') &&
+    {(dialog === 'leave' || dialog === 'stop' || dialog === 'resume' || dialog === 'reload' || dialog === 'deleteLoop') &&
       <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
-        title={dialog === 'stop' ? w('confirmStop') : t('unsaved')} cancelLabel={t('cancel')}
+        title={dialog === 'deleteLoop' ? w('clearLoop') : dialog === 'stop' ? w('confirmStop') :
+          dialog === 'resume' ? w('confirmResume') : t('unsaved')}
+        description={dialog === 'resume' ? w('revision') + ' ' + base.previousVersion : undefined} cancelLabel={t('cancel')}
         confirm={{ label: t('confirm'), onClick: () => {
           close()
-          if (dialog === 'leave') leave()
-          else execute.mutate(dialog === 'stop' ? 'deactivate' : 'reload')
+          if (dialog === 'deleteLoop') removeSelected()
+          else if (dialog === 'leave') leave()
+          else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
         } }} />}
   </div>
 }

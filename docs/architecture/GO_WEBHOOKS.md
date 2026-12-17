@@ -52,7 +52,7 @@ The `Idempotency-Key` header equals the durable delivery ID. `X-MP-Timestamp` co
 
 An HTTP 2xx acknowledges delivery. A crash before local acknowledgment can repeat a call the remote system already accepted. Connection failures, HTTP 408, 425, 429 and server errors follow the ordinary bounded queue retry policy. Other responses, invalid destinations and bodies above 4 MiB fail permanently. No remote response text enters job history.
 
-A workflow may reference a subscription UUID as its fixed outbound destination. Publication and execution each check the destination, its key and the object's current grants. This operation is restricted to a human administrator or the owning API principal. The workflow supplies its own JSON, authorized by the process, and its own stable delivery identity. It uses the same URL, signing and delivery policy.
+A workflow may reference a subscription UUID as its fixed outbound destination. Publication and execution each check the destination, its key and the object's current grants. This operation is restricted to a human administrator or the owning API principal. The workflow supplies its own JSON, authorized by the process, and its own stable delivery identity. It uses the same URL, signed JSON POST and delivery policy. A workflow may shorten the timeout to 1 through 8 seconds and bind informational `Accept-Language`, `Content-Language`, `X-Request-ID` or `X-Correlation-ID` headers. The adapter checks allowed values and a 128 byte limit before sending. These headers are outside the body signature. Credentials, destination and signature headers remain under the control of the subscription and sender.
 
 ## Recovery
 

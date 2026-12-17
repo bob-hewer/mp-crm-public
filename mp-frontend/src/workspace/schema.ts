@@ -41,7 +41,7 @@ export function collectionLimit({ settings }: FieldInfo) {
 }
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
-  descriptionField: z.string().optional(),
+  descriptionField: z.string().optional(), observeView: z.boolean().optional(),
   views: z.object({
     priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),
     historyEnabled: z.boolean().optional(), calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),

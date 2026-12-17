@@ -15,6 +15,7 @@ export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
   const [open, show] = useState(false)
   const title = i18n._(outgoing ? 'workflows.pickDestination' : 'workflows.pickKey')
   return <div className="grid min-w-0 gap-1">
+    {outgoing && <span className="text-sm text-muted">{i18n._('workflows.httpPolicy')}</span>}
     {value && <CrmValue label={i18n._(outgoing ? 'workflows.destination' : 'workflows.webhookKey')}
       fieldType="uuid" widthUnits="full" value={value} />}
     <div className="flex flex-wrap gap-1">

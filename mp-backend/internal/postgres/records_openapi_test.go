@@ -12,6 +12,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -50,6 +51,11 @@ func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
 		records.RoleGrant{RoleID: full, Action: "update", Scope: "all", Fields: []string{"internalNote"}})
 
 	h := v1.NewRecordRouter(accounts, &recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot})
+	flow := workflowFixture{T: t, RecordRepository: r.RecordRepository, admin: admin}
+	flow.publish("summarize", `{"label":"Summarize","scope":"object","object":"Invoice","placements":["api"],"parameters":{
+		"note":{"kind":"text","component":"email","label":"Human-only prompt"},
+		"lines":{"kind":"json[]","columns":{"org":{"kind":"uuid","target":"PrivateOrg","label":"Internal caption"},"tier":{"kind":"text","options":["tierA","tierB"]}}}},
+		"start":"done","nodes":{"done":{"kind":"end","result":{"literal":"Private result"}}}}`)
 	catalog, err := r.SaveTagCatalog(ctx, admin, records.TagCatalog{Items: []records.TagOption{{Label: "В работе", Color: "blue", Active: true}}})
 	if err != nil || len(catalog.Items) != 1 || catalog.Items[0].Key == "" {
 		t.Fatal("seed tag catalog", err)
@@ -85,6 +91,15 @@ func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
 		if !bytes.Contains(body, []byte("RecordValues_Invoice")) {
 			t.Fatal("Invoice read schema missing")
 		}
+		for _, marker := range []string{"/api/v1/actions/summarize/preview", `"format":"email"`, `"enum":["tierA","tierB"]`} {
+			if !bytes.Contains(body, []byte(marker)) {
+				t.Errorf("missing workflow schema %s", marker)
+			}
+		}
+		if bytes.Contains(body, []byte(`"x-mpcrm-targets":["PrivateOrg"]`)) != privileged ||
+			bytes.Contains(body, []byte("Human-only prompt")) || bytes.Contains(body, []byte("Internal caption")) {
+			t.Error("workflow parameters exposed hidden targets or captions")
+		}
 		checkTags(key, privileged)
 		for _, s := range []string{"PrivateOrg", "internalNote", "orgId", "UpdateRecordValues_Invoice", "updateRecord_Invoice", "/api/v1/tags", "PublicTagSearch", "PublicTagField"} {
 			if bytes.Contains(body, []byte(s)) != privileged {
@@ -101,6 +116,30 @@ func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
 	check(editor, true)
 	check(reader, false)
 	check(editor, true)
+	principal, err := accounts.AuthenticateKey(ctx, editor.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions, err := r.WorkflowActions(ctx, principal)
+	if err != nil || len(actions) != 1 || !actions[0].Parameters["lines"].Equal(workflows.Parameter{Kind: "json[]"}) || !actions[0].Parameters["note"].Equal(workflows.Parameter{Kind: "text"}) {
+		t.Fatal("unexpected integration action summary", actions, err)
+	}
+	flow.queue, err = r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := r.StartWorkflow(ctx, principal, "summarize", "run", workflows.Input{}, "apiSummary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow.drain()
+	req := httptest.NewRequestWithContext(ctx, "GET", "/workflow-runs/"+receipt.ID, nil)
+	req.Header.Set("Authorization", "Bearer "+editor.Token)
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != 200 || !bytes.Contains(res.Body.Bytes(), []byte(`"status":"completed"`)) || bytes.Contains(res.Body.Bytes(), []byte(`"result"`)) || bytes.Contains(res.Body.Bytes(), []byte("Private result")) {
+		t.Fatal("unexpected integration run response", res.Code, res.Body.String())
+	}
 	publish("Invoice", restricted, records.RoleGrant{RoleID: full, Action: "read", Scope: "all", Fields: []string{"name"}})
 	publish("PrivateOrg", records.RoleGrant{RoleID: view, Action: "read", Scope: "all"})
 	check(editor, false)

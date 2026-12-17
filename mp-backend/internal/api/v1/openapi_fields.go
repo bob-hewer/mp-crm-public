@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -350,31 +351,79 @@ func restrictActions(props apiMap, o integrations.Object) {
 	props["action"] = apiMap{"type": "string", "enum": actions}
 }
 
-func bindActionInput(op apiMap, a workflows.Action) {
+func actionValueSchema(p workflows.Parameter) apiMap {
+	kind, multiple := strings.CutSuffix(p.Kind, "[]")
+	value := scalarSchema(kind, true)
+	switch {
+	case len(p.Columns) > 0:
+		value = actionValuesSchema(p.Columns)
+	case len(p.Options) > 0:
+		value["enum"] = p.Options
+	case p.Component == "rich_text":
+		value = schemaRef("Document")
+	case p.Component == "currency":
+		value = apiMap{
+			"type": "object", "additionalProperties": false, "required": []string{"value", "currency"},
+			"properties": apiMap{
+				"value":    apiMap{"type": "string", "maxLength": fieldtypes.MaxDecimalLength, "pattern": `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`},
+				"currency": apiMap{"type": "string", "pattern": "^[A-Z]{3}$"},
+			},
+		}
+	case kind == "json":
+		value = apiMap{"not": apiMap{"type": "null"}}
+	case p.Component == "duration":
+		limits := records.EditorValidation().Limits.Duration
+		value["minimum"], value["maximum"] = limits.Min, limits.Max
+	case p.Component == "email" || p.Component == "multi_email":
+		value["format"] = "email"
+	case p.Component == "url" || p.Component == "multi_url":
+		value["format"] = "uri"
+		value["pattern"] = `^[Hh][Tt][Tt][Pp][Ss]?://`
+	case p.Component == "phone" || p.Component == "multi_phone":
+		value["pattern"] = `^\+[1-9][0-9]{1,14}$`
+	case p.Required && (p.Component == "short_text" || p.Component == "long_text"):
+		value["pattern"] = `\S`
+	}
+	if multiple {
+		value = apiMap{"type": "array", "items": value, "maxItems": workflows.MaxIterations}
+		if p.Required && (p.Component != "" || p.Target != "" || len(p.Columns) > 0 || len(p.Options) > 0) {
+			value["minItems"] = 1
+		}
+	}
+	if p.Target != "" {
+		value["x-mpcrm-targets"] = []string{p.Target}
+	}
+	if p.Component != "" {
+		value["x-mpcrm-type"] = p.Component
+	}
+	if !p.Required {
+		return nullable(value)
+	}
+	return value
+}
+
+func actionValuesSchema(params workflows.Parameters) apiMap {
 	fields := apiMap{}
 	var required []string
-	for name, p := range a.Parameters {
-		kind, multiple := strings.CutSuffix(p.Kind, "[]")
-		value := scalarSchema(kind, true)
-		if kind == "json" {
-			value = apiMap{"not": apiMap{"type": "null"}}
-		}
-		if multiple {
-			value = apiMap{"type": "array", "items": value, "maxItems": workflows.MaxIterations}
-		}
+	for name, p := range params {
+		fields[name] = actionValueSchema(p)
 		if p.Required {
 			required = append(required, name)
-		} else {
-			value = nullable(value)
 		}
-		fields[name] = value
 	}
 	values := apiMap{"type": "object", "properties": fields, "additionalProperties": false}
-	props := apiMap{"values": values}
-	var inputs []string
 	if len(required) > 0 {
 		slices.Sort(required)
 		values["required"] = required
+	}
+	return values
+}
+
+func bindActionInput(op apiMap, a workflows.Action) {
+	values := actionValuesSchema(a.Parameters)
+	props := apiMap{"values": values}
+	var inputs []string
+	if values["required"] != nil {
 		inputs = append(inputs, "values")
 	}
 	switch a.Scope {

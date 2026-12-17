@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"mpcrm/internal/core/expressions"
@@ -16,13 +17,84 @@ type Frame map[string]expressions.Value
 
 func (f Frame) Kind(path string) (string, error) {
 	v, ok := f[path]
-	if !ok {
+	if !ok || v.Inaccessible {
 		return "", records.ErrInvalid
 	}
 	return v.Kind, nil
 }
 
 func (f Frame) Put(key, kind string, v any) { f[key] = expressions.Value{Kind: kind, Data: v} }
+
+// Iteration returns nil after the last item. A nested loop shadows the
+// outer item but cannot write into the enclosing frame.
+func (n Node) Iteration(f Frame, index int) (Frame, error) {
+	return n.iteration(f, index, false)
+}
+
+func (n Node) iteration(f Frame, index int, check bool) (Frame, error) {
+	items, err := n.Items.resolve(f, "", check)
+	if err != nil || n.Limit < 1 || index < 0 {
+		return nil, records.ErrInvalid
+	}
+	kind, typed := strings.CutSuffix(items.Kind, "[]")
+	list, ok := items.Data.([]any)
+	if !typed && ok && n.Items.Literal != nil {
+		kind = literalItemKind(list)
+	} else if !typed || !check && !ok {
+		return nil, records.ErrInvalid
+	}
+	if len(list) > n.Limit {
+		return nil, records.ErrInvalid
+	}
+	var item any
+	if !check {
+		if index >= len(list) {
+			return nil, nil
+		}
+		item = list[index]
+	}
+	local := maps.Clone(f)
+	for key := range local {
+		if strings.HasPrefix(key, "loop.") {
+			delete(local, key)
+		}
+	}
+	local.Put("loop.item", kind, item)
+	local.Put("loop.index", "integer", int64(index))
+	if err := local.putLoopFields(n.Items, item); err != nil {
+		return nil, err
+	}
+	return local, nil
+}
+
+func literalItemKind(items []any) string {
+	kind := ""
+	for _, item := range items {
+		var current string
+		switch v := item.(type) {
+		case string:
+			current = "text"
+		case bool:
+			current = "boolean"
+		case json.Number:
+			if _, ok := records.QueryScalar("integer", v); ok {
+				current = "integer"
+			} else {
+				current = "decimal"
+			}
+		default:
+			return "json"
+		}
+		if kind != "" && kind != current {
+			return "json"
+		}
+		kind = current
+	}
+	if kind == "" {
+		return "json"
+	}
+	return kind
+}
 
 func (b Binding) empty() bool { return b.Ref == "" && b.Expression == "" && len(b.Literal) == 0 }
 
@@ -53,18 +125,39 @@ func normalize(kind string, v any) (any, bool) {
 	return records.QueryScalar(kind, v)
 }
 
+// BindInput evaluates browser launch expressions against the authorized
+// context only. Sibling parameters are not in scope and input order cannot
+// affect the result. Computed and literal values share all constraints.
+func (params Parameters) BindInput(f Frame, in Input) error {
+	if len(in.InputBindings) == 0 {
+		return params.Bind(f, "input", in.Values)
+	}
+	values := make(map[string]any, len(in.Values)+len(in.InputBindings))
+	maps.Copy(values, in.Values)
+	for key, binding := range in.InputBindings {
+		p, known := params[key]
+		if _, duplicate := values[key]; !known || duplicate || binding.Expression == "" {
+			return &Issue{Input: key}
+		}
+		value, err := binding.Value(f, p.Kind)
+		if err != nil {
+			return &Issue{Input: key}
+		}
+		values[key] = value
+	}
+	return params.Bind(f, "input", values)
+}
+
 func (params Parameters) Bind(f Frame, prefix string, values map[string]any) error {
 	for key := range values {
 		if _, ok := params[key]; !ok {
 			return &Issue{Input: key}
 		}
 	}
+	params.declare(f, prefix)
 	for key, p := range params {
-		v, ok := normalize(p.Kind, values[key])
-		if values[key] == nil && !p.Required {
-			v, ok = nil, true
-		}
-		if !ok || v == nil && p.Required {
+		v, ok := p.normalize(values[key])
+		if !ok {
 			return &Issue{Input: key}
 		}
 		f.Put(prefix+"."+key, p.Kind, v)
@@ -79,7 +172,7 @@ func (b Binding) resolve(f Frame, kind string, check bool) (expressions.Value, e
 	case b.Ref != "" && b.Expression == "" && b.Literal == nil:
 		var ok bool
 		result, ok = f[b.Ref]
-		if !ok {
+		if !ok || result.Inaccessible {
 			return invalid, records.ErrInvalid
 		}
 	case b.Expression != "" && b.Ref == "" && b.Literal == nil:
@@ -128,6 +221,19 @@ func (b Binding) resolve(f Frame, kind string, check bool) (expressions.Value, e
 func (b Binding) Value(f Frame, kind string) (any, error) {
 	v, err := b.resolve(f, kind, false)
 	return v.Data, err
+}
+
+// BindResult retains the inferred type for a version-pinned caller.
+func (b Binding) BindResult(f Frame, kind string) error {
+	if b.empty() {
+		return nil
+	}
+	value, err := b.resolve(f, kind, false)
+	if err != nil {
+		return err
+	}
+	f["result"] = value
+	return nil
 }
 
 func (in Bindings) Values(f Frame, kinds map[string]string) (map[string]any, error) {

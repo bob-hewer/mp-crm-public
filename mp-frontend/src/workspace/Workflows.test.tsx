@@ -289,13 +289,35 @@ it('allows a delegated graph edit without granting publication', async () => {
   expect(screen.queryByRole('button', { name: 'Publish and activate' })).toBeNull()
 })
 
+it.each(['/crm/workflows', '/crm/workflows/review'])('resumes only the last publication from %s', async path => {
+  let state: { revision: number; published: number; previousVersion?: number } = { revision: 5, published: 0, previousVersion: 2 }
+  mount(false, (request, init) => {
+    if (request === 'GET admin/workflows') return Response.json({ items: [{ ...action, ...state }] })
+    if (request === 'GET admin/workflows/review') return Response.json({ definition, ...state })
+    expect(request).toBe('POST admin/workflows/review/publish')
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, active: true, resumeVersion: 2 })
+    state = { revision: 6, published: 5 }
+    return Response.json({ definition, ...state })
+  }, path, { canRead: true, canUpdate: true, canPublish: true })
+  await click('Resume published version')
+  await click('Confirm')
+  await screen.findByRole('button', { name: 'Deactivate' })
+  expect(state.published).toBe(5)
+  if (path.endsWith('review')) {
+    expect(screen.getByLabelText('Seconds')).toHaveValue('60')
+    expect(screen.getByRole('button', { name: 'Publish and activate' })).toBeEnabled()
+  }
+})
+
 it('requires webhook control for an existing published binding on the drafts tab', async () => {
   mount(false, () => Response.json({ items: [
     { ...action, revision: 2, published: 1, publishedWebhook: true },
+    { ...action, key: 'previous', revision: 3, published: 0, previousVersion: 1, previousWebhook: true },
     { ...action, key: 'other', label: 'Other', revision: 1, published: 0 },
   ] }), '/crm/workflows', { canRead: true, canUpdate: true, canPublish: true })
   expect(await screen.findByRole('button', { name: 'Publish and activate' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Deactivate' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Resume published version' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'New automation' })).toBeNull()
 })
 

@@ -150,3 +150,52 @@ it('holds a record button during reconnect and rejects a different publication a
   expect(await screen.findByRole('alert')).toHaveTextContent('process changed')
   expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
 })
+
+it('opens only the inline form belonging to the action that just started', async () => {
+  const submitted: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
+    if (url.endsWith('/preview')) return Response.json({ version: 3 })
+    if (url.endsWith('/run')) return Response.json({ version: 3, id: processId })
+    if (url.endsWith('/' + processId)) return Response.json({ ...assignment, status: submitted.length ? 'completed' : 'running' })
+    if (url.endsWith('/workflow-inbox')) return Response.json({ items: [
+      { ...assignment, delivery: 'inline', root: id, task: { title: 'Different action' } },
+      { ...assignment, delivery: 'inline', root: processId, id, approval: false, task: { title: 'Delivery details' },
+        form: { address: { kind: 'text', required: true } } },
+    ] })
+    expect(url).toBe('/api/web/workflow-runs/' + id + '/answer')
+    submitted.push(JSON.parse(String(init.body)))
+    return new Response(null, { status: 204 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
+  const field = await screen.findByRole('textbox', { name: /address/ })
+  expect(screen.queryByText('Different action')).toBeNull()
+  await userEvent.type(field, 'North')
+  await userEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+  await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: { address: 'North' } }]))
+})
+
+it('collects an approval comment and typed rows and hides unavailable decisions', async () => {
+  const submitted: unknown[] = []
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    submitted.push(JSON.parse(String(init.body)))
+    return new Response(null, { status: 204 })
+  })
+  const task = runSchema.parse({ ...assignment, task: { decision: 'approve' },
+    form: { ...assignment.form, comment: { kind: 'text' }, lines: { kind: 'json[]', columns: {
+      qty: { kind: 'integer', required: true }, description: { kind: 'text' },
+    } } } })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" picked={{ title: 'Review', task }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Comment' }), 'OK')
+  await userEvent.type(screen.getAllByRole('textbox', { name: /qty/ })[0], '24')
+  await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: {
+    approved: true, comment: 'OK', lines: [{ qty: 24 }],
+  } }]))
+})

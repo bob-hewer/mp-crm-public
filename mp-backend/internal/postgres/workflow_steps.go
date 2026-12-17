@@ -2,8 +2,6 @@ package postgres
 
 import (
 	"errors"
-	"maps"
-	"strings"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -18,53 +16,14 @@ func (s *continuation) execute(t *recordTx) error {
 	next := n.Next
 	switch n.Kind {
 	case "read":
-		id, err := s.stringValue(n.ID)
-		if err != nil {
+		if err := s.read(t, repo, n); err != nil {
 			return err
-		}
-		row, err := repo.Get(t.ctx, t.actor, n.Object, id)
-		if err != nil {
-			return err
-		}
-		for _, key := range n.Fields {
-			value, ok := row.Values[key]
-			path := s.Node + "." + key
-			// Project only references returned by the authorized Get above.
-			// Never query link tables to fill hidden or filtered endpoints.
-			switch workflows.ReadRelation(t.cat, n.Object, key) {
-			case "one":
-				value, ok = row.Values[key+"Id"]
-				s.frame.Put(path+".id", "uuid", value)
-			case "many":
-				if !ok {
-					return records.ErrForbidden
-				}
-				items, valid := value.([]any)
-				if !valid {
-					return records.ErrInvalid
-				}
-				ids := make([]any, 0, len(items))
-				for _, item := range items {
-					link, _ := item.(map[string]any)
-					id, _ := link["id"].(string)
-					if !records.ValidID(id) {
-						return records.ErrInvalid
-					}
-					ids = append(ids, id)
-				}
-				s.frame.Put(path+".ids", "uuid[]", ids)
-			}
-			if !ok {
-				return records.ErrForbidden
-			}
-			s.frame.Put(path, workflows.FieldKind(t.cat, n.Object, key), value)
 		}
 		rev, err := recordACLRevision(t.ctx, t.Tx)
 		if err != nil {
 			return err
 		}
 		s.revision = &rev
-		s.result(row)
 	case "command", "compound-command":
 		var row records.Row
 		for _, cmd := range n.Commands {
@@ -78,11 +37,11 @@ func (s *continuation) execute(t *recordTx) error {
 			s.result(row)
 		}
 	case "condition":
-		result, err := n.Test.Value(s.frame, "boolean")
-		if err != nil || result == nil {
-			return records.ErrInvalid
+		result, err := n.Matches(s.frame)
+		if err != nil {
+			return err
 		}
-		if result == false {
+		if !result {
 			next = n.Else
 		}
 	case "call", "foreach":
@@ -103,9 +62,13 @@ func (s *continuation) execute(t *recordTx) error {
 			return t.queueStep(s.ID, s.Node, s.iteration, due)
 		}
 	case "form", "approval":
-		assignee, err := s.stringValue(n.Assignee)
-		if err != nil {
-			return err
+		assignee := t.actor.SubjectID
+		if n.Delivery != "inline" {
+			var err error
+			assignee, err = s.stringValue(n.Assignee)
+			if err != nil {
+				return err
+			}
 		}
 		if err := authorizePrincipal(t.ctx, t.Tx, access.Principal{SubjectID: assignee}, ""); err != nil {
 			return err
@@ -116,6 +79,9 @@ func (s *continuation) execute(t *recordTx) error {
 		}
 		return s.save(t)
 	case "end":
+		if err := n.Result.BindResult(s.frame, s.d.ResultKind); err != nil {
+			return err
+		}
 		return s.complete(t)
 	default:
 		return records.ErrInvalid
@@ -127,6 +93,25 @@ func (s *continuation) execute(t *recordTx) error {
 		return err
 	}
 	return s.advance(t, next, 0)
+}
+
+func (s *continuation) read(t *recordTx, repo *RecordRepository, n workflows.Node) error {
+	if n.Query != nil {
+		page, err := repo.Query(t.ctx, t.actor, n.Object, n.Query.Selection(n.Fields))
+		if err != nil {
+			return err
+		}
+		return n.PutPage(t.cat, s.frame, s.Node, page)
+	}
+	id, err := s.stringValue(n.ID)
+	if err != nil {
+		return err
+	}
+	row, err := repo.Get(t.ctx, t.actor, n.Object, id)
+	if err != nil {
+		return err
+	}
+	return n.PutRecord(t.cat, s.frame, s.Node, row)
 }
 
 func (s *continuation) stringValue(b workflows.Binding) (string, error) {
@@ -141,6 +126,51 @@ func (s *continuation) stringValue(b workflows.Binding) (string, error) {
 func (s *continuation) result(row records.Row) {
 	s.frame.Put(s.Node+".id", "uuid", row.ID)
 	s.frame.Put(s.Node+".version", "integer", row.Version)
+}
+
+// Check the source using the same scoped projection as the task workspace.
+// The subsequent Update, its version check and all task constraints share the
+// worker transaction. Missing permissions cannot be mistaken for a backlog.
+func (s *continuation) checkTaskSource(t *recordTx, id string, src workflows.TaskSource) error {
+	ref := records.Ref{Object: "Task", ID: id}
+	if err := t.checkAccess(ref, "update", nil); err != nil {
+		return err
+	}
+	if err := t.readableTarget(ref); err != nil {
+		return err
+	}
+	checks := src.Checks()
+	query := records.Query{ID: id, Fields: append([]string{}, sortedKeys(checks)...), Limit: 1}
+	plan, err := t.querySelection("Task", &query)
+	if err != nil {
+		return err
+	}
+	if src.CRMObject != "" {
+		if err := t.scopeCRMTasks(&plan, src.CRMObject); err != nil {
+			return err
+		}
+	}
+	page, err := t.pageFromSelection("Task", query, plan)
+	if err != nil {
+		return err
+	}
+	if len(page.Items) != 1 {
+		return records.ErrConflict
+	}
+	for key, binding := range checks {
+		actual, ok := page.Items[0].Values[key+"Id"]
+		if !ok {
+			return records.ErrForbidden
+		}
+		expected, err := binding.Value(s.frame, "uuid")
+		if err != nil {
+			return err
+		}
+		if actual != expected {
+			return records.ErrConflict
+		}
+	}
+	return nil
 }
 
 func (s *continuation) command(t *recordTx, r *RecordRepository, cmd workflows.Command) (records.Row, error) {
@@ -166,9 +196,24 @@ func (s *continuation) command(t *recordTx, r *RecordRepository, cmd workflows.C
 	version := integer.(int64)
 	switch cmd.Op {
 	case "update":
+		if cmd.TaskSource != nil {
+			if err := s.checkTaskSource(t, id, *cmd.TaskSource); err != nil {
+				return records.Row{}, err
+			}
+		}
+		if cmd.Object == "Task" && s.frame["_move.id"].Data == id {
+			// A correction belongs to this single command and this iteration.
+			// A rejected update rolls the continuation back with the record.
+			s.applyTaskMoveInput(values)
+			for _, key := range []string{"id", "field", "board", "outcome", "taskTypeId"} {
+				delete(s.frame, "_move."+key)
+			}
+		}
 		return r.Update(t.ctx, t.actor, cmd.Object, id, records.Change{Version: version, Values: values})
 	case "delete":
 		return records.Row{}, r.Delete(t.ctx, t.actor, cmd.Object, id, version)
+	case "restore":
+		return r.Restore(t.ctx, t.actor, cmd.Object, id, version)
 	case "link", "unlink":
 		target, err := s.stringValue(cmd.TargetID)
 		if err != nil {
@@ -186,37 +231,81 @@ func (s *continuation) command(t *recordTx, r *RecordRepository, cmd workflows.C
 func (s *continuation) call(t *recordTx, n workflows.Node) (bool, error) {
 	frame := s.frame
 	if n.Kind == "foreach" {
-		items, err := n.Items.Value(frame, "")
-		if err != nil {
+		var err error
+		frame, err = n.Iteration(frame, s.iteration)
+		if err != nil || frame == nil {
 			return false, err
 		}
-		list, ok := items.([]any)
-		if !ok || len(list) > n.Limit {
-			return false, records.ErrInvalid
+		if n.Body != nil {
+			// This is an entry point in the same pinned graph. A separate
+			// continuation isolates writes to the frame, retries and waits.
+			body := s.d
+			body.Start = n.Body.Start
+			return s.startChild(t, body, frame, n.Kind)
 		}
-		if s.iteration >= len(list) {
-			return false, nil
-		}
-		frame = maps.Clone(frame)
-		frame.Put("loop.item", strings.TrimSuffix(frame[n.Items.Ref].Kind, "[]"), list[s.iteration])
 	}
 	child, err := t.process(n.Process, s.d.Children[n.Process])
 	if err != nil {
 		return false, err
 	}
-	kinds := map[string]string{}
-	for key, param := range child.Parameters {
-		kinds[key] = param.Kind
-	}
-	values, err := n.With.Values(frame, kinds)
-	if err != nil {
-		return false, err
-	}
 	f := child.InitialFrame()
+	values := map[string]any{}
+	if n.Mode == "context" {
+		// Copy only the context keys declared by the child. Never expose
+		// the parent's node results or undeclared inputs as a side effect.
+		for key := range f {
+			f[key] = frame[key]
+		}
+		// A purged row has no live scope. The administrator-only fence
+		// follows its context even when a child has a different trigger.
+		if frame["context.purged"].Data == true {
+			f["context.purged"] = frame["context.purged"]
+		}
+		for key := range child.Parameters {
+			values[key] = frame["input."+key].Data
+		}
+		if child.Scope == "selection" {
+			var ids []string
+			selection, _ := f["context.ids"].Data.([]any)
+			for _, item := range selection {
+				id, _ := item.(string)
+				ids = append(ids, id)
+			}
+			if len(ids) == 0 || !validRecordIDs(ids) {
+				return false, records.ErrInvalid
+			}
+			if err := t.checkReadableTargets(child.Object, ids); err != nil {
+				return false, err
+			}
+		}
+	} else {
+		kinds := map[string]string{}
+		for key, param := range child.Parameters {
+			kinds[key] = param.Kind
+		}
+		values, err = n.With.Values(frame, kinds)
+		if err != nil {
+			return false, err
+		}
+	}
 	if err := child.Parameters.Bind(f, "input", values); err != nil {
 		return false, err
 	}
-	receipt, err := t.beginProcess(child, f, launch{Parent: s.ID, Cause: n.Kind, Depth: s.depth + 1, Revision: s.revision})
+	if err := t.checkWorkflowTargets(child.Parameters, f, "input"); err != nil {
+		return false, err
+	}
+	return s.startChild(t, child, f, n.Kind)
+}
+
+func (s *continuation) startChild(t *recordTx, child process, f workflows.Frame, cause string) (bool, error) {
+	if child.Inline {
+		root, _ := s.frame["_root"].Data.(string)
+		if root == "" {
+			root = s.ID
+		}
+		f.Put("_root", "uuid", root)
+	}
+	receipt, err := t.beginProcess(child, f, launch{Parent: s.ID, Cause: cause, Depth: s.depth + 1, Revision: s.revision})
 	if err != nil {
 		return false, err
 	}
@@ -248,11 +337,18 @@ func (s *continuation) resumeParent(t *recordTx) error {
 	if n.Kind == "foreach" {
 		return parent.advance(t, parent.Node, parent.iteration+1)
 	}
+	if result, ok := s.frame["result"]; ok {
+		parent.frame[parent.Node+".result"] = result
+		// A returned read value remains subject to the same ACL fence.
+		if parent.revision == nil {
+			parent.revision = s.revision
+		}
+	}
 	return parent.advance(t, n.Next, 0)
 }
 
 func (s *continuation) complete(t *recordTx) error {
-	s.Status, s.WakeAt = "completed", nil
+	s.Status, s.WakeAt, s.Assignee = "completed", nil, ""
 	if err := s.remember(t, "completed", "", ""); err != nil {
 		return err
 	}

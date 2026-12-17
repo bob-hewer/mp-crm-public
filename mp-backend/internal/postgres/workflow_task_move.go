@@ -1,0 +1,214 @@
+package postgres
+
+import (
+	"errors"
+	"strings"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
+)
+
+func (s *continuation) loadTaskMoveForm() {
+	field, _ := s.frame["_move.field"].Data.(string)
+	board, _ := s.frame["_move.board"].Data.(string)
+	var param workflows.Parameter
+	switch field {
+	case "outcome":
+		param = workflows.Parameter{Kind: "text", Component: "long_text", Required: true}
+	case "taskTypeId":
+		param = workflows.Parameter{Kind: "uuid", Target: "TaskType", Required: true}
+	default:
+		return
+	}
+	s.TaskMove = &workflows.TaskMoveForm{Field: field, BoardID: board}
+	s.Form = workflows.Parameters{field: param}
+}
+
+func (s *continuation) applyTaskMoveInput(values map[string]any) {
+	for _, field := range []string{"taskTypeId", "outcome"} {
+		if v, ok := s.frame["_move."+field]; ok {
+			values[field] = v.Data
+		}
+	}
+}
+
+// Only an ordinary single move may pause after rollback. A stale version,
+// changed source, private list, WIP limit or failed compound command remains
+// a rejection. The resumed step repeats the full original record operation.
+func (s *continuation) requestTaskMoveInput(t *recordTx, rejected error) (bool, error) {
+	var issue *records.FieldError
+	if !errors.As(rejected, &issue) || issue.Object != "Task" || issue.Code != "task_outcome" && issue.Code != "task_destination" {
+		return false, nil
+	}
+	n := s.d.Nodes[s.Node]
+	if n.Kind != "command" || len(n.Commands) != 1 {
+		return false, nil
+	}
+	cmd := n.Commands[0]
+	if !cmd.MovesTask() {
+		return false, nil
+	}
+	field := "outcome"
+	if issue.Code == "task_destination" {
+		field = "taskTypeId"
+	}
+	if err := s.prepareTaskMove(t, cmd, field); err != nil {
+		if workflowRejection(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := s.remember(t, "waiting", "", ""); err != nil {
+		return false, err
+	}
+	return true, s.save(t)
+}
+
+func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field string) error {
+	if err := s.authorize(t); err != nil {
+		return err
+	}
+	id, err := s.stringValue(cmd.ID)
+	if err != nil {
+		return err
+	}
+	key, ok := t.cat.RecordInputField("Task", field)
+	if !ok || !records.WritableField(t.cat, t.actor, "Task", key, false) {
+		return records.ErrForbidden
+	}
+	if err := t.checkAccess(records.Ref{Object: "Task", ID: id}, "update", []string{key}); err != nil {
+		return err
+	}
+	repo := &RecordRepository{transaction: t}
+	row, err := repo.Get(t.ctx, t.actor, "Task", id)
+	if err != nil {
+		return err
+	}
+	raw, err := cmd.Version.Value(s.frame, "integer")
+	if err != nil {
+		return err
+	}
+	if expected, ok := records.QueryScalar("integer", raw); !ok || row.Version != expected {
+		return records.ErrConflict
+	}
+	if cmd.TaskSource != nil {
+		if err := s.checkTaskSource(t, id, *cmd.TaskSource); err != nil {
+			return err
+		}
+	}
+	assignee, visible := row.Values["assigneeId"]
+	if cmd.MoveResponsible != nil {
+		user, err := s.stringValue(*cmd.MoveResponsible)
+		if err != nil {
+			return err
+		}
+		if err := t.readableTarget(records.Ref{Object: "User", ID: user}); err != nil {
+			return err
+		}
+		assignee = user
+	} else if visible && assignee == nil {
+		assignee = row.Values["createdById"]
+	}
+	user, ok := assignee.(string)
+	if !ok || !records.ValidID(user) {
+		return records.ErrForbidden
+	}
+	if err := authorizePrincipal(t.ctx, t.Tx, access.Principal{SubjectID: user}, ""); err != nil {
+		return err
+	}
+	if field == "taskTypeId" {
+		values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
+		if err != nil {
+			return err
+		}
+		s.applyTaskMoveInput(values)
+		for _, k := range []string{"boardId", "taskTypeId", "listId"} {
+			if _, provided := values[k]; !provided {
+				current, visible := row.Values[k]
+				if !visible {
+					return records.ErrForbidden
+				}
+				values[k] = current
+			}
+		}
+		board, _ := values["boardId"].(string)
+		if board != "" {
+			if err := t.readableTarget(records.Ref{Object: "TaskBoard", ID: board}); err != nil {
+				return err
+			}
+		}
+		// task_destination covers both list and type placement. Replacing
+		// the type cannot repair a list pinned to a different board.
+		listID, _ := values["listId"].(string)
+		listOK, err := t.taskMoveCompatible("TaskList", listID, board)
+		if err != nil {
+			return err
+		}
+		typeID, _ := values["taskTypeId"].(string)
+		typeOK, err := t.taskMoveCompatible("TaskType", typeID, board)
+		if err != nil {
+			return err
+		}
+		if !listOK || typeOK {
+			return records.ErrConflict
+		}
+		s.frame.Put("_move.board", "text", board)
+	} else {
+		delete(s.frame, "_move.board")
+	}
+	s.frame.Put("_move.field", "text", field)
+	s.frame.Put("_move.id", "uuid", id)
+	s.Status, s.Assignee, s.WakeAt = "waiting", user, nil
+	return nil
+}
+
+func (t *recordTx) taskMoveCompatible(object, id, board string) (bool, error) {
+	if id == "" {
+		return true, nil
+	}
+	row, err := (&RecordRepository{transaction: t}).Get(t.ctx, t.actor, object, id)
+	if err != nil {
+		return false, err
+	}
+	pinned, visible := row.Values["boardId"]
+	if !visible {
+		return false, records.ErrForbidden
+	}
+	return pinned == nil || pinned == board, nil
+}
+
+func (s *continuation) checkTaskMoveVisible(t *recordTx) error {
+	id, _ := s.frame["_move.id"].Data.(string)
+	if err := t.readableTarget(records.Ref{Object: "Task", ID: id}); err != nil {
+		return err
+	}
+	if board := s.TaskMove.BoardID; board != "" {
+		return t.readableTarget(records.Ref{Object: "TaskBoard", ID: board})
+	}
+	return nil
+}
+
+func (s *continuation) checkAnswer(t *recordTx, prefix string) error {
+	if err := t.checkWorkflowTargets(s.Form, s.frame, prefix); err != nil {
+		return err
+	}
+	if s.TaskMove == nil {
+		return nil
+	}
+	field := s.TaskMove.Field
+	value, _ := s.frame[prefix+"."+field].Data.(string)
+	if strings.TrimSpace(value) == "" {
+		return &workflows.Issue{Node: s.Node, Input: field}
+	}
+	if field == "taskTypeId" {
+		match, err := t.taskMoveCompatible("TaskType", value, s.TaskMove.BoardID)
+		if err != nil {
+			return err
+		}
+		if !match {
+			return &workflows.Issue{Node: s.Node, Input: field}
+		}
+	}
+	return nil
+}

@@ -122,6 +122,7 @@ func extendEditorSchemas(s map[string]obj) {
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
+	s["RecordSchema"]["properties"].(obj)["observeView"] = obj{"type": "boolean", "description": "Signal one view when a saved record card is opened. Do not send on background refresh or prefetch."}
 	s["RecordSchema"]["properties"].(obj)["descriptionField"] = obj{"type": "string", "const": "description",
 		"description": "Authorized rich_text document for the main card block. Apply field presentation and row visibility when rendering."}
 	s["RecordSchema"]["properties"].(obj)["views"] = obj{"type": "object", "additionalProperties": false, "properties": obj{

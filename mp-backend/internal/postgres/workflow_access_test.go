@@ -77,6 +77,50 @@ func TestWorkflowActionDelegation(t *testing.T) {
 	}
 }
 
+func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json":        {Data: []byte(`{}`)},
+		"definition/objects/PrivateMemo.json": {Data: []byte(`{}`)},
+	})
+	queue, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, queue}
+	reviewer := discussionMember(t, r, p, "assignment@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": reviewer.SubjectID}}})
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	note := fCreate(t, r, p, "Note", map[string]any{"name": "Visible"})
+	memo := fCreate(t, r, p, "PrivateMemo", map[string]any{"name": "Restricted"})
+	if _, err := f.Get(ctx, reviewer, "PrivateMemo", memo.ID); err == nil {
+		t.Fatal("reader unexpectedly sees the private note")
+	}
+	f.publish("assign", fmt.Sprintf(`{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"note","nodes":{
+	"note":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"memo"},
+	"memo":{"kind":"read","object":"PrivateMemo","id":{"literal":%q},"fields":["name"],"next":"ask"},
+	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}"},"next":"done","else":"done"},
+	"done":{"kind":"end"}}}`, memo.ID, reviewer.SubjectID))
+	run, err := f.StartWorkflow(ctx, p, "assign", "run", wf.Input{ID: note.ID}, "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if task := f.run(run.ID).Task; task.Template || task.Title != "Review Visible" || task.Description != "Details Restricted" {
+		t.Fatal("initiator", task)
+	}
+	inbox, err := f.WorkflowInbox(ctx, reviewer)
+	if err != nil || len(inbox) != 1 || inbox[0].Task.Template || inbox[0].Task.Title != "Review Visible" || inbox[0].Task.Description != "Details …" {
+		t.Fatal("assignee", inbox, err)
+	}
+	if detail, err := f.WorkflowRun(ctx, reviewer, run.ID); err != nil || detail.Task != inbox[0].Task {
+		t.Fatal("detail projection", detail, err)
+	}
+}
+
 func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
@@ -183,7 +227,7 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	f.publish("order", fmt.Sprintf(`{"label":"Approve order","object":"Note","scope":"record","trigger":{"webhookKey":%q},
  "start":"confirm","nodes":{
   "confirm":{"kind":"approval","assignee":{"literal":%q},"next":"write","else":"end"},
-  "write":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},"version":{"literal":1},"values":{"name":{"literal":"Confirmed"}}}],"next":"end"},
+  "write":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},"version":{"ref":"context.version"},"values":{"name":{"literal":"Confirmed"}}}],"next":"end"},
   "end":{"kind":"end"}}}`, key.ID, p.SubjectID))
 	input := wf.Input{ID: row.ID}
 	if _, err := f.StartWorkflow(ctx, p, "order", "webhook", input, "hook"); !errors.Is(err, records.ErrNotFound) {

@@ -27,9 +27,13 @@ var name = regexp.MustCompile("^[a-z][A-Za-z0-9]{0,62}$")
 func ValidName(key string) bool { return name.MatchString(key) }
 
 type Parameter struct {
-	Kind     string `json:"kind"`
-	Required bool   `json:"required,omitempty"`
-	Label    string `json:"label,omitempty"`
+	Kind      string     `json:"kind"`
+	Component string     `json:"component,omitempty"`
+	Required  bool       `json:"required,omitempty"`
+	Label     string     `json:"label,omitempty"`
+	Columns   Parameters `json:"columns,omitempty"`
+	Options   []string   `json:"options,omitempty"`
+	Target    string     `json:"target,omitempty"`
 }
 
 // Presentation is frozen with the definition. It does not participate in
@@ -44,10 +48,12 @@ type Button struct {
 }
 
 type Task struct {
+	Template    bool   `json:"template,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
 	Approve     string `json:"approve,omitempty"`
 	Reject      string `json:"reject,omitempty"`
+	Decision    string `json:"decision,omitempty"`
 }
 
 type Parameters map[string]Parameter
@@ -58,44 +64,92 @@ type Binding struct {
 }
 
 type Bindings map[string]Binding
+
+// TaskSource expresses preconditions on the current placement of a task.
+// The desired placement belongs to the ordinary versioned record values.
+type TaskSource struct {
+	ListID    Binding `json:"listId,omitzero"`
+	BoardID   Binding `json:"boardId,omitzero"`
+	CRMObject string  `json:"crmObject,omitempty"`
+}
+
 type Command struct {
-	Op           string   `json:"op"`
-	Object       string   `json:"object"`
-	ID           Binding  `json:"id,omitempty,omitzero"`
-	Version      Binding  `json:"version,omitempty,omitzero"`
-	Values       Bindings `json:"values,omitempty"`
-	To           string   `json:"to,omitempty"`
-	Field        string   `json:"field,omitempty"`
-	TargetObject string   `json:"targetObject,omitempty"`
-	TargetID     Binding  `json:"targetId,omitempty,omitzero"`
+	Op              string      `json:"op"`
+	Object          string      `json:"object"`
+	ID              Binding     `json:"id,omitempty,omitzero"`
+	Version         Binding     `json:"version,omitempty,omitzero"`
+	Values          Bindings    `json:"values,omitempty"`
+	To              string      `json:"to,omitempty"`
+	Field           string      `json:"field,omitempty"`
+	TargetObject    string      `json:"targetObject,omitempty"`
+	TargetID        Binding     `json:"targetId,omitempty,omitzero"`
+	TaskSource      *TaskSource `json:"taskSource,omitempty"`
+	MoveResponsible *Binding    `json:"moveResponsible,omitempty"`
+}
+
+func (cmd Command) MovesTask() bool {
+	if cmd.Object != "Task" || cmd.Op != "update" {
+		return false
+	}
+	_, board := cmd.Values["boardId"]
+	_, list := cmd.Values["listId"]
+	_, typ := cmd.Values["taskTypeId"]
+	return board || list || typ
+}
+
+type Position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type Graph struct {
+	Start string          `json:"start"`
+	Nodes map[string]Node `json:"nodes"`
 }
 
 type Node struct {
-	Kind        string     `json:"kind"`
-	Next        string     `json:"next,omitempty"`
-	Else        string     `json:"else,omitempty"`
-	Commands    []Command  `json:"commands,omitempty"`
-	Object      string     `json:"object,omitempty"`
-	ID          Binding    `json:"id,omitzero"`
-	Fields      []string   `json:"fields,omitempty"`
-	Test        Binding    `json:"test,omitzero"`
-	Process     string     `json:"process,omitempty"`
-	Items       Binding    `json:"items,omitzero"`
-	Limit       int        `json:"limit,omitempty"`
-	With        Bindings   `json:"with,omitempty"`
-	Destination string     `json:"destination,omitempty"`
-	Seconds     int        `json:"seconds,omitempty"`
-	Assignee    Binding    `json:"assignee,omitzero"`
-	Form        Parameters `json:"form,omitempty"`
-	Task        Task       `json:"task,omitzero"`
+	Kind        string       `json:"kind"`
+	Label       string       `json:"label,omitempty"`
+	Position    *Position    `json:"position,omitempty"`
+	Body        *Graph       `json:"body,omitempty"`
+	Result      Binding      `json:"result,omitzero"`
+	Query       *ReadQuery   `json:"query,omitempty"`
+	Condition   *Condition   `json:"condition,omitempty"`
+	Next        string       `json:"next,omitempty"`
+	Else        string       `json:"else,omitempty"`
+	Commands    []Command    `json:"commands,omitempty"`
+	Object      string       `json:"object,omitempty"`
+	ID          Binding      `json:"id,omitzero"`
+	Fields      []string     `json:"fields,omitempty"`
+	Test        Binding      `json:"test,omitzero"`
+	Process     string       `json:"process,omitempty"`
+	Mode        string       `json:"mode,omitempty"`
+	Delivery    string       `json:"delivery,omitempty"`
+	Items       Binding      `json:"items,omitzero"`
+	Limit       int          `json:"limit,omitempty"`
+	With        Bindings     `json:"with,omitempty"`
+	Destination string       `json:"destination,omitempty"`
+	HTTP        *HTTPOptions `json:"http,omitempty"`
+	Seconds     int          `json:"seconds,omitempty"`
+	Assignee    Binding      `json:"assignee,omitzero"`
+	Form        Parameters   `json:"form,omitempty"`
+	Task        Task         `json:"task,omitzero"`
 }
 
 type Trigger struct {
-	Events    []string `json:"events,omitempty"`
-	DateField string   `json:"dateField,omitempty"`
-	Cron      string   `json:"cron,omitempty"`
-	Zone      string   `json:"zone,omitempty"`
-	Pipeline  bool     `json:"pipeline,omitempty"`
+	Events          []string        `json:"events,omitempty"`
+	Fields          []string        `json:"fields,omitempty"`
+	FieldMode       string          `json:"fieldMode,omitempty"`
+	Filter          json.RawMessage `json:"filter,omitempty"`
+	RelationKey     string          `json:"relationKey,omitempty"`
+	TargetKey       string          `json:"targetKey,omitempty"`
+	DateField       string          `json:"dateField,omitempty"`
+	OffsetSeconds   int             `json:"offsetSeconds,omitempty"`
+	StartAt         string          `json:"startAt,omitempty"`
+	IntervalSeconds int             `json:"intervalSeconds,omitempty"`
+	Cron            string          `json:"cron,omitempty"`
+	Zone            string          `json:"zone,omitempty"`
+	Pipeline        bool            `json:"pipeline,omitempty"`
 	// An incoming hook is bound to one API identity across rotations.
 	WebhookKey string `json:"webhookKey,omitempty"`
 }
@@ -108,6 +162,7 @@ type Definition struct {
 	Button           Button          `json:"button,omitzero"`
 	Parameters       Parameters      `json:"parameters,omitempty"`
 	Trigger          Trigger         `json:"trigger,omitzero"`
+	TriggerPosition  *Position       `json:"triggerPosition,omitempty"`
 	Start            string          `json:"start"`
 	Nodes            map[string]Node `json:"nodes"`
 	SuppressTriggers bool            `json:"suppressTriggers,omitempty"`
@@ -119,6 +174,17 @@ type Draft struct {
 	Published        int64      `json:"published"`
 	Definition       Definition `json:"definition"`
 	PublishedWebhook bool       `json:"publishedWebhook,omitempty"`
+	PreviousVersion  int64      `json:"previousVersion,omitempty"`
+	PreviousWebhook  bool       `json:"previousWebhook,omitempty"`
+}
+
+// Plan is the immutable runtime representation. Node keys are globally
+// unique so every continuation and inbox lookup can address a step directly.
+// The return kind is inferred at publication, never supplied by a client.
+type Plan struct {
+	Definition
+	ResultKind string `json:"resultKind,omitempty"`
+	Inline     bool   `json:"inline,omitempty"`
 }
 
 type Page[T any] struct {
@@ -142,6 +208,8 @@ type DraftSummary struct {
 	Webhook          bool     `json:"webhook,omitempty"`
 	PublishedWebhook bool     `json:"publishedWebhook,omitempty"`
 	Combined         bool     `json:"combined,omitempty"`
+	PreviousVersion  int64    `json:"previousVersion,omitempty"`
+	PreviousWebhook  bool     `json:"previousWebhook,omitempty"`
 }
 
 type RunSummary struct {
@@ -162,12 +230,14 @@ type Action struct {
 	Parameters Parameters `json:"parameters,omitempty"`
 	Placements []string   `json:"placements,omitempty"`
 	Button     Button     `json:"button,omitzero"`
+	Inline     bool       `json:"inline,omitempty"`
 }
 
 type Input struct {
-	ID     string         `json:"id,omitempty"`
-	IDs    []string       `json:"ids,omitempty"`
-	Values map[string]any `json:"values,omitempty"`
+	InputBindings Bindings       `json:"inputBindings,omitempty"`
+	ID            string         `json:"id,omitempty"`
+	IDs           []string       `json:"ids,omitempty"`
+	Values        map[string]any `json:"values,omitempty"`
 }
 
 type Receipt struct {
@@ -184,22 +254,33 @@ type Entry struct {
 	At        time.Time `json:"at"`
 }
 
+// A waiting task move requests exactly one missing input. An omitted board
+// denotes the backlog, where only board-independent task types are valid.
+type TaskMoveForm struct {
+	Field   string `json:"field"`
+	BoardID string `json:"boardId,omitempty"`
+}
+
 type Run struct {
-	Object   string     `json:"object"`
-	RecordID string     `json:"recordId,omitempty"`
-	ID       string     `json:"id"`
-	Process  string     `json:"process"`
-	Version  int64      `json:"version"`
-	Status   string     `json:"status"`
-	Node     string     `json:"node"`
-	Parent   string     `json:"parent,omitempty"`
-	Cause    string     `json:"cause,omitempty"`
-	Assignee string     `json:"assignee,omitempty"`
-	Form     Parameters `json:"form,omitempty"`
-	Approval bool       `json:"approval,omitempty"`
-	Task     Task       `json:"task,omitzero"`
-	WakeAt   *time.Time `json:"wakeAt,omitempty"`
-	History  []Entry    `json:"history"`
+	Root     string        `json:"root,omitempty"`
+	Object   string        `json:"object"`
+	RecordID string        `json:"recordId,omitempty"`
+	ID       string        `json:"id"`
+	Process  string        `json:"process"`
+	Version  int64         `json:"version"`
+	Status   string        `json:"status"`
+	Node     string        `json:"node"`
+	Parent   string        `json:"parent,omitempty"`
+	Cause    string        `json:"cause,omitempty"`
+	Assignee string        `json:"assignee,omitempty"`
+	Form     Parameters    `json:"form,omitempty"`
+	TaskMove *TaskMoveForm `json:"taskMove,omitempty"`
+	Approval bool          `json:"approval,omitempty"`
+	Delivery string        `json:"delivery,omitempty"`
+	Task     Task          `json:"task,omitzero"`
+	WakeAt   *time.Time    `json:"wakeAt,omitempty"`
+	History  []Entry       `json:"history"`
+	Result   any           `json:"result,omitempty"`
 }
 
 type Answer struct {
@@ -216,11 +297,13 @@ func (i *Issue) Error() string { return fmt.Sprintf("invalid workflow input %s.%
 func (i *Issue) Unwrap() error { return records.ErrInvalid }
 
 type Repository interface {
+	ObserveRecord(context.Context, access.Principal, records.Ref, string) error
 	WorkflowDrafts(context.Context, access.Principal, string, int) (Page[DraftSummary], error)
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
 	PublishWorkflow(context.Context, access.Principal, string, int64, bool) (Draft, error)
+	ResumeWorkflow(context.Context, access.Principal, string, int64, int64) (Draft, error)
 	WorkflowActions(context.Context, access.Principal) ([]Action, error)
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)
@@ -230,5 +313,5 @@ type Repository interface {
 
 type Transport interface {
 	CheckDestination(context.Context, access.Principal, string) error
-	SendWorkflow(context.Context, access.Principal, string, string, []byte) error
+	SendWorkflow(context.Context, access.Principal, string, string, HTTPPayload) error
 }

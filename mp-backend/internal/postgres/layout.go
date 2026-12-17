@@ -79,6 +79,17 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
+		observe := false
+		if write {
+			processes, err := t.viewWorkflows(object)
+			if err != nil {
+				return err
+			}
+			observe = len(processes) > 0
+			if observe {
+				prefix += "observe-"
+			}
+		}
 		if name := t.cat.TagField(object); name != "" && (fields == nil || key != "" || slices.Contains(fields, name)) {
 			list, err := t.tagCatalog()
 			if err != nil {
@@ -114,6 +125,7 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
+		page.Schema.ObserveView = observe
 		if err := t.describeRelated(&page.Schema, relatedFields); err != nil {
 			return err
 		}

@@ -103,9 +103,9 @@ func (*scriptedDestination) CheckDestination(context.Context, access.Principal, 
 	return nil
 }
 
-func (d *scriptedDestination) SendWorkflow(_ context.Context, _ access.Principal, _, id string, body []byte) error {
+func (d *scriptedDestination) SendWorkflow(_ context.Context, _ access.Principal, _, id string, payload wf.HTTPPayload) error {
 	d.ids = append(d.ids, id)
-	d.bodies = append(d.bodies, string(body))
+	d.bodies = append(d.bodies, string(payload.Body))
 	if len(d.ids) == 1 {
 		return context.DeadlineExceeded
 	}
@@ -115,6 +115,34 @@ func (d *scriptedDestination) SendWorkflow(_ context.Context, _ access.Principal
 const noteChild = `{"label":"Line","object":"Note","scope":"object","parameters":{"label":{"kind":"text","required":true}},"start":"add","nodes":{
  "add":{"kind":"command","commands":[{"op":"create","object":"Note","values":{"name":{"ref":"input.label"}}}],"next":"done"},
  "done":{"kind":"end"}}}`
+
+func TestWorkflowResumeRechecksPublishedDestination(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.RecordRepository = f.WithWorkflowTransport(&scriptedDestination{})
+	live := f.publish("send", fmt.Sprintf(`{"label":"Notify","object":"Note","scope":"object","start":"send","nodes":{
+	"send":{"kind":"http","destination":%q,"next":"done"},"done":{"kind":"end"}}}`, records.NewID()))
+	off, err := f.PublishWorkflow(ctx, f.admin, "send", live.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(off.Definition.Nodes, "send")
+	off.Definition.Start = "done"
+	draft, err := f.SaveWorkflow(ctx, f.admin, "send", off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.RecordRepository = f.WithWorkflowTransport(nil)
+	_, err = f.ResumeWorkflow(ctx, f.admin, "send", draft.Revision, draft.PreviousVersion)
+	var issue *wf.Issue
+	if !errors.As(err, &issue) || issue.Node != "send" || issue.Input != "destination" {
+		t.Fatal("resumed an unavailable destination", err)
+	}
+	fresh, err := f.PublishWorkflow(ctx, f.admin, "send", draft.Revision, true)
+	if err != nil || fresh.Published != draft.Revision || fresh.PreviousVersion != 0 {
+		t.Fatal("could not publish edited draft", fresh, err)
+	}
+}
 
 func TestWorkflowDurableStepsAndVersionedCalls(t *testing.T) {
 	f := workflowDB(t)

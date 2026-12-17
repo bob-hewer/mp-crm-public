@@ -15,11 +15,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 )
 
 const (
@@ -75,7 +77,7 @@ type OutboundStore interface {
 	WebhookTarget(context.Context, jobs.Job, DeliveryRequest) (DeliveryTarget, bool, error)
 }
 
-type Send func(context.Context, string, string, []byte, []byte) (int, error)
+type Send func(context.Context, string, string, []byte, []byte, map[string]string) (int, error)
 
 type Outbound struct {
 	store  OutboundStore
@@ -201,7 +203,7 @@ func (w *Outbound) Run(ctx context.Context, job jobs.Job) (jobs.Step, error) {
 		return jobs.Step{}, jobs.ErrPermanent
 	}
 	// The durable job ID survives a lost acknowledgement or a retry with a narrower projection.
-	if err := w.deliver(ctx, target.Destination, job.ID, body); err != nil {
+	if err := w.deliver(ctx, target.Destination, job.ID, body, nil); err != nil {
 		return jobs.Step{}, err
 	}
 	return jobs.Step{Done: true, Processed: 1}, nil
@@ -221,8 +223,8 @@ func (w *Outbound) CheckDestination(ctx context.Context, p access.Principal, id 
 	return err
 }
 
-func (w *Outbound) SendWorkflow(ctx context.Context, p access.Principal, id, deliveryID string, body []byte) error {
-	if !records.ValidID(id) {
+func (w *Outbound) SendWorkflow(ctx context.Context, p access.Principal, id, deliveryID string, payload workflows.HTTPPayload) error {
+	if !records.ValidID(id) || payload.TimeoutSeconds < 0 || payload.TimeoutSeconds > workflows.MaxHTTPTimeoutSeconds {
 		return jobs.ErrPermanent
 	}
 	target, err := w.store.WorkflowDestination(ctx, p, id)
@@ -232,7 +234,12 @@ func (w *Outbound) SendWorkflow(ctx context.Context, p access.Principal, id, del
 	if err != nil {
 		return err
 	}
-	return w.deliver(ctx, target, deliveryID, body)
+	if payload.TimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(payload.TimeoutSeconds)*time.Second)
+		defer cancel()
+	}
+	return w.deliver(ctx, target, deliveryID, payload.Body, payload.Headers)
 }
 
 func (w *Outbound) open(target Destination) (string, []byte, error) {
@@ -243,12 +250,12 @@ func (w *Outbound) open(target Destination) (string, []byte, error) {
 	return string(raw[32:]), raw[:32], nil
 }
 
-func (w *Outbound) deliver(ctx context.Context, target Destination, id string, body []byte) error {
+func (w *Outbound) deliver(ctx context.Context, target Destination, id string, body []byte, headers map[string]string) error {
 	endpoint, key, err := w.open(target)
 	if err != nil || len(body) > MaxDeliveryBytes {
 		return jobs.ErrPermanent
 	}
-	status, err := w.send(ctx, endpoint, id, body, key)
+	status, err := w.send(ctx, endpoint, id, body, key, headers)
 	switch {
 	case errors.Is(err, jobs.ErrPermanent):
 		return jobs.ErrPermanent

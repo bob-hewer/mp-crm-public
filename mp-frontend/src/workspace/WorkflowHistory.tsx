@@ -8,7 +8,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog } from './Actions'
+import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog, workflowTaskTitle } from './Actions'
 import { PreferencesContext } from './preferences'
 import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -22,7 +22,7 @@ const entry = z.object({
 })
 const runDetails = runSchema.extend({
   history: entry.array(), version: z.int(), wakeAt: z.string().optional(),
-  assignee: z.guid().optional(),
+  assignee: z.guid().optional(), result: z.json().optional(),
 })
 const page = z.object({
   nextCursor: z.guid().optional(),
@@ -109,8 +109,11 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
             {run.recordId && <Link state={record} onClick={close} className="break-all crm-link" to={'/crm/' + run.object + '/record/' + run.recordId}>
               {run.object} · {run.recordId}
             </Link>}
-            {run.task?.title && <p className="font-semibold wrap-anywhere">{run.task.title}</p>}
+            {workflowTaskTitle(run, w) && <p className="font-semibold wrap-anywhere">{workflowTaskTitle(run, w)}</p>}
             {run.task?.description && <p className="whitespace-pre-wrap wrap-anywhere">{run.task.description}</p>}
+            {run.result !== undefined && <div className="wrap-anywhere">{w('returnValue')} · {
+              typeof run.result === 'string' ? run.result : JSON.stringify(run.result)
+            }</div>}
             {run.wakeAt && <p>{w('wakeAt')} · {date(run.wakeAt)}</p>}
             {run.history.length > depth && <ButtonControl label={w('earlier')} appearance={action}
               onClick={() => show(depth + stepPage)} />}
@@ -137,7 +140,7 @@ export function WorkflowHistory({ process, close, ...props }: Props & { process?
       </div>
     </div>
     {confirm && <ConfirmWorkflowCancel dark={dark} close={() => ask(false)} cancel={() => control.mutate('cancel')} />}
-    {answer && <WorkflowDialog {...props} picked={{ task: answer, title: answer.task?.title || answer.node }}
+    {answer && <WorkflowDialog {...props} picked={{ task: answer, title: workflowTaskTitle(answer, w) || answer.node }}
       close={() => { respond(undefined); refresh() }} />}
   </>
   return close ? <Modal open onClose={() => { if (!control.isPending) close() }} title={w('history')}>{content}</Modal> : content

@@ -3,11 +3,11 @@ package postgres
 import (
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 )
@@ -37,6 +37,137 @@ func (t *recordTx) workflowTriggers(reads *pgx.Batch, objects, actions []string)
 	return defs
 }
 
+// Bind event filters to the ordinary query policy at publication. The actual
+// event is rechecked as its writer against the final transactional snapshot.
+func (t *recordTx) checkEventTrigger(d workflows.Definition) error {
+	tr := d.Trigger
+	if !tr.HasEventCriteria() && !slices.Contains(tr.Events, "purge") {
+		return nil
+	}
+	if err := t.allow(d.Object, "read"); err != nil {
+		return err
+	}
+	access := t.decisions[d.Object]
+	if slices.Contains(tr.Events, "purge") && !access.Admin {
+		return records.ErrForbidden
+	}
+	for _, field := range append(slices.Clone(tr.Fields), tr.RelationKey) {
+		if field != "" && (!records.ReadableField(t.cat, t.actor, d.Object, field) || !access.Permits("read", metadata.AnyScope, field)) {
+			return records.ErrForbidden
+		}
+	}
+	if len(tr.Filter) > 0 {
+		plan := t.baseSelection(d.Object)
+		if _, err := t.queryFilter(d.Object, tr.Filter, "", &plan); err != nil {
+			if errors.Is(err, records.ErrInvalid) {
+				return &workflows.Issue{Input: "trigger.filter"}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *pendingChange) changedField(c *metadata.Catalog, field string) bool {
+	if _, changed := e.After.Links[field]; changed {
+		return true
+	}
+	_, typ, ok := c.RecordField(e.Object, field)
+	if !ok {
+		return false
+	}
+	for _, a := range typ.Attributes {
+		if _, changed := e.After.Columns[field+a.Suffix]; changed {
+			return true
+		}
+	}
+	return false
+}
+
+func changedLink(before, after []records.Ref, target string) bool {
+	known := make(map[records.Ref]bool, len(before))
+	for _, ref := range before {
+		known[ref] = true
+	}
+	for _, ref := range after {
+		if !known[ref] && (target == "" || target == ref.Object) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *recordTx) matchesWorkflowEvent(e *pendingChange, tr workflows.Trigger) (bool, error) {
+	ordinary := slices.Contains(tr.Events, e.Action) || matchesTaskEvent(e, tr.Events)
+	add, remove := slices.Contains(tr.Events, "relate"), slices.Contains(tr.Events, "unrelate")
+	if !ordinary && (!add && !remove || len(e.After.Links) == 0) {
+		return false, nil
+	}
+	if ordinary && !tr.HasEventCriteria() && e.Action != "purge" {
+		return true, nil
+	}
+	ref := records.Ref{Object: e.Object, ID: e.ID}
+	if err := t.checkAccess(ref, "read", tr.Fields); err != nil {
+		return false, err
+	}
+	if e.Action == "purge" {
+		return t.decisions[e.Object].Admin, nil
+	}
+	if !ordinary {
+		matched := false
+		for field, after := range e.After.Links {
+			if tr.RelationKey != "" && tr.RelationKey != field || !records.ReadableField(t.cat, t.actor, e.Object, field) {
+				continue
+			}
+			before := e.Before.Links[field]
+			if add && changedLink(before, after, tr.TargetKey) || remove && changedLink(after, before, tr.TargetKey) {
+				if err := t.checkAccess(ref, "read", []string{field}); err != nil {
+					if errors.Is(err, records.ErrForbidden) {
+						continue
+					}
+					return false, err
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false, nil
+		}
+	}
+	matches := 0
+	for _, field := range tr.Fields {
+		if !records.ReadableField(t.cat, t.actor, e.Object, field) {
+			return false, nil
+		}
+		if e.changedField(t.cat, field) {
+			matches++
+		}
+	}
+	if len(tr.Fields) > 0 && (matches == 0 || tr.FieldMode == "all" && matches != len(tr.Fields)) {
+		return false, nil
+	}
+	return t.matchesEventFilter(ref, tr, e.Action == "delete")
+}
+
+func (t *recordTx) matchesEventFilter(ref records.Ref, tr workflows.Trigger, trash bool) (bool, error) {
+	if len(tr.Filter) == 0 {
+		return true, nil
+	}
+	plan := t.baseSelection(ref.Object)
+	if trash {
+		plan = t.trashSelection(ref.Object)
+	}
+	predicate, err := t.queryFilter(ref.Object, tr.Filter, "", &plan)
+	if err != nil {
+		return false, err
+	}
+	var selected bool
+	stmt := "SELECT EXISTS(SELECT 1" + plan.tables + plan.from + " AND o.id=" + addArg(&plan.args, ref.ID) + " AND (" + predicate + "))"
+	err = t.QueryRow(t.ctx, stmt, plan.args...).Scan(&selected)
+	return selected, err
+}
+
 type workflowLink struct {
 	Run    string `json:"run_id"`
 	Record string `json:"record_id"`
@@ -63,7 +194,12 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 	for _, e := range batch {
 		var current *records.Row
 		for _, d := range defs[e.Object] {
-			event := slices.Contains(d.Trigger.Events, e.Action) || matchesTaskEvent(e, d.Trigger.Events)
+			event, err := t.matchesWorkflowEvent(e, d.Trigger)
+			// A writer who cannot inspect a field used by a trigger must
+			// neither infer its value nor lose their authorized mutation.
+			if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) && !errors.Is(err, records.ErrInvalid) {
+				return nil, err
+			}
 			field := d.Trigger.DateField
 			_, changed := e.After.Columns[field]
 			reschedule := field != "" && (changed || e.Action != "update")
@@ -72,6 +208,10 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 			}
 			f := d.InitialFrame()
 			f.Put("context.id", "uuid", e.ID)
+			if e.Action == "purge" {
+				f.Put("context.purged", "boolean", true)
+				f.Put("context.version", "integer", e.PurgeVersion)
+			}
 			if err := d.Parameters.Bind(f, "input", nil); err != nil {
 				return nil, err
 			}
@@ -115,11 +255,7 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 			if when == "" {
 				continue
 			}
-			layout := time.DateOnly
-			if strings.Contains(when, "T") {
-				layout = time.RFC3339Nano
-			}
-			due, err := time.Parse(layout, when)
+			due, err := d.Trigger.Due(when)
 			if err != nil {
 				return nil, records.ErrInvalid
 			}

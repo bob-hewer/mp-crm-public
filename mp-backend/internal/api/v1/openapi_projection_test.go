@@ -169,6 +169,53 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	}
 }
 
+func TestOpenAPIWorkflowParameterConstraints(t *testing.T) {
+	action := workflows.Action{Key: "batch", Object: "Note", Scope: "object", Parameters: workflows.Parameters{
+		"emails":   {Kind: "text[]", Component: "multi_email", Required: true},
+		"deadline": {Kind: "integer", Component: "duration"},
+		"items": {Kind: "json[]", Required: true, Columns: workflows.Parameters{
+			"kind":    {Kind: "text", Required: true, Options: []string{"cash", "card"}},
+			"owner":   {Kind: "uuid", Required: true, Target: "Note"},
+			"cost":    {Kind: "json", Required: true, Component: "currency"},
+			"details": {Kind: "json", Required: true, Component: "rich_text"},
+		}},
+	}}
+	doc, err := projectOpenAPI(integrations.Catalog{RecordRead: true, RecordWrite: true, Actions: []workflows.Action{action}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if objectAt(t, doc, "components", "schemas", "Document")["type"] != "object" {
+		t.Fatal("missing rich text schema")
+	}
+	for _, path := range []string{"preview", "run"} {
+		values := objectAt(t, doc, "paths", "/api/v1/actions/batch/"+path, "post", "requestBody", "content", "application/json", "schema", "properties", "values")
+		if !reflect.DeepEqual(values["required"], []string{"emails", "items"}) {
+			t.Fatal(values)
+		}
+		emails := objectAt(t, values, "properties", "emails")
+		if emails["minItems"] != 1 || objectAt(t, emails, "items")["format"] != "email" {
+			t.Fatal(emails)
+		}
+		deadline := objectAt(t, values, "properties", "deadline")["anyOf"].([]any)
+		if deadline[0].(apiMap)["maximum"] != records.EditorValidation().Limits.Duration.Max || deadline[1].(apiMap)["type"] != "null" {
+			t.Fatal(deadline)
+		}
+		items := objectAt(t, values, "properties", "items")
+		row := objectAt(t, items, "items")
+		if items["minItems"] != 1 || items["maxItems"] != workflows.MaxIterations || row["additionalProperties"] != false || !reflect.DeepEqual(row["required"], []string{"cost", "details", "kind", "owner"}) {
+			t.Fatal(items)
+		}
+		fields := objectAt(t, row, "properties")
+		if !reflect.DeepEqual(objectAt(t, fields, "kind")["enum"], []string{"cash", "card"}) ||
+			!reflect.DeepEqual(objectAt(t, fields, "owner")["x-mpcrm-targets"], []string{"Note"}) ||
+			objectAt(t, fields, "details")["$ref"] != "#/components/schemas/Document" ||
+			!reflect.DeepEqual(objectAt(t, fields, "cost")["required"], []string{"value", "currency"}) ||
+			objectAt(t, fields, "cost", "properties", "value")["type"] != "string" {
+			t.Fatal(fields)
+		}
+	}
+}
+
 func checkProjectedOperations(t *testing.T, spec apiMap) map[string]bool {
 	t.Helper()
 	params := regexp.MustCompile(`\{([^}]+)\}`)

@@ -296,11 +296,13 @@ func (t *recordTx) flushHistory() error {
 	}
 	var ids []string
 	objects, actions := map[string]bool{}, map[string]bool{}
+	linksChanged := false
 	batch := make([]*pendingChange, 0, len(t.history))
 	for _, id := range sortedKeys(t.history) {
 		row := t.history[id]
 		batch = append(batch, row)
 		objects[row.Object], actions[row.Action] = true, true
+		linksChanged = linksChanged || len(row.After.Links) != 0
 		if row.Action != "purge" {
 			ids = append(ids, id)
 		}
@@ -317,6 +319,9 @@ func (t *recordTx) flushHistory() error {
 	keys, kinds := sortedKeys(objects), sortedKeys(actions)
 	readFavorites(&reads, ids, actor, &favorites)
 	readWebhookInterest(&reads, keys, kinds, &webhooks)
+	if linksChanged {
+		kinds = append(kinds, "relate", "unrelate")
+	}
 	defs := t.workflowTriggers(&reads, keys, kinds)
 	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
 		return err

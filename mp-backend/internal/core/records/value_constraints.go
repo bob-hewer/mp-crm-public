@@ -176,6 +176,17 @@ func (c valueConstraints) contact(key string, item Item, path string) *FieldErro
 	return nil
 }
 
+// NormalizeFieldAtom applies the intrinsic constraints of a single value
+// without a catalog field. The caller handles presence and collection size.
+func NormalizeFieldAtom(component, kind string, raw any) (any, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	a := metadata.AttributeTemplate{Role: "value", Kind: kind}
+	value, err := (valueConstraints{fieldType: component}).normalizeMember("", a, raw, "")
+	return value, err == nil
+}
+
 func (c valueConstraints) normalizeMember(key string, a metadata.AttributeTemplate, raw any, path string) (any, *FieldError) {
 	value, ok := scalar(a.Kind, raw)
 	var e *FieldError

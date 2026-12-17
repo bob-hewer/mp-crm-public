@@ -1,7 +1,7 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
 import { buttonTone } from '../ui/button-preview'
@@ -13,6 +13,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { searchLabels } from '../ui/shell/search-data'
 import { RecordInput } from './RecordInput'
 import { TrashToolbar } from './TrashToolbar'
+import { useTrashPage } from './useTrashPage'
 import { states } from './jobs-model'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
@@ -157,7 +158,6 @@ function PurgeProgress({ dark, report }: { dark: boolean; report: PurgeReport })
   return <Alert dark={dark} tone="error" title={t('emptyTrashStopped')} description={t('purged') + progress} />
 }
 
-const trashPage = z.object({ items: recordRow.extend({ deletedAt: z.string() }).array() })
 const pageSize = 50
 const searchBatch = 200
 
@@ -176,12 +176,7 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
   // recent deletion and reuses the loaded batches across changes to the text.
   const first = term ? 0 : offset
   const limit = term ? searchBatch : pageSize
-  const page = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'trash', schema.object, first, limit], initialPageParam: first,
-    queryFn: async ({ signal, pageParam }) => trashPage.parse(
-      await request(path + '/trash?limit=' + limit + '&offset=' + pageParam, { method: 'GET' }, signal)).items,
-    getNextPageParam: (rows, _, start) => rows.length === limit ? start + limit : undefined,
-  })
+  const page = useTrashPage(schema.object, first, limit)
   const title = schema.titleField && schema.fields[schema.titleField]
   const caption = useCallback((row: RecordRow) => title && display(title, row.values) || row.id, [title])
   const { rows, next } = useMemo(() => {

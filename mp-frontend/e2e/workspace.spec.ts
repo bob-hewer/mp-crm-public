@@ -2665,7 +2665,13 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
     attributes: [{ ...fields.name.attributes[0], key: field }],
   }]))
   await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: { columns } } } })
-  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: custom } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: custom, observeView: true } }))
+  const views: string[] = []
+  await page.route('**/api/web/records/Order/' + id + '/view', route => {
+    expect(route.request().method()).toBe('POST')
+    views.push(route.request().headers()['idempotency-key'])
+    return route.fulfill({ status: 204 })
+  })
   const projections: string[][] = []
   let release: () => void
   const ready = new Promise<void>(resolve => { release = resolve })
@@ -2697,6 +2703,7 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
   await expect(loader).toBeVisible()
   expect((await loader.boundingBox())!.x).toEqual((await page.locator('.workspace-content').boundingBox())!.x)
   await expect(panel).toHaveCount(0)
+  expect(views).toEqual([])
   release!()
   await expect(panel.locator('[data-field-type=phone] input').first()).toBeVisible()
   await expect(panel).toHaveCSS('transform', 'none')
@@ -2706,6 +2713,7 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
   await expect(panel).toHaveCount(0)
   await expect(url).toHaveText(/https:/)
   expect(projections).toEqual([Object.keys(values)])
+  expect(views).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)])
 })
 
 test('the side card narrows the scroll area but only a window resize redistributes table columns', async ({ page }) => {

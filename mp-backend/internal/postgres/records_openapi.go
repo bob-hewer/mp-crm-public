@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/workflows"
 )
 
 var _ integrations.CatalogRepository = (*RecordRepository)(nil)
@@ -99,7 +100,13 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 		if !write {
 			return nil
 		}
-		out.Actions, err = t.workflowActions()
+		readable := make(map[string]bool, len(out.Objects))
+		for _, object := range out.Objects {
+			readable[object.Object] = true
+		}
+		out.Actions, err = t.workflowActions(func(params workflows.Parameters) workflows.Parameters {
+			return catalogActionInputs(params, readable)
+		})
 		if err != nil {
 			return err
 		}
@@ -110,4 +117,24 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 		return integrations.Catalog{}, err
 	}
 	return out, nil
+}
+
+// Discovery needs the actual input constraints, while captions and the names
+// of inaccessible target objects stay private, including inside collection rows.
+func catalogActionInputs(params workflows.Parameters, readable map[string]bool) workflows.Parameters {
+	if len(params) == 0 {
+		return nil
+	}
+	out := integrationParameters(params)
+	for key, field := range params {
+		p := out[key]
+		p.Component = field.Component
+		p.Options = field.Options
+		p.Columns = catalogActionInputs(field.Columns, readable)
+		if readable[field.Target] {
+			p.Target = field.Target
+		}
+		out[key] = p
+	}
+	return out
 }

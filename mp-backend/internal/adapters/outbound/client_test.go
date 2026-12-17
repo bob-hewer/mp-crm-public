@@ -39,7 +39,8 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 		calls.Add(1)
 		raw, err := io.ReadAll(r.Body)
 		if err != nil || !bytes.Equal(raw, body) || r.Method != "POST" || r.Host != "receiver.example.test" || r.URL.Path != "/entry" ||
-			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Idempotency-Key") != "delivery-1" || r.Header.Get("Authorization") != "" {
+			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Idempotency-Key") != "delivery-1" || r.Header.Get("Authorization") != "" ||
+			r.Header.Get("Accept-Language") != "en-US" || r.Header.Get("X-Request-ID") != "request-1" {
 			t.Error("unexpected webhook request")
 		}
 		stamp := r.Header.Get("X-MP-Timestamp")
@@ -74,14 +75,20 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
 	}
 	for _, url := range []string{"http://receiver.test", "https://user@receiver.test", "https://127.0.0.1", "https://a.local", "https://receiver.test:9443", "https://receiver.test/?key=data", "https://receiver.test/#fragment", "https://receiver.test/\n"} {
-		if _, err := client.Post(t.Context(), url, "delivery-1", body, secret[:]); !errors.Is(err, jobs.ErrPermanent) {
+		if _, err := client.Post(t.Context(), url, "delivery-1", body, secret[:], nil); !errors.Is(err, jobs.ErrPermanent) {
 			t.Error("accepted invalid endpoint", err)
 		}
 	}
-	if _, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, nil); !errors.Is(err, jobs.ErrPermanent) {
+	if _, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, nil, nil); !errors.Is(err, jobs.ErrPermanent) {
 		t.Fatal("sent unsigned delivery", err)
 	}
-	status, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, secret[:])
+	for k, v := range map[string]string{"Authorization": "x", "X-MP-Signature": "x", "X-Request-ID": "x\r\nY: z"} {
+		if _, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, secret[:], map[string]string{k: v}); !errors.Is(err, jobs.ErrPermanent) {
+			t.Fatal("accepted invalid header", k, err)
+		}
+	}
+	headers := map[string]string{"Accept-Language": "en-US", "X-Request-ID": "request-1"}
+	status, err := client.Post(t.Context(), "https://receiver.example.test/entry", "delivery-1", body, secret[:], headers)
 	if err != nil || status != 307 || calls.Load() != 1 {
 		t.Fatal("redirect followed", status, err, calls.Load())
 	}
@@ -89,7 +96,7 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 	tr.DialContext = func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("private upstream error")
 	}
-	_, err = client.Post(t.Context(), "https://receiver.example.test/private", "delivery-1", body, secret[:])
+	_, err = client.Post(t.Context(), "https://receiver.example.test/private", "delivery-1", body, secret[:], nil)
 	if !errors.Is(err, errUnavailable) {
 		t.Fatal("unexpected provider error")
 	}

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { IconRoute, IconX } from '@tabler/icons-react'
+import { IconMathFunction, IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
@@ -14,21 +14,29 @@ import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { buttonSchema, parameters, scopes, taskSchema, workflowKey as name } from './workflow-model'
 import { ActionIcon, LaunchButton } from './WorkflowButton'
-import { WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
+import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
+import { useInputLabels } from './input-labels'
 import { WorkflowTargets } from './WorkflowTargets'
 
 const receipt = z.object({ version: z.int().positive() })
 export const actionSchema = receipt.extend({
-  key: name, object: z.string(), label: z.string(), scope: z.enum(scopes),
+  key: name, object: z.string(), label: z.string(), scope: z.enum(scopes), inline: z.boolean().optional(),
   parameters: parameters.optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
 })
 export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
+  delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
+  taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId']), boardId: z.guid().optional() }).optional(),
   form: parameters.optional(), task: taskSchema.optional(), approval: z.boolean().optional(), parent: z.guid().optional(),
 })
 type Action = z.infer<typeof actionSchema>
 type Task = z.infer<typeof runSchema>
+export function workflowTaskTitle(task: Task, w: (key: string) => string) {
+  if (task.taskMove) return w(task.taskMove.field === 'outcome' ? 'taskMoveComplete' : 'taskMoveChangeType')
+  return task.task?.title
+}
+
 export type WorkflowSelection = { title: string } & ({ task: Task } | { action: z.infer<typeof actionSchema> })
 type Props = Screen & { id: string }
 
@@ -79,8 +87,9 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
         key = crypto.randomUUID()
         retries.current.set(command, key)
       }
-      await startAction(action, csrfToken, body, key)
+      const root = await startAction(action, csrfToken, body, key)
       retries.current.delete(command)
+      return action.inline ? root : undefined
     },
     onSettled: () => { pending.current = false },
   })
@@ -96,6 +105,7 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
     launch, busy: run.isPending,
     feedback: !run.isIdle && <div className="flex items-center gap-1 text-sm">
       <span role={run.isError ? 'alert' : 'status'}>{message}</span>
+      {run.data && <InlineForms dark={dark} csrfToken={csrfToken} root={run.data} close={() => run.reset()} />}
       {!run.isPending && <ButtonControl label={t('close')} iconOnly leading={<IconX />}
         appearance={dialogSecondary(dark, 'sm')} onClick={() => run.reset()} />}
     </div>,
@@ -150,17 +160,43 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
   }
 }
 
+async function workflowInbox(signal: AbortSignal) {
+  return z.object({ items: runSchema.array() }).parse(await request('workflow-inbox', { method: 'GET' }, signal)).items
+}
+
 export function useWorkflowInbox(enabled: boolean) {
   const subject = useSubject()
   return useQuery({
     ...quiet, enabled, queryKey: ['crm', 'workflowInbox', subject],
-    queryFn: async ({ signal }) => z.object({ items: runSchema.array() })
-      .parse(await request('workflow-inbox', { method: 'GET' }, signal)).items,
+    queryFn: ({ signal }) => workflowInbox(signal),
   })
 }
 
-export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close }: Pick<Props, 'dark' | 'csrfToken'> & {
-  id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean; close: () => void
+// Only an explicitly launched process with an inline form opens a short
+// observation window. Longer waits remain available in the regular inbox.
+function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csrfToken'> & { root: string; close: () => void }) {
+  const subject = useSubject()
+  const [generation, resume] = useState(0)
+  const inbox = useQuery({
+    ...quiet, queryKey: ['crm', 'workflowInbox', subject, root, generation],
+    queryFn: async ({ signal }) => {
+      const current = runSchema.parse(await request('workflow-runs/' + root, { method: 'GET' }, signal))
+      if (['completed', 'failed', 'cancelled'].includes(current.status)) return { done: true }
+      if (current.status === 'waiting' && current.delivery === 'inline' && current.form) return { task: current }
+      const inbox = await workflowInbox(signal)
+      return { task: inbox.find(row => row.root === root && row.status === 'waiting' && row.delivery === 'inline') }
+    },
+    refetchInterval: query => query.state.error || query.state.data?.done || query.state.data?.task ||
+      query.state.dataUpdateCount >= 30 ? false : 1500,
+    refetchOnWindowFocus: false,
+  })
+  const task = inbox.data?.task
+  return task && <WorkflowDialog key={generation} dark={dark} csrfToken={csrfToken} close={close}
+    picked={{ title: task.task?.title || task.node, task }} onAnswer={() => resume(value => value + 1)} />
+}
+
+export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
+  allowExpressions?: boolean; id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean; close: () => void; onAnswer?: () => void
 }) {
   const { t, i18n, input, primary, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
@@ -172,6 +208,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
   const reject = task?.task?.reject || i18n._('workflows.reject')
   const fields = Object.entries(task?.form ?? action?.parameters ?? {})
   const [draft, setDraft] = useState<Record<string, WorkflowValue>>({})
+  const [formulas, setFormulas] = useState<Record<string, { active: boolean; source: string }>>({})
+  const { t: inputLabel } = useInputLabels()
   const [issues, setIssues] = useState<Record<string, string>>({})
   const [validated, setValidated] = useState<{ body: object; version: number }>()
   const [started, setStarted] = useState<string>()
@@ -196,6 +234,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
         return
       }
       const issues: Record<string, string> = {}
+      const inputBindings: Record<string, { expression: string }> = {}
       const values: Record<string, unknown> = {}
       const feedback = feedbackLabels(i18n.locale === 'en' ? 'en' : 'ru')
       for (const [name, field] of fields) {
@@ -204,12 +243,18 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           values.approved = decision
           continue
         }
+        if (action && formulas[name]?.active) {
+          const expression = formulas[name].source.trim()
+          if (!expression) issues[name] = i18n._('auth.required')
+          else inputBindings[name] = { expression }
+          continue
+        }
         const value = Object.hasOwn(draft, name) ? draft[name] : ''
         if (!value) {
           if (field.required) issues[name] = i18n._('auth.required')
           continue
         }
-        const parsed = readWorkflowValue(field.kind, value, timeZone, feedback)
+        const parsed = readWorkflowValue(field, value, timeZone, feedback)
         if (parsed.issue) issues[name] = parsed.issue
         else values[name] = parsed.value
       }
@@ -220,10 +265,12 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           method: 'POST', csrfToken, body: { node: task.node, values },
         })
         setAnswered(true)
+        onAnswer?.()
       } else if (action) {
         const body = {
           ...(action.scope === 'record' ? { id: targets[0] } : action.scope === 'selection' ? { ids: targets } : {}),
           ...(Object.keys(values).length ? { values } : {}),
+          ...(Object.keys(inputBindings).length ? { inputBindings } : {}),
         }
         const version = await previewAction(action, csrfToken, body)
         setValidated({ body, version })
@@ -248,7 +295,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
   function dismiss() {
     if (pending) return
     // An unfinished approval must never be submitted by a close command.
-    if (!answered && !started && (Object.values(draft).some(Boolean) || (needsTargets && targets.length) ||
+    if (!answered && !started && (Object.values(draft).some(Boolean) || Object.values(formulas).some(fx => fx.source) || (needsTargets && targets.length) ||
       approval && submit.isError)) discard(true)
     else close()
   }
@@ -261,6 +308,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
           started ? <>
             <Alert tone="success" dark={dark} title={text('started')} description={started} />
+            {action?.inline && <InlineForms dark={dark} csrfToken={csrfToken} root={started} close={close} />}
             {state && <p role="status">{text(state)} · {status.data?.node}</p>}
             <ButtonControl label={text('status')} appearance={dialogSecondary(dark)} disabled={pending || status.isFetching}
               onClick={() => { control.reset(); void status.refetch() }} />
@@ -277,27 +325,45 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
                 key.current = undefined
                 submit.reset()
               }} />}
-            {fields.map(([name, { kind, required, label: caption }]) => {
+            {fields.map(([name, field]) => {
               if (approval && name === 'approved') return null
-              const label = caption || name
-              function update(value: WorkflowValue) {
-                setDraft(previous => ({ ...previous, [name]: value }))
+              const label = task?.taskMove?.field === name
+                ? i18n._(name === 'outcome' ? 'workflows.taskMoveOutcome' : 'workflows.taskMoveType')
+                : field.label || (approval && name === 'comment' ? i18n._('workflows.approvalComment') : name)
+              function invalidate() {
                 setIssues(previous => ({ ...previous, [name]: '' }))
                 setValidated(undefined)
                 key.current = undefined
                 submit.reset()
               }
-              return <WorkflowInput key={name} dark={dark} kind={kind} label={label} required={required}
+              function update(value: WorkflowValue) {
+                setDraft(previous => ({ ...previous, [name]: value }))
+                invalidate()
+              }
+              function formula(active: boolean, source = formulas[name]?.source ?? '') {
+                setFormulas(previous => ({ ...previous, [name]: { active, source } }))
+                invalidate()
+              }
+              const issue = Object.hasOwn(issues, name) ? issues[name] : undefined
+              if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
+                disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
+              const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
+                taskTypeBoard={task?.taskMove?.field === 'taskTypeId' ? task.taskMove.boardId ?? null : undefined}
                 value={Object.hasOwn(draft, name) ? draft[name] : ''} change={update}
-                issue={Object.hasOwn(issues, name) ? issues[name] : undefined} disabled={pending} />
+                issue={issue} disabled={pending} />
+              if (!allowExpressions || !action) return entry
+              return <div key={name} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1">{entry}
+                <ButtonControl label={label + ' · ' + inputLabel('formulaMode')} appearance={{ ...input, variant: 'ghost' }}
+                  iconOnly leading={<IconMathFunction />} disabled={pending} onClick={() => formula(true)} />
+              </div>
             })}
             {validated && <Alert tone="info" dark={dark} title={i18n._('flow.ready', { version: validated.version })} />}
             {paused && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
             {approval ? <div className="flex flex-wrap gap-2">
-              <ButtonControl label={approve} appearance={{ ...main, tone: buttonTone(dark, 'green') }} disabled={pending}
-                onClick={() => submit.mutate(true)} />
-              <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending}
-                onClick={() => submit.mutate(false)} />
+              {task.task?.decision !== 'reject' && <ButtonControl label={approve} appearance={{ ...main, tone: buttonTone(dark, 'green') }} disabled={pending}
+                onClick={() => submit.mutate(true)} />}
+              {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending}
+                onClick={() => submit.mutate(false)} />}
             </div> : <ButtonControl label={text(task ? 'answer' : validated ? 'start' : 'preview')}
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}

@@ -56,7 +56,7 @@ func (r Route) BrowserOnly() bool {
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_drafts", "workflow_runs", "workflow_publish", "workflow_inbox", "answer":
+		case "workflow_draft", "workflow_drafts", "workflow_runs", "workflow_publish", "workflow_inbox", "answer", "observe_record":
 			return true
 		}
 	}
@@ -134,6 +134,8 @@ func Match(path string) (Route, bool) {
 	}
 	route.Object = parts[0]
 	switch {
+	case len(parts) == 3 && records.ValidID(parts[1]) && parts[2] == "view":
+		route.workflow, route.operation, route.ID, route.Methods = true, "observe_record", parts[1], "POST"
 	case len(parts) == 3 && records.ValidID(parts[1]) && parts[2] == "validate":
 		route.operation, route.ID, route.Methods = "validate", parts[1], "POST"
 	case len(parts) == 4 && parts[1] == "drafts" && records.ValidID(parts[2]) && parts[3] == "validate":
