@@ -19,6 +19,7 @@ const (
 	MaxDepth      = 8
 	MaxNodes      = 64
 	MaxIterations = 200
+	MaxBranches   = 8
 	MaxBytes      = 1 << 20
 )
 
@@ -94,7 +95,8 @@ func (cmd Command) MovesTask() bool {
 	_, board := cmd.Values["boardId"]
 	_, list := cmd.Values["listId"]
 	_, typ := cmd.Values["taskTypeId"]
-	return board || list || typ
+	_, status := cmd.Values["status"]
+	return board || list || typ || status
 }
 
 type Position struct {
@@ -111,6 +113,7 @@ type Node struct {
 	Kind        string       `json:"kind"`
 	Label       string       `json:"label,omitempty"`
 	Position    *Position    `json:"position,omitempty"`
+	Branches    []Graph      `json:"branches,omitempty"`
 	Body        *Graph       `json:"body,omitempty"`
 	Result      Binding      `json:"result,omitzero"`
 	Query       *ReadQuery   `json:"query,omitempty"`
@@ -169,13 +172,22 @@ type Definition struct {
 	Compensation     string          `json:"compensation,omitempty"`
 }
 
+// PublishedInputs describes the contract available to a caller when a newer
+// working copy exists. It never contains executable steps.
+type PublishedInputs struct {
+	Label      string     `json:"label"`
+	Scope      string     `json:"scope"`
+	Parameters Parameters `json:"parameters,omitempty"`
+}
+
 type Draft struct {
-	Revision         int64      `json:"revision"`
-	Published        int64      `json:"published"`
-	Definition       Definition `json:"definition"`
-	PublishedWebhook bool       `json:"publishedWebhook,omitempty"`
-	PreviousVersion  int64      `json:"previousVersion,omitempty"`
-	PreviousWebhook  bool       `json:"previousWebhook,omitempty"`
+	PublishedInputs  *PublishedInputs `json:"publishedInputs,omitempty"`
+	Revision         int64            `json:"revision"`
+	Published        int64            `json:"published"`
+	Definition       Definition       `json:"definition"`
+	PublishedWebhook bool             `json:"publishedWebhook,omitempty"`
+	PreviousVersion  int64            `json:"previousVersion,omitempty"`
+	PreviousWebhook  bool             `json:"previousWebhook,omitempty"`
 }
 
 // Plan is the immutable runtime representation. Node keys are globally
@@ -297,6 +309,8 @@ func (i *Issue) Error() string { return fmt.Sprintf("invalid workflow input %s.%
 func (i *Issue) Unwrap() error { return records.ErrInvalid }
 
 type Repository interface {
+	DeleteWorkflow(context.Context, access.Principal, string, int64, int64) error
+	WorkflowHTTPOrigins(context.Context, access.Principal) ([]string, error)
 	ObserveRecord(context.Context, access.Principal, records.Ref, string) error
 	WorkflowDrafts(context.Context, access.Principal, string, int) (Page[DraftSummary], error)
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)

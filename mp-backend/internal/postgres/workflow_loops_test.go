@@ -10,6 +10,22 @@ import (
 	wf "mpcrm/internal/core/workflows"
 )
 
+func TestWorkflowPublishedInputsRemainPinned(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	live := f.publish("child", noteChild)
+	live.Definition.Parameters = wf.Parameters{"different": {Kind: "integer"}}
+	live.Definition.Label = "Unfinished"
+	if _, err := f.SaveWorkflow(ctx, f.admin, "child", live); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.WorkflowDraft(ctx, f.admin, "child")
+	if err != nil || d.PublishedInputs == nil || d.PublishedInputs.Label != "Line" || d.PublishedInputs.Scope != "object" ||
+		d.PublishedInputs.Parameters["label"].Kind != "text" || d.Definition.Parameters["different"].Kind != "integer" {
+		t.Fatal(d.PublishedInputs, d.Definition.Label, err)
+	}
+}
+
 func TestWorkflowResumeKeepsDraftAndPinnedChildren(t *testing.T) {
 	f := workflowDB(t)
 	ctx := t.Context()

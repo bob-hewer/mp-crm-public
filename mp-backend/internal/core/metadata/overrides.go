@@ -84,6 +84,15 @@ func filterObjectDocument(base, patch document, d Definitions, object string, ad
 			}
 			changes = difference(prior, merged, false)
 		}
+		// This constructor-only property must survive reload of an instance
+		// scalar. Manager requests are checked before reaching the loader.
+		if settings, ok := changes["settings"].(document); ok && settings["hidden"] == true && initial == nil {
+			submitted, _ := fld["settings"].(document)
+			service, _ := submitted["workflowService"].(document)
+			if _, explicit := service["publishExternal"].(bool); explicit {
+				settings["workflowService"] = service
+			}
+		}
 		delete(fields, name)
 		delete(relations, name)
 		if rel, ok := changes["relation"]; ok {

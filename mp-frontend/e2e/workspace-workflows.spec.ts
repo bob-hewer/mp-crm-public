@@ -239,20 +239,23 @@ test('a delegated monitor can find jobs and answer a personal automation task th
   expect(answered).toBe(true)
 })
 
-test('a task move asks for a compatible type and then the missing outcome', async ({ page, iam }) => {
+test('a task move asks for a compatible type, an outcome or a person to book', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: false,
   } }))
   const boardId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
   const type = { id: '36a79714-db3e-454d-bbee-f10713421297', version: 1, values: { name: 'Delivery' } }
+  const person = { ...type, id: '7cd8a443-f597-458d-8af7-2e0499efb2e2', values: { name: 'Olga' } }
   const answers: unknown[] = []
-  await page.route('**/api/web/workflow-inbox', route => route.fulfill({ json: { items: answers.length === 2 ? [] : [{
+  await page.route('**/api/web/workflow-inbox', route => route.fulfill({ json: { items: answers.length === 3 ? [] : [{
     id: run, object: 'Task', node: 'move', process: 'dispatch', status: 'waiting',
     ...(answers.length === 0 ? {
       taskMove: { field: 'taskTypeId', boardId }, form: { taskTypeId: { kind: 'uuid', target: 'TaskType', required: true } },
-    } : {
+    } : answers.length === 1 ? {
       taskMove: { field: 'outcome' }, form: { outcome: { kind: 'text', component: 'long_text', required: true } },
+    } : {
+      taskMove: { field: 'resourceId' }, form: { resourceId: { kind: 'uuid', target: 'PlanningResource', required: true } },
     }),
   }] } }))
   await page.route('**/api/web/records/TaskType/query', route => {
@@ -260,6 +263,10 @@ test('a task move asks for a compatible type and then the missing outcome', asyn
       { field: 'board.name', op: 'isNull' }, { field: 'board', op: 'has', value: boardId },
     ] })
     return route.fulfill({ json: { items: [type] } })
+  })
+  await page.route('**/api/web/records/PlanningResource/query', route => {
+    expect(route.request().postDataJSON().filter).toEqual({ field: 'kind', op: 'eq', value: 'person' })
+    return route.fulfill({ json: { items: [person] } })
   })
   await page.route('**/api/web/workflow-runs/' + run + '/answer', route => {
     answers.push(route.request().postDataJSON())
@@ -281,12 +288,21 @@ test('a task move asks for a compatible type and then the missing outcome', asyn
   await dialog.getByRole('button', { name: 'Send answer' }).click()
   await expect(dialog).toContainText('Answer sent')
   await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByText('Reserve time for the task')).toBeVisible()
+  await open.click()
+  await dialog.getByRole('combobox', { name: 'Person' }).click()
+  await page.getByRole('option', { name: 'Olga' }).click()
+  await dialog.getByRole('button', { name: 'Send answer' }).click()
+  await expect(dialog).toContainText('Answer sent')
+  await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByText('No assigned tasks.')).toBeVisible()
-  expect(answers).toEqual([{ node: 'move', values: { taskTypeId: type.id } }, { node: 'move', values: { outcome: 'Done' } }])
+  expect(answers).toEqual([{ node: 'move', values: { taskTypeId: type.id } }, { node: 'move', values: { outcome: 'Done' } },
+    { node: 'move', values: { resourceId: person.id } }])
 })
 
 async function configureOrders(page: Page, ids: string[] = []) {
   const revision = 'a'.repeat(64)
+  await page.route('**/api/web/admin/workflow-fields?object=*', route => route.fulfill({ json: { revision: 'r', add: false, fields: {} } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision, items: [{ object, label: 'Orders', navigation: true, actions: ['read'] }],
   } }))
@@ -666,8 +682,8 @@ test('opening a child process in a new tab keeps unsaved input bindings in the p
   await page.context().route('**/crm/workflows/pack', route =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
   await page.goto('/crm/workflows/ship')
-  await page.getByRole('combobox', { name: 'Subprocess key' }).click()
-  await page.getByRole('option', { name: 'Pack order · pack' }).click()
+  await page.getByRole('combobox', { name: 'Subprocess' }).click()
+  await page.getByRole('option', { name: 'Pack order' }).click()
   const count = page.getByRole('textbox', { name: 'Packages' })
   await count.fill('5')
   const popup = page.context().waitForEvent('page')
@@ -712,7 +728,7 @@ test('workflow blocks build a named task loop on one canvas and reconnect after 
   await block('Чтение задач').click()
   await expect(page.getByRole('textbox', { name: 'Сколько записей получить' })).toHaveValue('50')
   await block('Цикл').click()
-  await expect(page.getByRole('combobox', { name: 'Ключ подпроцесса' })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Подпроцесс' })).toHaveCount(0)
   await expect(diagram.locator('[data-id="foreach:body"]')).toHaveCount(1)
   await page.getByRole('button', { name: 'Добавить шаг в цикл' }).click()
   await block('Изменение задачи').click()
@@ -748,4 +764,295 @@ test('workflow blocks build a named task loop on one canvas and reconnect after 
   await page.getByRole('button', { name: 'Удалить шаг', exact: true }).click()
   await expect(step).toHaveCount(0)
   await expect(diagram.locator('[data-id="foreach"]')).toBeVisible()
+})
+
+test('dropping on arrows splices a new task into a loop and moves a block after the trigger', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1840, height: 980 })
+  await configureOrders(page)
+  const base = { label: 'Prepare', object, scope: 'object', start: 'readTask', nodes: {
+    readTask: { kind: 'read', object: 'Task', query: { limit: 50 }, next: 'foreach' },
+    foreach: { kind: 'foreach', items: { ref: 'readTask.items' }, next: 'pause', body: {
+      start: 'inside', nodes: { inside: { kind: 'wait', seconds: 3 } },
+    } },
+    pause: { kind: 'wait', seconds: 2, next: 'end', label: 'Before sending' },
+    end: { kind: 'end' },
+  } }
+  let saved: typeof base | undefined
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: saved ?? base, revision: saved ? 2 : 1, published: 0 } })
+  })
+  const field = { create: true, update: true, multiple: false }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    object: 'Task', revision: 'r', maxHops: 1, fields: {
+      status: { ...field, type: 'enum', settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] },
+        attributes: [{ key: 'status', role: 'value', kind: 'text', sortable: true }] },
+      board: { ...field, type: 'relation', relation: 'one', targets: ['TaskBoard'],
+        attributes: [{ key: 'boardId', role: 'id', kind: 'uuid', sortable: false }] },
+      taskType: { ...field, type: 'relation', relation: 'one', targets: ['TaskType'],
+        attributes: [{ key: 'taskTypeId', role: 'id', kind: 'uuid', sortable: false }] },
+    },
+  } }))
+  const boardId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
+  const typeId = '36a79714-db3e-454d-bbee-f10713421297'
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: boardId, version: 1, values: { name: 'Dispatch' } }],
+  } }))
+  await page.route('**/api/web/records/TaskType/query', route => {
+    expect(route.request().postDataJSON().filter.args).toContainEqual({ field: 'board', op: 'has', value: boardId })
+    return route.fulfill({ json: { items: [{ id: typeId, version: 1, values: { name: 'Delivery' } }] } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const diagram = page.getByRole('application')
+  const edge = (name: string) => diagram.locator('div[data-workflow-edge="' + name + '"]')
+  const block = page.getByRole('region', { name: 'Add step' }).getByRole('button', { name: 'Update task', exact: true })
+  await expect(edge('inside:next')).toBeInViewport()
+  await block.dragTo(edge('inside:next'))
+  await expect(diagram.locator('[data-id="inside:next"]')).toHaveAttribute('aria-label', /updateTask/)
+  await expect(diagram.locator('[data-id="updateTask:next"]')).toHaveAttribute('aria-label', /foreach/)
+  for (const [label, option] of [['Destination board', 'Task board'], ['Task board', 'Dispatch'],
+    ['Task type', 'Delivery'], ['Task stage', 'In progress']]) {
+    await page.getByRole('combobox', { name: label, exact: true }).click()
+    await page.getByRole('option', { name: option, exact: true }).click()
+  }
+  const pause = diagram.locator('[data-id="pause"]')
+  await pause.hover()
+  await page.mouse.down()
+  const point = await diagram.locator('[data-id="$trigger:next"] .react-flow__edge-path').evaluate(path => {
+    const line = path as SVGPathElement
+    const point = line.getPointAtLength(line.getTotalLength() * .24).matrixTransform(line.getScreenCTM()!)
+    return { x: point.x, y: point.y }
+  })
+  await page.mouse.move(point.x, point.y, { steps: 10 })
+  await expect(diagram.locator('g[data-workflow-edge="$trigger:next"]')).toHaveAttribute('data-drop-target', 'true')
+  await page.mouse.up()
+  await expect(diagram.locator('[data-id="$trigger:next"]')).toHaveAttribute('aria-label', /pause/)
+  await expect(diagram.locator('[data-id="foreach:next"]')).toHaveAttribute('aria-label', /end/)
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect.poll(() => saved).toMatchObject({ start: 'pause', nodes: {
+    pause: { next: 'readTask', seconds: 2, label: 'Before sending' },
+    foreach: { next: 'end', body: { start: 'inside', nodes: {
+      inside: { next: 'updateTask' },
+      updateTask: { commands: [{ op: 'update', object: 'Task', id: { ref: 'loop.item.id' }, version: { ref: 'loop.item.version' },
+        values: { boardId: { literal: boardId }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } } }] },
+    } } },
+  } })
+})
+
+test('creates a hidden workflow field from an update, opts into API publication and saves its value', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const command = { op: 'update', object, id: { ref: 'context.id' }, version: { ref: 'context.version' } }
+  const definition = { label: 'Store order status', object, scope: 'record', start: 'save',
+    nodes: { save: { kind: 'command', commands: [command] } } }
+  const revision = 'a'.repeat(64)
+  const created: object[] = []
+  const saved: object[] = []
+  await page.route('**/api/web/admin/workflow-fields?object=Order', route => route.fulfill({ json: {
+    revision: created.length ? 'b'.repeat(64) : revision, add: true, fields: created.length ? {
+      syncMarker: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'syncMarker', role: 'value', kind: 'text', sortable: false }] },
+    } : {},
+  } }))
+  await page.route('**/api/web/admin/workflow-fields', route => {
+    expect(route.request().method()).toBe('POST')
+    created.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: 'b'.repeat(64) } })
+  })
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: { revision: 1, definition, published: 0 } })
+    expect(req.method()).toBe('PUT')
+    const body = req.postDataJSON()
+    saved.push(body.definition.nodes.save.commands[0])
+    return route.fulfill({ json: { revision: 2, definition: body.definition, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  await page.getByRole('button', { name: 'New service field' }).click()
+  await page.getByRole('textbox', { name: 'Service field key' }).fill('syncMarker')
+  const publish = page.getByRole('switch', { name: 'Publish in the external API' })
+  await expect(publish).not.toBeChecked()
+  await publish.click()
+  await page.getByRole('button', { name: 'Create service field' }).click()
+  await page.getByRole('textbox', { name: 'syncMarker' }).fill('Sent')
+  expect(created).toEqual([{ object, revision, key: 'syncMarker', type: 'short_text', publishExternal: true }])
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect.poll(() => saved).toEqual([{ ...command, values: { syncMarker: { literal: 'Sent' } } }])
+})
+
+test('parallel branches keep their own steps, join on the canvas and survive reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1840, height: 980 })
+  await configureOrders(page)
+  const base = { label: 'Prepare', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } } }
+  let saved: typeof base | undefined
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: saved ?? base, revision: saved ? 2 : 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const diagram = page.getByRole('application')
+  const palette = page.getByRole('region', { name: 'Add step' })
+  await expect(diagram.locator('[data-id="end"]')).toBeVisible()
+  await expect(page.getByLabel('Step key')).toHaveCount(0)
+  await palette.getByRole('button', { name: 'Parallel branches', exact: true }).click()
+  for (const index of [0, 1]) {
+    const slot = diagram.locator('[data-id="$slot:parallel:' + index + '"]')
+    if (index === 0) {
+      await slot.getByRole('button').click()
+      await page.getByRole('menuitem', { name: 'Wait', exact: true }).click()
+    } else await palette.getByRole('button', { name: 'Wait', exact: true }).dragTo(slot)
+    await expect(slot).toHaveCount(0)
+  }
+  for (const id of ['wait', 'wait2']) {
+    await expect(diagram.locator('[data-id="' + id + ':next"]')).toHaveAttribute('aria-label', /end/)
+  }
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  expect(saved).toMatchObject({ start: 'parallel', nodes: { parallel: { kind: 'parallel', next: 'end',
+    branches: [{ start: 'wait', nodes: { wait: { kind: 'wait' } } }, { start: 'wait2', nodes: { wait2: { kind: 'wait' } } }] } } })
+  await expect(diagram.locator('[data-id="parallel"]')).toBeInViewport()
+  await diagram.locator('[data-id="parallel"]').click()
+  await expect(page.getByRole('combobox', { name: 'Join at step' })).toBeVisible()
+  await page.reload()
+  await expect(diagram.locator('[data-id="parallel:branch1"]')).toHaveAttribute('aria-label', /wait2/)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('the automation list publishes, stops, resumes and deletes the current version', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Ship order', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } } }
+  const versions = [
+    { revision: 1, published: 0 }, { revision: 1, published: 1 },
+    { revision: 2, published: 0, previousVersion: 1 }, { revision: 3, published: 2 },
+  ]
+  const changes: unknown[] = []
+  let deleted = false
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: {
+    items: deleted ? [] : [{ key: 'ship', label: definition.label, object, ...versions[changes.length] }],
+  } }))
+  await page.route('**/api/web/admin/workflows/ship/publish', route => {
+    expect(route.request().method()).toBe('POST')
+    changes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { definition, ...versions[changes.length] } })
+  })
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().postDataJSON()).toEqual({ revision: 3, published: 2 })
+    deleted = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/workflows')
+  const activity = page.getByRole('row').filter({ hasText: 'Ship order' }).getByRole('switch')
+  await expect(activity).not.toBeChecked()
+  await activity.click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(activity).toBeChecked()
+  await activity.click()
+  await expect(activity).toHaveAccessibleName('Resume published version')
+  await expect(activity).not.toBeChecked()
+  await activity.click()
+  await expect(activity).toBeChecked()
+  expect(changes).toEqual([{ revision: 1, active: true }, { revision: 1, active: false },
+    { revision: 2, active: true, resumeVersion: 1 }])
+  const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
+  await remove.click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(deleted).toBe(false)
+  await remove.click()
+  await page.getByRole('button', { name: 'Delete automation', exact: true }).click()
+  await expect(page.getByText('Create your first automation to configure its steps and triggers.')).toBeVisible()
+  expect(deleted).toBe(true)
+})
+
+test('a direct HTTPS step saves only the request for the approved origin', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const base = { label: 'Send order', object, scope: 'object', start: 'send', nodes: {
+    send: { kind: 'http', destination: run, next: 'end' }, end: { kind: 'end' },
+  } }
+  let saved: typeof base | undefined
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    if (route.request().method() === 'PUT') saved = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: saved ?? base, revision: saved ? 2 : 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  async function choose(name: string, value: string) {
+    await page.getByRole('combobox', { name, exact: true }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  const url = input('Path starting with / or full URL on the selected server')
+  await choose('Delivery method', 'Direct HTTPS request')
+  await choose('Approved origin', origin)
+  await choose('HTTP method', 'PATCH')
+  await url.fill('/orders')
+  await input('Timeout in seconds (1–10)').fill('5')
+  await page.getByRole('button', { name: 'Add HTTP header' }).click()
+  await input('HTTP header').fill('X-Workflow-Trace')
+  await input('Header value').fill('review')
+  await choose('Request body', 'JSON properties')
+  await input('JSON key').fill('state')
+  await input('Property value').fill('ready')
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  expect(saved?.nodes.send).not.toHaveProperty('destination')
+  expect(saved?.nodes.send).toMatchObject({ kind: 'http', next: 'end', http: {
+    method: 'PATCH', origin, url: { literal: '/orders' }, timeoutSeconds: 5,
+    headerEntries: [{ key: { literal: 'X-Workflow-Trace' }, value: { literal: 'review' } }],
+    bodyEntries: [{ key: { literal: 'state' }, value: { literal: 'ready' } }],
+  } })
+  await page.reload()
+  await expect(url).toHaveValue('/orders')
+  await expect(input('Property value')).toHaveValue('ready')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a parallel split with independent exits needs no join and confirms removing its steps', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1680, height: 900 })
+  await configureOrders(page)
+  const branches = ['first', 'second'].map(start => ({ start, nodes: { [start]: { kind: 'wait', seconds: 30 } } }))
+  const split = { kind: 'parallel', branches }
+  const definition = { label: 'No join', object, scope: 'object', start: 'fork', nodes: { fork: split } }
+  await page.route('**/api/web/admin/workflows/ship', route => route.fulfill({ json: { definition, revision: 1, published: 0 } }))
+  await page.route('**/api/web/admin/workflows/ship/publish', route => route.fulfill({ json: { definition, revision: 1, published: 1 } }))
+  await page.goto('/crm/workflows/ship')
+  const diagram = page.getByRole('application')
+  await expect(diagram.locator('[data-id="fork:branch1"]')).toBeVisible()
+  await expect(diagram.locator('[data-id="first:next"]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove step' }).click()
+  await expect(page.getByRole('dialog', { name: 'Delete all parallel branches and their steps?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(diagram.locator('[data-id="second"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Publish and activate' }).click()
+  await expect(page.getByText('Version published and activated')).toBeVisible()
+
+  // The negative route skips the loop. Its label must remain outside
+  // the intermediate blocks, where the edge controls cannot steal a click.
+  const nested = { ...definition, start: 'decide', nodes: {
+    decide: { kind: 'condition', test: { literal: true }, next: 'pause', else: 'end' },
+    pause: { kind: 'wait', seconds: 1, next: 'each' },
+    each: { kind: 'foreach', limit: 3, items: { literal: ['a'] }, body: { start: 'fork', nodes: { fork: split } }, next: 'end' },
+    end: { kind: 'end' },
+  } }
+  await page.route('**/api/web/admin/workflows/nested', route => route.fulfill({ json: { definition: nested, revision: 1, published: 0 } }))
+  await page.goto('/crm/workflows/nested')
+  await diagram.locator('[data-id="each"]').click()
+  await expect(page.getByRole('button', { name: 'Add a step to this loop' })).toBeVisible()
+  for (const id of ['first', 'second']) {
+    await expect(diagram.locator('[data-id="' + id + ':next"]')).toHaveAttribute('aria-label', /Next iteration.*each/)
+  }
 })

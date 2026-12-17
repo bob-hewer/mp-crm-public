@@ -171,7 +171,7 @@ func (c *Catalog) ObjectAccess(object string) ManagerAccess {
 }
 func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
 	f, ok := c.definitions.Objects[object].Fields[field]
-	if !ok {
+	if !ok || f.Settings["workflowService"] != nil {
 		return ManagerAccess{}
 	}
 	p := c.definitions.Protection["objects/"+object]
@@ -262,7 +262,10 @@ func (c *Catalog) FieldUse(object, field string) UseAccess {
 	}
 	// Hiding a record field must leave its manager settings and internal
 	// calculation inputs available under their own policies.
-	if string(f.Settings["hidden"]) == "true" {
+	if f.Settings["workflowService"] != nil {
+		a.Filterable, a.Calculable = false, false
+		a.Visible = a.Visible && c.workflowSteps
+	} else if string(f.Settings["hidden"]) == "true" {
 		a.Visible = false
 	}
 	return a

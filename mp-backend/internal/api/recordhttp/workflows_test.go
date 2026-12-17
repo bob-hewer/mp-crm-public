@@ -27,11 +27,12 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
 		{"/admin/workflows", "GET", true, false},
+		{"/admin/workflows/http-origins", "GET", true, false},
 		{run, "GET", false, false},
 		{run + "/answer", "POST", true, false},
 		{run + "/retry", "POST", false, false},
 		{run + "/cancel", "POST", false, false},
-		{"/admin/workflows/review", "GET, PUT", true, false},
+		{"/admin/workflows/review", "GET, PUT, DELETE", true, false},
 		{"/admin/workflows/review/publish", "POST", true, false},
 	} {
 		route, ok := Match(tc.path)
@@ -66,6 +67,12 @@ func (p *workflowProbe) ObserveRecord(_ context.Context, _ iam.Principal, ref re
 func (p *workflowProbe) SaveWorkflow(_ context.Context, _ iam.Principal, _ string, d workflows.Draft) (workflows.Draft, error) {
 	p.draft = d
 	return d, nil
+}
+
+func (p *workflowProbe) DeleteWorkflow(_ context.Context, _ iam.Principal, key string, revision, published int64) error {
+	p.key = key
+	p.draft = workflows.Draft{Revision: revision, Published: published}
+	return nil
 }
 
 func (p *workflowProbe) ResumeWorkflow(_ context.Context, _ iam.Principal, key string, revision, previous int64) (workflows.Draft, error) {
@@ -112,6 +119,14 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		t.Fatal(probe.view, probe.key, err)
 	}
 	const draft = "/admin/workflows/testAction"
+	for _, bad := range []string{`{"revision":3}`, `{"revision":3,"published":4}`, `{"revision":3,"published":null}`, `{"revision":1,"published":0,"other":true}`} {
+		if err := call("DELETE", draft, bad); err == nil {
+			t.Fatal("accepted invalid delete", bad)
+		}
+	}
+	if err := call("DELETE", draft, `{"revision":3,"published":2}`); err != nil || probe.draft.Revision != 3 || probe.draft.Published != 2 || probe.key != "testAction" {
+		t.Fatal(probe.draft, err)
+	}
 	if err := call("POST", draft+"/publish", `{"revision":5,"active":true,"resumeVersion":2}`); err != nil ||
 		probe.key != "testAction" || probe.draft.Revision != 5 || probe.draft.Published != 2 {
 		t.Fatal("resume publication", probe.draft, err)
@@ -124,7 +139,13 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	if n.Position == nil || n.Position.X != -5.3 || n.Label != "Lines" || n.Body == nil || n.Body.Nodes["pause"].Seconds != 5 {
 		t.Fatal("lost node settings", n)
 	}
+	const parallel = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","start":"split","nodes":{"split":{"kind":"parallel","branches":[{"start":"left","nodes":{"left":{"kind":"wait","seconds":5}}},{"start":"right","nodes":{"right":{"kind":"end"}}}]}}}}`
+	if err := call("PUT", draft, parallel); err != nil || len(probe.draft.Definition.Nodes["split"].Branches) != 2 {
+		t.Fatal("parallel branches", err)
+	}
 	for _, bad := range []string{
+		strings.Replace(parallel, `"start":"right",`, "", 1),
+		strings.Replace(parallel, `"seconds":5`, `"seconds":0`, 1),
 		strings.Replace(loop, `"x":0,`, "", 1),
 		strings.Replace(loop, `,"y":0`, "", 1),
 		strings.Replace(loop, `"start":"pause",`, "", 1),

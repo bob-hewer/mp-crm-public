@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"maps"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -32,6 +33,13 @@ func (s *continuation) execute(t *recordTx) error {
 			if err != nil {
 				return err
 			}
+			if n.Kind == "command" && cmd.Object == "Task" && (cmd.Op == "create" || cmd.Op == "update") {
+				row, err = s.bookWorkflowTask(t, repo, row)
+				if err != nil {
+					return err
+				}
+				s.clearTaskMoveInput()
+			}
 		}
 		if row.ID != "" {
 			s.result(row)
@@ -44,6 +52,17 @@ func (s *continuation) execute(t *recordTx) error {
 		if !result {
 			next = n.Else
 		}
+	case "parallel":
+		// Commit every pending branch together. Later worker claims and waits
+		// are independent, each with a private copy of the pre-fork frame.
+		for _, branch := range n.Branches {
+			body := s.d
+			body.Start = branch.Start
+			if _, err := s.startChild(t, body, maps.Clone(s.frame), n.Kind); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "call", "foreach":
 		started, err := s.call(t, n)
 		if started || err != nil {
@@ -96,6 +115,7 @@ func (s *continuation) execute(t *recordTx) error {
 }
 
 func (s *continuation) read(t *recordTx, repo *RecordRepository, n workflows.Node) error {
+	defer t.useWorkflowFields()()
 	if n.Query != nil {
 		page, err := repo.Query(t.ctx, t.actor, n.Object, n.Query.Selection(n.Fields))
 		if err != nil {
@@ -174,6 +194,7 @@ func (s *continuation) checkTaskSource(t *recordTx, id string, src workflows.Tas
 }
 
 func (s *continuation) command(t *recordTx, r *RecordRepository, cmd workflows.Command) (records.Row, error) {
+	defer t.useWorkflowFields()()
 	values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
 	if err != nil {
 		return records.Row{}, err
@@ -205,9 +226,6 @@ func (s *continuation) command(t *recordTx, r *RecordRepository, cmd workflows.C
 			// A correction belongs to this single command and this iteration.
 			// A rejected update rolls the continuation back with the record.
 			s.applyTaskMoveInput(values)
-			for _, key := range []string{"id", "field", "board", "outcome", "taskTypeId"} {
-				delete(s.frame, "_move."+key)
-			}
 		}
 		return r.Update(t.ctx, t.actor, cmd.Object, id, records.Change{Version: version, Values: values})
 	case "delete":
@@ -328,11 +346,21 @@ func (s *continuation) resumeParent(t *recordTx) error {
 		return records.ErrConflict
 	}
 	n := parent.d.Nodes[parent.Node]
-	if n.Kind != "call" && n.Kind != "foreach" {
+	if n.Kind != "call" && n.Kind != "foreach" && n.Kind != "parallel" {
 		return errors.New("unexpected workflow continuation")
 	}
 	if err := parent.remember(t, "returned", s.ID, ""); err != nil {
 		return err
+	}
+	if n.Kind == "parallel" {
+		// The parent row is locked until the child's completion commits.
+		// Count only successful returns. A failed branch can be retried
+		// without replaying its siblings or enqueueing the join twice.
+		parent.iteration++
+		if parent.iteration < len(n.Branches) {
+			return parent.save(t)
+		}
+		return parent.advance(t, n.Next, 0)
 	}
 	if n.Kind == "foreach" {
 		return parent.advance(t, parent.Node, parent.iteration+1)

@@ -44,11 +44,19 @@ The [record image settings](GO_IMAGES.md#record-images-in-collections) determine
 
 ### Hidden record fields
 
-Set `settings.hidden` to `true` on a configurable field to remove it from the runtime projection for every principal. Omission defaults to false. The metadata manager still follows [factory protection](#factory-protection) so an authorized editor can reverse the change. Use that policy for fixed system fields.
+Set `settings.hidden` to `true` on a configurable field to remove it from ordinary record projections for every principal. Omission defaults to false. The metadata manager still follows [factory protection](#factory-protection) so an authorized editor can reverse the change. Use that policy for fixed system fields.
 
 This setting covers editor schemas, values, direct edits, related paths, search, filters, history and file access through the field. A hidden title cannot supply a relation label. An old draft containing a now-inaccessible assignment cannot be read back as authorized input. The setting preserves the stored column, data and record version. A separate calculation that uses the value retains its own output policy. Review those outputs when hiding an input.
 
 Use `presentation` for layout preferences and [protected fields](ACL.md#protected-field-values) for a role-dependent grant. A layout preference alone can leave a value available to the browser. The global visibility gate applies before role checks.
+
+### Workflow service fields
+
+A workflow can keep a value on a business record for later steps or other processes. The [field publisher](../../mp-backend/internal/core/metadata/publication/workflow_fields.go) adds a hidden scalar column to the existing object definition. It uses the normal revision check, publication journal and schema transaction. Record updates retain the existing row version check and field and attribute grants. Service fields cannot be calculation inputs, filters, search or ordering keys. Ordinary record schemas, history and the metadata manager omit them. Saving the rest of the object preserves their accepted definitions.
+
+The browser requests `GET /admin/workflow-fields?object=Order` separately from the card schema. This projection requires graph and object read access. Only a human administrator can submit `POST /admin/workflow-fields` with `object`, `revision`, a new lowerCamelCase `key` of up to 63 characters, `type` and optional `publishExternal`. The object must allow adding fields. Supported types are `short_text`, `long_text`, `integer`, `decimal`, `boolean`, `date`, `datetime` and `duration`. A stale revision or duplicate field key returns HTTP 409.
+
+The publication stores `settings.hidden: true` and `settings.workflowService.publishExternal`. The latter defaults to false and is fixed when the column is created. For an authenticated API key, the record detail response places explicitly published values under `values._service` when the caller can read the row, field and attribute. It omits the group if no field qualifies. The integration OpenAPI contract advertises the optional read-only group without listing field names. Direct record writes cannot set these values. The [step adapter](../../mp-backend/internal/postgres/workflow_service_fields.go) shares the pinned record model and compiles separate read and write policies only when the catalog contains service fields.
 
 ### Record description
 

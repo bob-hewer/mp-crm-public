@@ -56,7 +56,7 @@ func (r Route) BrowserOnly() bool {
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_drafts", "workflow_runs", "workflow_publish", "workflow_inbox", "answer", "observe_record":
+		case "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "answer", "observe_record":
 			return true
 		}
 	}

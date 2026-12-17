@@ -433,7 +433,7 @@ func TestWebContract(t *testing.T) {
 	for name, extra := range map[string]obj{
 		"WorkflowRun": {"task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"taskMove": obj{"type": "object", "additionalProperties": false, "required": []string{"field"}, "properties": obj{
-				"field": obj{"type": "string", "enum": []string{"outcome", "taskTypeId"}}, "boardId": ref("RecordId")}}},
+				"field": obj{"type": "string", "enum": []string{"outcome", "taskTypeId", "resourceId"}}, "boardId": ref("RecordId")}}},
 		"WorkflowInput": {"inputBindings": obj{
 			"type": "object", "minProperties": 1, "maxProperties": 128, "propertyNames": ref("WorkflowKey"),
 			"additionalProperties": obj{"type": "object", "additionalProperties": false, "required": []string{"expression"},

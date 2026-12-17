@@ -155,6 +155,13 @@ func (d Definition) ExecutionNodes() map[string]Node {
 				add(n.Body.Nodes)
 				n.Body = &Graph{Start: n.Body.Start}
 			}
+			if len(n.Branches) > 0 {
+				n.Branches = slices.Clone(n.Branches)
+				for i, b := range n.Branches {
+					add(b.Nodes)
+					n.Branches[i] = Graph{Start: b.Start}
+				}
+			}
 			flat[id] = n
 		}
 	}
@@ -180,6 +187,13 @@ func (p Plan) PublicationDefinition() (Definition, error) {
 			n.Body = &Graph{Start: n.Body.Start, Nodes: make(map[string]Node)}
 			collect(n.Body.Start, n.Body.Nodes)
 		}
+		if len(n.Branches) > 0 {
+			n.Branches = slices.Clone(n.Branches)
+			for i, b := range n.Branches {
+				n.Branches[i] = Graph{Start: b.Start, Nodes: map[string]Node{}}
+				collect(b.Start, n.Branches[i].Nodes)
+			}
+		}
 		nodes[id] = n
 		collect(n.Next, nodes)
 		collect(n.Else, nodes)
@@ -199,7 +213,7 @@ func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan
 	d.Parameters.declare(f, "input")
 	plan := Plan{Definition: d}
 	g := Graph{Start: d.Start, Nodes: d.Nodes}
-	if err := g.validate(c, children, f, "", &plan); err != nil {
+	if err := g.validate(c.ForWorkflowSteps(), children, f, "", &plan); err != nil {
 		return Plan{}, err
 	}
 	plan.Nodes = d.ExecutionNodes()
@@ -268,7 +282,7 @@ func (g Graph) validate(c *metadata.Catalog, children map[string]Plan, f Frame, 
 			return &Issue{Node: id, Input: "key"}
 		}
 		singleCommand := len(g.Nodes) == 1 && n.Kind == "command"
-		needsNext := owner == "" && n.Kind != "end" && !singleCommand && n.Task.Decision != "reject"
+		needsNext := owner == "" && n.Kind != "end" && n.Kind != "parallel" && !singleCommand && n.Task.Decision != "reject"
 		if n.Kind == "end" && n.Next != "" || needsNext && n.Next == "" {
 			return &Issue{Node: id, Input: "next"}
 		}
@@ -310,7 +324,12 @@ func (g Graph) validate(c *metadata.Catalog, children map[string]Plan, f Frame, 
 				return err
 			}
 		}
-		if n.Kind == "end" {
+		for _, branch := range n.Branches {
+			if err := branch.validate(c, children, maps.Clone(current), id, root); err != nil {
+				return err
+			}
+		}
+		if n.Kind == "end" || n.Kind == "parallel" && n.Next == "" {
 			kind := ""
 			if !n.Result.empty() {
 				out, err := n.Result.resolve(current, "", true)
@@ -467,7 +486,20 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			f.Put(id+".result", child.ResultKind, nil)
 		}
 	case "http":
-		if n.Destination == "" {
+		if n.DirectHTTP() {
+			if n.HTTP.Origin == "" {
+				return "http.origin"
+			}
+			if _, err := n.HTTP.Address(f, true); err != nil {
+				return "http.url"
+			}
+			if _, err := resolveEntries(n.HTTP.HeaderEntries, f, true, true); err != nil {
+				return "http.headerEntries"
+			}
+			if _, err := resolveEntries(n.HTTP.BodyEntries, f, false, true); err != nil {
+				return "http.bodyEntries"
+			}
+		} else if n.Destination == "" {
 			return "destination"
 		}
 		if n.HTTP != nil {
@@ -482,6 +514,9 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			if !ValidName(key) || !f.accepts(b, "") {
 				return "with." + key
 			}
+		}
+		if n.DirectHTTP() {
+			(HTTPResponse{}).Bind(f, id)
 		}
 	case "wait":
 		if n.Seconds < 1 {
@@ -504,7 +539,7 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			f.Put(id+".approved", "boolean", nil)
 			f.Put(id+".comment", "text", nil)
 		}
-	case "end":
+	case "end", "parallel":
 	default:
 		return "kind"
 	}

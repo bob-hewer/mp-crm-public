@@ -22,12 +22,13 @@ type Catalog struct {
 
 type Object struct {
 	records.ObjectActions
-	Fields      map[string]Field
-	Pipeline    string
-	Transitions []pipelines.Action
-	Attach      bool
-	Match       bool
-	UniqueKeys  [][]string
+	Fields        map[string]Field
+	Pipeline      string
+	Transitions   []pipelines.Action
+	Attach        bool
+	Match         bool
+	ServiceValues bool
+	UniqueKeys    [][]string
 }
 
 type Field struct {

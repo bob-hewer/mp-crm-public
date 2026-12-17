@@ -1,17 +1,22 @@
 package main
 
 import (
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 )
 
 func workflowEndpoints() []endpoint {
 	return []endpoint{
+		{"GET", "/admin/workflow-fields", "List workflow-only fields for this object under the editor's record permissions", "200", ""},
+		{"POST", "/admin/workflow-fields", "Publish a hidden scalar field for workflow steps as an administrator", "200", "CreateWorkflowField"},
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
+		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
 		{"GET", "/workflow-runs", "List this account's runs, optionally for one process, newest first", "200", ""},
 		{"GET", "/admin/workflows/{key}", "Read a workflow draft and active revision", "200", ""},
 		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
+		{"DELETE", "/admin/workflows/{key}", "Remove an unreferenced workflow as an administrator and preserve its run history", "204", "DeleteWorkflow"},
 		{"POST", "/admin/workflows/{key}/publish", "Publish the draft, resume the last publication or deactivate future launches", "200", "PublishWorkflow"},
 		{"GET", "/workflow-inbox", "List the current account's pending workflow requests", "200", ""},
 		{"POST", "/workflow-runs/{id}/answer", "Answer the currently assigned approval or form", "204", "WorkflowAnswer"},
@@ -20,9 +25,18 @@ func workflowEndpoints() []endpoint {
 
 func workflowParameters(r endpoint, params []any, success, responses obj) []any {
 	switch r.path {
+	case "/admin/workflow-fields":
+		if r.method == "GET" {
+			params = append(params, obj{"name": "object", "in": "query", "required": true, "schema": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"}})
+			success["content"] = jsonContent(ref("WorkflowFields"))
+		} else {
+			success["content"] = jsonContent(ref("WorkflowFieldRevision"))
+		}
 	case "/records/{object}/{id}/view":
 		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}, obj{"$ref": "#/components/parameters/RecordID"},
 			obj{"name": "Idempotency-Key", "in": "header", "required": true, "schema": obj{"type": "string", "pattern": "^[ -~]{1,128}$"}}}
+	case "/admin/workflows/http-origins":
+		success["content"] = jsonContent(obj{"type": "object", "required": []string{"origins"}, "additionalProperties": false, "properties": obj{"origins": obj{"type": "array", "items": obj{"type": "string", "format": "uri"}}}})
 	case "/admin/workflows", "/workflow-runs":
 		page, cursor := "WorkflowDraftPage", ref("WorkflowKey")
 		if r.path == "/workflow-runs" {
@@ -34,7 +48,9 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 		success["content"] = jsonContent(ref(page))
 	case "/admin/workflows/{key}", "/admin/workflows/{key}/publish":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowKey"}}
-		success["content"] = jsonContent(ref("WorkflowDraft"))
+		if r.method != "DELETE" {
+			success["content"] = jsonContent(ref("WorkflowDraft"))
+		}
 	case "/workflow-inbox":
 		success["content"] = jsonContent(ref("WorkflowInbox"))
 	case "/workflow-runs/{id}/answer":
@@ -90,7 +106,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	shared["WorkflowRun"]["properties"].(obj)["task"] = ref("WorkflowTask")
 	shared["WorkflowRun"]["properties"].(obj)["approval"] = flag
 	shared["WorkflowRun"]["properties"].(obj)["taskMove"] = object(obj{
-		"field": enum("outcome", "taskTypeId"), "boardId": ref("RecordId"),
+		"field": enum("outcome", "taskTypeId", "resourceId"), "boardId": ref("RecordId"),
 	}, "field")
 	shared["WorkflowRun"]["properties"].(obj)["result"] = obj{}
 	shared["WorkflowRun"]["properties"].(obj)["root"] = ref("RecordId")
@@ -112,14 +128,20 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"left": binding, "operator": enum("eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists"), "right": binding,
 	}, "left", "operator")
 	condition["description"] = "Use a comparison instead of test. Only exists omits the right operand."
+	entry := object(obj{"key": binding, "value": binding}, "key", "value")
 	httpOptions := object(obj{
-		"body": binding,
+		"origin":        obj{"type": "string", "format": "uri"},
+		"method":        enum("GET", "POST", "PUT", "PATCH", "DELETE"),
+		"url":           binding,
+		"headerEntries": obj{"type": "array", "maxItems": 20, "items": entry},
+		"bodyEntries":   obj{"type": "array", "maxItems": 100, "items": entry},
+		"body":          binding,
 		"headers": object(obj{
 			"Accept-Language": binding, "Content-Language": binding, "X-Correlation-ID": binding, "X-Request-ID": binding,
 		}),
-		"timeoutSeconds": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxHTTPTimeoutSeconds},
+		"timeoutSeconds": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestSeconds},
 	})
-	httpOptions["description"] = "Signed JSON POST to a configured subscription. Bind the entire body or use with for JSON properties. Informational headers accept one language tag or an identifier, up to 128 ASCII bytes. They are outside the body signature."
+	httpOptions["description"] = "Signed subscriptions use POST, headers, body or with, and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries and bodyEntries bind each key and value separately. Direct requests accept body or bodyEntries and at most 10 seconds. Direct outputs are status, contentType and body."
 	position := object(obj{"x": obj{"type": "number"}, "y": obj{"type": "number"}}, "x", "y")
 	selection := shared["RecordQuery"]["properties"].(obj)
 	query := object(obj{
@@ -132,8 +154,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"delivery": enum("task", "inline"), "mode": enum("inputs", "context"),
 		"label": caption, "position": position, "result": binding,
 		"body":      object(obj{"start": text, "nodes": nodes}, "start", "nodes"),
+		"branches":  obj{"type": "array", "minItems": 2, "maxItems": workflows.MaxBranches, "items": object(obj{"start": text, "nodes": nodes}, "start", "nodes")},
 		"condition": condition, "query": query,
-		"kind": enum("read", "command", "compound-command", "condition", "call", "foreach", "http", "wait", "approval", "form", "end"),
+		"kind": enum("read", "command", "compound-command", "condition", "call", "foreach", "parallel", "http", "wait", "approval", "form", "end"),
 		"next": key, "else": key,
 		"commands": obj{"type": "array", "minItems": 1, "maxItems": 32, "items": ref("WorkflowCommand")},
 		"object":   text, "id": binding, "fields": list(text), "test": binding, "process": key, "items": binding,
@@ -142,7 +165,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"seconds":  obj{"type": "integer", "minimum": 1, "maximum": 31536000},
 		"assignee": binding, "form": ref("WorkflowParameters"), "task": ref("WorkflowTask"),
 	}, "kind")
-	node["description"] = "A single command can stand alone. In a larger root graph connect each available output. Conditions and unrestricted approvals need both next and else. A command runs one operation and a compound command runs up to 32 atomically. A foreach runs an inline body or invokes process for a bounded collection. A missing edge in a body ends that iteration. Context calls require the same object and scope. End steps can return one consistently typed result. HTTP uses an existing destination ID."
+	node["description"] = "A single command can stand alone. In a larger root graph connect each available output. Conditions and unrestricted approvals need both next and else. A command runs one operation and a compound command runs up to 32 atomically. A foreach runs an inline body or invokes process for a bounded collection. A missing edge in a body ends that iteration. Parallel branches run independently and share the same starting values. Only after all branches succeed does the optional next step run once. Context calls require the same object and scope. End steps can return one consistently typed result. HTTP uses either a subscription ID or an operator-approved HTTPS origin."
 	trigger := object(obj{
 		"events":    list(enum("create", "update", "restore", "delete", "purge", "relate", "unrelate", "read", "task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled")),
 		"fields":    obj{"type": "array", "items": text, "maxItems": 200, "uniqueItems": true},
@@ -176,18 +199,24 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"key", "label", "object", "revision", "published")
 	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
 		"node": key, "createdAt": obj{"type": "string", "format": "date-time"}}, "id", "process", "version", "status", "node", "createdAt")
+	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
-		"WorkflowButton":    button,
-		"WorkflowTask":      task,
-		"WorkflowDraftPage": page(draftSummary, key),
-		"WorkflowRunPage":   page(runSummary, ref("RecordId")),
+		"WorkflowFields":        object(obj{"revision": digest, "add": flag, "fields": obj{"type": "object", "additionalProperties": ref("RecordFieldDescription")}}, "revision", "add", "fields"),
+		"WorkflowFieldRevision": object(obj{"revision": digest}, "revision"),
+		"CreateWorkflowField":   object(obj{"object": text, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),
+		"WorkflowButton":        button,
+		"WorkflowTask":          task,
+		"WorkflowDraftPage":     page(draftSummary, key),
+		"WorkflowRunPage":       page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{
 			object(obj{"ref": text}, "ref"), object(obj{"literal": obj{}}, "literal"), object(obj{"expression": text}, "expression"),
 		}, "description": "A frame reference, typed JSON literal or expression. Only outputs available along every incoming path are in scope."},
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
 		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag,
+			"publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
 			"previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
-		"SaveWorkflow": object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
+		"SaveWorkflow":   object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
+		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
 			object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),

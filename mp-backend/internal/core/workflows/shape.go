@@ -73,6 +73,18 @@ func (g Graph) checkShape(seen map[string]bool, depth int) error {
 		if field := n.draftIssue(); field != "" {
 			return &Issue{Node: id, Input: field}
 		}
+		if n.Kind == "parallel" {
+			if len(n.Branches) < 2 || len(n.Branches) > MaxBranches {
+				return &Issue{Node: id, Input: "branches"}
+			}
+			for _, branch := range n.Branches {
+				if err := branch.checkShape(seen, depth+1); err != nil {
+					return err
+				}
+			}
+		} else if n.Branches != nil {
+			return &Issue{Node: id, Input: "branches"}
+		}
 		if n.Body != nil {
 			if n.Kind != "foreach" || n.Process != "" || len(n.With) > 0 {
 				return &Issue{Node: id, Input: "body"}
@@ -108,7 +120,7 @@ func (n Node) draftIssue() string {
 		return "result"
 	}
 	switch n.Kind {
-	case "read", "command", "compound-command", "condition", "call", "foreach", "http", "wait", "approval", "form", "end":
+	case "read", "command", "compound-command", "condition", "call", "foreach", "parallel", "http", "wait", "approval", "form", "end":
 	default:
 		return "kind"
 	}
@@ -164,7 +176,7 @@ func (n Node) draftIssue() string {
 	if !n.With.validDraft() {
 		return "with"
 	}
-	if n.HTTP != nil && (n.Kind != "http" || !n.HTTP.validDraft() || !n.HTTP.Body.empty() && len(n.With) != 0) {
+	if n.HTTP != nil && (n.Kind != "http" || !n.validHTTP()) {
 		return "http"
 	}
 	if n.Commands != nil && (len(n.Commands) == 0 || len(n.Commands) > 32) {

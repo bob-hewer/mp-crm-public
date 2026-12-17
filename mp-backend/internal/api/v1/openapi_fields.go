@@ -44,6 +44,12 @@ func scalarSchema(kind string, write bool) apiMap {
 func recordProperties(o integrations.Object, action string) apiMap {
 	out := apiMap{}
 	write := action != "read"
+	if !write && o.ServiceValues {
+		out["_service"] = apiMap{
+			"type": "object", "readOnly": true, "description": "Workflow values explicitly published for detail reads, subject to the record and field grants.",
+			"additionalProperties": apiMap{"type": []string{"string", "integer", "boolean", "null"}},
+		}
+	}
 	for key, f := range o.Fields {
 		if action == "restore" && (!f.Update || f.Relation != "") {
 			continue

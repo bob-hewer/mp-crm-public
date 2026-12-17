@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -33,7 +34,7 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	if !installed {
 		_, err := tx.Exec(ctx, `CREATE TABLE `+workflowDrafts+`(
     key text PRIMARY KEY,revision bigint NOT NULL CHECK(revision>0),draft jsonb NOT NULL,
-    active bigint NOT NULL DEFAULT 0);
+    active bigint NOT NULL DEFAULT 0,deleted_at timestamptz);
  CREATE TABLE `+workflowVersions+`(
     key text NOT NULL REFERENCES `+workflowDrafts+`, version bigint NOT NULL, definition jsonb NOT NULL,
     bindings jsonb NOT NULL, publisher uuid NOT NULL, PRIMARY KEY(key,version));
@@ -68,12 +69,30 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	if !valid {
 		return errors.New("workflow storage was lost or replaced")
 	}
+	// Startup verifies the previous installation in a read-only transaction.
+	// Request the upgrade before probing any members added by that upgrade.
+	var hasDeletion bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass
+		AND attname='deleted_at' AND NOT attisdropped)`, workflowDrafts).Scan(&hasDeletion); err != nil {
+		return err
+	}
+	if !hasDeletion {
+		if !migrate {
+			return migrationNeeded("workflow drafts")
+		}
+		if _, err := tx.Exec(ctx, "ALTER TABLE "+workflowDrafts+" ADD COLUMN deleted_at timestamptz"); err != nil {
+			return err
+		}
+		if err := migrateWorkflowLoops(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if migrate {
 		if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS workflow_actor_history ON `+workflowRuns+` (actor,created_at DESC,id DESC) INCLUDE (key,version) WHERE credential=''`); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `SELECT d.active,v.bindings,r.frame,s.delivery FROM `+workflowDrafts+` d,`+workflowVersions+` v,`+workflowRuns+` r,`+workflowHistory+` s LIMIT 0`)
+	_, err := tx.Exec(ctx, `SELECT d.active,d.deleted_at,v.bindings,r.frame,s.delivery FROM `+workflowDrafts+` d,`+workflowVersions+` v,`+workflowRuns+` r,`+workflowHistory+` s LIMIT 0`)
 	return err
 }
 
@@ -81,6 +100,21 @@ func (r *RecordRepository) WithWorkflowTransport(http workflows.Transport) *Reco
 	copy := *r
 	copy.workflowHTTP = http
 	return &copy
+}
+
+func (r *RecordRepository) WithWorkflowRequests(requests integrations.WorkflowRequests) *RecordRepository {
+	copy := *r
+	requests.Origins = slices.Clone(requests.Origins)
+	copy.workflowRequests = requests
+	return &copy
+}
+
+func (r *RecordRepository) WorkflowHTTPOrigins(ctx context.Context, p access.Principal) ([]string, error) {
+	err := r.run(ctx, p, func(t *recordTx) error { return lockAdministrator(ctx, t.Tx, p, records.ErrForbidden) })
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{}, r.workflowRequests.Origins...), nil
 }
 
 type workflowEditor int
@@ -176,7 +210,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
 			coalesce(jsonb_array_length(d.draft->'placements'),0)>0 AND coalesce(d.draft->'trigger','{}'::jsonb)<>'{}'::jsonb,
 			coalesce(previous.version,0),coalesce(previous.webhook,'')<>''`+workflowDraftSource+`
-			WHERE d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
+			WHERE d.deleted_at IS NULL AND d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
 			 AND jsonb_array_length(d.draft->'placements')>0 AND coalesce(d.draft->'trigger','{}'::jsonb)='{}'::jsonb))
 			ORDER BY d.key LIMIT $2`, cursor, limit+1, editor != actionEditor, objects)
 		if err != nil {
@@ -203,7 +237,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 func (t *recordTx) workflowDraft(key string, lock bool) (workflows.Draft, error) {
 	query := `SELECT d.revision,d.active,d.draft,coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
 		coalesce(previous.version,0),coalesce(previous.webhook,'')<>''` + workflowDraftSource + `
-		WHERE d.key=$1`
+		WHERE d.key=$1 AND d.deleted_at IS NULL`
 	if lock {
 		query += " FOR UPDATE OF d"
 	}
@@ -230,6 +264,14 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			d.Definition = actionSettings(d.Definition)
 			d.PublishedWebhook = false
 			d.PreviousVersion, d.PreviousWebhook = 0, false
+		} else if d.Published != 0 && d.Published != d.Revision {
+			var inputs workflows.PublishedInputs
+			err = t.QueryRow(ctx, "SELECT definition->>'label',definition->>'scope',definition->'parameters' FROM "+workflowVersions+" WHERE key=$1 AND version=$2", key, d.Published).
+				Scan(&inputs.Label, &inputs.Scope, &inputs.Parameters)
+			if err != nil {
+				return err
+			}
+			d.PublishedInputs = &inputs
 		}
 		return nil
 	})
@@ -359,6 +401,7 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
+		d.PublishedInputs = nil
 		d.Definition = submitted
 		d.PublishedWebhook = readGraph && current.PublishedWebhook
 		d.PreviousVersion, d.PreviousWebhook = 0, false
@@ -453,6 +496,15 @@ func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64
 		source.bindings = pinned.Children
 	}
 	if editor != workflowAdmin {
+		// Check this before probing the operator's destination list, even
+		// during the first, unlocked publication preflight.
+		if active {
+			for _, node := range source.graph.ExecutionNodes() {
+				if node.DirectHTTP() {
+					return nil, records.ErrForbidden
+				}
+			}
+		}
 		// Replacing a live hook also removes its binding, even if the new
 		// draft does not contain a webhook anymore.
 		if d.PublishedWebhook || active && source.graph.Trigger.WebhookKey != "" {
@@ -498,7 +550,17 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 			return out, err
 		}
 		for id, n := range source.graph.ExecutionNodes() {
-			if n.Kind == "http" && (r.workflowHTTP == nil || r.workflowHTTP.CheckDestination(ctx, p, n.Destination) != nil) {
+			if n.DirectHTTP() {
+				if r.workflowRequests.Send == nil || !r.workflowRequests.Origins.Allows(n.HTTP.Origin, n.HTTP.Origin) {
+					return out, &workflows.Issue{Node: id, Input: "http.origin"}
+				}
+				if n.HTTP.URL.Literal != nil {
+					addr, err := n.HTTP.Address(nil, true)
+					if err != nil || !r.workflowRequests.Origins.Allows(n.HTTP.Origin, addr) {
+						return out, &workflows.Issue{Node: id, Input: "http.url"}
+					}
+				}
+			} else if n.Kind == "http" && (r.workflowHTTP == nil || r.workflowHTTP.CheckDestination(ctx, p, n.Destination) != nil) {
 				return out, &workflows.Issue{Node: id, Input: "destination"}
 			}
 		}
@@ -512,7 +574,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 		if !active || out.Published != revision {
 			// Field dates are future trigger occurrences. Once a step has
 			// started, its timers remain part of the pinned run.
-			if _, err := t.Exec(ctx, "UPDATE "+workflowRuns+" SET status='cancelled',wake_at=NULL WHERE key=$1 AND status='pending' AND cause LIKE 'date:%'", key); err != nil {
+			if err := t.cancelWorkflowDates(key); err != nil {
 				return err
 			}
 		}
@@ -681,6 +743,7 @@ func (t *recordTx) checkWorkflowQuery(n workflows.Node) error {
 }
 
 func (t *recordTx) canStart(d process) error {
+	defer t.useWorkflowFields()()
 	if err := t.allow(d.Object, "read"); err != nil {
 		return err
 	}
@@ -688,6 +751,11 @@ func (t *recordTx) canStart(d process) error {
 		return err
 	}
 	for _, n := range d.Nodes {
+		if n.DirectHTTP() {
+			if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
+				return err
+			}
+		}
 		if n.Kind == "read" {
 			if err := t.allow(n.Object, "read"); err != nil {
 				return err

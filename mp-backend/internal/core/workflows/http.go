@@ -3,24 +3,64 @@ package workflows
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 
 	"mpcrm/internal/core/records"
 )
 
-const MaxHTTPTimeoutSeconds = 8
+const (
+	MaxHTTPTimeoutSeconds = 8
+	MaxRequestSeconds     = 10
+	MaxRequestBytes       = 100_000
+)
 
-// HTTPOptions applies to the signed POST of an existing destination. No URL,
-// request method or credential can come from the workflow frame.
+type HTTPEntry struct {
+	Key   Binding `json:"key"`
+	Value Binding `json:"value"`
+}
+
+// A direct request has a fixed operator-approved origin. A subscription
+// instead owns its URL, HTTP method and signature, even for an old draft.
 type HTTPOptions struct {
-	Body           Binding  `json:"body,omitzero"`
-	Headers        Bindings `json:"headers,omitempty"`
-	TimeoutSeconds *int     `json:"timeoutSeconds,omitempty"`
+	Origin         string      `json:"origin,omitempty"`
+	Method         string      `json:"method,omitempty"`
+	URL            Binding     `json:"url,omitzero"`
+	HeaderEntries  []HTTPEntry `json:"headerEntries,omitempty"`
+	BodyEntries    []HTTPEntry `json:"bodyEntries,omitempty"`
+	Body           Binding     `json:"body,omitzero"`
+	Headers        Bindings    `json:"headers,omitempty"`
+	TimeoutSeconds *int        `json:"timeoutSeconds,omitempty"`
 }
 
 type HTTPPayload struct {
-	Body           []byte
-	Headers        map[string]string
-	TimeoutSeconds int
+	Origin, Method, URL string
+	Body                []byte
+	Headers             map[string]string
+	TimeoutSeconds      int
+}
+
+type HTTPResponse struct {
+	Status      int
+	Body        any
+	ContentType string
+}
+
+func (r HTTPResponse) Bind(f Frame, id string) {
+	f.Put(id+".status", "integer", int64(r.Status))
+	f.Put(id+".body", "json", r.Body)
+	f.Put(id+".contentType", "text", r.ContentType)
+}
+
+func (n Node) DirectHTTP() bool {
+	return n.Kind == "http" && n.HTTP != nil && (n.HTTP.Origin != "" || n.HTTP.Method != "" || !n.HTTP.URL.empty())
+}
+
+func ValidRequestMethod(method string) bool {
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+		return true
+	}
+	return false
 }
 
 // Extra headers are informational only. They are outside the body signature.
@@ -31,6 +71,9 @@ var (
 		"Accept-Language": language, "Content-Language": language,
 		"X-Request-ID": requestID, "X-Correlation-ID": requestID,
 	}
+	customName   = regexp.MustCompile(`^X-Workflow-[A-Za-z][A-Za-z0-9-]{0,47}$`)
+	reservedName = regexp.MustCompile(`(?i)(auth|cookie|secret|token|key|password|signature|credential)`)
+	customValue  = regexp.MustCompile(`^[ -~]{1,128}$`)
 )
 
 func ValidHTTPHeader(name, value string) bool {
@@ -38,10 +81,40 @@ func ValidHTTPHeader(name, value string) bool {
 	return pattern != nil && len(value) <= 128 && pattern.MatchString(value)
 }
 
-func (o HTTPOptions) validDraft() bool {
-	if !o.Body.validOptional() || !o.Headers.validDraft() ||
-		o.TimeoutSeconds != nil && (*o.TimeoutSeconds < 1 || *o.TimeoutSeconds > MaxHTTPTimeoutSeconds) {
+// Direct requests may carry metadata, never credentials or framing headers.
+func ValidRequestHeader(name, value string) bool {
+	if name == "Accept" {
+		return value == "application/json" || value == "text/plain" || value == "*/*"
+	}
+	if customName.MatchString(name) && !reservedName.MatchString(name) {
+		return customValue.MatchString(value)
+	}
+	return ValidHTTPHeader(name, value)
+}
+
+func (n Node) validHTTP() bool {
+	o := n.HTTP
+	timeout := MaxHTTPTimeoutSeconds
+	if n.DirectHTTP() {
+		timeout = MaxRequestSeconds
+		if n.Destination != "" || len(n.With) != 0 || !ValidRequestMethod(o.Method) || !o.URL.validOptional() ||
+			len(o.Origin) > 2048 || len(o.HeaderEntries) > 20 || len(o.Headers) > 0 {
+			return false
+		}
+	} else if len(o.HeaderEntries) > 0 || len(o.BodyEntries) > 0 {
 		return false
+	}
+	if !o.Body.validOptional() || !o.Headers.validDraft() || len(o.BodyEntries) > 100 ||
+		(!o.Body.empty() && (len(n.With) != 0 || len(o.BodyEntries) != 0)) || len(o.BodyEntries) > 0 && len(n.With) > 0 ||
+		o.TimeoutSeconds != nil && (*o.TimeoutSeconds < 1 || *o.TimeoutSeconds > timeout) {
+		return false
+	}
+	for _, entries := range [][]HTTPEntry{o.HeaderEntries, o.BodyEntries} {
+		for _, entry := range entries {
+			if entry.Key.empty() || !entry.Key.validOptional() || entry.Value.empty() || !entry.Value.validOptional() {
+				return false
+			}
+		}
 	}
 	for name := range o.Headers {
 		if headerValues[name] == nil {
@@ -49,6 +122,68 @@ func (o HTTPOptions) validDraft() bool {
 		}
 	}
 	return true
+}
+
+// Bind names before testing uniqueness. The same key may arise from two
+// unrelated sources, and header names are case insensitive.
+func resolveEntries(entries []HTTPEntry, f Frame, headers, check bool) (map[string]any, error) {
+	values := make(map[string]any, len(entries))
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		key, err := entry.Key.resolve(f, "text", check)
+		if err != nil {
+			return nil, err
+		}
+		kind := "json"
+		if headers {
+			kind = ""
+		}
+		value, err := entry.Value.resolve(f, kind, check)
+		if err != nil || headers && value.Kind != "text" && value.Kind != "uuid" {
+			return nil, records.ErrInvalid
+		}
+		if check && entry.Key.Literal == nil {
+			continue
+		}
+		name, _ := key.Data.(string)
+		identity := name
+		if headers {
+			identity = strings.ToLower(name)
+		}
+		if strings.TrimSpace(name) == "" || seen[identity] {
+			return nil, records.ErrInvalid
+		}
+		seen[identity] = true
+		if headers {
+			if check && entry.Value.Literal == nil {
+				if headerValues[name] == nil && name != "Accept" && (!customName.MatchString(name) || reservedName.MatchString(name)) {
+					return nil, records.ErrInvalid
+				}
+			} else if text, ok := value.Data.(string); !ok || !ValidRequestHeader(name, text) {
+				return nil, records.ErrInvalid
+			}
+		}
+		values[name] = value.Data
+	}
+	return values, nil
+}
+
+func (o HTTPOptions) Address(f Frame, check bool) (string, error) {
+	raw, err := o.URL.resolve(f, "text", check)
+	if err != nil {
+		return "", err
+	}
+	if check && o.URL.Literal == nil {
+		return o.Origin, nil
+	}
+	address, _ := raw.Data.(string)
+	if strings.HasPrefix(address, "/") && !strings.HasPrefix(address, "//") {
+		address = o.Origin + address
+	}
+	if address == "" || address != o.Origin && !strings.HasPrefix(address, o.Origin+"/") {
+		return "", records.ErrInvalid
+	}
+	return address, nil
 }
 
 func (o HTTPOptions) headers(f Frame, check bool) (map[string]string, error) {
@@ -76,19 +211,39 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 	var body any
 	var err error
 	if n.HTTP != nil {
-		if !n.HTTP.validDraft() || !n.HTTP.Body.empty() && len(n.With) != 0 {
+		if !n.validHTTP() {
 			return payload, records.ErrInvalid
 		}
 		if n.HTTP.TimeoutSeconds != nil {
 			payload.TimeoutSeconds = *n.HTTP.TimeoutSeconds
 		}
-		payload.Headers, err = n.HTTP.headers(f, false)
-		if err != nil {
-			return payload, err
+		if n.DirectHTTP() {
+			payload.Origin, payload.Method = n.HTTP.Origin, n.HTTP.Method
+			payload.URL, err = n.HTTP.Address(f, false)
+			if err != nil {
+				return payload, err
+			}
+			headers, e := resolveEntries(n.HTTP.HeaderEntries, f, true, false)
+			if e != nil {
+				return payload, e
+			}
+			payload.Headers = make(map[string]string, len(headers))
+			for key, v := range headers {
+				payload.Headers[key] = v.(string)
+			}
+		} else {
+			payload.Headers, err = n.HTTP.headers(f, false)
+			if err != nil {
+				return payload, err
+			}
 		}
 	}
 	if n.HTTP != nil && !n.HTTP.Body.empty() {
 		body, err = n.HTTP.Body.Value(f, "json")
+	} else if n.DirectHTTP() && len(n.HTTP.BodyEntries) > 0 {
+		body, err = resolveEntries(n.HTTP.BodyEntries, f, false, false)
+	} else if n.DirectHTTP() {
+		return payload, nil
 	} else {
 		body, err = n.With.Values(f, nil)
 	}
@@ -96,5 +251,8 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 		return payload, err
 	}
 	payload.Body, err = json.Marshal(body)
+	if n.DirectHTTP() && len(payload.Body) > MaxRequestBytes {
+		return payload, records.ErrInvalid
+	}
 	return payload, err
 }

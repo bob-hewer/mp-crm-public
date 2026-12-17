@@ -18,7 +18,7 @@ import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
 import { editableDocument } from './RecordDocument'
 import { WorkflowTargets } from './WorkflowTargets'
-import type { Parameters } from './workflow-model'
+import { taskBoardFilter, type Parameters } from './workflow-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext } from './preferences'
 import { useLabels } from './runtime'
@@ -103,7 +103,9 @@ export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZo
 
 type Props = {
   dark: boolean; csrfToken: string; label: string; field: Parameter; required?: boolean; issue?: string; disabled: boolean
+  literalControl?: FieldControl
   taskTypeBoard?: string | null
+  bookPerson?: boolean
   value: WorkflowValue; change: (value: WorkflowValue) => void
 }
 
@@ -127,7 +129,7 @@ export function LaunchFormula({ dark, label, scope, value, disabled, change, iss
   </div>
 }
 
-export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, ...props }: Props) {
+export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookPerson, literalControl, ...props }: Props) {
   const { kind } = field
   const { t, i18n } = useLabels(props.dark)
   const { locale, t: calendar, feedback } = useInputLabels()
@@ -137,9 +139,8 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
     const item = column.kind.replace(/\[\]$/, '')
     if (item === 'uuid' && column.target) {
-      const shared = { field: 'board.name', op: 'isNull' }
-      const filter = column.target !== 'TaskType' || taskTypeBoard === undefined ? undefined : taskTypeBoard === null
-        ? shared : { op: 'or', args: [shared, { field: 'board', op: 'has', value: taskTypeBoard }] }
+      const filter = column.target === 'TaskType' ? taskBoardFilter(taskTypeBoard)
+        : bookPerson && column.target === 'PlanningResource' ? { field: 'kind', op: 'eq', value: 'person' } : undefined
       return <WorkflowTargets control={control} object={column.target} filter={filter}
         dark={props.dark} csrfToken={csrfToken} value={value || undefined} multiple={false} disabled={props.disabled}
         change={ids => update(ids[0] ?? '')} />
@@ -173,6 +174,7 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
     if (item === 'json') return <TextareaControl {...input} />
     return <InputControl {...input} ref={ref} inputMode={item === 'integer' ? 'numeric' : item === 'decimal' ? 'decimal' : 'text'} />
   }
+  if (!collection && literalControl) return entry(literalControl, typeof value === 'string' ? value : '', change, field)
   if (!collection) return <CrmField {...props} widthUnits="full" standalone fieldType={field.component ?? kind}
     description={item === 'json' && !field.component ? i18n._('flow.json') : undefined}>
     {control => entry(control, typeof value === 'string' ? value : '', change, field)}
@@ -184,27 +186,32 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   const records = typeof value === 'object' && !Array.isArray(value) ? value.rows : []
   const empty = Array.isArray(value) && !rows.length
   const columns = Object.entries(field.columns ?? {})
-  return <div className="grid gap-1">
+  const collectionControl = (control: FieldControl) => columns.length ?
+    <CollectionControl<Row> {...control} blank={{}} initial={records}
+      filled={row => Object.values(row).some(Boolean)} checkCount={count => countIssue(count, feedback)}
+      addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
+      onValuesChange={rows => change(rows.length ? { rows } : '')}>
+      {row => <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
+        {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone label={column.label || key}
+          widthUnits="full" required={column.required} disabled={control.disabled} fieldType={column.kind}>
+          {cell => entry(cell, row.value[key] ?? '', next => row.onValueChange({ ...row.value, [key]: next }), column)}
+        </CrmField>)}
+      </div>}
+    </CollectionControl> :
+    <CollectionControl<string> {...control} blank="" initial={rows} filled={item => !!item}
+      addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
+      checkCount={count => countIssue(count, feedback)}
+      prepareItem={(raw, index) => parseItem(item, raw, timeZone, field.component) == null
+        ? { issue: feedback('rowMessage', { row: index + 1, message: feedback('invalid_value') }) } : { value: raw }}
+      onValuesChange={values => change(values.length ? values : '')}>
+      {row => entry({ ...control, label: row.label }, row.value, row.onValueChange, field, row.ref)}
+    </CollectionControl>
+  return <div className="grid min-w-0 flex-1 gap-1">
+    {/* CollectionControl commits a pending item through its own field session.
+        In the step editor the expression field already provides the label. */}
     <CrmField {...props} widthUnits="full" disabled={props.disabled || empty} fieldType={kind}
-      description={i18n._('flow.array')}>
-      {control => columns.length ? <CollectionControl<Row> {...control} blank={{}} initial={records}
-        filled={row => Object.values(row).some(Boolean)} checkCount={count => countIssue(count, feedback)}
-        addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
-        onValuesChange={rows => change(rows.length ? { rows } : '')}>
-        {row => <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
-          {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone label={column.label || key}
-            widthUnits="full" required={column.required} disabled={control.disabled} fieldType={column.kind}>
-            {cell => entry(cell, row.value[key] ?? '', next => row.onValueChange({ ...row.value, [key]: next }), column)}
-          </CrmField>)}
-        </div>}
-      </CollectionControl> : <CollectionControl<string> {...control} blank="" initial={rows} filled={item => !!item}
-        addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
-        checkCount={count => countIssue(count, feedback)}
-        prepareItem={(raw, index) => parseItem(item, raw, timeZone, field.component) == null
-          ? { issue: feedback('rowMessage', { row: index + 1, message: feedback('invalid_value') }) } : { value: raw }}
-        onValuesChange={values => change(values.length ? values : '')}>
-        {row => entry({ ...control, label: row.label }, row.value, row.onValueChange, field, row.ref)}
-      </CollectionControl>}
+      hideLabel={!!literalControl} description={literalControl ? undefined : i18n._('flow.array')}>
+      {collectionControl}
     </CrmField>
     {!records.length && !rows.length && <CrmField standalone hideLabel widthUnits="full" dark={props.dark} fieldType="boolean"
       disabled={props.disabled} label={i18n._('workflows.sendEmpty') + ' · ' + props.label}>

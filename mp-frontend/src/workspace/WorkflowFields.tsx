@@ -14,7 +14,7 @@ import { SelectControl } from '../ui/ChoiceControls'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { NumberControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { usePublishedActions } from './Actions'
+import { WorkflowParameterLiteral } from './WorkflowParameterLiteral'
 import { Choice } from './BuilderFields'
 import { useExpressionCatalog } from './expression-catalog'
 import { localDateTime } from './field-display'
@@ -27,7 +27,7 @@ import { label, objectKey, options as fieldOptions, type CatalogItem, type Field
 import { LaunchButton } from './WorkflowButton'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { WorkflowTargets } from './WorkflowTargets'
-import { buttonSchema, catalog, draftSchema, newDraft, parameterComponents, saveDefinition, scopes, stepTitle, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
+import { buttonSchema, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, scopes, stepTitle, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
 
 export function useWorkflowLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -39,7 +39,10 @@ export function useWorkflowLabels(dark: boolean) {
 
 export function describeStep(definition: Definition, key: string, w: (key: string) => string) {
   const step = Object.hasOwn(definition.nodes, key) && definition.nodes[key]
-  return step ? stepTitle(step, w) + ' · ' + key : key
+  if (!step) return key
+  const label = stepTitle(step, w)
+  const matches = Object.keys(definition.nodes).filter(id => stepTitle(definition.nodes[id], w) === label)
+  return matches.length === 1 ? label : label + ' ' + (matches.indexOf(key) + 1)
 }
 
 export function useObjectFields(object: string) {
@@ -117,7 +120,7 @@ function NewChild({ dark, object, objects, csrfToken, bindings, created }: {
   const create = useMutation({
     ...quiet,
     mutationFn: async () => {
-      const key = 'wf' + crypto.randomUUID().replaceAll('-', '')
+      const key = newProcessKey()
       const draft = newDraft(object, false, name.trim(), false)
       const definition = saveDefinition({ ...draft.definition, parameters: inputs })
       const saved = draftSchema.parse(await request('admin/workflows/' + key, {
@@ -132,7 +135,7 @@ function NewChild({ dark, object, objects, csrfToken, bindings, created }: {
     },
   })
   if (!editing) return <ButtonControl label={w('newChild')} appearance={action} leading={<IconPlus />} onClick={() => {
-    update(Object.fromEntries(Object.keys(bindings).map(key => [key, { kind: 'json' }])))
+    update(Object.fromEntries(Object.keys(bindings).map(key => [key, { kind: 'text' }])))
     show(true)
   }} />
   return <fieldset className="col-span-full! grid gap-2" disabled={create.isPending}>
@@ -153,31 +156,31 @@ export function ProcessChoice({ current, bindings, update, create, context, csrf
   const { w, action, problem, t } = useWorkflowLabels(props.dark)
   const subject = useSubject()
   const list = useWorkflowCatalog()
-  const active = list.data?.pages.flatMap(page => page.items).filter(item =>
-    item.key !== current && item.published && (context ?
-      item.publishedScope === context.scope && (item.publishedObject ?? item.object) === context.object &&
-      (!item.pipeline || context.trigger?.pipeline) : item.publishedScope === 'object')) ?? []
-  const selected = active.find(row => row.key === props.value)
+  const available = list.data?.pages.flatMap(page => page.items).filter(item => {
+    if (item.key === current) return false
+    if (!context) return (item.published ? item.publishedScope : item.scope) === 'object'
+    return item.published && item.publishedScope === context.scope &&
+      (item.publishedObject ?? item.object) === context.object && (!item.pipeline || context.trigger?.pipeline)
+  }) ?? []
   const linked = props.value !== current && workflowKey.safeParse(props.value).success
-  // The catalog describes the active version, but the detail route serves
-  // the latest draft. Only matching revisions describe callable inputs.
-  const inspect = !context && linked && list.isSuccess && (selected
-    ? selected.revision === selected.published : list.hasNextPage)
   const draft = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, props.value, true], enabled: inspect,
+    ...quiet, queryKey: ['crm', 'workflow', subject, props.value, true], enabled: !context && linked,
+    refetchOnWindowFocus: 'always',
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + props.value, { method: 'GET' }, signal)),
   })
-  const version = selected?.published ?? (inspect ? draft.data?.published : undefined)
-  const fromDraft = inspect && draft.isSuccess && version && draft.data.revision === version &&
-    draft.data.published === version && draft.data.definition.scope === 'object' ? draft.data.definition : undefined
-  const checkAction = !context && !!version && !fromDraft && !draft.isLoading
-  const actions = usePublishedActions(checkAction)
-  const published = fromDraft ?? (checkAction && actions.isSuccess ? actions.data.find(item =>
-    item.key === props.value && item.version === version && item.scope === 'object') : undefined)
-  const loading = linked && (list.isPending || draft.isLoading || checkAction && actions.isLoading)
+  // An unactivated child can already be configured. Once active, calls
+  // bind only the published contract, even when its draft was edited.
+  const child = draft.data
+  const inputs = child?.published && child.published !== child.revision ? child.publishedInputs : child?.definition
+  const contract = inputs?.scope === 'object' ? inputs : undefined
   return <>
-    <OptionalChoice {...props} items={active.map(item => item.key)}
-      display={key => [active.find(row => row.key === key)?.publishedLabel, key].filter(Boolean).join(' · ')} />
+    <OptionalChoice {...props} items={available.map(item => item.key)} display={key => {
+      const row = available.find(item => item.key === key)
+      const title = row?.publishedLabel || row?.label || (key === props.value && contract?.label)
+      if (!title) return key
+      return available.some(item => item.key !== key && (item.publishedLabel || item.label) === title)
+        ? title + ' · ' + key : title
+    }} />
     {!context && !props.value && create && <NewChild {...create} csrfToken={csrfToken} dark={props.dark} bindings={bindings} created={props.change} />}
     {linked && <ButtonControl label={w('child')} appearance={action} leading={<IconArrowRight />} nativeButton={false}
       render={<a href={'/crm/workflows/' + props.value} target="_blank" rel="noopener" />} />}
@@ -185,9 +188,10 @@ export function ProcessChoice({ current, bindings, update, create, context, csrf
     {(list.hasNextPage || list.error) && <ButtonControl label={list.error ? t('retry') : w('more')} appearance={action}
       disabled={list.isFetching} onClick={() => list.error ? void list.refetch() : void list.fetchNextPage()} />}
     {!context && <div className="col-span-full!">
-      {linked && !loading && !published && <Alert dark={props.dark} tone="warning" title={w('parametersUnknown')} />}
-      {!loading && <Bindings key={props.value} dark={props.dark} csrfToken={csrfToken} value={bindings} change={update}
-        parameters={published ? published.parameters ?? {} : undefined} />}
+      {linked && draft.isError && <Alert dark={props.dark} tone="error" title={problem(draft.error)} />}
+      {linked && draft.isSuccess && !contract && <Alert inline dark={props.dark} tone="warning" title={w('parametersUnknown')} />}
+      {(!linked || !draft.isPending) && <Bindings key={props.value} dark={props.dark} csrfToken={csrfToken} value={bindings}
+        change={update} parameters={linked ? contract?.parameters ?? {} : {}} />}
     </div>}
   </>
 }
@@ -288,7 +292,7 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
   const [previousLiteral, setPreviousLiteral] = useState<Binding>()
   const typed = kind === 'boolean' || kind === 'integer' || kind === 'decimal' || kind === 'json'
   const blank = (): Binding => typed ? { json: '' } : { literal: '' }
-  const text = value && 'json' in value ? value.json : value && 'literal' in value ? value.literal : ''
+  const text = value && 'json' in value ? value.json === 'null' && field ? '' : value.json : value && 'literal' in value ? value.literal : ''
   const enter: typeof literal = (control, id) => {
     if (kind === 'date' || kind === 'datetime') return <CalendarControl {...control} kind={kind} locale={locale} t={t}
       clearLabel={t('clear')} value={kind === 'datetime' && z.iso.datetime({ offset: true }).safeParse(text).success
@@ -336,14 +340,23 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
 } & Editable<Record<string, Binding>>) {
   const { w, action } = useWorkflowLabels(dark)
   const keys = [...new Set([...Object.keys(parameters ?? {}), ...Object.keys(value)])]
+  // Parameter controls stay visible after removal. Reset only that editor,
+  // including pending collection rows and the alternate expression draft.
+  const [resets, setResets] = useState(() => new Map<string, number>())
+  function remove(key: string) {
+    const next = { ...value }
+    delete next[key]
+    if (parameters) setResets(previous => new Map(previous).set(key, (previous.get(key) ?? 0) + 1))
+    change(next)
+  }
   const unmatched = parameters && Object.keys(value).some(key => !Object.hasOwn(parameters, key))
   function caption(key: string) {
     const parameter = parameters && Object.hasOwn(parameters, key) ? parameters[key] : undefined
     const name = parameter?.label || options?.get(key) || key
     return parameter?.required ? name + ' · ' + w('required') : name
   }
-  // Match workflow FieldKind. Compound and collection literals, and untyped
-  // subprocess or webhook arguments, use the JSON editor.
+  // Subprocesses use the parameter's typed control. Compound record
+  // literals and untyped webhook arguments use the JSON editor.
   function kind(key: string) {
     if (parameters && Object.hasOwn(parameters, key)) {
       const { kind } = parameters[key]
@@ -360,14 +373,20 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
       const binding = Object.hasOwn(value, key) ? value[key] : undefined
       const field = fields?.[key]
       const parameter = parameters && Object.hasOwn(parameters, key) ? parameters[key] : undefined
-      const target = field?.relation === 'one' && field.targets?.length === 1 ? field.targets[0] :
-        parameter?.kind === 'uuid' ? parameter.target : undefined
+      const target = field?.relation === 'one' && field.targets?.length === 1 ? field.targets[0] : undefined
       const board = target === 'TaskBoard' && key === 'boardId'
       const backlog = board && !!binding && 'json' in binding && binding.json === 'null'
-      return <div key={key} className="flex items-start gap-1">
+      return <div key={key + ':' + (resets.get(key) ?? 0)} className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
-          {!backlog && <BindingField dark={dark} label={caption(key)} kind={kind(key)} field={field} value={binding}
-            literal={target && csrfToken ? control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken}
+          {parameters && !parameter ? <div className="wrap-anywhere">
+            <span>{key}</span>
+            {binding && <div className="text-sm text-muted">{'ref' in binding ? binding.ref :
+              'expression' in binding ? binding.expression : 'literal' in binding ? binding.literal : binding.json}</div>}
+          </div> :
+            !backlog && <BindingField dark={dark} label={caption(key)} kind={kind(key)} field={field} value={binding}
+            literal={parameter && csrfToken ? control => <WorkflowParameterLiteral dark={dark} control={control}
+              csrfToken={csrfToken} field={parameter} binding={binding} change={entry => change({ ...value, [key]: entry })} />
+              : target && csrfToken ? control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken}
               object={target} disabled={false} multiple={false} value={binding && 'literal' in binding ? binding.literal : undefined}
               change={ids => change({ ...value, [key]: ids[0] ? { literal: ids[0] } : { json: 'null' } })} /> : undefined}
             change={entry => change({ ...value, [key]: entry })} />}
@@ -375,7 +394,7 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
             change={enabled => change({ ...value, [key]: enabled ? { json: 'null' } : { literal: '' } })} />}
         </div>
         {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + key} iconOnly leading={<IconTrash />} appearance={action}
-          onClick={() => { const next = { ...value }; delete next[key]; change(next) }} />}
+          onClick={() => remove(key)} />}
       </div>
     })}
     {groups && options ? [...groups].map(([label, names]) => {

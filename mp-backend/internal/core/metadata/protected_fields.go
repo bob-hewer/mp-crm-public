@@ -2,11 +2,14 @@ package metadata
 
 import "maps"
 
-// HasSameAdminSettings compares effective deletion and field protection
-// flags, including new and removed members. Explicit false and an omitted
-// setting are equivalent.
+// HasSameAdminSettings compares effective deletion, protection and service
+// field policies, including new and removed members. A private service field
+// still requires administrator approval when publishExternal is false.
 func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 	if c == nil || prior == nil {
+		return false
+	}
+	if !maps.EqualFunc(c.serviceFields, prior.serviceFields, func(a, b map[string]bool) bool { return maps.Equal(a, b) }) {
 		return false
 	}
 	for key, object := range c.definitions.Objects {

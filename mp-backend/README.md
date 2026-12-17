@@ -112,6 +112,7 @@ The three session settings are optional. A root `.env` copied from the template 
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
 | `HTTP_TRUSTED_PROXY` | Optional immediate proxy allowed to supply a verified client IP. The native default is the direct peer and Compose uses Caddy. See [proxy configuration](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy). |
+| `WORKFLOW_HTTP_ORIGINS` | Optional comma-separated list of exact HTTPS origins for [direct workflow requests](../docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests). Use lowercase DNS names without a port, path, credentials or trailing slash. Empty or unset disables direct requests. Invalid entries prevent startup. |
 | `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds for consecutive failed sign-ins. See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.

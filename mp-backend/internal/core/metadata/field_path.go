@@ -28,7 +28,7 @@ type PathStep struct {
 }
 
 func QueryEnabled(field Field, operation string) bool {
-	if field.Inactive() {
+	if field.Inactive() || field.Settings["workflowService"] != nil {
 		return false
 	}
 	data := field.Settings["query"]

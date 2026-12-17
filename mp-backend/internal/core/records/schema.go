@@ -10,6 +10,13 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+// WorkflowFields supplements the card schema only in a graph editor.
+type WorkflowFields struct {
+	Revision string                      `json:"revision"`
+	Add      bool                        `json:"add"`
+	Fields   map[string]FieldDescription `json:"fields"`
+}
+
 // RecordSchema is a read projection for a single principal. It cannot be
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.

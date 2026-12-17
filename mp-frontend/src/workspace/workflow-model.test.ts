@@ -20,10 +20,22 @@ it('inserts a branch before the end, edits one path and reconnects its successor
 it('identifies bad edges and cycles before publication without preventing incomplete drafts', () => {
   const draft = addNode(newDraft('Album').definition, 'end', 'next', 'later', 'wait')
   draft.nodes.later.next = 'later'
-  expect(graphProblem(draft)).toBe('cycle')
+  expect(graphProblem(draft)).toMatchObject({ kind: 'cycle', node: 'later' })
   draft.nodes.later.next = 'unknown'
-  expect(graphProblem(draft)).toBe('edges')
+  expect(graphProblem(draft)).toEqual({ kind: 'missingNext', node: 'later', branch: 'next' })
   expect(saveDefinition(draft).nodes.later.next).toBe('unknown')
+})
+
+it('offers parsed response values only after a direct request', () => {
+  const draft = newDraft('Album').definition
+  draft.start = 'fetch'
+  draft.nodes = {
+    fetch: { kind: 'http', next: 'send', http: { method: 'GET', origin: 'https://api.example.org', url: { literal: '/items' } } },
+    send: { kind: 'http', next: 'done' }, done: { kind: 'end' },
+  }
+  const refs = availableReferences(draft, 'done')
+  expect(refs).toEqual(expect.arrayContaining(['fetch.status', 'fetch.body', 'fetch.contentType']))
+  expect(refs).not.toContain('send.status')
 })
 
 it('suggests only outputs shared by every path into a step', () => {
@@ -69,7 +81,7 @@ it('keeps task presets and a loop body on the parent graph without persisting re
   } })
   expect(wire.nodes.batch.body?.nodes.edit.next).toBeUndefined()
   expect(graphProblem(placed)).toBeUndefined()
-  expect(graphProblem(loop)).toBe('edges')
+  expect(graphProblem(loop)?.kind).toBe('emptyLoop')
   const locations = stepLocations(placed)
   expect(locations.get('edit')?.inherited).toEqual(expect.arrayContaining([
     'loop.item.id', 'loop.item.version', 'loop.index', 'tasks.items', 'tasks.ids', 'tasks.total',

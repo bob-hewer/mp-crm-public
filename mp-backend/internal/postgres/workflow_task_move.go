@@ -18,17 +18,36 @@ func (s *continuation) loadTaskMoveForm() {
 		param = workflows.Parameter{Kind: "text", Component: "long_text", Required: true}
 	case "taskTypeId":
 		param = workflows.Parameter{Kind: "uuid", Target: "TaskType", Required: true}
+	case "resourceId":
+		param = workflows.Parameter{Kind: "uuid", Target: "PlanningResource", Required: true}
 	default:
 		return
 	}
 	s.TaskMove = &workflows.TaskMoveForm{Field: field, BoardID: board}
 	s.Form = workflows.Parameters{field: param}
+	if field == "resourceId" {
+		for _, date := range []string{"start", "end"} {
+			if s.frame["_move.missing."+date].Data == true {
+				s.Form[date] = workflows.Parameter{Kind: "datetime", Required: true}
+			}
+		}
+	}
 }
 
 func (s *continuation) applyTaskMoveInput(values map[string]any) {
-	for _, field := range []string{"taskTypeId", "outcome"} {
+	for _, field := range []string{"taskTypeId", "outcome", "start", "end"} {
 		if v, ok := s.frame["_move."+field]; ok {
 			values[field] = v.Data
+		}
+	}
+}
+
+func (s *continuation) clearTaskMoveInput() {
+	if _, ok := s.frame["_move.id"]; ok {
+		for key := range s.frame {
+			if strings.HasPrefix(key, "_move.") {
+				delete(s.frame, key)
+			}
 		}
 	}
 }
@@ -38,7 +57,7 @@ func (s *continuation) applyTaskMoveInput(values map[string]any) {
 // a rejection. The resumed step repeats the full original record operation.
 func (s *continuation) requestTaskMoveInput(t *recordTx, rejected error) (bool, error) {
 	var issue *records.FieldError
-	if !errors.As(rejected, &issue) || issue.Object != "Task" || issue.Code != "task_outcome" && issue.Code != "task_destination" {
+	if !errors.As(rejected, &issue) || issue.Object != "Task" {
 		return false, nil
 	}
 	n := s.d.Nodes[s.Node]
@@ -49,9 +68,9 @@ func (s *continuation) requestTaskMoveInput(t *recordTx, rejected error) (bool, 
 	if !cmd.MovesTask() {
 		return false, nil
 	}
-	field := "outcome"
-	if issue.Code == "task_destination" {
-		field = "taskTypeId"
+	field := map[string]string{"task_outcome": "outcome", "task_destination": "taskTypeId", "task_booking_required": "resourceId"}[issue.Code]
+	if field == "" {
+		return false, nil
 	}
 	if err := s.prepareTaskMove(t, cmd, field); err != nil {
 		if workflowRejection(err) {
@@ -73,11 +92,18 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	if err != nil {
 		return err
 	}
-	key, ok := t.cat.RecordInputField("Task", field)
-	if !ok || !records.WritableField(t.cat, t.actor, "Task", key, false) {
-		return records.ErrForbidden
+	keys := []string{field}
+	if field == "resourceId" {
+		keys = []string{"start", "end", "duration"}
 	}
-	if err := t.checkAccess(records.Ref{Object: "Task", ID: id}, "update", []string{key}); err != nil {
+	for i, k := range keys {
+		key, ok := t.cat.RecordInputField("Task", k)
+		if !ok || !records.WritableField(t.cat, t.actor, "Task", key, false) {
+			return records.ErrForbidden
+		}
+		keys[i] = key
+	}
+	if err := t.checkAccess(records.Ref{Object: "Task", ID: id}, "update", keys); err != nil {
 		return err
 	}
 	repo := &RecordRepository{transaction: t}
@@ -157,6 +183,19 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	} else {
 		delete(s.frame, "_move.board")
 	}
+	if field == "resourceId" {
+		values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
+		if err != nil {
+			return err
+		}
+		for _, date := range []string{"start", "end"} {
+			value, set := values[date]
+			if !set {
+				value = row.Values[date]
+			}
+			s.frame.Put("_move.missing."+date, "boolean", value == nil)
+		}
+	}
 	s.frame.Put("_move.field", "text", field)
 	s.frame.Put("_move.id", "uuid", id)
 	s.Status, s.Assignee, s.WakeAt = "waiting", user, nil
@@ -209,6 +248,16 @@ func (s *continuation) checkAnswer(t *recordTx, prefix string) error {
 		if !match {
 			return &workflows.Issue{Node: s.Node, Input: field}
 		}
+	}
+	if field == "resourceId" {
+		resource, err := (&RecordRepository{transaction: t}).Get(t.ctx, t.actor, "PlanningResource", value)
+		if err != nil {
+			return err
+		}
+		if resource.Values["kind"] != "person" {
+			return &workflows.Issue{Node: s.Node, Input: field}
+		}
+		s.frame.Put("_move.resourceVersion", "integer", resource.Version)
 	}
 	return nil
 }

@@ -77,3 +77,56 @@ func TestWorkflowHTTPRejectsInvalidMetadata(t *testing.T) {
 		t.Fatal("unavailable binding")
 	}
 }
+
+func TestWorkflowDirectHTTP(t *testing.T) {
+	frame := Frame{}
+	frame.Put("input.code", "text", "trace")
+	frame.Put("input.price", "integer", int64(21))
+	frame.Put("input.name", "text", "unit-price")
+	timeout := 10
+	n := Node{Kind: "http", HTTP: &HTTPOptions{
+		Origin: "https://api.example.org", Method: "PATCH", URL: Binding{Literal: json.RawMessage(`"/items"`)},
+		HeaderEntries:  []HTTPEntry{{Key: Binding{Literal: json.RawMessage(`"X-Workflow-Trace"`)}, Value: Binding{Ref: "input.code"}}},
+		BodyEntries:    []HTTPEntry{{Key: Binding{Ref: "input.name"}, Value: Binding{Ref: "input.price"}}},
+		TimeoutSeconds: &timeout,
+	}}
+	if issue := n.draftIssue(); issue != "" {
+		t.Fatal(issue)
+	}
+	if issue := n.validate(nil, nil, frame, "fetch"); issue != "" {
+		t.Fatal(issue)
+	}
+	if frame["fetch.status"].Kind != "integer" || frame["fetch.body"].Kind != "json" || frame["fetch.contentType"].Kind != "text" {
+		t.Fatal(frame)
+	}
+	req, err := n.HTTPPayload(frame)
+	if err != nil || req.URL != "https://api.example.org/items" || req.Method != "PATCH" || req.TimeoutSeconds != 10 || req.Headers["X-Workflow-Trace"] != "trace" || string(req.Body) != `{"unit-price":21}` {
+		t.Fatal(req, err)
+	}
+	n.Destination = records.NewID()
+	if n.draftIssue() == "" {
+		t.Fatal("mixed direct request and signed delivery")
+	}
+	n.Destination = ""
+	n.HTTP.BodyEntries = nil
+	n.With = Bindings{"legacy": {Ref: "input.code"}}
+	if n.draftIssue() == "" {
+		t.Fatal("accepted subscription body in a direct request")
+	}
+	n.With = nil
+	if req, err = n.HTTPPayload(frame); err != nil || len(req.Body) != 0 {
+		t.Fatal(req, err)
+	}
+	n.HTTP.HeaderEntries = append(n.HTTP.HeaderEntries, HTTPEntry{Key: Binding{Ref: "input.name"}, Value: Binding{Ref: "input.code"}})
+	for _, bad := range []string{"Authorization", "X-MP-Signature", "X-Api-Key", "Host", "X-Workflow-Secret", "x-workflow-trace"} {
+		frame.Put("input.name", "text", bad)
+		if _, err = n.HTTPPayload(frame); err == nil {
+			t.Errorf("accepted header %q", bad)
+		}
+	}
+	n.HTTP.HeaderEntries = nil
+	n.HTTP.Method = "CONNECT"
+	if n.draftIssue() == "" {
+		t.Fatal("accepted method")
+	}
+}

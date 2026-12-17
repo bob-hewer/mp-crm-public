@@ -1,5 +1,5 @@
 import {
-  IconApi, IconArrowFork, IconChecklist, IconCheckbox, IconClock, IconFilePlus, IconFileSearch, IconFilePencil,
+  IconArrowsSplit, IconApi, IconArrowFork, IconChecklist, IconCheckbox, IconClock, IconFilePlus, IconFileSearch, IconFilePencil,
   IconGitBranch, IconLink, IconLinkOff, IconListCheck, IconListSearch, IconPencilCheck, IconPlayerPlay,
   IconPlayerStop, IconRepeat, IconRestore, IconRoute, IconStack2, IconSwitchHorizontal, IconTrash,
 } from '@tabler/icons-react'
@@ -10,7 +10,7 @@ const icons = {
   createTask: IconListCheck, readTask: IconListSearch, updateTask: IconPencilCheck,
   link: IconLink, unlink: IconLinkOff, delete: IconTrash, restore: IconRestore, command: IconRoute,
   transition: IconSwitchHorizontal, 'compound-command': IconStack2, condition: IconArrowFork, call: IconGitBranch,
-  wait: IconClock, foreach: IconRepeat, end: IconPlayerStop, http: IconApi, form: IconChecklist, approval: IconCheckbox,
+  parallel: IconArrowsSplit, wait: IconClock, foreach: IconRepeat, end: IconPlayerStop, http: IconApi, form: IconChecklist, approval: IconCheckbox,
 }
 
 export function WorkflowBlockIcon({ block }: { block: Block | 'trigger' }) {

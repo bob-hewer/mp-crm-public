@@ -59,6 +59,7 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 				return err
 			}
 			obj := integrations.Object{ObjectActions: item, Fields: map[string]integrations.Field{}, Attach: write && t.decisions[object].AllowsObject(object, "attach")}
+			obj.ServiceValues = len(t.externalServiceKeys(object)) > 0
 			obj.Match = schema.HasTrashMarker(object) && t.cat.ObjectUse(object).Filterable
 			for key, field := range description.Fields {
 				_, ft, _ := t.cat.RecordField(object, key)

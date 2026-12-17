@@ -6,7 +6,8 @@ import { Choice } from './BuilderFields'
 import { Filter } from './Filter'
 import { SortDialog } from './RecordListDialogs'
 import { label, type CatalogItem, type Schema } from './schema'
-import { BindingField, Entry, Multiple, ObjectChoice, useObjectFields, useWorkflowLabels } from './WorkflowFields'
+import { BindingField, Entry, Multiple, ObjectChoice, useWorkflowLabels } from './WorkflowFields'
+import { useWorkflowFields } from './WorkflowServiceFields'
 import { WorkflowTargets } from './WorkflowTargets'
 import type { Binding, Step } from './workflow-model'
 
@@ -54,7 +55,7 @@ export function WorkflowRead({ dark, csrfToken, items, node, edit }: {
   dark: boolean; csrfToken: string; items: CatalogItem[]; node: Step; edit: (patch: Partial<Step>) => void
 }) {
   const { w, problem } = useWorkflowLabels(dark)
-  const schema = useObjectFields(node.object || '')
+  const schema = useWorkflowFields(node.object || '')
   const fields = schema.data?.fields ?? {}
   const [alternate, store] = useState<Pick<Step, 'id' | 'query'>>({})
   return <>
@@ -68,7 +69,7 @@ export function WorkflowRead({ dark, csrfToken, items, node, edit }: {
         edit(mode === 'readMany' ? { query: alternate.query ?? { limit: 50 }, id: undefined } :
           { id: alternate.id, query: undefined })
       }} />
-    {node.query ? schema.data && <ReadQuery dark={dark} csrfToken={csrfToken} schema={schema.data}
+    {node.query ? schema.base && <ReadQuery dark={dark} csrfToken={csrfToken} schema={schema.base}
       value={node.query} change={query => edit({ query })} /> :
       <RecordBinding dark={dark} csrfToken={csrfToken} object={node.object} label={w('id')} value={node.id} change={id => edit({ id })} />}
     {schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}

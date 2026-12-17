@@ -6,7 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- The [workflow editor](docs/architecture/GO_WORKFLOWS.md) saves named blocks and their positions. Build loops directly on the diagram, call subprocesses, work with tasks and filtered records, restore deleted records and collect form answers with approvals. Processes can also start on a card opening, relation change or scheduled date.
+- The [workflow editor](docs/architecture/GO_WORKFLOWS.md) saves named blocks and their positions. Drop blocks on connections, build loops on the diagram and run parallel branches with an optional shared next step. Call subprocesses with typed inputs, reserve task resources, read and write workflow service fields, send [direct HTTPS requests](docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests) and collect form answers with approvals. Activate or remove processes from the list. Processes can also start on a card opening, relation change or scheduled date.
 
 - Open **Layout settings** from the account menu to edit the [CRM sidebar](docs/architecture/NAVIGATION.md#shared-crm-menu) and [card layouts](docs/architecture/LAYOUTS.md#editing-a-card) together. Move entries between folders, edit names in place and arrange fields, sections and tabs. Cancel and Save float above the account button and stay available after closing a docked card. Save writes only changed layouts and menu settings.
 - Enable [Description](docs/architecture/GO_METADATA.md#record-description) in object settings for a rich text editor with slash commands and draggable blocks. Tasks include it by default. [Checklist fields](docs/architecture/FIELD_VALUES_GO.md#factory-types) support adding items with Enter and marking them complete on the card.

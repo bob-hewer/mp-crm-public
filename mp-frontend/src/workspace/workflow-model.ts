@@ -26,12 +26,12 @@ export const stepGroups = {
   links: ['link', 'unlink'],
   lifecycle: ['delete', 'restore'],
   people: ['form', 'approval'],
-  flow: ['condition', 'wait', 'foreach', 'end'],
+  flow: ['condition', 'wait', 'foreach', 'parallel', 'end'],
   services: ['call', 'http'],
 } as const
 export const palette = Object.values(stepGroups).flat()
 export type Block = typeof palette[number] | 'command'
-export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'end', 'call', 'http'] as const
+export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'parallel', 'end', 'call', 'http'] as const
 export const operations = ['create', 'update', 'delete', 'restore', 'transition', 'link', 'unlink'] as const
 export const scopes = ['object', 'record', 'selection'] as const
 export const parameterComponents: Record<string, string[]> = {
@@ -62,6 +62,8 @@ const binding = z.codec(
   },
 )
 const bindings = z.record(z.string(), binding)
+const httpEntry = z.strictObject({ key: binding, value: binding })
+export const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const command = z.strictObject({
   taskSource: z.strictObject({
     listId: binding.optional(), boardId: binding.optional(), crmObject: z.string().optional(),
@@ -89,17 +91,21 @@ const stepFields = z.strictObject({
   fields: z.string().array().optional(), test: binding.optional(), process: workflowKey.optional(),
   items: binding.optional(), limit: z.int().min(1).max(200).optional(), with: bindings.optional(),
   http: z.strictObject({
-    timeoutSeconds: z.int().min(1).max(8).optional(), headers: bindings.optional(), body: binding.optional(),
+    origin: z.string().optional(), url: binding.optional(), method: z.enum(httpMethods).optional(),
+    headerEntries: httpEntry.array().max(20).optional(), bodyEntries: httpEntry.array().max(100).optional(),
+    timeoutSeconds: z.int().min(1).max(10).optional(), headers: bindings.optional(), body: binding.optional(),
   }).optional(),
   destination: z.guid().optional(), seconds: z.int().min(1).max(31536000).optional(),
   assignee: binding.optional(), form: parameters.optional(), task: taskSchema.optional(),
 })
 // The recursive wire type keeps JSON literals encoded only in editor buffers.
 export type Graph = { start: string; nodes: Record<string, Step> }
-export type Step = z.output<typeof stepFields> & { body?: Graph }
-type WireStep = z.input<typeof stepFields> & { body?: { start: string; nodes: Record<string, WireStep> } }
+export type Step = z.output<typeof stepFields> & { body?: Graph; branches?: Graph[] }
+type WireGraph = { start: string; nodes: Record<string, WireStep> }
+type WireStep = z.input<typeof stepFields> & { body?: WireGraph; branches?: WireGraph[] }
+const nested: z.ZodType<Graph, WireGraph> = z.lazy(() => z.strictObject({ start: z.string(), nodes: z.record(workflowKey, node) }))
 const node: z.ZodType<Step, WireStep> = stepFields.extend({
-  body: z.lazy(() => z.strictObject({ start: z.string(), nodes: z.record(workflowKey, node) })).optional(),
+  body: nested.optional(), branches: nested.array().min(2).max(8).optional(),
 })
 const trigger = z.strictObject({
   fields: z.string().array().max(200).optional(), fieldMode: z.enum(['any', 'all']).optional(),
@@ -115,11 +121,12 @@ const definition = z.strictObject({
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
 export const draftSchema = z.object({
+  publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),
   revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
 })
 export const catalog = z.object({
-  items: draftSchema.omit({ definition: true }).extend({
+  items: draftSchema.omit({ definition: true, publishedInputs: true }).extend({
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
@@ -152,6 +159,10 @@ export function triggerKind(d: Definition) {
   return sources.length > 1 ? 'combined' : sources[0] ?? 'subworkflow'
 }
 
+export function newProcessKey() {
+  return 'wf' + crypto.randomUUID().replaceAll('-', '')
+}
+
 export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = true): Draft {
   return { revision: 0, published: 0, definition: {
     object, label, start: '', nodes: {},
@@ -168,6 +179,15 @@ export function nextStepKey(kind: Block, keys: string[]) {
 
 export function branching(kind: Kind) {
   return kind === 'approval' || kind === 'condition'
+}
+
+// TaskList and TaskType can be shared or pinned to a single board.
+// TaskBoard.name is required. The query language checks links with has,
+// and an absent board yields null on the related name.
+export function taskBoardFilter(board: string | null | undefined) {
+  if (board === undefined) return
+  const shared = { field: 'board.name', op: 'isNull' }
+  return board === null ? shared : { op: 'or', args: [shared, { field: 'board', op: 'has', value: board }] }
 }
 
 export function newCommand(object: string, op: Command['op'] = 'create'): Command {
@@ -210,6 +230,7 @@ function step(kind: Block, { object, scope }: Definition, next?: string): Step {
     case 'condition': return { ...base, else: next }
     case 'command':
     case 'compound-command': return { ...base, commands: [newCommand(object)] }
+    case 'parallel': return { ...base, branches: [{ start: '', nodes: {} }, { start: '', nodes: {} }] }
     case 'foreach': return { ...base, limit: 200, items: scope === 'selection' ? { ref: 'context.ids' } : undefined,
       body: { start: '', nodes: {} } }
     default: return base
@@ -257,34 +278,50 @@ export function removeNode(d: Definition, name: string): Definition {
   return { ...d, nodes, start: d.start === name ? next || Object.keys(nodes)[0] || '' : d.start }
 }
 
-type GraphIssue = 'cycle' | 'edges' | 'disconnected'
+type GraphIssue = {
+  kind: 'cycle' | 'noStart' | 'emptyLoop' | 'emptyBranch' | 'missingNext' | 'missingYes' | 'missingNo' | 'disconnected'
+  node: string
+  branch?: Branch
+}
 
-export function graphProblem({ start, nodes }: Graph, inLoop = false): GraphIssue | undefined {
-  if (!Object.hasOwn(nodes, start)) return 'edges'
+export function graphProblem({ start, nodes }: Graph, owner = triggerId, branch?: Branch): GraphIssue | undefined {
+  if (!Object.hasOwn(nodes, start)) {
+    return { kind: branch === 'body' ? 'emptyLoop' : branch ? 'emptyBranch' : 'noStart', node: owner, branch }
+  }
   const seen = new Set<string>()
   const visiting = new Set<string>()
   function visit(key: string): GraphIssue | undefined {
-    if (visiting.has(key)) return 'cycle'
+    if (visiting.has(key)) return { kind: 'cycle', node: key }
     if (seen.has(key)) return
-    if (!Object.hasOwn(nodes, key)) return 'edges'
     visiting.add(key)
     const node = nodes[key]
     if (node.body) {
-      const problem = graphProblem(node.body, true)
+      const problem = graphProblem(node.body, key, 'body')
       if (problem) return problem
     }
-    if (node.kind !== 'end' && !(node.kind === 'command' && Object.keys(nodes).length === 1 && !node.next)) {
+    for (const [index, graph] of node.branches?.entries() ?? []) {
+      const problem = graphProblem(graph, key, branchPort(index))
+      if (problem) return problem
+    }
+    if (node.kind !== 'end') {
       for (const edge of branching(node.kind) ? targets : ['next'] as const) {
-        if (!node[edge] && (inLoop || node.kind === 'approval' &&
-          node.task?.decision === (edge === 'next' ? 'reject' : 'approve'))) continue
-        const issue = visit(node[edge] ?? '')
+        const target = node[edge]
+        if (!target && (branch || node.kind === 'parallel' || node.kind === 'command' && Object.keys(nodes).length === 1 ||
+          node.kind === 'approval' && node.task?.decision === (edge === 'next' ? 'reject' : 'approve'))) continue
+        if (!target || !Object.hasOwn(nodes, target)) {
+          return { node: key, branch: edge, kind: edge === 'else' ? 'missingNo' : branching(node.kind) ? 'missingYes' : 'missingNext' }
+        }
+        const issue = visit(target)
         if (issue) return issue
       }
     }
     visiting.delete(key)
     seen.add(key)
   }
-  return visit(start) ?? (seen.size !== Object.keys(nodes).length ? 'disconnected' : undefined)
+  const issue = visit(start)
+  if (issue) return issue
+  const orphan = Object.keys(nodes).find(key => !seen.has(key))
+  if (orphan) return { kind: 'disconnected', node: orphan }
 }
 
 // A binding can use outputs that dominate this step, including the values
@@ -319,6 +356,7 @@ export function availableReferences(d: Definition, name: string, inherited?: str
       else values.push(id + '.id', id + '.version', ...(step.fields ?? []).map(key => id + '.' + key))
     }
     if (step.kind === 'call') values.push(id + '.result')
+    if (step.kind === 'http' && step.http?.method) values.push(id + '.status', id + '.body', id + '.contentType')
     if (step.kind === 'approval') values.push(id + '.approved', id + '.comment')
     if (step.kind === 'form' || step.kind === 'approval') values.push(...Object.keys(step.form ?? {}).map(key => id + '.' + key))
     const command = step.commands?.at(-1)
@@ -327,7 +365,17 @@ export function availableReferences(d: Definition, name: string, inherited?: str
   return values
 }
 
-export type Branch = Target | 'body'
+export type Branch = Target | 'body' | `branch${number}`
+export function isInner(branch: Branch): branch is Exclude<Branch, Target> {
+  return branch !== 'next' && branch !== 'else'
+}
+export function innerGraph(step: Step | undefined, branch: Branch) {
+  if (!isInner(branch)) return undefined
+  return branch === 'body' ? step?.body : step?.branches?.[Number(branch.slice(6))]
+}
+export function branchPort(index: number): Branch {
+  return `branch${index}`
+}
 export type Location = { graph: Graph; owner?: string; inherited?: string[]; step: Step }
 
 // Keys are unique across the definition. Edges and entry points are local
@@ -337,8 +385,10 @@ export function stepLocations(definition: Definition) {
   function collect(graph: Graph, owner?: string, inherited?: string[]) {
     for (const [id, step] of Object.entries(graph.nodes)) {
       result.set(id, { graph, owner, inherited, step })
-      if (!step.body) continue
+      if (!step.body && !step.branches) continue
       const outer = availableReferences({ ...definition, ...graph }, id, inherited)
+      step.branches?.forEach(branch => collect(branch, id, outer))
+      if (!step.body) continue
       const refs = outer.filter(key => !key.startsWith('loop.'))
       refs.push('loop.item', 'loop.index')
       if (step.items && 'ref' in step.items) {
@@ -364,6 +414,12 @@ export function changeGraph(definition: Definition, scope: Graph, change: (local
       return { nodes, start }
     }
     for (const [id, step] of Object.entries(graph.nodes)) {
+      if (step.branches) {
+        const branches = step.branches.map(replace)
+        if (branches.some((branch, i) => branch !== step.branches?.[i])) {
+          return { ...graph, nodes: { ...graph.nodes, [id]: { ...step, branches } } }
+        }
+      }
       if (!step.body) continue
       const body = replace(step.body)
       if (body !== step.body) return { ...graph, nodes: { ...graph.nodes, [id]: { ...step, body } } }
@@ -377,6 +433,7 @@ export function moveSteps(definition: Definition, positions: Map<string, Point |
   function move(graph: Graph): Graph {
     const nodes = Object.fromEntries(Object.entries(graph.nodes).map(([id, step]) => {
       const next = positions.has(id) ? { ...step, position: positions.get(id) } : step
+      if (next.branches) return [id, { ...next, branches: next.branches.map(move) }]
       return [id, next.body ? { ...next, body: move(next.body) } : next]
     }))
     return { start: graph.start, nodes }
@@ -387,10 +444,10 @@ export function moveSteps(definition: Definition, positions: Map<string, Point |
 
 export function canConnect(definition: Definition, locations: Map<string, Location>, source: string, branch: Branch, target: string) {
   const from = locations.get(source)
-  const scope = source === triggerId ? definition : branch === 'body' ? from?.step.body : from?.graph
+  const scope = source === triggerId ? definition : isInner(branch) ? innerGraph(from?.step, branch) : from?.graph
   if (!scope || locations.get(target)?.graph !== scope || source === target || from?.step.kind === 'end') return false
   if (branch === 'else' && (!from || !branching(from.step.kind))) return false
-  if (source === triggerId || branch === 'body') return !scope.start
+  if (source === triggerId || isInner(branch)) return !scope.start
   if (from?.step[branch]) return false
   const seen = new Set<string>()
   function reachesSource(id?: string): boolean {

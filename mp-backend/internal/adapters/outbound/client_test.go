@@ -13,12 +13,69 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/workflows"
 )
+
+func TestWorkflowDirectTransport(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-MP-Signature") != "" || r.Header.Get("Idempotency-Key") != "request:1" || r.Header.Get("X-Workflow-Trace") != "ok" {
+			t.Error("wrong request headers")
+		}
+		switch r.URL.Path {
+		case "/go":
+			data, _ := io.ReadAll(r.Body)
+			if r.Method != "PUT" || string(data) != `{"test":true}` {
+				t.Error("wrong request payload")
+			}
+			w.Header().Set("Content-Type", "application/problem+json; charset=UTF-8")
+			w.WriteHeader(409)
+			_, _ = io.WriteString(w, `{"reason":"duplicate"}`)
+		case "/again":
+			w.Header().Set("Location", "/go")
+			w.WriteHeader(302)
+			_, _ = io.WriteString(w, "redirected")
+		case "/too-big":
+			_, _ = io.WriteString(w, strings.Repeat("x", workflows.MaxRequestBytes+1))
+		case "/bad":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, "!")
+		default:
+			t.Error("unexpected route")
+		}
+	}))
+	defer server.Close()
+	client := NewClient()
+	tr := client.http.Transport.(*http.Transport)
+	defer tr.CloseIdleConnections()
+	tr.TLSClientConfig = server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tr.TLSClientConfig.ServerName = "example.com"
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	const origin = "https://receiver.example.test"
+	p := workflows.HTTPPayload{Origin: origin, URL: origin + "/go", Method: "PUT", TimeoutSeconds: 10, Body: []byte(`{"test":true}`), Headers: map[string]string{"X-Workflow-Trace": "ok"}}
+	got, err := client.Request(t.Context(), "request:1", p)
+	if err != nil || got.Status != 409 || got.ContentType != "application/problem+json" || got.Body.(map[string]any)["reason"] != "duplicate" {
+		t.Fatal(got, err)
+	}
+	p.URL, p.Method, p.Body = origin+"/again", "GET", nil
+	got, err = client.Request(t.Context(), "request:1", p)
+	if err != nil || got.Status != 302 || got.Body != "redirected" {
+		t.Fatal(got, err)
+	}
+	for _, bad := range []string{origin + "/too-big", origin + "/bad", "https://wrong.example.org/go", origin + "/go?x=1"} {
+		p.URL = bad
+		if _, err := client.Request(t.Context(), "request:1", p); !errors.Is(err, jobs.ErrPermanent) {
+			t.Fatal("unexpected error", err)
+		}
+	}
+}
 
 func TestPushClientRestrictsResolvedDestinations(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:443", "[::1]:443", "[::ffff:10.1.1.1]:443", "192.168.10.1:443", "169.254.169.254:443", "[fc00::1]:443", "100.64.10.1:443", "8.8.8.8:80"} {

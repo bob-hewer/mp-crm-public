@@ -27,12 +27,13 @@ export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
-  taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId']), boardId: z.guid().optional() }).optional(),
+  taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId', 'resourceId']), boardId: z.guid().optional() }).optional(),
   form: parameters.optional(), task: taskSchema.optional(), approval: z.boolean().optional(), parent: z.guid().optional(),
 })
 type Action = z.infer<typeof actionSchema>
 type Task = z.infer<typeof runSchema>
 export function workflowTaskTitle(task: Task, w: (key: string) => string) {
+  if (task.taskMove?.field === 'resourceId') return w('taskMoveBook')
   if (task.taskMove) return w(task.taskMove.field === 'outcome' ? 'taskMoveComplete' : 'taskMoveChangeType')
   return task.task?.title
 }
@@ -327,7 +328,9 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
               }} />}
             {fields.map(([name, field]) => {
               if (approval && name === 'approved') return null
-              const label = task?.taskMove?.field === name
+              const label = task?.taskMove?.field === 'resourceId'
+                ? i18n._(name === 'resourceId' ? 'workflows.taskMovePerson' : name === 'start' ? 'workflows.taskMoveStart' : 'workflows.taskMoveEnd')
+                : task?.taskMove?.field === name
                 ? i18n._(name === 'outcome' ? 'workflows.taskMoveOutcome' : 'workflows.taskMoveType')
                 : field.label || (approval && name === 'comment' ? i18n._('workflows.approvalComment') : name)
               function invalidate() {
@@ -349,6 +352,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
                 disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
               const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove?.field === 'taskTypeId' ? task.taskMove.boardId ?? null : undefined}
+                bookPerson={task?.taskMove?.field === 'resourceId'}
                 value={Object.hasOwn(draft, name) ? draft[name] : ''} change={update}
                 issue={issue} disabled={pending} />
               if (!allowExpressions || !action) return entry

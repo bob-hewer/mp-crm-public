@@ -299,3 +299,106 @@ func TestWorkflowReadPageFeedsInlineLoop(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowTaskBooking(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	create := func(object string, values map[string]any) records.Row {
+		return fCreate(t, f.RecordRepository, f.admin, object, values)
+	}
+	room := create("PlanningResource", map[string]any{"name": "Room", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	person := create("PlanningResource", map[string]any{"name": "Doctor", "kind": "person", "capacity": 1, "timeZone": "UTC", "contactId": f.admin.SubjectID})
+	board := create("TaskBoard", map[string]any{"name": "Visits", "requireOutcome": true, "resources": []any{map[string]any{"id": room.ID}}})
+	typ := create("TaskType", map[string]any{"name": "Book a person", "personMode": "booking"})
+	const start, end = "2026-03-02T10:00:00Z", "2026-03-02T11:00:00Z"
+	visit := create("Task", map[string]any{"name": "Private visit", "start": start, "assigneeId": f.admin.SubjectID})
+	other := create("Task", map[string]any{"name": "Other visit", "start": start, "end": end})
+	move := func(key string, task records.Row, values string) wf.Run {
+		t.Helper()
+		f.publish(key, fmt.Sprintf(`{"label":"Book","object":"Task","scope":"record","placements":["button"],"start":"move","nodes":{
+		"move":{"kind":"command","commands":[{"op":"update","object":"Task","id":{"ref":"context.id"},"version":{"ref":"context.version"},"values":%s}]}}}`, values))
+		receipt, err := f.StartWorkflow(ctx, f.admin, key, "run", wf.Input{ID: task.ID}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		return f.run(receipt.ID)
+	}
+	booking := func(task records.Row, label string) records.Row {
+		t.Helper()
+		page, err := f.TaskAssignments(ctx, f.admin, task.ID)
+		if err != nil || len(page.Items) != 1 || page.Items[0].Values["name"] != label {
+			t.Fatal(page, err)
+		}
+		return page.Items[0]
+	}
+	run := move("book", visit, fmt.Sprintf(`{"taskTypeId":{"literal":"%s"}}`, typ.ID))
+	if run.Status != "waiting" || run.TaskMove == nil || run.TaskMove.Field != "resourceId" || !run.Form["end"].Required || run.Form["resourceId"].Target != "PlanningResource" {
+		t.Fatal(run)
+	}
+	if current, err := f.Get(ctx, f.admin, "Task", visit.ID); err != nil || current.Version != visit.Version {
+		t.Fatal("partial update", current, err)
+	}
+	answer := func(id string) error {
+		return f.RespondWorkflow(ctx, f.admin, run.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"resourceId": id, "end": end}})
+	}
+	if err := answer(room.ID); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("non-person accepted", err)
+	}
+	if err := answer(person.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if done := f.run(run.ID); done.Status != "completed" {
+		t.Fatal(done)
+	}
+	initial := booking(visit, "Doctor")
+	toBoard := fmt.Sprintf(`{"boardId":{"literal":"%s"}}`, board.ID)
+	if result := move("board", other, toBoard); result.Status != "completed" {
+		t.Fatal(result)
+	}
+	booking(other, "Visits")
+	if result := move("busy", visit, toBoard); result.Status != "failed" {
+		t.Fatal("overlapping mandatory slot", result)
+	}
+	if current, err := f.Get(ctx, f.admin, "Task", visit.ID); err != nil || current.Values["boardId"] != nil || current.Values["taskTypeId"] != typ.ID {
+		t.Fatal("partial update", current, err)
+	}
+	if result := move("shift", visit, fmt.Sprintf(`{"boardId":{"literal":"%s"},"start":{"literal":"2026-03-02T11:00:00Z"},"end":{"literal":"2026-03-02T12:00:00Z"}}`, board.ID)); result.Status != "completed" {
+		t.Fatal(result)
+	}
+	updated := booking(visit, "Doctor")
+	if updated.ID != initial.ID || updated.Version <= initial.Version || updated.Values["start"] == initial.Values["start"] {
+		t.Fatal(updated)
+	}
+	slots, err := f.planningTargets(ctx, f.admin, "Occupancy", "booking", []string{updated.ID}, records.Query{})
+	if err != nil || len(slots.Items) != 2 {
+		t.Fatal(slots, err)
+	}
+	finish := move("finish", visit, `{"status":{"literal":"completed"}}`)
+	if finish.Status != "waiting" || finish.TaskMove == nil || finish.TaskMove.Field != "outcome" {
+		t.Fatal("status-only move did not ask for the outcome", finish)
+	}
+	if err := f.RespondWorkflow(ctx, f.admin, finish.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"outcome": "Visited"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if done := f.run(finish.ID); done.Status != "completed" {
+		t.Fatal(done)
+	}
+	pending := create("Task", map[string]any{"name": "New visit", "start": "2026-03-02T13:00:00Z", "end": "2026-03-02T14:00:00Z"})
+	stale := move("stale", pending, fmt.Sprintf(`{"taskTypeId":{"literal":"%s"}}`, typ.ID))
+	if err := f.RespondWorkflow(ctx, f.admin, stale.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"resourceId": person.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Update(ctx, f.admin, "PlanningResource", person.ID, records.Change{Version: person.Version, Values: map[string]any{"name": "Changed"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if done := f.run(stale.ID); done.Status != "failed" {
+		t.Fatal("stale resource accepted", done)
+	}
+	if current, err := f.Get(ctx, f.admin, "Task", pending.ID); err != nil || current.Version != pending.Version {
+		t.Fatal("stale resource resulted in a partial change", current, err)
+	}
+}

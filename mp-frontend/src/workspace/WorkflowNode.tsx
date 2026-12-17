@@ -8,10 +8,12 @@ import { label, options as fieldOptions, type CatalogItem, type FieldInfo, type 
 import { taskSections } from './task-model'
 import {
   BindingField, Bindings, BindingSources, describeStep, Entry, inspectorGrid, ObjectChoice, OptionalChoice,
-  ParameterFields, ProcessChoice, Toggle, useObjectFields, useWorkflowLabels,
+  ParameterFields, ProcessChoice, Toggle, useWorkflowLabels,
 } from './WorkflowFields'
+import { useWorkflowFields, WorkflowServiceField } from './WorkflowServiceFields'
 import { WorkflowTargets } from './WorkflowTargets'
-import { WorkflowIntegration } from './WorkflowIntegration'
+import { taskPlacementFields, WorkflowTaskPlacement } from './WorkflowTaskPlacement'
+import { WorkflowRequest } from './WorkflowRequest'
 import { TypedBinding, WorkflowComparison } from './WorkflowComparison'
 import { RecordBinding, WorkflowRead } from './WorkflowRead'
 import { availableReferences, branching, newCommand, operations, stepBlock, type Location, type Binding, type Command, type Definition, type Step } from './workflow-model'
@@ -56,12 +58,13 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, change }: Pr
   const { w, problem } = useWorkflowLabels(dark)
   const { keys: sources } = useContext(BindingSources)
   const edit = (patch: Partial<Command>) => change({ ...command, ...patch })
-  const schema = useObjectFields(command.object)
+  const schema = useWorkflowFields(command.object)
   const fields = schema.data?.fields ?? {}
   const keys = Object.keys(fields)
   const relation = command.op === 'link' || command.op === 'unlink'
+  const placement = command.object === 'Task' && (command.op === 'create' || command.op === 'update')
   const canAsk = (values: Command['values']) => single && command.object === 'Task' && command.op === 'update'
-    && !!(values?.listId || values?.boardId || values?.taskTypeId)
+    && taskPlacementFields.some(key => !!values?.[key])
   // Reads select logical fields, but a write needs each wire attribute.
   // Collections keep their shared key. Derived relation labels are never sent.
   const options = new Map<string, string>()
@@ -77,6 +80,7 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, change }: Pr
       taskSections.move.includes(key) ? w('taskMove') : w('taskFields')
     for (const { name, input } of entries) {
       inputs[name] = input
+      if (placement && taskPlacementFields.includes(name)) continue
       options.set(name, label(key, field) + (entries.length > 1 ? ' · ' + name : ''))
       if (groups) groups.set(group, [...groups.get(group) ?? [], name])
     }
@@ -86,6 +90,18 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, change }: Pr
     return graph.stages.map(key => [key, choices.find(choice => choice.key === key)?.label || key] as const)
   }))
   const targets = fields[command.field ?? '']?.targets ?? []
+  const placementValues: NonNullable<Command['values']> = {}
+  const otherValues = { ...command.values }
+  if (placement) {
+    for (const key of taskPlacementFields) {
+      if (!inputs[key] || !otherValues[key]) continue
+      placementValues[key] = otherValues[key]
+      delete otherValues[key]
+    }
+  }
+  const patchValues = (values: NonNullable<Command['values']>) => edit({
+    values, moveResponsible: canAsk(values) ? command.moveResponsible : undefined,
+  })
   return <div className={inspectorGrid}>
     <Choice dark={dark} label={w('operation')} items={operations} value={command.op} display={w}
       change={op => change(newCommand(command.object, operations.find(value => value === op)))} />
@@ -113,11 +129,16 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, change }: Pr
       {command.op === 'update' && command.object === 'Task' &&
         <TaskLocation dark={dark} csrfToken={csrfToken} items={items} source={command.taskSource ?? {}}
           change={taskSource => edit({ taskSource })} />}
+      {placement && <WorkflowTaskPlacement dark={dark} csrfToken={csrfToken} fields={inputs} values={placementValues}
+        change={values => patchValues({ ...otherValues, ...values })} />}
       {command.op === 'transition' && <OptionalChoice dark={dark} label={w('to')} value={command.to ?? ''}
         items={[...stages.keys()]} display={key => stages.get(key) || key} change={to => edit({ to })} />}
       <div className="col-span-full!"><Bindings dark={dark} csrfToken={csrfToken} groups={groups}
-        value={command.values ?? {}} options={options} fields={inputs}
-        change={values => edit({ values, moveResponsible: canAsk(values) ? command.moveResponsible : undefined })} /></div>
+        value={otherValues} options={options} fields={inputs}
+        change={values => patchValues({ ...placementValues, ...values })} /></div>
+      {command.op === 'update' && schema.revision && <WorkflowServiceField key={command.object} dark={dark}
+        csrfToken={csrfToken} object={command.object} revision={schema.revision}
+        created={key => patchValues({ ...command.values, [key]: { json: 'null' } })} />}
       {canAsk(command.values) && <>
         <Choice dark={dark} label={w('moveConflict')} items={['moveDefault', 'moveSelected']} display={w}
           value={command.moveResponsible ? 'moveSelected' : 'moveDefault'}
@@ -127,55 +148,6 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, change }: Pr
       </>}
     </>}
   </div>
-}
-
-const requestHeaders = ['Accept-Language', 'Content-Language', 'X-Correlation-ID', 'X-Request-ID']
-
-function WorkflowRequest({ dark, node, edit }: { dark: boolean; node: Step; edit: (patch: Partial<Step>) => void }) {
-  const { w, action } = useWorkflowLabels(dark)
-  const { http = {} } = node
-  const headers = http.headers ?? {}
-  const available = requestHeaders.filter(key => !Object.hasOwn(headers, key))
-  const [previousBody, saveBody] = useState<Binding>()
-  const [properties, saveProperties] = useState<Step['with']>()
-  function update(patch: Step['http'], values = node.with) {
-    const options = { ...http, ...patch }
-    edit({ http: options.timeoutSeconds || options.headers || options.body ? options : undefined, with: options.body ? undefined : values })
-  }
-  return <>
-    <WorkflowIntegration dark={dark} outgoing value={node.destination} change={destination => edit({ destination })} />
-    <Entry dark={dark} label={w('httpTimeout')} value={http.timeoutSeconds?.toString() ?? ''} placeholder="8"
-      change={text => { if (/^[1-8]?$/.test(text)) update({ timeoutSeconds: text ? Number(text) : undefined }) }} />
-    <Choice dark={dark} label={w('httpBodyMode')} items={['httpProperties', 'httpJson']} value={http.body ? 'httpJson' : 'httpProperties'}
-      display={w} change={mode => {
-        if (mode === 'httpJson') {
-          saveProperties(node.with)
-          update({ body: previousBody ?? { json: '{}' } })
-        } else {
-          saveBody(http.body)
-          update({ body: undefined }, properties)
-        }
-      }} />
-    <div className="col-span-full!">
-      {http.body ? <BindingField dark={dark} kind="json" label={w('httpBody')} value={http.body}
-        change={body => update({ body })} /> :
-        <Bindings dark={dark} value={node.with ?? {}} change={bindings => edit({ with: bindings })} />}
-    </div>
-    {Object.entries(headers).map(([name, value]) => <div key={name} className="flex items-start gap-1">
-      <div className="min-w-0 flex-1">
-        <BindingField dark={dark} label={name} value={value}
-          change={entry => update({ headers: { ...headers, [name]: entry } })} />
-      </div>
-      <ButtonControl label={w('remove') + ' ' + name} appearance={action} iconOnly leading={<IconTrash />}
-        onClick={() => {
-          const next = { ...headers }
-          delete next[name]
-          update({ headers: Object.keys(next).length ? next : undefined })
-        }} />
-    </div>)}
-    {!!available.length && <Choice dark={dark} label={w('addHttpHeader')} items={available} value=""
-      change={key => update({ headers: { ...headers, [key]: { literal: '' } } })} />}
-  </>
 }
 
 function Assignment({ dark, csrfToken, value, change }: {
@@ -208,6 +180,11 @@ function bindingSources(definition: Definition, name: string, inherited?: string
     if (step.kind === 'approval') {
       kinds.set(id + '.approved', 'boolean')
       kinds.set(id + '.comment', 'text')
+    }
+    if (step.kind === 'http' && step.http?.method) {
+      kinds.set(id + '.status', 'integer')
+      kinds.set(id + '.body', 'json')
+      kinds.set(id + '.contentType', 'text')
     }
     if (step.kind !== 'read' && !step.commands) continue
     if (step.query) {
@@ -247,10 +224,10 @@ function bindingSources(definition: Definition, name: string, inherited?: string
   return { keys: sources, kinds }
 }
 
-export function WorkflowNode({ dark, csrfToken, items, definition, name, current, change, remove, inherited, canCreate, onAddToLoop, convertLoop, locations, schemas }: Props & {
+export function WorkflowNode({ dark, csrfToken, items, definition, name, current, change, remove, inherited, canCreate, chooseBranch, onAddToLoop, convertLoop, locations, schemas }: Props & {
   csrfToken: string; definition: Definition; name: string; current: string; change: (value: Step) => void; remove: () => void
   locations?: Map<string, Location>; schemas?: Map<string, Schema | undefined>
-  inherited?: string[]; canCreate?: boolean; onAddToLoop?: () => void; convertLoop?: () => void
+  inherited?: string[]; canCreate?: boolean; chooseBranch?: (index: number) => void; onAddToLoop?: () => void; convertLoop?: () => void
 }) {
   const { w, action } = useWorkflowLabels(dark)
   const node = definition.nodes[name]
@@ -269,10 +246,26 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
       <Entry dark={dark} label={w('stepLabel')} value={node.label ?? ''} placeholder={w(stepBlock(node))}
         maxLength={120} change={label => edit({ label: label || undefined })} />
     </div>
-    {kind !== 'end' && <OptionalChoice dark={dark} label={w(branching(kind) ? 'yes' : 'next')}
+    {kind !== 'end' && <OptionalChoice dark={dark} label={w(branching(kind) ? 'yes' : kind === 'parallel' ? 'join' : 'next')}
       value={node.next ?? ''} change={key => edit({ next: key || undefined })} items={keys} display={display} />}
     {branching(kind) && <OptionalChoice dark={dark} label={w('no')}
       value={node.else ?? ''} change={key => edit({ else: key || undefined })} items={keys} display={display} />}
+    {node.branches && <div className="col-span-full! grid gap-1">
+      <p className="text-sm text-muted">{w(node.next ? 'joinAll' : 'independent')}</p>
+      {node.branches.map((graph, index) => <div key={index} className="flex items-center gap-1">
+        <ButtonControl appearance={action} leading={<IconPlus />} className="min-w-0 flex-1 justify-start!"
+          label={w('parallelBranch') + ' ' + (index + 1)} onClick={() => chooseBranch?.(index)} />
+        {node.branches!.length > 2 && !Object.keys(graph.nodes).length &&
+          <ButtonControl appearance={action} leading={<IconTrash />} label={w('removeBranch')} onClick={() => {
+            edit({ branches: node.branches?.filter((_, i) => i !== index) })
+            chooseBranch?.(0)
+          }} />}
+      </div>)}
+      {node.branches.length < 8 && <ButtonControl appearance={action} leading={<IconPlus />} label={w('addBranch')} onClick={() => {
+        edit({ branches: [...node.branches!, { start: '', nodes: {} }] })
+        chooseBranch?.(node.branches!.length)
+      }} />}
+    </div>}
     {kind === 'condition' && <WorkflowComparison dark={dark} node={node} edit={edit} />}
     {kind === 'end' && !inherited && <>
       <TypedBinding dark={dark} label={w('returnValue')} value={node.result} change={result => edit({ result })} />

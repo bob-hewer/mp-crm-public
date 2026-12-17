@@ -220,6 +220,12 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 		// compiles and validates these documents via changedCatalog.
 		return src, changes, nil
 	}
+	if authoring {
+		objects, err = s.Snapshot().PreserveWorkflowFields(objects)
+		if err != nil {
+			return sources{}, Changes{}, invalidChange(err)
+		}
+	}
 	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
 		minimal, err := s.Snapshot().ManagerOverrides(s.factory, src.view(custom), objects)
 		if err != nil {

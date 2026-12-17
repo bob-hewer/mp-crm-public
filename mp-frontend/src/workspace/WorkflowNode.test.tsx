@@ -13,6 +13,12 @@ const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
 const field = { create: true, update: true, type: 'short_text', multiple: false,
   attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
 const task = { object: 'Task', revision: 'r', maxHops: 2, fields: {
+  status: { ...field, type: 'enum', settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] },
+    attributes: [{ key: 'status', role: 'value', kind: 'text', sortable: true }] },
+  board: { ...field, type: 'relation', relation: 'one', targets: ['TaskBoard'],
+    attributes: [{ key: 'boardId', role: 'id', kind: 'uuid', sortable: false }] },
+  taskType: { ...field, type: 'relation', relation: 'one', targets: ['TaskType'],
+    attributes: [{ key: 'taskTypeId', role: 'id', kind: 'uuid', sortable: false }] },
   quantity: { ...field, type: 'integer', attributes: [{ key: 'quantity', role: 'value', kind: 'integer', sortable: true }] },
   price: { ...field, type: 'decimal', attributes: [{ key: 'price', role: 'value', kind: 'decimal', sortable: true }] },
   name: field, assignee: { ...field, type: 'relation', relation: 'one', targets: ['User'],
@@ -26,6 +32,7 @@ function mount(node: Step, api?: (path: string, init: RequestInit) => Response, 
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const path = url.slice('/api/web/'.length)
     if (path === 'records/Task/schema') return Response.json(task)
+    if (path === 'admin/workflow-fields?object=Task') return Response.json({ revision: 'r', add: false, fields: {} })
     if (path === 'admin/workflows') return Response.json({ items: [] })
     if (!api) throw new Error('Unexpected request ' + path)
     return api(path, init)
@@ -169,6 +176,25 @@ it('distinguishes a task in the backlog from any source board', async () => {
   expect(saved().commands?.[0].taskSource).toBeUndefined()
 })
 
+it('offers a compatible type and status directly on a new update task step', async () => {
+  const typeId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'update' }] }, (path, init) => {
+    if (path === 'records/TaskBoard/query') return Response.json({ items: [{ id: record, version: 1, values: { name: 'Dispatch' } }] })
+    expect(path).toBe('records/TaskType/query')
+    expect(JSON.parse(String(init.body)).filter.args).toContainEqual({ field: 'board', op: 'has', value: record })
+    return Response.json({ items: [{ id: typeId, version: 3, values: { name: 'Delivery' } }] })
+  })
+  await click('combobox', 'Destination board')
+  await click('option', 'Task board')
+  await click('combobox', 'Task board')
+  await click('option', 'Dispatch')
+  await click('combobox', 'Task type')
+  await click('option', 'Delivery')
+  await click('combobox', 'Task stage')
+  await click('option', 'In progress')
+  expect(saved().commands?.[0].values).toEqual({ boardId: { literal: record }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } })
+})
+
 it('keeps the HTTP body modes exclusive while reusing the destination and request headers', async () => {
   const { saved } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } })
   fill('Timeout in seconds (1–8)', '3')
@@ -183,6 +209,42 @@ it('keeps the HTTP body modes exclusive while reusing the destination and reques
   await click('combobox', 'Request body')
   await click('option', 'JSON properties')
   expect(saved()).toEqual({ kind: 'http', destination: record, http, with: { note: { ref: 'input.note' } } })
+})
+
+it('keeps direct requests isolated from signed subscriptions and restores each mode', async () => {
+  const origin = 'https://receiver.example.org'
+  const signed = { kind: 'http', destination: record, with: { note: { ref: 'input.note' } } } as const
+  const { saved } = mount(signed, path => {
+    expect(path).toBe('admin/workflows/http-origins')
+    return Response.json({ origins: [origin] })
+  })
+  await click('combobox', 'Delivery method')
+  await click('option', 'Direct HTTPS request')
+  await click('combobox', 'Approved origin')
+  await click('option', origin)
+  await click('combobox', 'HTTP method')
+  await click('option', 'PATCH')
+  fill('Path starting with / or full URL on the selected server', '/invoices')
+  fill('Timeout in seconds (1–10)', '10')
+  await click('button', 'Add HTTP header')
+  fill('HTTP header', 'X-Workflow-Trace')
+  fill('Header value', 'review')
+  await click('combobox', 'Request body')
+  await click('option', 'JSON properties')
+  fill('JSON key', 'invoice-name')
+  fill('Property value', 'Draft')
+  const direct = { kind: 'http', http: {
+    method: 'PATCH', origin, url: { literal: '/invoices' }, timeoutSeconds: 10,
+    headerEntries: [{ key: { literal: 'X-Workflow-Trace' }, value: { literal: 'review' } }],
+    bodyEntries: [{ key: { literal: 'invoice-name' }, value: { literal: 'Draft' } }],
+  } }
+  expect(saved()).toEqual(direct)
+  await click('combobox', 'Delivery method')
+  await click('option', 'Signed delivery to a subscription')
+  expect(saved()).toEqual(signed)
+  await click('combobox', 'Delivery method')
+  await click('option', 'Direct HTTPS request')
+  expect(saved()).toEqual(direct)
 })
 
 it('assigns inline forms to the initiator and restores the explicit recipient for an assignment', async () => {
@@ -200,6 +262,7 @@ it('creates an unpublished child with inputs and links it without saving or navi
   const children: Definition[] = []
   const { saved } = mount({ kind: 'call', with: { note: { ref: 'input.note' } } }, (path, init) => {
     expect(path).toMatch(/^admin\/workflows\/wf[a-f\d]{32}$/)
+    if (init.method === 'GET') return Response.json({ revision: 1, published: 0, definition: children[0] })
     expect(init.method).toBe('PUT')
     const { revision, definition } = JSON.parse(String(init.body))
     expect(revision).toBe(0)
@@ -210,6 +273,31 @@ it('creates an unpublished child with inputs and links it without saving or navi
   fill('Subprocess name', 'Prepare')
   await click('button', 'Create subprocess')
   await waitFor(() => expect(saved().process).toMatch(/^wf[a-f\d]{32}$/))
-  expect(children).toEqual([{ label: 'Prepare', object: 'Task', scope: 'object', start: '', nodes: {}, parameters: { note: { kind: 'json' } } }])
+  expect(children).toEqual([{ label: 'Prepare', object: 'Task', scope: 'object', start: '', nodes: {}, parameters: { note: { kind: 'text' } } }])
+  await screen.findByRole('combobox', { name: 'note' })
+  expect(screen.queryByRole('textbox', { name: 'Input name' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Open child process' })).toHaveAttribute('href', '/crm/workflows/' + saved().process)
+})
+
+it('publishes a service field with external access off by default and binds it to the update', async () => {
+  const submitted: unknown[] = []
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Note', op: 'update' }] }, (path, init) => {
+    if (path === 'records/Note/schema') return Response.json({ object: 'Note', revision: 'r', maxHops: 2, fields: { name: field } })
+    if (path === 'admin/workflow-fields?object=Note') return Response.json({
+      revision: 'r' + submitted.length, add: true, fields: submitted.length ? { marker: { ...field,
+        attributes: [{ key: 'marker', role: 'value', kind: 'text', sortable: false }] } } : {},
+    })
+    expect(path).toBe('admin/workflow-fields')
+    expect(init.method).toBe('POST')
+    submitted.push(JSON.parse(String(init.body)))
+    return Response.json({ revision: 'r1' })
+  })
+  await click('button', 'New service field')
+  fill('Service field key', 'marker')
+  expect(screen.getByRole('switch', { name: 'Publish in the external API' })).not.toBeChecked()
+  await click('button', 'Create service field')
+  await screen.findByRole('textbox', { name: 'marker' })
+  expect(submitted).toEqual([{ object: 'Note', revision: 'r0', key: 'marker', type: 'short_text', publishExternal: false }])
+  fill('marker', 'ready')
+  expect(saved().commands?.[0].values).toEqual({ marker: { literal: 'ready' } })
 })

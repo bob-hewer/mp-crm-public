@@ -58,6 +58,21 @@ func (c *Catalog) indexRecordFields() error {
 		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]
+			if raw := f.Settings["workflowService"]; raw != nil {
+				var policy struct {
+					PublishExternal bool `json:"publishExternal"`
+				}
+				if !slices.Contains(workflowTypes, f.Type) || string(f.Settings["hidden"]) != "true" || json.Unmarshal(raw, &policy) != nil {
+					return AtObjectSource(object, AtSourcePath(SourcePointer("fields", key, "settings", "workflowService"), ErrInvalidChange))
+				}
+				if c.serviceFields == nil {
+					c.serviceFields = map[string]map[string]bool{}
+				}
+				if c.serviceFields[object] == nil {
+					c.serviceFields[object] = map[string]bool{}
+				}
+				c.serviceFields[object][key] = policy.PublishExternal
+			}
 			if tagSource(f) {
 				index.tagField = key
 			}
