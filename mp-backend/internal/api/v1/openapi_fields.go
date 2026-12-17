@@ -61,6 +61,17 @@ func recordProperties(o integrations.Object, action string) apiMap {
 			}
 			return value
 		}
+		if key == "tags" && f.Type == "multi_enum" {
+			value := apiMap{"type": "array", "maxItems": records.MaxTags, "items": schemaRef("PublicTagName")}
+			if write {
+				value = apiMap{
+					"oneOf":       []any{schemaRef("PublicTagName"), value, apiMap{"type": "null"}},
+					"description": "Replace the selection with one name or an array of names. Matching ignores case and accepts translations. A successful write creates missing tags. Send [] or null to clear.",
+				}
+			}
+			out[key] = describe(value)
+			continue
+		}
 		members := apiMap{}
 		for _, attr := range f.Attributes {
 			role := attr.Role
@@ -128,6 +139,35 @@ func objectSchema(template apiMap) (apiMap, apiMap) {
 	props := maps.Clone(template["properties"].(apiMap))
 	schema["properties"] = props
 	return schema, props
+}
+
+// Only the reserved tags field uses names as option keys in v1. Ordinary
+// choices retain the OptionKey constraints, including on related fields.
+func bindTagSchemas(schemas apiMap) {
+	option, properties := objectSchema(schemas["PublicTag"].(apiMap))
+	properties["key"] = schemaRef("PublicTagName")
+	option["required"] = append(slices.Clone(option["required"].([]any)), "key")
+	option["description"] = "The key equals the label. Use this name in record values and filters."
+
+	field, props := objectSchema(schemas["RecordFieldDescription"].(apiMap))
+	settings, constraints := objectSchema(props["settings"].(apiMap))
+	constraints["options"] = apiMap{"type": "array", "maxItems": records.MaxTags, "items": option}
+	props["settings"] = settings
+	props["type"] = apiMap{"const": "multi_enum"}
+	schemas["PublicTagField"] = field
+
+	record := schemas["RecordSchema"].(apiMap)["properties"].(apiMap)
+	record["tagField"].(apiMap)["description"] = "System field holding shared tag names. Its option keys equal their labels."
+	record["fields"].(apiMap)["properties"] = apiMap{"tags": schemaRef("PublicTagField")}
+	related := record["relatedFields"].(apiMap)
+	readonly := maps.Clone(related["additionalProperties"].(apiMap))
+	readonly["$ref"] = "#/components/schemas/PublicTagField"
+	related["patternProperties"] = apiMap{`\.tags$`: readonly}
+
+	filter := schemas["QueryFilter"].(apiMap)
+	filter["description"] = filter["description"].(string) + " For the system tags field use contains or notContains with a tag name."
+	values := schemas["RecordValues"].(apiMap)
+	values["description"] = values["description"].(string) + " System tags are returned as an array of names."
 }
 
 func addRecordSchemas(schemas apiMap, o integrations.Object) {

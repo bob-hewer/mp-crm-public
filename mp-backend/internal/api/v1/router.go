@@ -49,13 +49,17 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 		writeJSON(w, http.StatusOK, versionResponse{Version: "v1"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/openapi.json" {
+		if r.URL.Path == "/openapi.json" || r.URL.Path == "/tags" {
 			if r.Method != http.MethodGet {
 				w.Header().Set("Allow", http.MethodGet)
 				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
 				return
 			}
-			requireKey(keys, serveOpenAPI(repo)).ServeHTTP(w, r)
+			if r.URL.Path == "/tags" {
+				requireKey(keys, serveTags(repo)).ServeHTTP(w, r)
+			} else {
+				requireKey(keys, serveOpenAPI(repo)).ServeHTTP(w, r)
+			}
 			return
 		}
 		if method, action, ok := storage.Match(r.URL.Path, responses); ok {
@@ -76,12 +80,7 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 			requireKey(keys, func(w http.ResponseWriter, r *http.Request, p iam.Principal) {
 				result, err := repo.Execute(w, r, p, route)
 				if err != nil {
-					if errors.Is(err, iam.ErrInvalidCredential) {
-						unauthorized(w)
-						return
-					}
-					problem := recordhttp.Failure(err)
-					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Action: route.Action(r.Method), Code: problem.Code, Message: problem.Message, Issues: problem.Issues, Workflow: problem.Workflow}})
+					writeRecordError(w, route.Action(r.Method), err)
 					return
 				}
 				if result.WriteStream(w, r) {
@@ -148,6 +147,15 @@ func requireKey(keys APIKeys, next func(http.ResponseWriter, *http.Request, iam.
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "A valid Bearer API key is required.")
+}
+
+func writeRecordError(w http.ResponseWriter, action string, err error) {
+	if errors.Is(err, iam.ErrInvalidCredential) {
+		unauthorized(w)
+		return
+	}
+	problem := recordhttp.Failure(err)
+	writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Action: action, Code: problem.Code, Message: problem.Message, Issues: problem.Issues, Workflow: problem.Workflow}})
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

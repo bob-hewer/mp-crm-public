@@ -760,7 +760,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,
     attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
   const option = (key: string, label: string, active = true) => ({ key, label, active, color: '#64748b' })
-  const items = [option('design', 'Design'), option('old', 'Retired', false)]
+  const items = [{ ...option('design', 'Design'), labels: { ru: 'Дизайн' } }, option('old', 'Retired', false)]
   let release!: () => void
   const publishing = new Promise<void>(resolve => { release = resolve })
   let acceptFirst!: () => void
@@ -795,10 +795,13 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   expect(screen.getByText('This tag is unavailable')).toBeVisible()
   expect(change).not.toHaveBeenCalled()
   await user.clear(screen.getByRole('combobox'))
-  await user.keyboard('dESIGN{Enter}')
+  await user.keyboard('  дИЗАЙН  {Enter}')
   expect(change).toHaveBeenLastCalledWith({ tags: ['design'] })
+  await user.keyboard('dESIGN{Enter}')
+  expect(change).toHaveBeenCalledTimes(1)
   expect(posts).toHaveLength(0)
   expect(screen.getByRole('combobox')).toHaveFocus()
+  await user.clear(screen.getByRole('combobox'))
   await user.keyboard('  Печать  {Enter}')
   await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
   expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать', locale: 'en' }])

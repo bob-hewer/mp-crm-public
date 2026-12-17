@@ -9,7 +9,7 @@ import { Hint } from './Hint'
 import { Modal } from './Modal'
 import { Tag } from './Tag'
 import {
-  catalogKey, cleanOption, legacyPriority, optionIssues, optionLabel,
+  catalogKey, cleanOption, legacyPriority, optionIssues, optionLabel, tagLabel,
   type CatalogOption, type CatalogRow, type CatalogValue, type LabelLanguage,
 } from './catalog-model'
 import { chromatic } from './catalog-colors'
@@ -111,6 +111,9 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
     .map(option => ({ option, rowId: option.key, fixed: true })))
   const [preview, setPreview] = useState<Preview>(system ? 'pillSoft' : 'listText')
   const language: LabelLanguage = i18n.locale === 'ru' ? 'ru' : 'en'
+  const caption = tags ? tagLabel : optionLabel
+  const rowName = (option: CatalogOption) => tags ? tagLabel(option, language) : option.key || option.label
+  const columns = tags ? 'grid min-w-0 grid-cols-1 items-center gap-1 @min-[33rem]:grid-cols-2' : valueColumns
   const empty = priority ? blankPriority : blank
   const [entry, setEntry] = useState<CatalogOption>(empty)
   const draft: CatalogRow = { rowId: '$entry', option: entry, fixed: false }
@@ -120,9 +123,8 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   useLayoutEffect(() => {
     if (!focusNew.current) return
     focusNew.current = false
-    const inputs = addRow.current?.querySelectorAll('input')
-    inputs?.[tags ? 1 : 0]?.focus()
-  }, [rows, tags])
+    addRow.current?.querySelector('input')?.focus()
+  }, [rows])
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
   const pending = !!(entry.key.trim() || entry.label.trim())
@@ -176,7 +178,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   function content(row: CatalogRow) {
     const { option, fixed, rowId } = row
     const adding = row === draft
-    const suffix = adding ? '' : ' · ' + (option.key || option.label)
+    const suffix = adding ? '' : ' · ' + rowName(option)
     const issue = errors.get(rowId)
     function change(next: CatalogOption) {
       if (adding) {
@@ -186,25 +188,25 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
       }
       update(rows.map(item => item.rowId === rowId ? { ...item, option: next } : item))
     }
-    const display = adding ? option.label : option.labels?.[language] ?? optionLabel(option, language)
+    const display = adding ? option.label : option.labels?.[language] ?? caption(option, language)
     return <div data-field-usage="admin" className={optionLayout}>
       {!readOnly && !adding && <IconGripVertical aria-hidden
         className="absolute -left-3.5 top-1/2 size-3.5 -translate-y-1/2 touch-none text-muted opacity-0 in-[li:hover]:opacity-100" />}
       <ColorIconField label={b('appearance') + suffix} dark={dark} disabled={readOnly || saving}
         color={option.color || 'neutral'} icon={option.icon} onChange={next => change({ ...option, ...next })} />
-      <div className={valueColumns}>
-        <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
+      <div className={columns}>
+        {!tags && <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
           <InputControl label={b('valueKey')} appearance={input} value={option.key} readOnly={!adding}
             tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
-            autoComplete="off" aria-description={tags && !option.key ? b('generatedKey') : undefined}
+            autoComplete="off"
             aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
             onValueChange={adding ? key => change({ ...option, key }) : undefined} />
-        </div>
+        </div>}
         <InputControl label={b('valueInList')} appearance={input} value={display} readOnly={readOnly}
           autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
           aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
           onValueChange={text => change(adding ? { ...option, label: text }
-            : { ...option, labels: { ...option.labels, [language]: text } })} />
+            : { ...option, ...(tags && { label: text }), labels: { ...option.labels, [language]: text } })} />
         <div className="pointer-events-none hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
           <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
         </div>
@@ -241,8 +243,8 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
       {(!readOnly || rows.length > 0) && <div aria-hidden className={`sticky top-0 z-10 border-card border-transparent bg-surface py-0.5! text-xs font-medium text-muted ${rowContent(true)}`}>
         <div className={optionLayout}>
           <span className="ps-1">{b('colorInList')}</span>
-          <div className={valueColumns}>
-            <span className="ps-1">{b('keyInList')}</span>
+          <div className={columns}>
+            {!tags && <span className="ps-1">{b('keyInList')}</span>}
             <span className="ps-1">{b('valueInList')}</span>
             <span className="hidden ps-1 @min-[33rem]:block">{b('preview')}</span>
           </div>
@@ -251,7 +253,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
       </div>}
       {readOnly ? <RecordList {...list} dragSurface readOnly>{content}</RecordList> : rows.length > 0 &&
         <RecordList {...list} dragSurface canMove={() => !saving}
-          moveLabel={row => b('moveValue') + ' · ' + (row.option.key || row.option.label)}
+          moveLabel={row => b('moveValue') + ' · ' + rowName(row.option)}
           onReorder={(row, _, to) => move(row, to)}>{content}</RecordList>}
       {!readOnly && rows.length < 1000 && <div ref={addRow}
         className={`sticky bottom-0 rounded-lg border-card border-record-divider bg-record-row ${rowContent(true)}`}>
@@ -260,7 +262,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
     </div>
     {full && <p className="text-sm text-muted">{b('optionLimit')}</p>}
     {removing && <MessageDialog open dark={dark} tone="error" title={i18n._('builder.removeChoiceTitle', {
-      name: optionLabel(removing.option, language) || removing.option.key,
+      name: caption(removing.option, language) || removing.option.key,
     })} description={[b('removeChoiceInfo'), usages.join(', ')].filter(Boolean).join(' ')}
       cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
       confirm={{ label: b('removeChoiceConfirm'), onClick: () => remove(removing) }} />}

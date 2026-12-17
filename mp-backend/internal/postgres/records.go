@@ -471,8 +471,11 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		var err error
 		ref := records.Ref{Object: object, ID: id}
 		row, err = t.readWithImages(ref, true, images)
-		if err != nil || len(relatedFields) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(relatedFields) == 0 {
+			return t.exposeTagNames(object, row)
 		}
 		plan, err := t.displayPlan(object, relatedFields)
 		if err != nil {
@@ -483,7 +486,7 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 			return err
 		}
 		row = rows[0]
-		return nil
+		return t.exposeTagNames(object, row)
 	})
 	if err != nil {
 		return records.Row{}, err
@@ -498,7 +501,10 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		out, err = t.projectSelection(object, nil, options, false, false)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, out...)
 	})
 	if err != nil {
 		return nil, err

@@ -23,6 +23,7 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		ObjectActions: records.ObjectActions{Object: "Deal", Actions: []string{"read", "create", "update", "assign", "relate", "delete", "archive", "restore", "purge"}},
 		Fields: map[string]integrations.Field{
 			"name":  {Type: "short_text", Create: true, Update: true, Attributes: []records.AttributeDescription{{Key: "name", Kind: "text", Role: "value"}}},
+			"tags":  {Type: "multi_enum", Multiple: true, Create: true, Update: true, Attributes: []records.AttributeDescription{{Key: "tags", Kind: "text", Role: "value"}}},
 			"stage": {Type: "short_text", Create: true, Attributes: []records.AttributeDescription{{Key: "stage", Kind: "text", Role: "value"}}},
 			"photo": {Type: "image", Update: true, Attributes: []records.AttributeDescription{{Key: "photo", Role: "value"}}},
 			"payer": {Type: "relation", Relation: "one", Compound: true,
@@ -93,6 +94,24 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		t.Fatal("field permissions not reflected in command bodies")
 	}
 	values := objectAt(t, schemas, "RecordValues_Deal", "properties")
+	if objectAt(t, values, "tags")["type"] != "array" || objectAt(t, values, "tags", "items")["$ref"] != "#/components/schemas/PublicTagName" {
+		t.Fatal("tags must read as an array of names")
+	}
+	for _, command := range []apiMap{create, update} {
+		options := objectAt(t, command, "tags")["oneOf"].([]any)
+		if len(options) != 3 || options[0].(apiMap)["$ref"] != "#/components/schemas/PublicTagName" ||
+			options[1].(apiMap)["type"] != "array" || objectAt(t, options[1].(apiMap), "items")["$ref"] != "#/components/schemas/PublicTagName" ||
+			options[2].(apiMap)["type"] != "null" {
+			t.Fatal("expected a name, an array of names or null", options)
+		}
+	}
+	field := objectAt(t, schemas, "RecordSchema", "properties")
+	if objectAt(t, field, "fields", "properties", "tags")["$ref"] != "#/components/schemas/PublicTagField" ||
+		objectAt(t, field, "relatedFields", "patternProperties", `\.tags$`)["$ref"] != "#/components/schemas/PublicTagField" ||
+		objectAt(t, schemas, "PublicTagField", "properties", "settings", "properties", "options", "items", "properties", "key")["$ref"] != "#/components/schemas/PublicTagName" ||
+		objectAt(t, schemas, "RecordFieldDescription", "properties", "settings", "properties", "options", "items")["$ref"] != "#/components/schemas/RecordOption" {
+		t.Fatal("only tag options should use names as keys")
+	}
 	items := objectAt(t, values, "contacts", "items")
 	read := objectAt(t, items, "properties")
 	member := objectAt(t, update, "contacts")["anyOf"].([]any)[0].(apiMap)

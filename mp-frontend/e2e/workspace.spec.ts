@@ -1269,6 +1269,40 @@ test('editing a shared choice catalog refreshes the open card in another tab', a
   await settings.close()
 })
 
+test('the tag directory edits names and leaves key assignment to the server', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), relationTargets: [], objects: [], fieldTypes: [], optionCatalogs: {},
+  } }))
+  const original = { key: 'legacy_key', label: 'Original', color: 'blue', active: true }
+  let catalog = { version: 1, items: [original] }
+  await page.route('**/api/web/tags', route => {
+    const req = route.request()
+    if (req.method() === 'PUT') {
+      const { version, items } = req.postDataJSON()
+      expect(version).toBe(1)
+      expect(items).toMatchObject([
+        { ...original, label: 'Updated', labels: { en: 'Updated' } },
+        { key: '', label: 'Delivery' },
+      ])
+      catalog = { version: 2, items: [items[0], { ...items[1], key: 'd214a5fc' }] }
+    }
+    return route.fulfill({ json: catalog })
+  })
+  await page.goto('/crm/settings/catalogs')
+  await page.getByRole('row', { name: /Tags.*Original/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Tags' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('textbox', { name: 'Option key' })).toHaveCount(0)
+  await dialog.getByRole('listitem', { name: 'Move option · Original' }).getByRole('textbox', { name: 'Value' }).fill('Updated')
+  const entry = dialog.getByRole('textbox', { name: 'Value', exact: true }).last()
+  await entry.fill(' updated ')
+  await expect(dialog.getByRole('button', { name: 'Add option' })).toBeDisabled()
+  await entry.fill('Delivery')
+  await entry.press('Enter')
+  await dialog.getByRole('button', { name: 'Save list' }).click()
+  await expect(page.getByRole('row', { name: /Tags.*Updated, Delivery/ })).toBeVisible()
+})
+
 test('tag choices stay open and catalog changes reach a second card without losing the search', async ({ page, context, iam }) => {
   const other = await context.newPage()
   await iam.attach(other)
@@ -1278,8 +1312,11 @@ test('tag choices stay open and catalog changes reach a second card without losi
       attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] },
   } }
   let version = 1
-  let items = ['Design', 'Work', 'Events', 'Office'].map(label =>
-    ({ key: label.toLowerCase(), label, color: 'blue', active: true }))
+  const deliveryKey = 'a4d278e5'
+  let items = ['Design', 'Work', 'Events', 'Office'].map(label => ({
+    key: label.toLowerCase(), label, color: 'blue', active: true,
+    ...(label === 'Office' && { label: 'Workplace', labels: { en: label, ru: 'Офис' } }),
+  }))
   const row = { id, version: 1, values: { name: 'First', stage: 'new', tags: ['design', 'work'] } }
   const writes: string[][] = []
   for (const tab of [page, other]) {
@@ -1304,7 +1341,7 @@ test('tag choices stay open and catalog changes reach a second card without losi
         version++
       }
       if (request.method() === 'POST') {
-        const key = 'delivery'
+        const key = deliveryKey
         items.push({ key, label: request.postDataJSON().label, color: 'green', active: true })
         return route.fulfill({ json: { key, version: ++version, items } })
       }
@@ -1329,6 +1366,19 @@ test('tag choices stay open and catalog changes reach a second card without losi
   const editor = tags.getByRole('textbox', { name: 'Tag name' })
   await expect(editor).toBeFocused()
   expect(await text(editor)).toEqual(initial)
+  for (const duplicate of ['  wORK ', 'оФис', 'office', 'WORKPLACE']) {
+    await editor.fill(duplicate)
+    await editor.press('Enter')
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveAttribute('aria-invalid', 'true')
+    await expect(editor).toHaveAccessibleDescription(/A tag with this name already exists/)
+  }
+  await editor.press('Escape')
+  await expect(first).toBeVisible()
+  expect(version).toBe(1)
+  expect(writes).toEqual([])
+  await first.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
   await editor.fill('Design department')
   expect((await neighbor.boundingBox())!.x).toBeGreaterThan(start + 20)
   await editor.press('Enter')
@@ -1365,9 +1415,12 @@ test('tag choices stay open and catalog changes reach a second card without losi
   await page.getByRole('option', { name: 'Events' }).click()
   await expect(entry).toBeFocused()
   await expect(page.getByRole('option', { name: 'Events' })).toHaveCount(0)
-  await page.getByRole('option', { name: 'Office' }).click()
+  await entry.fill('  оФИС  ')
+  await expect(page.getByRole('option', { name: 'Office', exact: true })).toBeVisible()
+  await entry.press('Enter')
   await expect(entry).toBeFocused()
-  await expect.poll(() => writes.at(-1)).toEqual(['design', 'work', 'delivery', 'events', 'office'])
+  await expect.poll(() => writes.at(-1)).toEqual(['design', 'work', deliveryKey, 'events', 'office'])
+  expect(version).toBe(4)
   await entry.press('Escape')
   await expect(tags.getByRole('button', { name: 'Add tag' })).toBeFocused()
   await other.close()

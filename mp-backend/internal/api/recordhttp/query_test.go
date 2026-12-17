@@ -250,21 +250,25 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 	}
 }
 
-func TestSearchTagRequiresBrowser(t *testing.T) {
+func TestSearchTagByKeyOrName(t *testing.T) {
 	store := new(queryStore)
 	h := Handler{Repository: store}
 	route, _ := Match("/search")
-	search := func(p iam.Principal) error {
-		body := `{"tag":"blue-green","limit":200,"cursor":"continue","includeAvatar":false,"includeCover":false}`
+	search := func(p iam.Principal, name string) error {
+		body := `{"tag":"` + name + `","limit":200,"cursor":"continue","includeAvatar":false,"includeCover":false}`
 		r := httptest.NewRequest("POST", "/search", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		_, err := h.Execute(httptest.NewRecorder(), r, p, route)
 		return err
 	}
-	if err := search(iam.Principal{KeyID: "integration"}); !errors.Is(err, records.ErrInvalid) || store.calls != 0 {
-		t.Fatal("tag search reached the integration API", err)
+	key := iam.Principal{KeyID: "integration"}
+	if err := search(key, "  "); !errors.Is(err, records.ErrInvalid) || store.calls != 0 {
+		t.Fatal("accepted a blank tag name", err)
 	}
-	if err := search(iam.Principal{SubjectID: "reader"}); err != nil {
+	if err := search(key, "Важный клиент"); err != nil || store.search.Tag != "Важный клиент" {
+		t.Fatal(store.search, err)
+	}
+	if err := search(iam.Principal{SubjectID: "reader"}, "blue-green"); err != nil {
 		t.Fatal(err)
 	}
 	q := store.search

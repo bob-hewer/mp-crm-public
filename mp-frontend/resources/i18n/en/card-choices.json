@@ -2,6 +2,7 @@
   "tags": "Tags",
   "addTag": "Add tag",
   "tagName": "Tag name",
+  "duplicateTag": "A tag with this name already exists. Choose another name.",
   "renameTag": "Rename",
   "tagColor": "Color",
   "createTag": "Create “{name}”",

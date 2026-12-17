@@ -405,13 +405,13 @@ export function localizedObjectCaptions(item: Pick<CatalogItem, 'object' | 'labe
   return { label, pluralLabel }
 }
 
-export function translatedOptionLabel(option: NonNullable<FieldInfo['settings']>[string], locale: string) {
+export function translatedOptionLabel(option: NonNullable<FieldInfo['settings']>[string], locale: string, tags = false) {
   if (!option || typeof option !== 'object' || Array.isArray(option)) return
   const labels = option.labels
   if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return
   const name = labels[locale]
   if (typeof name === 'string' && name) return name
-  if (locale === 'en' && labels.ru && typeof option.key === 'string') return englishOptionName(option.key)
+  if (!tags && locale === 'en' && labels.ru && typeof option.key === 'string') return englishOptionName(option.key)
 }
 
 // Keep the source response in the query cache. A language switch can then
@@ -428,8 +428,9 @@ export function translateSchema(data: Schema, locale: string): Schema {
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
+    const tags = key === data.tagField
     const label = localizedFieldCaption(data.object, key, locale, field.settings?.label, translated,
-      key === data.tagField, key === description)
+      tags, key === description)
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
     if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
       const text = locale === 'ru' ? ruPlanning : enPlanning
@@ -444,7 +445,7 @@ export function translateSchema(data: Schema, locale: string): Schema {
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
         if (option && typeof option === 'object' && !Array.isArray(option)) {
-          const name = translatedOptionLabel(option, locale)
+          const name = translatedOptionLabel(option, locale, tags)
           if (name) return { ...option, label: name }
         }
         if (!task && !resourceKind) return option

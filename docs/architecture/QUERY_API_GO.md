@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and browser-only [tag lookup](#system-tag-lookup) |
+| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and [tag lookup](#system-tag-lookup) |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -237,6 +237,8 @@ For a card or schema, append `?relatedFields=buyer.phone,buyer.office.city` to `
 ## Saved views
 
 A saved view holds the criteria for a repeatable selection and optional table settings for one object. Both APIs use the following paths under `/api/web` or `/api/v1`. Every operation requires read access to the object. A reader can manage personal views even when they cannot edit the records.
+
+For `contains` and `notContains` on [tags](FIELD_VALUES_GO.md#system-tags), v1 accepts a known name or translation and returns the current base name. [Saved predicates](../../mp-backend/internal/postgres/views_access.go) store internal keys, so a rename preserves the selection. An unknown name on save returns HTTP 400 without creating a tag. If a referenced tag was deleted, v1 omits the view and its preference references to avoid disclosing a key or silently widening the filter. The browser continues to use the stored keys.
 
 | Method and path | Request | Success |
 | --- | --- | --- |
@@ -470,7 +472,9 @@ Title search returns JSON without total or continuation. Narrow the search or re
 
 ### System tag lookup
 
-Only `POST /api/web/search` accepts a [system tag](FIELD_VALUES_GO.md#system-tags) key. The key must match a whole member of the tag collection, including case. The title and the displayed tag label do not participate in this comparison. Both `search` and `tag` in one request are invalid.
+For a [system tag](FIELD_VALUES_GO.md#system-tags), send `{"tag":"Urgent"}` to `POST /api/v1/search`. Matching uses the whole name or translation and ignores case. An unknown name returns an empty result without creating a tag. Use `{"filter":{"field":"tags","op":"contains","value":"Urgent"}}` with `POST /api/v1/records/{object}/query` to restrict the search to one object.
+
+The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. A browser example follows.
 
 ```json
 {"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}

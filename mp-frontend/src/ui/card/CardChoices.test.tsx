@@ -170,7 +170,9 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
   const filter = vi.fn()
   const edit = vi.fn()
   const close = vi.fn()
-  const options = [{ id: 'a', name: 'Design', color: 'green' }, { id: 'b', name: 'Delivery', color: 'orange' }]
+  const options = [{ id: 'a', name: 'Art', labels: { en: 'Design', ru: 'Макет' }, color: 'green' },
+    { id: 'b', name: 'Delivery', color: 'orange' }, { id: 'c', name: 'Archived', active: false },
+    { id: 'd', name: 'ΟΣ (A+B)' }]
   render(<div onKeyDown={event => { if (event.key === 'Escape') close() }}>
     <CrmField label="Tags" fieldType="multi_enum" dark={false}>
       {control => <CardTags control={control} locale="en" dark={false} options={options} value={['a', 'b']}
@@ -190,13 +192,27 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
     expect(input).toHaveValue('Delivery')
     expect(input).toHaveClass('field-sizing-content', 'text-inherit')
     expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-11px' : 'text-xs')
+    return input
   }
-  await rename()
-  await user.keyboard('Discard{Escape}')
+  const editor = await rename()
+  for (const duplicate of [' aRT ', 'deSIGN', '  маКет ', 'archived', 'ος (a+b)', 'οσ (a+b)']) {
+    await user.clear(editor)
+    await user.keyboard(duplicate + '{Enter}')
+    expect(editor).toHaveFocus()
+    expect(editor).toHaveAccessibleDescription(/A tag with this name already exists/)
+    expect(editor).toHaveAttribute('aria-invalid', 'true')
+    expect(edit).not.toHaveBeenCalled()
+  }
+  await user.keyboard('{Escape}')
   expect(tag()).toBeVisible()
   expect(close).not.toHaveBeenCalled()
   expect(edit).not.toHaveBeenCalled()
-  await rename()
+  const retry = await rename()
+  await user.keyboard('art{Enter}')
+  await user.tab()
+  expect(edit).not.toHaveBeenCalled()
+  await user.click(retry)
+  await user.clear(retry)
   await user.keyboard('  Production  {Enter}')
   expect(edit).toHaveBeenCalledExactlyOnceWith('b', { name: 'Production' })
   await user.pointer({ target: tag(), keys: '[MouseRight]' })

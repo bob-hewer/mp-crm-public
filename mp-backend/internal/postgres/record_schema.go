@@ -307,7 +307,15 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		if err != nil {
 			return out, err
 		}
-		out.Settings["options"], err = json.Marshal(catalog.Items)
+		items := catalog.Items
+		if t.actor.KeyID != "" {
+			// Option values must round-trip through the same public write API.
+			items = slices.Clone(items)
+			for i := range items {
+				items[i].Key = items[i].Label
+			}
+		}
+		out.Settings["options"], err = json.Marshal(items)
 		if err != nil {
 			return out, err
 		}

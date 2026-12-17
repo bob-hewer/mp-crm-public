@@ -1655,22 +1655,26 @@ it('edits the system priority list without changing its identity, default or hid
 it('saves system tag choices in the catalog dialog, confirms removal and keeps descriptions', async () => {
   const first = { key: 'tag_first', label: 'First', active: true, color: '#808080', description: 'First in line' }
   const second = { key: 'tag_second', label: 'Second', active: true, color: '#64748b' }
+  const thirdKey = 'fcde654b'
+  const fourthKey = 'a4523f65'
   const { calls, published } = mount((url, init) => {
     if (url === path) return Response.json(metadata)
     if (init.method === 'GET') return Response.json({ version: 4, items: [first, second] })
     const body = JSON.parse(String(init.body))
-    return Response.json({ version: 5, items: [body.items[0], { ...body.items[1], key: 'tag_third' }] })
+    return Response.json({ version: body.version + 1,
+      items: [body.items[0], { ...body.items[1], key: thirdKey }, { ...body.items[2], key: fourthKey }] })
   }, 'catalogs')
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*First, Second.*All objects/ }))
   expect(await screen.findByRole('dialog', { name: 'Tags' })).toBeVisible()
-  expect(screen.getByDisplayValue('tag_first')).toHaveAttribute('readonly')
+  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
+  expect(screen.queryByDisplayValue(first.key)).toBeNull()
   const original = screen.getByDisplayValue('First')
   fireEvent.change(original, { target: { value: ' second ' } })
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   fireEvent.change(original, { target: { value: ' Priority ' } })
   fireEvent.click(screen.getAllByRole('button', { name: 'Choose color' })[0])
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
-  await click('Remove option · tag_second')
+  await click('Remove option · Second')
   expect(await screen.findByRole('dialog', { name: /Remove .*Second/ })).toHaveTextContent('All objects')
   await click('Remove')
   const entry = optionEntry('Value')
@@ -1682,22 +1686,34 @@ it('saves system tag choices in the catalog dialog, confirms removal and keeps d
     expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   }
   fireEvent.change(entry, { target: { value: 'Третий' } })
-  expect(optionEntry('Option key')).toHaveValue('')
   expect(add).toBeEnabled()
   fireEvent.click(add)
   expect(optionEntry('Value')).toHaveValue('')
-  expect(optionEntry('Option key')).toHaveValue('')
+  expect(optionEntry('Value')).toHaveFocus()
+  fireEvent.change(optionEntry('Value'), { target: { value: 'Fourth draft' } })
+  fireEvent.keyDown(optionEntry('Value'), { key: 'Enter' })
+  fireEvent.change(screen.getByDisplayValue('Fourth draft'), { target: { value: 'Fourth' } })
   await click('Save list')
-  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий/ }))
-  expect(await screen.findByDisplayValue('tag_third')).toBeVisible()
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий, Fourth/ }))
+  expect(await screen.findByDisplayValue('Третий')).toBeVisible()
+  expect(screen.queryByDisplayValue(thirdKey)).toBeNull()
   const updates = calls.mock.calls.filter(([, init]) => init.method !== 'GET')
   expect(updates).toHaveLength(1)
   const [url, put] = updates[0]
   expect(url).toBe(tagsPath)
   expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'session' })
   expect(JSON.parse(String(put.body))).toEqual({ version: 4, items: [
-    { ...first, labels: { en: 'Priority' }, color: 'rose' },
+    { ...first, label: 'Priority', labels: { en: 'Priority' }, color: 'rose' },
     { key: '', label: 'Третий', labels: { en: 'Третий' }, active: true, color: 'neutral' },
+    { key: '', label: 'Fourth', labels: { en: 'Fourth' }, active: true, color: 'neutral' },
+  ] })
+  fireEvent.change(screen.getByDisplayValue('Fourth'), { target: { value: 'Fourth updated' } })
+  await click('Save list')
+  expect(await screen.findByRole('row', { name: /Tags.*Fourth updated/ })).toBeVisible()
+  const puts = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(puts).toHaveLength(2)
+  expect(JSON.parse(String(puts[1][1].body))).toMatchObject({ version: 5, items: [
+    { key: first.key }, { key: thirdKey }, { key: fourthKey, label: 'Fourth updated', labels: { en: 'Fourth updated' } },
   ] })
   expect(published).not.toHaveBeenCalled()
 })
@@ -1723,12 +1739,13 @@ it('keeps unsaved system tags after a version conflict and discards them only on
 })
 
 it('shows system tags read-only to a delegated metadata manager', async () => {
-  const tag = { key: 'tag_1', label: 'Priority', active: true, color: '#64748b' }
+  const tag = { key: 'a4d278e5', label: 'Priority', labels: { ru: 'Приоритет' }, active: true, color: '#64748b' }
   const { calls } = mount(url => Response.json(url === path ? metadata : { version: 1, items: [tag] }),
     'catalogs', { admin: false, canManage: true })
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority/ }))
   expect(await screen.findByDisplayValue('Priority')).toHaveAttribute('readonly')
-  expect(screen.getByDisplayValue('tag_1')).toHaveAttribute('readonly')
+  expect(screen.queryByDisplayValue(tag.key)).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add option' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, tagsPath])

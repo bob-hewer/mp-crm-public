@@ -12,12 +12,11 @@ func extendTagSchemas(s map[string]obj) {
 		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
 	key := ref("OptionKey")
-	search := maps.Clone(s["RecordSearch"]["properties"].(obj))
-	delete(search, "search")
+	// Both searches paginate identically. The browser sends the internal key.
+	search := maps.Clone(s["PublicTagSearch"]["properties"].(obj))
 	search["tag"] = key
 	search["cursor"] = obj{"type": "string", "minLength": 1, "description": "Continue a previous exact tag search with the same tag and image options."}
 	s["TagSearch"] = object(search, "tag")
-	s["SearchPage"]["properties"].(obj)["nextCursor"] = obj{"type": "string", "minLength": 1, "description": "Returned only when more tagged records are available."}
 	color := obj{"oneOf": []any{
 		obj{"type": "string", "enum": []string{"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"}},
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},

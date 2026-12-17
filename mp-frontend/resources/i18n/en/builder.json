@@ -221,7 +221,6 @@
   "builder.tagCatalog": "Tags",
   "builder.tagCatalogHint": "All objects share these tags. Renaming a tag or changing its color updates it on every card.",
   "builder.allObjects": "All objects",
-  "builder.generatedKey": "Assigned on save",
   "builder.tagLabelHint": "Enter a tag name of 1 to 128 characters.",
   "builder.duplicateTag": "A tag with this name already exists.",
   "builder.saveList": "Save list",

@@ -344,6 +344,9 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		if err := related.project(t, object, candidates); err != nil {
 			return page, err
 		}
+		if err := t.exposeTagNames(object, candidates...); err != nil {
+			return page, err
+		}
 		n, next, err := budget.take(page.Items, candidates, final)
 		if err != nil {
 			return page, err
@@ -449,7 +452,7 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 	}
 	if q.Limit < 1 || q.Limit > records.MaxRequestRecords ||
 		q.Tag == "" && (!validSearch(q.Search) || q.Cursor != "") ||
-		q.Tag != "" && (p.KeyID != "" || q.Search != "" || !fieldtypes.ValidOption(q.Tag)) {
+		q.Tag != "" && (q.Search != "" || !records.ValidSearchTag(q.Tag, p.KeyID != "")) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
 	page := records.SearchPage{Items: []records.SearchItem{}}

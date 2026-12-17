@@ -86,7 +86,10 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		row, err = t.readLinkResult(anchor)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, row)
 	})
 	if err != nil {
 		return records.Row{}, err

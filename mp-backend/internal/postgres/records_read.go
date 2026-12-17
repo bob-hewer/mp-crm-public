@@ -309,7 +309,10 @@ func (r *RecordRepository) getRows(ctx context.Context, p access.Principal, obje
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		page, err = t.projectSelection(object, ids, records.ListOptions{}, true, hints)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, page...)
 	})
 	if err != nil {
 		return nil, err

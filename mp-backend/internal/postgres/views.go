@@ -96,7 +96,24 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 	if err != nil {
 		return nil, err
 	}
-	return t.visibleViews(object, items)
+	items, err = t.visibleViews(object, items)
+	if err != nil || t.actor.KeyID == "" {
+		return items, err
+	}
+	visible := items[:0]
+	for _, view := range items {
+		view.Filter, err = t.viewTagFilter(object, view.Filter, true)
+		if errors.Is(err, records.ErrInvalid) {
+			// A deleted tag has no public name. Hide the whole stale view
+			// instead of weakening a predicate or disclosing the stored key.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, view)
+	}
+	return visible, nil
 }
 
 func (r *RecordRepository) CreateView(ctx context.Context, p iam.Principal, object string, spec records.ViewSpec) (records.SavedView, error) {
@@ -110,15 +127,24 @@ func (r *RecordRepository) ReplaceView(ctx context.Context, p iam.Principal, obj
 	return r.saveView(ctx, p, object, id, version, spec)
 }
 
+func encodeViewSpec(spec records.ViewSpec) ([]byte, error) {
+	data, err := json.Marshal(spec)
+	if err != nil || len(data) > 65536 {
+		return nil, records.ErrInvalid
+	}
+	return data, nil
+}
+
 // Scope and ownership are immutable. Creating a shared copy is a separate
 // operation, so editing another administrator's view cannot privatize it.
 func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object, id string, version int64, spec records.ViewSpec) (records.SavedView, error) {
-	view := records.SavedView{ID: id, Version: version, ViewSpec: spec, Editable: true}
-	data, err := json.Marshal(spec)
-	if err != nil || len(data) > 65536 {
-		return records.SavedView{}, records.ErrInvalid
+	input, err := encodeViewSpec(spec)
+	if err != nil {
+		return records.SavedView{}, err
 	}
+	var view records.SavedView
 	err = r.runMutation(ctx, p, object, func(t *recordTx) error {
+		view = records.SavedView{ID: id, Version: version, ViewSpec: spec, Editable: true}
 		write, err := t.readWithWriteScope(object)
 		if err != nil {
 			return err
@@ -141,6 +167,23 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		}
 		if len(valid) == 0 {
 			return records.ErrInvalid
+		}
+		data := input
+		if t.actor.KeyID != "" && len(spec.Filter) > 0 {
+			stored := spec
+			stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
+			if err != nil {
+				return err
+			}
+			data, err = encodeViewSpec(stored)
+			if err != nil {
+				return err
+			}
+			// Echo the canonical label even when the input used a translation.
+			view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
+			if err != nil {
+				return err
+			}
 		}
 		if id != "" {
 			return t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version)

@@ -184,7 +184,11 @@ func (r *RecordRepository) Transition(ctx context.Context, p access.Principal, r
 			if e.From != state.Stage || e.To != cmd.To || !t.canTransition(ref.Object, e, mask) {
 				continue
 			}
-			values, err := m.Assignments(e, cmd.Values, t.actor.SubjectID, t.evaluationTime)
+			inputValues, err := t.acceptTagNames(ref.Object, cmd.Values)
+			if err != nil {
+				return err
+			}
+			values, err := m.Assignments(e, inputValues, t.actor.SubjectID, t.evaluationTime)
 			if err != nil {
 				return err
 			}
@@ -200,6 +204,9 @@ func (r *RecordRepository) Transition(ctx context.Context, p access.Principal, r
 			}
 			row, err = t.readRecord(ref, true)
 			if err != nil {
+				return err
+			}
+			if err := t.exposeTagNames(ref.Object, row); err != nil {
 				return err
 			}
 			if preview {

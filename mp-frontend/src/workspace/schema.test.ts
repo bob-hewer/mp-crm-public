@@ -223,6 +223,11 @@ it('localizes factory task and audit fields even on custom objects without overw
   const tagged = { ...source, object: 'Order', fields: { tags: { ...field, type: 'multi_enum', multiple: true } } }
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'ru').fields.tags.settings?.label).toBe('Теги')
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'en').fields.tags.settings?.label).toBe('Tags')
+  const tag = { key: 'b6f82ace', label: 'Priority', labels: { ru: 'Приоритет' } }
+  const localized = translateSchema({ ...tagged, tagField: 'tags', fields: {
+    tags: { ...tagged.fields.tags, settings: { options: [tag] } },
+  } }, 'en')
+  expect(localized.fields.tags.settings?.options).toEqual([tag])
   expect(translateSchema(tagged, 'ru').fields.tags.settings).toBeUndefined()
   const described = recordSchema.parse({ ...tagged, descriptionField: 'description', fields: {
     description: { ...field, type: 'rich_text', settings: { label: 'Description' } },

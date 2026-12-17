@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mpcrm/internal/core/records"
 )
 
 func openAPI(t *testing.T) map[string]any {
@@ -80,6 +82,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1/expressions/functions":         {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/schema":                  {"get": {"200", "RecordSchema", ""}},
 		"/api/v1/records":                       {"get": {"200", "ObjectCatalog", ""}},
+		"/api/v1/tags":                          {"get": {"200", "PublicTagCatalog", ""}},
 		collection + "/duplicates":              {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
 		collection + "/merge":                   {"post": {"200", "MergeResult", "MergeCommand"}},
 		collection + "/upsert":                  {"post": {"200", "Record", "UpsertCommand"}},
@@ -101,7 +104,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/views/{id}":              {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
 		collection + "/views/preferences":       {"put": {"200", "ViewPreferences", "ViewPreferences"}},
 		collection + "/query":                   {"post": {"200", "QueryPage", "RecordQuery"}},
-		"/api/v1/search":                        {"post": {"200", "SearchPage", "RecordSearch"}},
+		"/api/v1/search":                        {"post": {"200", "SearchPage", "PublicRecordSearch"}},
 		"/api/v1/attachments":                   {"post": {"201", "Attachment", "binary"}},
 		"/api/v1/attachments/{id}":              {"get": {"200", "FileBytes", ""}, "delete": {"204", "", ""}},
 		"/api/v1/attachments/{id}/info":         {"get": {"200", "Attachment", ""}},
@@ -314,6 +317,35 @@ func TestOpenAPITypedComparisons(t *testing.T) {
 		}
 	}
 	t.Fatal("expression comparison is unreachable from query filter")
+}
+
+func TestPublicTagContract(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	for name, required := range map[string][]any{
+		"PublicTagCatalog": {"items"},
+		"PublicTag":        {"label", "color", "active"},
+		"PublicTagSearch":  {"tag"},
+	} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["required"], required) || schema["additionalProperties"] != false {
+			t.Fatal(name, schema)
+		}
+	}
+	root := objectAt(t, schemas, "PublicTagCatalog", "properties")
+	items := objectAt(t, root, "items")
+	option := objectAt(t, schemas, "PublicTag", "properties")
+	if len(root) != 1 || items["maxItems"] != float64(records.MaxTags) || objectAt(t, items, "items")["$ref"] != "#/components/schemas/PublicTag" ||
+		option["key"] != nil || option["id"] != nil || objectAt(t, option, "label")["$ref"] != "#/components/schemas/PublicTagName" ||
+		objectAt(t, schemas, "PublicTagName")["maxLength"] != float64(records.MaxTagLabel) ||
+		objectAt(t, option, "description")["maxLength"] != float64(records.MaxTagDescription) {
+		t.Fatal(items, option)
+	}
+	search := objectAt(t, schemas, "PublicTagSearch", "properties")
+	if !reflect.DeepEqual(objectAt(t, schemas, "PublicRecordSearch")["oneOf"], []any{schemaRef("RecordSearch"), schemaRef("PublicTagSearch")}) ||
+		objectAt(t, search, "tag")["$ref"] != "#/components/schemas/PublicTagName" || search["cursor"] == nil || search["search"] != nil ||
+		objectAt(t, schemas, "SearchPage", "properties")["nextCursor"] == nil {
+		t.Fatal("expected separate text and paginated tag searches")
+	}
 }
 
 func TestExpressionFunctionContract(t *testing.T) {

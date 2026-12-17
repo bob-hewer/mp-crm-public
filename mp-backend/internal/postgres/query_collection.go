@@ -87,6 +87,20 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 			if err != nil {
 				return "", true, err
 			}
+			if list.tags {
+				name, ok := normalized.(string)
+				if !ok || !records.ValidSearchTag(name, true) {
+					return "", true, records.ErrInvalid
+				}
+				catalog, err := c.tx.tagCatalog()
+				if err != nil {
+					return "", true, err
+				}
+				// Unknown labels match no key. Keep the usual SQL guard so
+				// negation cannot reveal a hidden field.
+				tag, _ := catalog.FindLabel(name)
+				normalized = tag.Key
+			}
 			kind := strings.TrimSuffix(list.kind, "[]")
 			arg := addArg(c.args, normalized)
 			switch kind {
@@ -146,6 +160,7 @@ func (c *filterCompiler) has(field string, values []any) (string, error) {
 }
 
 type queryList struct {
+	tags bool
 	operand
 	object, field, alias, target string
 	role                         string
@@ -179,6 +194,7 @@ func (c *filterCompiler) listField(key string) (queryList, error) {
 	if path.Attribute.Storage == "reference" {
 		list.object, list.field, list.alias = path.Object, path.Attribute.Field, source.alias
 	} else {
+		list.tags = c.tagNames && path.Attribute.Field == c.tx.cat.TagField(path.Object)
 		list.sql = source.alias + "." + attr(path.Attribute.Field)
 		_, ft, _ := c.tx.cat.RecordField(path.Object, path.Attribute.Field)
 		if len(ft.Attributes) > 1 {

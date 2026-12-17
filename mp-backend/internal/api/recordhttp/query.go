@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -23,7 +22,7 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	var tag string
 	if value, tagged := m["tag"]; route.search && tagged {
 		tag, _ = value.(string)
-		if _, text := m["search"]; p.KeyID != "" || text || !fieldtypes.ValidOption(tag) {
+		if _, text := m["search"]; text || !records.ValidSearchTag(tag, p.KeyID != "") {
 			return Result{}, records.ErrInvalid
 		}
 		delete(m, "tag")

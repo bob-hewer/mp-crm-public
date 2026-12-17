@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
-import { legacyPriority, optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
+import { legacyPriority, optionLabel, tagLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
@@ -31,10 +31,10 @@ export function catalogOptions(entries: Value[]): CatalogOption[] {
   })
 }
 
-function catalogSummary(entries: Value[], locale: string, priority = false) {
+function catalogSummary(entries: Value[], locale: string, priority = false, caption = optionLabel) {
   const options = catalogOptions(entries).filter(option => !priority || !legacyPriority(option))
   return {
-    names: options.map(entry => optionLabel(entry, locale)).join(', '), keys: options.map(entry => entry.key),
+    names: options.map(entry => caption(entry, locale)).join(', '), keys: options.map(entry => entry.key),
     active: options.filter(entry => entry.active !== false).length, total: options.length,
   }
 }
@@ -66,7 +66,7 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
     id, key: catalog.key ?? '', label: catalog.displayName || catalog.name, usages: usages.get(id) ?? [],
     ...catalogSummary(catalog.options, i18n.locale, priorityCatalog(catalog)),
   }))
-  if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale) })
+  if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale, false, tagLabel) })
   const rows = lists.filter(row => [row.label, row.id, row.key, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
     .includes(query.trim().toLocaleLowerCase(i18n.locale)))
     .sort((a, b) => a.label.localeCompare(b.label, i18n.locale) || a.names.localeCompare(b.names, i18n.locale))

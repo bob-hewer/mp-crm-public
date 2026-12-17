@@ -3,7 +3,7 @@ import { useContext } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError, type RecordProjection } from '../records'
 import type { FieldControl } from '../ui/CrmField'
-import { optionLabel } from '../ui/catalog-model'
+import { tagLabel, type CatalogOption } from '../ui/catalog-model'
 import { CardTags } from '../ui/card/CardTags'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
@@ -98,7 +98,7 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
       session?.finish(true)
     } })
   }
-  const choices = catalog.data?.items ?? options(field)
+  const choices: CatalogOption[] = catalog.data?.items ?? options(field)
   const available = new Set(choices.map(item => item.key))
   const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
     (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
@@ -107,10 +107,10 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
       <CardTags compact={compact} control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
         onTagClick={search && (id => {
           const item = choices.find(item => item.key === id)
-          if (item) search(id, optionLabel(item, locale))
+          if (item) search(id, tagLabel(item, locale))
         })}
         onTagEdit={admin && catalog.isSuccess ? (id, patch) => edit.mutate({ id, patch }) : undefined}
-        options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
+        options={choices.map(item => ({ id: item.key, name: item.label, labels: item.labels, color: item.color, icon: item.icon,
           active: item.active && (!allowed || allowed.includes(item.key)) }))}
         readOnly={!editable || catalog.isError} onCreate={canCreate ? add : undefined}
         onChange={next => {

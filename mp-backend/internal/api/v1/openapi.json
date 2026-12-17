@@ -1305,8 +1305,8 @@
     "/api/v1/search": {
       "post": {
         "operationId": "searchRecords",
-        "summary": "Search accessible record titles across objects",
-        "description": "Skips objects marked serviceOnly in the record catalog. Required data scopes: records:read.",
+        "summary": "Search accessible records by title or tag",
+        "description": "Requires records:read. Use search for a title substring, excluding service-only objects. Use tag for an exact, case-insensitive tag name, including readable tasks. Only tag results support continuation.",
         "security": [
           {
             "apiKeyBearer": []
@@ -1318,7 +1318,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RecordSearch"
+                "$ref": "#/components/schemas/PublicRecordSearch"
               }
             }
           }
@@ -1427,6 +1427,23 @@
           "503": {
             "$ref": "#/components/responses/RecordUnavailable"
           }
+        }
+      }
+    },
+    "/api/v1/tags": {
+      "get": {
+        "operationId": "listTags",
+        "summary": "Read the shared tag catalog",
+        "description": "Requires records:read and a readable system tags field on at least one readable object. Use label as the name in record values, filters and tag searches. Only active options are available for new assignments.",
+        "security": [{ "apiKeyBearer": [] }],
+        "parameters": [],
+        "responses": {
+          "200": { "$ref": "#/components/responses/PublicTagCatalog" },
+          "400": { "$ref": "#/components/responses/BadRecord" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/RecordForbidden" },
+          "405": { "$ref": "#/components/responses/RecordMethodNotAllowed" },
+          "503": { "$ref": "#/components/responses/RecordUnavailable" }
         }
       }
     },
@@ -4657,6 +4674,24 @@
           ]
         }
       },
+      "PublicRecordSearch": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/RecordSearch" },
+          { "$ref": "#/components/schemas/PublicTagSearch" }
+        ]
+      },
+      "PublicTagSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tag"],
+        "properties": {
+          "tag": { "$ref": "#/components/schemas/PublicTagName", "description": "Exact tag name, matched without regard to case." },
+          "cursor": { "type": "string", "minLength": 1, "description": "Use the previous nextCursor with the same tag name and image options." },
+          "includeAvatar": { "type": "boolean", "default": true },
+          "includeCover": { "type": "boolean", "default": false },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 }
+        }
+      },
       "RecordSearch": {
         "type": "object",
         "additionalProperties": false,
@@ -4718,6 +4753,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "nextCursor": { "type": "string", "minLength": 1, "description": "Returned only when more tagged records are available." },
           "items": {
             "type": "array",
             "maxItems": 200,
@@ -5100,6 +5136,40 @@
           "maxHops",
           "fields"
         ]
+      },
+      "PublicTagName": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "The catalog's label on read. Inputs also accept translated names and ignore case."
+      },
+      "PublicTag": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "color", "active"],
+        "properties": {
+          "label": { "$ref": "#/components/schemas/PublicTagName" },
+          "labels": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ru": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "en": { "type": "string", "minLength": 1, "maxLength": 128 }
+            }
+          },
+          "icon": { "type": "string", "maxLength": 100, "description": "Tabler icon name." },
+          "color": { "type": "string", "description": "Palette name or legacy hexadecimal color." },
+          "active": { "type": "boolean" },
+          "description": { "type": "string", "maxLength": 1000 }
+        }
+      },
+      "PublicTagCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+          "items": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/components/schemas/PublicTag" } }
+        }
       },
       "OptionKey": {
         "type": "string",
@@ -7100,6 +7170,14 @@
             "schema": {
               "$ref": "#/components/schemas/RecordSchema"
             }
+          }
+        }
+      },
+      "PublicTagCatalog": {
+        "description": "Shared tags, including inactive options that may still occur on records.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/PublicTagCatalog" }
           }
         }
       },

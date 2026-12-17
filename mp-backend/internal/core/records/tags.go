@@ -1,10 +1,14 @@
 package records
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"mpcrm/internal/core/fieldtypes"
@@ -79,25 +83,117 @@ func optionKey(label, prefix string, taken map[string]bool) string {
 	}
 }
 
+func newTagKey(taken map[string]bool) string {
+	var raw [4]byte
+	for {
+		rand.Read(raw[:])
+		// Option keys must start with a letter. Keep a–f as the first digit.
+		if raw[0] < 0xa0 {
+			continue
+		}
+		if key := hex.EncodeToString(raw[:]); !taken[key] {
+			return key
+		}
+	}
+}
+
+func (item TagOption) names() [3]string {
+	return [3]string{item.Label, item.Labels["ru"], item.Labels["en"]}
+}
+
+// Use the last rune in each simple-fold cycle so indexed lookups agree with
+// strings.EqualFold even for characters with more than two case variants.
+func foldedTagName(label string) string {
+	return strings.Map(func(r rune) rune {
+		for next := unicode.SimpleFold(r); next > r; next = unicode.SimpleFold(r) {
+			r = next
+		}
+		return r
+	}, label)
+}
+
+// FindLabel also returns inactive matches, leaving assignment policy to the caller.
+func (c TagCatalog) FindLabel(label string) (TagOption, bool) {
+	label = strings.TrimSpace(label)
+	for _, item := range c.Items {
+		for _, name := range item.names() {
+			if name != "" && strings.EqualFold(name, label) {
+				return item, true
+			}
+		}
+	}
+	return TagOption{}, false
+}
+
+// ResolveLabels maps public tag names to unique internal selections in input
+// order. New names are published together with a single catalog version change.
+func (c TagCatalog) ResolveLabels(labels []string, allowCreate bool) (TagCatalog, []string, error) {
+	if len(labels) > MaxTags {
+		return TagCatalog{}, nil, ErrInvalid
+	}
+	items := slices.Clip(c.Items)
+	byName := make(map[string]int, len(items))
+	for i, item := range items {
+		for _, name := range item.names() {
+			if name != "" {
+				byName[foldedTagName(name)] = i
+			}
+		}
+	}
+	// Newly added items only receive keys after validation by ReplaceTags.
+	positions := make([]int, 0, len(labels))
+	seen := make(map[int]bool, len(labels))
+	for _, label := range labels {
+		label = strings.TrimSpace(label)
+		if label == "" || utf8.RuneCountInString(label) > MaxTagLabel {
+			return TagCatalog{}, nil, ErrInvalid
+		}
+		name := foldedTagName(label)
+		i, found := byName[name]
+		if !found {
+			if !allowCreate || len(items) >= MaxTags {
+				return TagCatalog{}, nil, ErrInvalid
+			}
+			i = len(items)
+			byName[name] = i
+			items = append(items, TagOption{Label: label, Active: true})
+		}
+		if !seen[i] {
+			seen[i] = true
+			positions = append(positions, i)
+		}
+	}
+	if len(items) != len(c.Items) {
+		next, err := c.ReplaceTags(TagCatalog{Version: c.Version, Items: items})
+		if err != nil {
+			return TagCatalog{}, nil, err
+		}
+		c = next
+	}
+	keys := make([]string, len(positions))
+	for i, position := range positions {
+		keys[i] = c.Items[position].Key
+	}
+	return c, keys, nil
+}
+
 func (c TagCatalog) WithTag(label, locale string) (TagCatalog, error) {
 	label = strings.TrimSpace(label)
 	if label == "" || locale != "" && locale != "ru" && locale != "en" {
 		return TagCatalog{}, ErrInvalid
 	}
-	for _, item := range c.Items {
-		if strings.EqualFold(item.Label, label) || strings.EqualFold(item.Labels["ru"], label) || strings.EqualFold(item.Labels["en"], label) {
-			if !item.Active {
-				return TagCatalog{}, ErrInvalid
-			}
-			c.Key = item.Key
-			return c, nil
+	if item, found := c.FindLabel(label); found {
+		if !item.Active {
+			return TagCatalog{}, ErrInvalid
 		}
+		c.Key = item.Key
+		return c, nil
 	}
 	item := TagOption{Label: label, Active: true}
 	if locale != "" {
 		item.Labels = map[string]string{locale: label}
 	}
-	next, err := c.ReplaceTags(TagCatalog{Version: c.Version, Items: append(c.Items, item)})
+	next, err := c.ReplaceTags(TagCatalog{Version: c.Version, Items: append(slices.Clip(c.Items), item)})
 	if err == nil {
 		next.Key = next.Items[len(next.Items)-1].Key
 	}
@@ -117,7 +213,7 @@ func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 	previous := map[string]string{}
 	for _, item := range c.Items {
 		taken[item.Key] = true
-		previous[strings.ToLower(item.Label)] = item.Key
+		previous[foldedTagName(item.Label)] = item.Key
 	}
 	supplied := map[string]bool{}
 	for _, item := range input.Items {
@@ -148,20 +244,20 @@ func (c TagCatalog) ReplaceTags(input TagCatalog) (TagCatalog, error) {
 		if !fieldtypes.ValidOptionColor(item.Color) || !fieldtypes.ValidOptionIcon(item.Icon) || !fieldtypes.ValidOptionLabels(item.Labels, MaxTagLabel) {
 			return TagCatalog{}, ErrInvalid
 		}
-		if old := previous[strings.ToLower(item.Label)]; old != "" && item.Key != old && !supplied[old] {
+		if old := previous[foldedTagName(item.Label)]; old != "" && item.Key != old && !supplied[old] {
 			return TagCatalog{}, ErrInvalid
 		}
 		if item.Key == "" {
-			item.Key = optionKey(item.Label, "tag", taken)
+			item.Key = newTagKey(taken)
 			taken[item.Key] = true
 		}
 		// POST accepts the displayed name in either language. Each nonempty
 		// spelling must identify a single key.
-		for _, label := range []string{item.Label, item.Labels["ru"], item.Labels["en"]} {
+		for _, label := range item.names() {
 			if label == "" {
 				continue
 			}
-			name := strings.ToLower(label)
+			name := foldedTagName(label)
 			if key := names[name]; key != "" && key != item.Key {
 				return TagCatalog{}, ErrInvalid
 			}

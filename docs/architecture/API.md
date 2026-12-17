@@ -34,6 +34,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 
 | Relative paths | Use and response |
 | --- | --- |
+| `/tags` | Read the [shared tag directory](FIELD_VALUES_GO.md#system-tags). The session also supports creation and administrator edits. |
 | `/records`, `/records/{object}/schema`, `/records/{object}/capabilities`, `/expressions/functions` | Discover visible objects, field attributes, type settings, available actions and functions for [authorized queries and editors](QUERY_API_GO.md). |
 | `/records/{object}`, `/records/{object}/query`, `/search`, `/records/{object}/views` | List, filter and page authorized records, search across objects, and manage [saved views](QUERY_API_GO.md#saved-views). See [filter syntax](QUERY_FILTERS_GO.md). |
 | `/records/{object}`, `/records/{object}/{id}` and `/relations/{field}` beneath a record | Create, retrieve or edit a [record graph](RECORDS.md#editing-a-graph-in-go). Read relation members or modify an endpoint or a specific target. Respect [navigation flags](RECORDS.md#relation-labels-and-navigation) on returned labels. |

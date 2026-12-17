@@ -83,6 +83,7 @@ func TestWebContract(t *testing.T) {
 	t.Run("shared tags", func(t *testing.T) {
 		search := op("/search", "post")
 		if !strings.Contains(dump(search["requestBody"]), "TagSearch") || !strings.Contains(dump(search["requestBody"]), "RecordSearch") ||
+			schemas["PublicTagCatalog"] != nil || schemas["PublicTagSearch"] != nil || schemas["PublicTagName"] != nil ||
 			dump(schemas["TagSearch"]["properties"].(obj)["tag"]) != dump(ref("OptionKey")) ||
 			schemas["TagSearch"]["properties"].(obj)["cursor"] == nil || schemas["SearchPage"]["properties"].(obj)["nextCursor"] == nil {
 			t.Fatal("missing tag search or continuation", search)

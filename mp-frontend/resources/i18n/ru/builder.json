@@ -221,7 +221,6 @@
   "builder.tagCatalog": "Теги",
   "builder.tagCatalogHint": "У всех объектов общие теги. Изменения названия и цвета тега отобразятся во всех карточках.",
   "builder.allObjects": "Все объекты",
-  "builder.generatedKey": "При сохранении",
   "builder.tagLabelHint": "Введите название тега длиной от 1 до 128 символов.",
   "builder.duplicateTag": "Тег с таким названием уже есть.",
   "builder.saveList": "Сохранить справочник",

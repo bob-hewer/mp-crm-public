@@ -45,7 +45,7 @@ Omit both properties to leave the selection unfiltered. Supplying both, an empty
 | `contains`, `startsWith` | `contains`, `startsWith` | Case-insensitive literal text using PostgreSQL lowercasing. Percent and underscore are ordinary characters. |
 | `isNull` | `isNull` | Omit `value`. Tests for a missing scalar. Empty text is present. |
 | `oneOf`, `notOneOf` | `oneOf`, `notOneOf` | Compare one scalar to a list or collection of its own type. |
-| `contains`, `notContains` on a collection | `contains`, `notContains` | Compare whole members against one scalar. |
+| `contains`, `notContains` on a collection | `contains`, `notContains` | Compare whole members against one scalar. For [system tags](QUERY_API_GO.md#system-tag-lookup), v1 accepts name literals and the browser uses keys. |
 | `has` | `has` | Match an explicitly targeted relation by one canonical UUID string. |
 
 For a scalar, `field` names the published attribute, for example `amountValue` on a currency field. For `has`, use the logical relation field, for example `{"field":"team","op":"has","value":"16cfba19-13f1-4524-9264-0b79d2694e55"}`. Forward and inverse relations use their published storage binding. A deleted or inaccessible target row cannot establish membership. The caller must be able to read the target object. An arbitrary JSON document is opaque to this filter language.

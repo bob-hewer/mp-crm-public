@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 )
 
@@ -81,6 +83,15 @@ type QueryPage struct {
 	Items      []Row  `json:"items"`
 	NextCursor string `json:"nextCursor,omitempty"`
 	Total      *int64 `json:"total,omitempty"`
+}
+
+// Browser cards search by stored key. Integration requests use a display
+// name (including any translation), never the internal option key.
+func ValidSearchTag(tag string, byName bool) bool {
+	if !byName {
+		return fieldtypes.ValidOption(tag)
+	}
+	return strings.TrimSpace(tag) != "" && utf8.ValidString(tag) && utf8.RuneCountInString(tag) <= MaxTagLabel && !strings.ContainsRune(tag, 0)
 }
 
 type Search struct {

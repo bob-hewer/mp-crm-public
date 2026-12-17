@@ -122,20 +122,32 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 	}
 	var result records.Row
 	err := r.runMutation(ctx, p, root.Object, func(t *recordTx) error {
-		g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
+		change, err := t.acceptTagChange(root.Object, cmd)
 		if err != nil {
 			return err
 		}
-		if _, err := t.persistGraph(g); err != nil {
-			return err
-		}
-		result, err = t.readRecord(root, cmd.Version > 0)
+		result, err = t.saveChange(root, change)
 		return err
 	})
 	if err != nil {
 		return records.Row{}, err
 	}
 	return result, nil
+}
+
+func (t *recordTx) saveChange(root records.Ref, cmd records.Change) (records.Row, error) {
+	g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
+	if err != nil {
+		return records.Row{}, err
+	}
+	if _, err := t.persistGraph(g); err != nil {
+		return records.Row{}, err
+	}
+	result, err := t.readRecord(root, cmd.Version > 0)
+	if err != nil {
+		return records.Row{}, err
+	}
+	return result, t.exposeTagNames(root.Object, result)
 }
 
 const maxGraphReferences = 2048

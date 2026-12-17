@@ -105,7 +105,9 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		predicates = append(predicates, "("+stmt+")")
 	}
 	if user != nil {
+		compiler.tagNames = t.actor.KeyID != ""
 		stmt, err := compiler.node(user)
+		compiler.tagNames = false
 		if err != nil {
 			return "", err
 		}

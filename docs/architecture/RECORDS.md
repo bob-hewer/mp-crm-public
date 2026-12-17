@@ -240,7 +240,7 @@ To replace a permit from a saved vehicle, submit a single `PATCH /records/Vehicl
 }
 ```
 
-For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after generating IDs. The same body is valid for v1.
+For a Ticket with a single team, multiple [system tags](FIELD_VALUES_GO.md#system-tags) and a currency field, submit the following body to `POST /api/v1/records/Ticket` after generating record IDs. The browser endpoint uses catalog keys in the tag array.
 
 ```json
 {
@@ -250,15 +250,10 @@ For example, given a Ticket with a single team, multiple tags and a currency fie
     "budgetValue": "12345.67",
     "budgetCurrency": "RUB",
     "teamId": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b",
-    "tags": [
-      {"id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a"},
-      {"id": "f74e1602-497e-40a5-b80e-36ca481afba1"}
-    ]
+    "tags": ["Mechanical", "Urgent"]
   },
   "related": [
-    {"object": "Team", "id": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b", "values": {"name": "Workshop"}},
-    {"object": "Tag", "id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a", "values": {"name": "Mechanical"}},
-    {"object": "Tag", "id": "f74e1602-497e-40a5-b80e-36ca481afba1", "values": {"name": "Urgent"}}
+    {"object": "Team", "id": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b", "values": {"name": "Workshop"}}
   ]
 }
 ```
@@ -448,7 +443,7 @@ Choose the command according to what the sender knows.
 
 The [upsert](../../mp-backend/internal/postgres/records_upsert.go) checks the active records inside the write transaction. No match leads to creation with ordinary defaults. A single ID leads to a versioned patch of the submitted values, even when several keys match that ID. The server ignores advisory matches when deciding where to write. A matching name alone cannot update a person. Normal permissions and validation apply to the selected operation. Both return HTTP 200 with the saved record. A missing key, invalid shape, failed validation or insufficient access is an error. Retain the original event until acknowledged.
 
-The server queues an authorized submission for review if keys identify different cards, a competing key is unavailable or a nonempty phone or email differs from a nonempty value on the selected card. This includes replacing a known email with an unclaimed email from a web form. A previously empty contact can be filled. An explicit null still requests clearing the field. Omit unknown contacts. No card changes when a conflict is queued. HTTP 202 returns only `{"conflictId":"c9724653-b78b-4b89-b272-1110913c3a36"}`. This acknowledges durable intake. Do not treat it as a customer ID, retry as a new submission or wait for an automatic merge. The [replay rules](#retrying-a-mutation) apply to the receipt too.
+The server queues an authorized submission for review if keys identify different cards, a competing key is unavailable or a nonempty phone or email differs from a nonempty value on the selected card. This includes replacing a known email with an unclaimed email from a web form. A previously empty contact can be filled. An explicit null still requests clearing the field. Omit unknown contacts. A queued conflict retains the original submitted tag names for review. It changes no cards and adds no tags to the shared catalog. HTTP 202 returns only `{"conflictId":"c9724653-b78b-4b89-b272-1110913c3a36"}`. This acknowledges durable intake. Do not treat it as a customer ID, retry as a new submission or wait for an automatic merge. The [replay rules](#retrying-a-mutation) apply to the receipt too.
 
 ### Reviewing integration conflicts
 
