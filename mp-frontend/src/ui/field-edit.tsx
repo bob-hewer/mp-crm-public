@@ -16,7 +16,7 @@ type RecordEditor = {
   paused?: boolean
   checkingAccess?: boolean
   preview: (change: RelationPreview) => () => void
-  previewValues?: (values: RecordValues) => () => void
+  previewValues?: (read: () => RecordValues | undefined) => () => void
   error: string
   conflict: string
   diagnostics: (row: RecordRow) => void
@@ -244,13 +244,13 @@ export function useFieldDraft<T>(
     // Membership deltas cannot be represented by replacing a partial list.
     clearPreview()
     if (!admin && !local && record?.previewValues && options?.field && typeof writer === 'function') {
-      const prepared = prepare?.(input)
-      if (!prepared || !('issue' in prepared)) {
+      const original = baseline.current
+      releasePreview.current = record.previewValues(() => {
+        const prepared = prepare?.(input)
+        if (prepared && 'issue' in prepared) return
         const values = writer(prepared ? prepared.value : input)
-        if (hashKey([values]) !== hashKey([writer(baseline.current)])) {
-          releasePreview.current = record.previewValues(values)
-        }
-      }
+        if (hashKey([values]) !== hashKey([writer(original)])) return values
+      })
     }
     let draft = input
     const change: Change = {

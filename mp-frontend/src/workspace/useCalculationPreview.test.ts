@@ -26,6 +26,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('keeps rapid saved edits local and only encodes the latest input after the pause', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn().mockResolvedValue(response({ title: 'Latest' }))
+  vi.stubGlobal('fetch', fetch)
+  const render = vi.fn(() => useCalculationPreview(initial))
+  const { result } = renderHook(render)
+  const encode = vi.fn((qty: number) => ({ qty }))
+  const initialRenders = render.mock.calls.length
+  for (const qty of [1, 2, 3]) {
+    act(() => { result.current.previewValues!(() => encode(qty)) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  }
+  expect(render).toHaveBeenCalledTimes(initialRenders)
+  expect(encode).not.toHaveBeenCalled()
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+  expect(encode).toHaveBeenCalledExactlyOnceWith(3)
+  expect(fetch).toHaveBeenCalledOnce()
+  act(() => { result.current.previewValues!(() => encode(4))() })
+  await settle()
+  expect(encode).toHaveBeenCalledOnce()
+  expect(result.current.display(initial.record.values)).toEqual(initial.record.values)
+})
+
 it('ignores a late response to the same version and keeps the accepted row separate from preview outputs', async () => {
   vi.useFakeTimers()
   let release!: (response: Response) => void
@@ -36,11 +59,11 @@ it('ignores a late response to the same version and keeps the accepted row separ
   const display = () => result.current.display(initial.record.values)
   let cancelFirst!: () => void
   let cancelLast!: () => void
-  act(() => { cancelFirst = result.current.previewValues!({ qty: 3 }) })
+  act(() => { cancelFirst = result.current.previewValues!(() => ({ qty: 3 })) })
   await settle()
   act(() => {
-    result.current.previewValues!({ qty: 4 })
-    cancelLast = result.current.previewValues!({ qty: 5 })
+    result.current.previewValues!(() => ({ qty: 4 }))
+    cancelLast = result.current.previewValues!(() => ({ qty: 5 }))
     cancelFirst()
   })
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)

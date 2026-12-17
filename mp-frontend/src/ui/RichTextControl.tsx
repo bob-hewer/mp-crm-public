@@ -1,4 +1,5 @@
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react'
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
 import { DragHandle } from '@tiptap/extension-drag-handle-react'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { exitSuggestion } from '@tiptap/suggestion'
@@ -8,7 +9,7 @@ import {
   IconArrowBackUp, IconArrowForwardUp, IconBlockquote, IconBold, IconCode, IconGripVertical, IconH2,
   IconItalic, IconLink, IconList, IconListNumbers, IconStrikethrough, IconUnderline,
 } from '@tabler/icons-react'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl, ToggleControl } from './ActionControls'
 import type { FieldControl } from './CrmField'
 import { controlProps } from './control-appearance'
@@ -33,14 +34,14 @@ type Labels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undo
 
 type LinkAction = { label: string; prompt: string }
 
-export function Formatting({ editor, dark, t, commentLink }: {
+export const Formatting = memo(function Formatting({ editor, dark, t, commentLink }: {
   editor: Editor; dark: boolean; t: Labels; commentLink?: LinkAction
 }) {
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
       active: tools.map(([type]) => editor.isActive(type, type === 'heading' ? { level: 2 } : {})),
-      undo: editor.can().undo(), redo: editor.can().redo(),
+      undo: undoDepth(editor.state) > 0, redo: redoDepth(editor.state) > 0,
       link: editor.isActive('link'), empty: editor.state.selection.empty,
     }),
   })
@@ -79,7 +80,7 @@ export function Formatting({ editor, dark, t, commentLink }: {
       </>}
     </div>
   )
-}
+})
 
 export const documentClasses = '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:ps-5 [&_blockquote]:border-s-2 [&_blockquote]:border-accent ' +
   '[&_blockquote]:ps-2 [&_blockquote]:text-muted [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold ' +
@@ -122,26 +123,21 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
   const hoveredBlock = useRef<Element | null>(null)
   const local = useRef(value)
   const blocks = useBlockMenu(t)
-  const editor = useEditor({
-    // A lazy field can stay suspended longer than Tiptap keeps an unmounted
-    // editor alive. Create it after React commits the field to the screen.
-    immediatelyRender: false,
-    extensions: [
-      StarterKit.configure({ link: false, trailingNode: false }),
-      TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => node.textContent || t('taskList') } }),
-      blocks.extension,
-    ],
-    onBlur: ({ editor }) => {
-      if (editor.view.dom.hasAttribute('aria-activedescendant')) exitSuggestion(editor.view)
-    },
-    injectCSS: false,
-    editable: !disabled,
-    content: value.doc,
-    editorProps: { attributes: {
+  // Local drafts already live in ProseMirror. Passing each one back as new
+  // editor options would reconfigure the view on every keystroke. External
+  // document changes and Escape go through the synchronization effect below.
+  const [initialDoc] = useState(value.doc)
+  const extensions = useMemo(() => [
+    StarterKit.configure({ link: false, trailingNode: false }),
+    TaskList, TaskItem.configure({ nested: true, a11y: { checkboxLabel: node => node.textContent || t('taskList') } }),
+    blocks.extension,
+  ], [blocks.extension, t])
+  const editorProps = useMemo(() => ({
+    attributes: {
       ...blocks.attributes,
       role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', 'data-field-enter': '',
       ...(disabled && { 'aria-readonly': 'true' }),
-      ...(cardDescription && { 'data-description-text': '' }),
+      ...(cardDescription && { 'data-description-text': '', 'data-scroll-member-y': '' }),
       ...(placeholder && { 'aria-placeholder': placeholder }),
       ...(editing && { 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }),
       class: (cardDescription || fillHeight ? 'min-h-0 pe-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
@@ -149,7 +145,20 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
         (cardDescription ? 'pt-6 pb-1 select-text ' : 'py-1 ') +
         'overflow-auto ps-5 wrap-anywhere whitespace-pre-wrap outline-none ' +
         documentClasses,
-    } },
+    },
+  }), [blocks.attributes, label, disabled, cardDescription, placeholder, editing, fillHeight])
+  const editor = useEditor({
+    // A lazy field can stay suspended longer than Tiptap keeps an unmounted
+    // editor alive. Create it after React commits the field to the screen.
+    immediatelyRender: false,
+    extensions,
+    editorProps,
+    content: initialDoc,
+    onBlur: ({ editor }) => {
+      if (editor.view.dom.hasAttribute('aria-activedescendant')) exitSuggestion(editor.view)
+    },
+    injectCSS: false,
+    editable: !disabled,
     onUpdate: ({ editor }) => {
       local.current = { schemaVersion: 1, doc: editor.getJSON() }
       onValueChange(local.current)

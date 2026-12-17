@@ -1,3 +1,4 @@
+import { animate } from 'motion'
 import { useLayoutEffect, type RefObject } from 'react'
 
 type ElementRef = RefObject<HTMLDivElement | null>
@@ -30,33 +31,44 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     let before = 0
     let available = 0
     let limit = 0
-    // These constraints apply only after scrolling up at the start or
-    // skipping the text from the tabs. Otherwise only the viewport limits it.
-    let compressed = Infinity
-    let shortcut = Infinity
+    let inset = 0
+    let shortcut: { start: number; height: number } | undefined
+    let slide: { target: number; stop: () => void } | undefined
 
-    // Keep the bottom fields in place while the upper fields leave. CSS
-    // sizes short documents intrinsically, including the formatting toolbar.
     const fit = (position: number) => {
-      const capacity = available + Math.min(position, before, shortcut)
-      const next = Math.max(minimum, Math.min(capacity, compressed))
-      if (limit === next) return
-      limit = next
-      description.style.setProperty('--description-limit', next + 'px')
+      // The reading path gives the editor just the space freed by upper
+      // fields. Returning to the first field always restores the fitted size.
+      const capacity = available + Math.min(shortcut?.start ?? position, before)
+      const height = Math.max(minimum, Math.min(capacity, shortcut?.height ?? Infinity))
+      // From the tabs, hold the editor at the top until it reaches its minimum.
+      // Replace exactly the lost height above the fold so the strip travels
+      // with the scrollbar and reversing the wheel retraces the same path.
+      const offset = shortcut ? Math.min(height - minimum, Math.max(0, position - before)) : 0
+      if (inset !== offset) {
+        inset = offset
+        description.style.marginBlockStart = inset ? inset + 'px' : ''
+      }
+      if (limit !== height - inset) {
+        limit = height - inset
+        description.style.setProperty('--description-limit', limit + 'px')
+      }
     }
     const measure = () => {
       const block = main.getBoundingClientRect()
       const box = description.getBoundingClientRect()
-      before = Math.round(box.top - block.top)
+      const upper = Math.round(box.top - block.top - inset)
       const tabHeight = tabs ? tabs.offsetHeight + gap : 0
-      available = viewport.clientHeight - tabHeight - Math.round(block.height - box.height)
+      const space = viewport.clientHeight - tabHeight - Math.round(block.height - box.height - inset)
         - (description.offsetHeight - description.clientHeight)
+      // Moving the editor changes its box but not the surrounding fields.
+      if (before === upper && available === space && limit) return
+      before = upper
+      available = space
       fit(viewport.scrollTop)
     }
     const scrolled = () => {
       const position = viewport.scrollTop
-      if (position <= shortcut) shortcut = Infinity
-      if (position > 0 && shortcut === Infinity) compressed = Infinity
+      if (shortcut && !slide && position <= shortcut.start) shortcut = undefined
       fit(position)
     }
 
@@ -68,24 +80,52 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       const position = viewport.scrollTop
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientHeight
         : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(viewport).fontSize) : 1)
-      // A gesture begun on the strip can take the main block away without
-      // reading the entire document. Keep its height until it returns.
-      if (delta > 0 && tabs?.contains(event.target) && position < viewport.scrollHeight - viewport.clientHeight) {
-        shortcut = Math.min(shortcut, position)
+
+      // A first notch on the tabs reveals the sections. Keep routing the
+      // gesture to the card even when the editor moves under the pointer.
+      const enter = !shortcut && delta > 0 && tabs?.contains(event.target) && position <= before &&
+        position < viewport.scrollHeight - viewport.clientHeight
+      if (enter) shortcut = { start: position, height: description.clientHeight }
+      if (shortcut) {
+        event.preventDefault()
+        const step = Math.min(200, Math.round(viewport.clientHeight * 0.28))
+        const snapBack = delta < 0 && position + delta <= shortcut.start + step
+        // Accumulate fast wheel events without restarting the animation.
+        if (slide) {
+          if (slide.target === shortcut.start && delta < 0) return
+          if (slide.target > shortcut.start && delta > 0) {
+            slide.target += delta
+            return
+          }
+          slide.stop()
+          slide = undefined
+        }
+        const target = snapBack ? shortcut.start : position + (enter ? Math.max(delta, step) : delta)
+        if ((!enter && !snapBack) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          viewport.scrollTop = target
+          scrolled()
+          return
+        }
+        const motion = animate(0, 1, {
+          duration: 0.16, ease: 'easeOut',
+          onUpdate(progress) {
+            if (!slide) return
+            viewport.scrollTop = position + (slide.target - position) * progress
+            fit(viewport.scrollTop)
+          },
+          onComplete() {
+            slide = undefined
+            scrolled()
+          },
+        })
+        slide = { target, stop: () => motion.stop() }
         return
       }
-      if (position > shortcut || (position > before && delta > 0)) {
+      if (position > before && delta > 0) {
         if (text.contains(event.target)) {
           event.preventDefault()
           viewport.scrollBy(0, delta)
         }
-        return
-      }
-      if (delta < 0 && position === 0 && text.scrollTop === 0) {
-        if (description.clientHeight <= minimum) return
-        event.preventDefault()
-        compressed = Math.max(minimum, description.clientHeight + delta)
-        fit(0)
         return
       }
       if (text.scrollHeight <= text.clientHeight && !text.scrollTop) return
@@ -93,13 +133,6 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
       // Spend the same delta across boundaries. Large wheel steps and
       // trackpad momentum can cross several stages in one event.
       let remaining = delta
-      if (remaining > 0 && compressed < Infinity) {
-        const increase = Math.min(remaining, Math.max(0, available - compressed), text.scrollHeight - text.clientHeight)
-        compressed += increase
-        remaining -= increase
-        if (remaining || compressed >= available) compressed = Infinity
-        fit(0)
-      }
       const approach = remaining > 0 ? Math.min(remaining, Math.max(0, before - position))
         : Math.max(remaining, Math.min(0, before - position))
       if (approach) {
@@ -117,13 +150,17 @@ export function useDescriptionScroll({ view, area, strip, gap, minimum }: Scroll
     measure()
     const observer = new ResizeObserver(measure)
     for (const element of [viewport, main, description, tabs]) if (element) observer.observe(element)
+    viewport.dataset.scrollGroupY = ''
     viewport.addEventListener('scroll', scrolled)
     viewport.addEventListener('wheel', wheel, { passive: false })
     return () => {
+      slide?.stop()
       observer.disconnect()
+      delete viewport.dataset.scrollGroupY
       viewport.removeEventListener('scroll', scrolled)
       viewport.removeEventListener('wheel', wheel)
       description.style.removeProperty('--description-limit')
+      description.style.removeProperty('margin-block-start')
     }
   }, [view, area, strip, gap, minimum])
 }

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { recordDraft, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import type { Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
+
+const previewDelay = 200
 
 const validation = recordDraft.pick({ preview: true }).extend({
   schemaRevision: z.string(),
@@ -23,10 +25,23 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
   const outputs = useMemo(() => Object.values(schema.fields).flatMap(field =>
     field.calculated ? field.attributes.map(attribute => attribute.key) : []), [schema.fields])
   const [input, stage] = useState<RecordValues>()
-  const previewValues = useCallback((values: RecordValues) => {
-    stage(values)
-    // The previous field can blur after the next one has already staged input.
-    return () => stage(current => current === values ? undefined : current)
+  // A saved editor owns its draft. Keep rapid edits out of card state and
+  // serialize only the latest one after the preview delay. Clear the previous
+  // result immediately so a superseded request cannot replace newer input.
+  const pending = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(pending.current), [])
+  const previewValues = useCallback((read: () => RecordValues | undefined) => {
+    clearTimeout(pending.current)
+    stage(undefined)
+    const timer = setTimeout(() => stage(read()), previewDelay)
+    pending.current = timer
+    return () => {
+      // The previous field can blur after the next one has staged input.
+      if (pending.current !== timer) return
+      clearTimeout(timer)
+      pending.current = undefined
+      stage(undefined)
+    }
   }, [])
   const values = draft ? edits : input
   const attempt = useMemo(() => {
@@ -43,7 +58,7 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
     if (!attempt) return
     const controller = new AbortController()
     const { signal } = controller
-    const timer = setTimeout(async () => {
+    const validate = async () => {
       try {
         const { path, body, id } = attempt
         const response = validation.parse(await request(path, { method: 'POST', body, csrfToken }, signal))
@@ -54,7 +69,10 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
       } catch {
         // A preview never authorizes or blocks a write. Submission owns errors.
       }
-    }, 200)
+    }
+    // Creation drafts already hold their edits in the form for submission.
+    const timer = attempt.body.revision !== undefined ? setTimeout(validate, previewDelay) : undefined
+    if (!timer) void validate()
     return () => { clearTimeout(timer); controller.abort() }
   }, [attempt, csrfToken, schema])
 
