@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import type { RecordProjection } from '../records'
-import { initialCardLayout } from '../ui/card/card-layout'
 import { useFieldDraft } from '../ui/field-edit'
 import type { FieldControl } from '../ui/CrmField'
 import { lazy, Suspense } from 'react'
@@ -35,9 +34,7 @@ export function RecordDocument({ field, name, row, mode, onChange, control, card
   const encode = (value: RichTextValue) => ({ [key]: z.json().parse(value) })
   const [value, change] = useFieldDraft(() => read(row), encode, read, undefined,
     { field: name, local: mode !== 'saved' ? { row, onChange: next => onChange?.(encode(next)) } : undefined })
-  const editor = <Suspense fallback={<div className="min-h-control-md" aria-busy="true" />}>
-    <RichTextControl {...control} cardDescription={cardDescription} fillHeight={cardDescription} t={t} value={value} onValueChange={change} />
+  return <Suspense fallback={<div className={cardDescription ? 'h-(--description-min)' : 'min-h-control-md'} aria-busy="true" />}>
+    <RichTextControl {...control} cardDescription={cardDescription} t={t} value={value} onValueChange={change} />
   </Suspense>
-  // Reserve the writing area while the editor loads and when its toolbar opens.
-  return cardDescription ? <div style={{ height: initialCardLayout.editorHeight }}>{editor}</div> : editor
 }

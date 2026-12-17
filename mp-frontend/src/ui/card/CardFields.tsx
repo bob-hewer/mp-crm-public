@@ -49,13 +49,9 @@ export function CardTitle({ priority, layout, t, dark, value, onChange }: ValueP
   )
 }
 
-function TextEditor({ control, value, onChange, t, layout }: ValueProps<RichTextValue> & { control: FieldControl }) {
+function TextEditor({ control, value, onChange, t }: ValueProps<RichTextValue> & { control: FieldControl }) {
   const change = useCardEdit(value, onChange)
-  return (
-    <div style={{ height: layout.editorHeight }}>
-      <RichTextControl {...control} t={t} value={value} onValueChange={change} fillHeight cardDescription />
-    </div>
-  )
+  return <RichTextControl {...control} t={t} value={value} onValueChange={change} cardDescription />
 }
 
 export function CardEditor(props: ValueProps<RichTextValue>) {

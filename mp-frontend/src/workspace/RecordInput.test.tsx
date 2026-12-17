@@ -158,7 +158,7 @@ it('preserves readable formatting without exposing edits when description is loc
   expect(screen.queryByRole('button')).toBeNull()
   rerender(<RecordInput {...props} name="description" field={description}
     row={{ ...row, values: { body: marked('link') } }} mode="saved" cardDescription />)
-  expect(screen.getByText('Locked')).toBeVisible()
+  expect(screen.getByText('Locked').closest('[data-description-text]')).toBeVisible()
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 

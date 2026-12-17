@@ -141,9 +141,11 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       ...blocks.attributes,
       role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', 'data-field-enter': '',
       ...(disabled && { 'aria-readonly': 'true' }),
+      ...(cardDescription && { 'data-description-text': '' }),
       ...(placeholder && { 'aria-placeholder': placeholder }),
       ...(editing && { 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }),
-      class: (fillHeight ? 'h-full min-h-0 pe-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
+      class: (cardDescription || fillHeight ? 'min-h-0 pe-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
+        (cardDescription ? 'flex-auto ' : fillHeight ? 'h-full ' : '') +
         (cardDescription ? 'pt-6 pb-1 select-text ' : 'py-1 ') +
         'overflow-auto ps-5 wrap-anywhere whitespace-pre-wrap outline-none ' +
         documentClasses,
@@ -178,13 +180,15 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
     // Escape restores the field baseline without re-staging the canceled edit.
     editor.commands.setContent(value.doc, { emitUpdate: false })
   }, [editor, value])
+  const height = cardDescription ? 'relative min-h-(--description-min) max-h-(--description-limit)' : fillHeight ? 'h-full! min-h-0!' : 'h-auto!'
+  const viewport = cardDescription ? 'flex min-h-0 flex-auto flex-col overflow-clip' : fillHeight ? 'h-full flex-1 overflow-hidden' : 'flex-1 overflow-hidden'
   return (
-    <div className={`${frame?.className ?? 'flex text-content'} ${fillHeight ? 'h-full! min-h-0!' : 'h-auto!'} w-full min-w-0 flex-col items-stretch! gap-0!`}
+    <div className={`${frame?.className ?? 'flex text-content'} ${height} w-full min-w-0 flex-col items-stretch! gap-0!`}
       data-disabled={disabled ? '' : undefined} style={frame?.style}>
       {/* TaskItem renders native checkboxes inside the editable document. */}
       <fieldset disabled={disabled} onScrollCapture={hideHandle} onMouseLeave={hideHandle}
-        className={`flex min-w-0 items-start ${fillHeight ? 'min-h-0 flex-1' : ''} ${cardDescription ? 'relative' : ''}`}>
-        <EditorContent editor={editor} className={`relative min-w-0 flex-1 overflow-hidden ${fillHeight ? 'h-full' : ''}`} />
+        className={cardDescription ? 'contents' : `flex min-w-0 items-start ${fillHeight ? 'min-h-0 flex-1' : ''}`}>
+        <EditorContent editor={editor} className={`relative min-w-0 ${viewport}`} />
         {placeholder && content?.blank && <span aria-hidden className="pointer-events-none absolute start-5 top-6 text-muted/70">
           {placeholder}
         </span>}

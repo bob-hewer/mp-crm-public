@@ -26,7 +26,7 @@ import { useCardLabels, type CardLabels } from './card-labels'
 import type { CardLayout } from './card-layout'
 import { CardSection as Section } from './CardSection'
 
-type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'tasksTab' | 'historyTab' | 'tagHeight'>
+type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'editorHeight' | 'tabTone' | 'tasksTab' | 'historyTab' | 'tagHeight'>
 
 export type CardBodyValue = {
   owner: string | null

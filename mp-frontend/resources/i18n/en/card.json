@@ -48,7 +48,7 @@
   "rowHeight": "Row height, px",
   "labelWidth": "Label width, px",
   "sectionHeight": "Section heading height, px",
-  "editorHeight": "Editor height, px",
+  "editorHeight": "Minimum editor height, px",
   "modal": "Open in dialog",
   "grid": "Show four columns",
   "horizontal": "Left and right arrows",

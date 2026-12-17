@@ -26,7 +26,7 @@ export const cardMetrics = {
   rowHeight: [32, 24, 56],
   labelWidth: [160, 64, 280],
   sectionHeight: [36, 28, 64],
-  editorHeight: [200, 112, 320],
+  editorHeight: [150, 150, 320],
 } as const
 
 export type Metric = keyof typeof cardMetrics

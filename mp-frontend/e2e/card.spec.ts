@@ -191,7 +191,7 @@ test('shows enum pills, multi-select tags, editor tools and stage controls', asy
   await expect(tools).toBeVisible()
   await page.getByRole('tab', { name: 'Блоки' }).click()
   await expect(tools).toHaveCount(0)
-  const height = page.getByRole('slider', { name: 'Высота редактора, px' })
+  const height = page.getByRole('slider', { name: 'Минимальная высота редактора, px' })
   await height.press('Home')
   const description = main.locator('[data-card-description]')
   const editor = description.getByRole('textbox')

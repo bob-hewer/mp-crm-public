@@ -95,6 +95,9 @@ export function RecordInput(props: RecordInputProps) {
     table || props.relationView === 'rows' && ['many', 'parents'].includes(field.relation ?? ''))
   function readOnly() {
     const text = display(field, row.values, name)
+    if (description) return <div data-description-text="" className="min-h-(--description-min) max-h-(--description-limit) overflow-y-auto">
+      <CrmValue {...shared} value={text} />
+    </div>
     if (kind === 'url') return <CrmValue {...shared} value={urlLink(text) ?? text} copyText={text} />
     const raw = row.values[name]
     const contact = kind === 'contact' && readContact(field, row.values)

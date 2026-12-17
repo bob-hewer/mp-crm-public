@@ -208,7 +208,9 @@ The rich text field keeps its background on hover. The empty description mention
 
 The **Description** switch in object settings adds a [record description](architecture/GO_METADATA.md#record-description). It must create a stored `rich_text` field under the reserved key `description`. Users cannot add this key in the field manager. Turning the switch off must preserve existing values. Tasks include the field by default.
 
-The main card block must show the description above the tag row as an untitled writing area between two horizontal dividers. Its default height is 200 pixels. An authorized user can type on the first click. The editor stays in place while administrators move other fields above or below it.
+The main card block must show the description above the tag row as an untitled writing area between two horizontal dividers. The editor starts at a minimum height of 150 pixels and grows with its contents. It reserves space for the fields below it, the tabs and the docked discussion when space permits. An authorized user can type on the first click. The editor stays in place while administrators move other fields above or below it.
+
+Scrolling down over a long description or the fields above it must first let the editor grow into the space vacated by those fields. Scrolling then advances the text and finally reveals the sections below the tabs. Scrolling back reverses this sequence and allows the editor to shrink to its minimum. Scrolling down over the tabs must reach the sections directly. The tabs must stay visible below the card title while their sections scroll.
 
 The field manager must offer [Checklist](architecture/FIELD_VALUES_GO.md#factory-types) as a distinct ordered collection. Enter in the bottom input adds an item and keeps focus there. Readers with edit access can toggle individual items directly in card view. A completed item uses a gray checkbox and gray struck-through text. Checklist rows have no copy action. The [primary checklist](architecture/LAYOUTS.md#card-document) has no visible heading and appears directly above the description. An empty editable checklist offers the first input immediately.
 

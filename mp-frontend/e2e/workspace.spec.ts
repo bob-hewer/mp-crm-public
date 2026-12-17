@@ -5062,7 +5062,7 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   await expect(strip.locator('[aria-current=step]')).toHaveText('work')
 })
 
-async function cardWithDescription(page: Page) {
+async function cardWithDescription(page: Page, paragraphs = 0) {
   const base = await useHeadline(page)
   const model = { ...base, descriptionField: 'description', tagField: 'tags', fields: { ...base.fields,
     checklist: { type: 'checklist', component: 'checklist', multiple: true, create: true, update: true,
@@ -5077,7 +5077,10 @@ async function cardWithDescription(page: Page) {
     tags: { type: 'multi_enum', multiple: true, create: true, update: true,
       attributes: [{ key: 'tags', role: 'value', kind: 'json', sortable: false }] },
   } }
-  const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', checklist: [], description: null, tags: [] } }
+  const description = paragraphs ? { schemaVersion: 1, doc: { type: 'doc',
+    content: Array.from({ length: paragraphs }, (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: 'Line ' + (i + 1) }] })),
+  } } : null
+  const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', checklist: [], description, tags: [] } }
   await page.routeWebSocket('**/api/web/live', socket => {
     let count = 0
     socket.onMessage(message => {
@@ -5087,6 +5090,16 @@ async function cardWithDescription(page: Page) {
     })
   })
   let layout: object | undefined
+  if (paragraphs) {
+    // Keep enough content below the tabs to scroll past the first section.
+    const sections = Array.from({ length: 14 }, (_, i) => ({ title: i ? 'Section ' + i : '', columns: 1 }))
+    layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
+      title: 'Main', sections, groups: sections.map((_, section) => ({
+        section, title: '', widget: 'fields', style: section ? 'tile' : 'linear', labelWidth: 160, width: 'full',
+        rows: section ? [['stage']] : [['name'], ['stage']],
+      })),
+    }] }
+  }
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
   await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [] } }))
   await page.route('**/api/web/records/Order/layouts/compact', route => {
@@ -5170,7 +5183,7 @@ test('fixed card description edits on the first click and lets fields cross the 
   await expect(area.getByText('Description', { exact: true })).toHaveCount(0)
   await expect(area).toHaveCSS('border-top-width', '1px')
   await expect(area).toHaveCSS('border-bottom-width', '1px')
-  expect((await area.boundingBox())!.height).toBe(202)
+  expect((await area.boundingBox())!.height).toBe(152)
   expect(await order()).toEqual(['name', 'stage', 'checklist', 'description', 'tags'])
   await editor.click()
   await expect(area.getByRole('group', { name: 'Formatting' })).toBeVisible()
@@ -5205,4 +5218,139 @@ test('fixed card description edits on the first click and lets fields cross the 
   await page.reload()
   await expect(paragraphs).toHaveText(['Second block', 'First block'])
   expect(await order()).toEqual(['stage', 'checklist', 'description', 'name', 'tags'])
+})
+
+test('card description grows with typed content and shrinks after clearing it', async ({ page }) => {
+  const { main } = await cardWithDescription(page)
+  const area = main.locator('[data-card-description]')
+  const editor = area.getByRole('textbox')
+  const height = () => area.evaluate(el => el.clientHeight)
+  await editor.click()
+  await expect.poll(height).toBe(150)
+  await page.keyboard.insertText('Description with wrapped text. '.repeat(100))
+  await expect.poll(height).toBeGreaterThan(150)
+  await expect.poll(() => editor.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await editor.press('Control+a')
+  await editor.press('Backspace')
+  await expect.poll(height).toBe(150)
+})
+
+test('long card description scrolls from fields through text to sticky tabs and skips text from tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { card, main } = await cardWithDescription(page, 75)
+  const area = main.locator('[data-card-description]')
+  await expect(area.getByRole('textbox').locator(':scope > p')).toHaveCount(75)
+  await expect(card.getByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  await expect(card.getByRole('tab', { name: 'Main', exact: true })).toBeInViewport()
+  await expect(card.locator('[data-layout-section="1"]')).toBeAttached()
+  await page.evaluate(() => document.fonts.ready)
+
+  // Measure the text relative to the editor so that moving the whole block
+  // cannot masquerade as reading the text inside it.
+  const measure = () => card.evaluate(root => {
+    const box = (selector: string) => root.querySelector(selector)!.getBoundingClientRect()
+    const area = box('[data-card-description]')
+    const first = box('[data-card-description] [role=textbox] > p:first-of-type')
+    const last = box('[data-card-description] [role=textbox] > p:last-of-type')
+    return {
+      top: box('[data-card-body]').top, field: box('[data-card-block=main] [data-placement=name]').top,
+      editor: area.top, height: area.height, first: first.top - area.top, last: last.bottom - area.bottom,
+      tags: box('[data-card-tags]').top, tabs: box('[role=tablist]').top, chat: box('[data-card-block=comments]').top,
+      section: box('[data-layout-section="1"]').top,
+    }
+  })
+  const start = await measure()
+  const fixed = { tags: start.tags, tabs: start.tabs, chat: start.chat }
+  const step = Math.floor((start.editor - start.top) / 2)
+  expect(start.height).toBeGreaterThan(200)
+  expect(start.last).toBeGreaterThan(start.height)
+  expect(start.tabs).toBeGreaterThan(start.tags)
+  expect(start.tabs).toBeLessThan(start.chat)
+
+  // The checklist moves out from under a stationary pointer. The editor
+  // grows upwards first, leaving its first paragraph at the beginning.
+  const entry = (await main.getByPlaceholder('Add an item').boundingBox())!
+  const point = { x: entry.x + entry.width / 2, y: entry.y + entry.height / 2 }
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, step)
+  await expect.poll(async () => (await measure()).height).toBeGreaterThan(start.height)
+  const growing = await measure()
+  expect(growing.field).toBeLessThan(start.field)
+  expect(growing).toMatchObject({ ...fixed, first: start.first })
+  expect(await area.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), point)).toBe(true)
+
+  await page.mouse.wheel(0, step * 3)
+  await expect.poll(async () => (await measure()).first).toBeLessThan(0)
+  const reading = await measure()
+  expect(reading).toMatchObject(fixed)
+  expect(reading.height).toBeGreaterThan(growing.height)
+  expect(reading.editor).toBeLessThanOrEqual(start.top + 6)
+  await page.mouse.wheel(0, Math.floor(reading.last / 2))
+  await expect.poll(async () => (await measure()).last).toBeLessThan(reading.last)
+  const middle = await measure()
+  expect(middle).toMatchObject({ ...fixed, height: reading.height })
+  expect(middle.last).toBeGreaterThan(0)
+
+  const comment = card.getByRole('textbox', { name: 'Record comment' })
+  await comment.click()
+  await expect.poll(async () => (await measure()).chat).toBeLessThan(start.chat)
+  const writing = await measure()
+  expect(writing.first).toBe(middle.first)
+  expect(writing.height).toBe(middle.height - (middle.chat - writing.chat))
+  await comment.blur()
+  await expect.poll(measure).toEqual(middle)
+  await page.mouse.move(point.x, point.y)
+
+  // Crossing the end of the document moves the entire main block. Reverse
+  // the wheel to return it before scrolling the text back to the start.
+  await page.mouse.wheel(0, Math.ceil(middle.last + step * 2))
+  await expect.poll(async () => (await measure()).tabs).toBeLessThan(start.tabs)
+  const sections = await measure()
+  expect(sections.last).toBeLessThanOrEqual(0)
+  expect(sections.chat).toBe(start.chat)
+  await page.mouse.wheel(0, -step)
+  await expect.poll(async () => (await measure()).tabs).toBeGreaterThan(sections.tabs)
+  expect((await measure()).first).toBe(sections.first)
+  await page.mouse.wheel(0, -step * 3)
+  await expect.poll(async () => (await measure()).first).toBeGreaterThan(sections.first)
+  const returning = await measure()
+  expect(returning).toMatchObject({ ...fixed, height: reading.height })
+  expect(returning.first).toBeLessThan(0)
+  await page.mouse.wheel(0, -Math.ceil(start.first - returning.first + start.editor - start.top + step))
+  await expect.poll(measure).toEqual(start)
+
+  await page.setViewportSize({ width: 1440, height: 770 })
+  await expect.poll(async () => (await measure()).height).toBe(start.height - 130)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect.poll(measure).toEqual(start)
+
+  // Scrolling over the tab bar is a shortcut to the sections. The pointer
+  // stays in place as the sections pass beneath it and the tabs stick.
+  await card.getByRole('tab', { name: 'Main', exact: true }).hover()
+  await page.mouse.wheel(0, step)
+  await expect.poll(async () => (await measure()).tabs).toBeLessThan(start.tabs)
+  expect((await measure()).first).toBe(start.first)
+  await page.mouse.wheel(0, Math.ceil(start.tabs - start.top))
+  await expect.poll(async () => (await measure()).tabs).toBeLessThanOrEqual(start.top + 6)
+  const pinned = await measure()
+  await page.mouse.wheel(0, step)
+  await expect.poll(async () => (await measure()).section).toBeLessThan(pinned.section)
+  expect(await measure()).toMatchObject({ tabs: pinned.tabs, chat: start.chat, first: start.first })
+  await page.mouse.wheel(0, -3000)
+  await expect.poll(measure).toEqual(start)
+
+  // A deliberately compressed editor stays small on the same shortcut.
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, -start.height)
+  await expect.poll(async () => (await measure()).height).toBe(152)
+  const compact = await measure()
+  await card.getByRole('tab', { name: 'Main', exact: true }).hover()
+  await page.mouse.wheel(0, step)
+  await expect.poll(async () => (await measure()).tabs).toBeLessThan(compact.tabs)
+  expect((await measure()).height).toBe(compact.height)
+  await page.mouse.wheel(0, -step)
+  await expect.poll(measure).toEqual(compact)
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, start.height - compact.height)
+  await expect.poll(measure).toEqual(start)
 })
