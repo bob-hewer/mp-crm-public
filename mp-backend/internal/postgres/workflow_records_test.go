@@ -232,6 +232,79 @@ func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
 	}
 }
 
+func TestWorkflowTaskMoveInlineResolvesPlacement(t *testing.T) {
+	ctx := t.Context()
+	f := workflowDB(t)
+	makeRow := func(obj string, values map[string]any) records.Row {
+		t.Helper()
+		return fCreate(t, f.RecordRepository, f.admin, obj, values)
+	}
+	from := makeRow("TaskBoard", map[string]any{"name": "Planning"})
+	to := makeRow("TaskBoard", map[string]any{"name": "Support", "requireOutcome": true})
+	firstList := makeRow("TaskList", map[string]any{"name": "Ideas", "boardId": from.ID})
+	lastList := makeRow("TaskList", map[string]any{"name": "Resolved", "boardId": to.ID})
+	firstType := makeRow("TaskType", map[string]any{"name": "Note", "boardId": from.ID})
+	lastType := makeRow("TaskType", map[string]any{"name": "Incident", "boardId": to.ID})
+	firstStage := makeRow("TaskStage", map[string]any{"name": "New", "boardId": from.ID})
+	lastStage := makeRow("TaskStage", map[string]any{"name": "Closed", "boardId": to.ID, "outcome": "completed"})
+	task := makeRow("Task", map[string]any{"name": "Check invoice", "boardId": from.ID,
+		"listId": firstList.ID, "taskTypeId": firstType.ID, "stageId": firstStage.ID})
+	f.publish("route", fmt.Sprintf(`{"label":"Route task","object":"Task","scope":"record","placements":["button"],"start":"move","nodes":{
+	"move":{"kind":"command","label":"Hand over","delivery":"inline","commands":[{"op":"update","object":"Task","id":{"ref":"context.id"},
+	"version":{"ref":"context.version"},"values":{"boardId":{"literal":"%s"},"stageId":{"literal":"%s"},"status":{"literal":"open"}}}]}}}`, to.ID, firstStage.ID))
+	if actions, err := f.WorkflowActions(ctx, f.admin); err != nil || len(actions) != 1 || !actions[0].Inline {
+		t.Fatal("launcher must watch for an inline prompt", actions, err)
+	}
+	receipt, err := f.StartWorkflow(ctx, f.admin, "route", "run", wf.Input{ID: task.ID}, "route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string][2]string{
+		"listId": {firstList.ID, lastList.ID}, "taskTypeId": {firstType.ID, lastType.ID},
+		"stageId": {firstStage.ID, lastStage.ID}, "outcome": {" ", "Resolved"},
+	}
+	for len(answers) > 0 {
+		f.drain()
+		run := f.run(receipt.ID)
+		if run.Status != "waiting" || run.TaskMove == nil || run.Assignee != f.admin.SubjectID || run.Delivery != "inline" || run.Root != run.ID {
+			t.Fatal("expected a direct prompt", run)
+		}
+		field := run.TaskMove.Field
+		options, ok := answers[field]
+		if !ok || field != "outcome" && run.TaskMove.BoardID != to.ID {
+			t.Fatal("repeated or misdirected prompt", run.TaskMove)
+		}
+		if row, err := f.Get(ctx, f.admin, "Task", task.ID); err != nil || row.Version != task.Version || row.Values["boardId"] != from.ID {
+			t.Fatal("partial move before final response", row, err)
+		}
+		answer := func(value string) error {
+			return f.RespondWorkflow(ctx, f.admin, run.ID, "answer", wf.Answer{Node: run.Node, Values: map[string]any{field: value}})
+		}
+		if err := answer(options[0]); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("accepted invalid answer", field, err)
+		}
+		inbox, err := f.WorkflowInbox(ctx, f.admin)
+		if err != nil || len(inbox) != 1 || inbox[0].TaskMove == nil || *inbox[0].TaskMove != *run.TaskMove ||
+			inbox[0].Root != receipt.ID || inbox[0].Delivery != "inline" {
+			t.Fatal("cannot reopen the same prompt after an invalid answer", inbox, err)
+		}
+		if err := answer(options[1]); err != nil {
+			t.Fatal(field, err)
+		}
+		delete(answers, field)
+	}
+	f.drain()
+	if run := f.run(receipt.ID); run.Status != "completed" || run.TaskMove != nil {
+		t.Fatal(run)
+	}
+	row, err := f.Get(ctx, f.admin, "Task", task.ID)
+	if err != nil || row.Version != task.Version+1 || row.Values["boardId"] != to.ID ||
+		row.Values["listId"] != lastList.ID || row.Values["stageId"] != lastStage.ID || row.Values["taskTypeId"] != lastType.ID ||
+		row.Values["status"] != "completed" || row.Values["outcome"] != "Resolved" {
+		t.Fatal("expected one complete move", row, err)
+	}
+}
+
 func TestWorkflowReadRelationColumns(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{

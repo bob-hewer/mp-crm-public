@@ -342,6 +342,16 @@
         "properties": {
           "revision": {
             "$ref": "#/components/schemas/DraftRevision"
+          },
+          "taskContext": {
+            "type": "object",
+            "description": "Only for a Task draft created from a CRM card. Attach the task to that card in the same transaction.",
+            "additionalProperties": false,
+            "required": ["object", "id"],
+            "properties": {
+              "object": {"type": "string", "minLength": 1},
+              "id": {"$ref": "#/components/schemas/RecordId"}
+            }
           }
         }
       },

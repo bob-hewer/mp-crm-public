@@ -1,0 +1,33 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": false,
+    "serviceOnly": true,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": false
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "board": {
+      "visible": true,
+      "open": false
+    },
+    "outcome": {
+      "visible": true,
+      "open": false
+    },
+    "position": {
+      "visible": true,
+      "open": false
+    }
+  }
+}

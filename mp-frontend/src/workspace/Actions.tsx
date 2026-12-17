@@ -12,7 +12,8 @@ import { feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
-import { buttonSchema, parameters, scopes, taskSchema, workflowKey as name } from './workflow-model'
+import { buttonSchema, kinds, parameters, scopes, taskSchema, workflowKey as name } from './workflow-model'
+import { parameterTitle } from './workflow-labels'
 import { ActionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
@@ -25,17 +26,26 @@ export const actionSchema = receipt.extend({
 })
 export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
+  recordLabel: z.string().optional(), processLabel: z.string().optional(),
+  nodeLabel: z.string().optional(), nodeKind: z.string().optional(),
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
-  taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId', 'resourceId']), boardId: z.guid().optional() }).optional(),
+  taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId', 'listId', 'stageId', 'resourceId']), boardId: z.guid().optional() }).optional(),
   form: parameters.optional(), task: taskSchema.optional(), approval: z.boolean().optional(), parent: z.guid().optional(),
 })
 type Action = z.infer<typeof actionSchema>
 type Task = z.infer<typeof runSchema>
+export function workflowNodeTitle(step: Pick<Task, 'nodeLabel' | 'nodeKind'>, w: (key: string) => string) {
+  return step.nodeLabel?.trim() || w(kinds.find(kind => kind === step.nodeKind) ?? 'historyStep')
+}
+
 export function workflowTaskTitle(task: Task, w: (key: string) => string) {
-  if (task.taskMove?.field === 'resourceId') return w('taskMoveBook')
-  if (task.taskMove) return w(task.taskMove.field === 'outcome' ? 'taskMoveComplete' : 'taskMoveChangeType')
-  return task.task?.title
+  if (task.taskMove) return w({
+    resourceId: 'taskMoveBook', outcome: 'taskMoveComplete', taskTypeId: 'taskMoveChangeType',
+    listId: 'historyMoveList', stageId: 'historyMoveStage',
+  }[task.taskMove.field])
+  const step = task.nodeLabel || task.nodeKind ? workflowNodeTitle(task, w) : w(task.approval ? 'approval' : 'form')
+  return task.task?.title?.trim() || [task.processLabel, step].filter(Boolean).join(' · ')
 }
 
 export type WorkflowSelection = { title: string } & ({ task: Task } | { action: z.infer<typeof actionSchema> })
@@ -133,14 +143,14 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
   return {
     canSelect: available.some(item => item.scope !== 'object'),
     rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item => {
-      const title = item.button?.label || item.label || item.key
+      const title = item.button?.label || item.label || i18n._('workflows.action')
       return { id: 'action-' + item.key, label: title, icon: <ActionIcon button={item.button} />, disabled: !ready || direct.busy,
         onClick: () => direct.launch(item, id, () => pick({ title, action: item, ids: [id] })) }
     }) : undefined,
     buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
       className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
       {visible.map(item => {
-        const title = item.button?.label || item.label || item.key
+        const title = item.button?.label || item.label || i18n._('workflows.action')
         return <LaunchButton key={item.key} dark={dark} label={title} button={item.button} disabled={disabled || direct.busy}
           onClick={() => {
             const ids = checked && Array.from(checked.keys())
@@ -176,6 +186,7 @@ export function useWorkflowInbox(enabled: boolean) {
 // Only an explicitly launched process with an inline form opens a short
 // observation window. Longer waits remain available in the regular inbox.
 function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csrfToken'> & { root: string; close: () => void }) {
+  const { i18n, t, action, problem } = useLabels(dark)
   const subject = useSubject()
   const [generation, resume] = useState(0)
   const inbox = useQuery({
@@ -191,9 +202,13 @@ function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csr
       query.state.dataUpdateCount >= 30 ? false : 1500,
     refetchOnWindowFocus: false,
   })
+  if (inbox.error) return <>
+    <Alert dark={dark} tone="error" title={problem(inbox.error)} />
+    <ButtonControl label={t('retry')} appearance={action} disabled={inbox.isFetching} onClick={() => void inbox.refetch()} />
+  </>
   const task = inbox.data?.task
   return task && <WorkflowDialog key={generation} dark={dark} csrfToken={csrfToken} close={close}
-    picked={{ title: task.task?.title || task.node, task }} onAnswer={() => resume(value => value + 1)} />
+    picked={{ title: workflowTaskTitle(task, key => i18n._('workflows.' + key)), task }} onAnswer={() => resume(value => value + 1)} />
 }
 
 export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
@@ -202,6 +217,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
   const { t, i18n, input, primary, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const text = (key: string) => i18n._('flow.' + key)
+  const w = (key: string) => i18n._('workflows.' + key)
   const task = 'task' in picked ? picked.task : undefined
   const action = 'action' in picked ? picked.action : undefined
   const approval = task?.approval === true && task.form?.approved?.kind === 'boolean'
@@ -255,7 +271,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
           if (field.required) issues[name] = i18n._('auth.required')
           continue
         }
-        const parsed = readWorkflowValue(field, value, timeZone, feedback)
+        const parsed = readWorkflowValue(field, value, timeZone, feedback, w)
         if (parsed.issue) issues[name] = parsed.issue
         else values[name] = parsed.value
       }
@@ -304,13 +320,15 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full grid-cols-1 gap-4 p-4">
         <h2 className="font-semibold wrap-anywhere">{picked.title}</h2>
+        {task?.taskMove && task.recordLabel && !answered &&
+          <p className="text-sm text-muted wrap-anywhere">{task.recordLabel}</p>}
         {task?.task?.description && !answered &&
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
           started ? <>
-            <Alert tone="success" dark={dark} title={text('started')} description={started} />
+            <Alert tone="success" dark={dark} title={text('started')} />
             {action?.inline && <InlineForms dark={dark} csrfToken={csrfToken} root={started} close={close} />}
-            {state && <p role="status">{text(state)} · {status.data?.node}</p>}
+            {state && status.data && <p role="status">{text(state)} · {workflowNodeTitle(status.data, w)}</p>}
             <ButtonControl label={text('status')} appearance={dialogSecondary(dark)} disabled={pending || status.isFetching}
               onClick={() => { control.reset(); void status.refetch() }} />
             {state === 'failed' && !controlDenied(control.error) && <ButtonControl label={text('retry')} appearance={main} disabled={pending || status.isFetching}
@@ -331,8 +349,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
               const label = task?.taskMove?.field === 'resourceId'
                 ? i18n._(name === 'resourceId' ? 'workflows.taskMovePerson' : name === 'start' ? 'workflows.taskMoveStart' : 'workflows.taskMoveEnd')
                 : task?.taskMove?.field === name
-                ? i18n._(name === 'outcome' ? 'workflows.taskMoveOutcome' : 'workflows.taskMoveType')
-                : field.label || (approval && name === 'comment' ? i18n._('workflows.approvalComment') : name)
+                ? w({ outcome: 'taskMoveOutcome', taskTypeId: 'taskMoveType', stageId: 'targetStage', listId: 'targetList' }[task.taskMove.field])
+                : approval && name === 'comment' ? w('approvalComment') : parameterTitle(name, field, w)
               function invalidate() {
                 setIssues(previous => ({ ...previous, [name]: '' }))
                 setValidated(undefined)
@@ -351,7 +369,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
               if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
                 disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
               const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
-                taskTypeBoard={task?.taskMove?.field === 'taskTypeId' ? task.taskMove.boardId ?? null : undefined}
+                taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
+                  ? task.taskMove.boardId ?? null : undefined}
                 bookPerson={task?.taskMove?.field === 'resourceId'}
                 value={Object.hasOwn(draft, name) ? draft[name] : ''} change={update}
                 issue={issue} disabled={pending} />

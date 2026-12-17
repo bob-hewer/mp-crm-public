@@ -18,6 +18,10 @@ func (s *continuation) loadTaskMoveForm() {
 		param = workflows.Parameter{Kind: "text", Component: "long_text", Required: true}
 	case "taskTypeId":
 		param = workflows.Parameter{Kind: "uuid", Target: "TaskType", Required: true}
+	case "listId":
+		param = workflows.Parameter{Kind: "uuid", Target: "TaskList", Required: true}
+	case "stageId":
+		param = workflows.Parameter{Kind: "uuid", Target: "TaskStage", Required: true}
 	case "resourceId":
 		param = workflows.Parameter{Kind: "uuid", Target: "PlanningResource", Required: true}
 	default:
@@ -35,10 +39,15 @@ func (s *continuation) loadTaskMoveForm() {
 }
 
 func (s *continuation) applyTaskMoveInput(values map[string]any) {
-	for _, field := range []string{"taskTypeId", "outcome", "start", "end"} {
+	for _, field := range []string{"listId", "taskTypeId", "stageId", "outcome", "start", "end"} {
 		if v, ok := s.frame["_move."+field]; ok {
 			values[field] = v.Data
 		}
+	}
+	// The human's stage choice determines its outcome. Replaying a conflicting
+	// status from the original command would make this prompt repeat forever.
+	if _, chosen := s.frame["_move.stageId"]; chosen {
+		delete(values, "status")
 	}
 }
 
@@ -68,7 +77,7 @@ func (s *continuation) requestTaskMoveInput(t *recordTx, rejected error) (bool, 
 	if !cmd.MovesTask() {
 		return false, nil
 	}
-	field := map[string]string{"task_outcome": "outcome", "task_destination": "taskTypeId", "task_booking_required": "resourceId"}[issue.Code]
+	field := map[string]string{"task_outcome": "outcome", "task_destination": "destination", "task_stage": "stageId", "task_booking_required": "resourceId"}[issue.Code]
 	if field == "" {
 		return false, nil
 	}
@@ -92,20 +101,6 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	if err != nil {
 		return err
 	}
-	keys := []string{field}
-	if field == "resourceId" {
-		keys = []string{"start", "end", "duration"}
-	}
-	for i, k := range keys {
-		key, ok := t.cat.RecordInputField("Task", k)
-		if !ok || !records.WritableField(t.cat, t.actor, "Task", key, false) {
-			return records.ErrForbidden
-		}
-		keys[i] = key
-	}
-	if err := t.checkAccess(records.Ref{Object: "Task", ID: id}, "update", keys); err != nil {
-		return err
-	}
 	repo := &RecordRepository{transaction: t}
 	row, err := repo.Get(t.ctx, t.actor, "Task", id)
 	if err != nil {
@@ -124,7 +119,9 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 		}
 	}
 	assignee, visible := row.Values["assigneeId"]
-	if cmd.MoveResponsible != nil {
+	if s.d.Nodes[s.Node].Delivery == "inline" {
+		assignee = s.actor.SubjectID
+	} else if cmd.MoveResponsible != nil {
 		user, err := s.stringValue(*cmd.MoveResponsible)
 		if err != nil {
 			return err
@@ -143,45 +140,57 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	if err := authorizePrincipal(t.ctx, t.Tx, access.Principal{SubjectID: user}, ""); err != nil {
 		return err
 	}
-	if field == "taskTypeId" {
+	if field == "destination" || field == "stageId" {
 		values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
 		if err != nil {
 			return err
 		}
 		s.applyTaskMoveInput(values)
-		for _, k := range []string{"boardId", "taskTypeId", "listId"} {
-			if _, provided := values[k]; !provided {
-				current, visible := row.Values[k]
-				if !visible {
-					return records.ErrForbidden
-				}
-				values[k] = current
-			}
+		board, err := taskMoveValue(row, values, "boardId")
+		if err != nil {
+			return err
 		}
-		board, _ := values["boardId"].(string)
 		if board != "" {
 			if err := t.readableTarget(records.Ref{Object: "TaskBoard", ID: board}); err != nil {
 				return err
 			}
 		}
-		// task_destination covers both list and type placement. Replacing
-		// the type cannot repair a list pinned to a different board.
-		listID, _ := values["listId"].(string)
-		listOK, err := t.taskMoveCompatible("TaskList", listID, board)
-		if err != nil {
-			return err
-		}
-		typeID, _ := values["taskTypeId"].(string)
-		typeOK, err := t.taskMoveCompatible("TaskType", typeID, board)
-		if err != nil {
-			return err
-		}
-		if !listOK || typeOK {
-			return records.ErrConflict
+		if field == "stageId" {
+			if board == "" {
+				return records.ErrConflict
+			}
+			available, err := t.boardHasStages(board)
+			if err != nil {
+				return err
+			}
+			if !available {
+				return records.ErrConflict
+			}
+		} else {
+			// A destination may conflict with both a pinned list and a task
+			// type. Resolve one at a time against the last accepted answers.
+			field, err = t.incompatibleTaskField(row, values, board)
+			if err != nil {
+				return err
+			}
 		}
 		s.frame.Put("_move.board", "text", board)
 	} else {
 		delete(s.frame, "_move.board")
+	}
+	keys := []string{field}
+	if field == "resourceId" {
+		keys = []string{"start", "end", "duration"}
+	}
+	for i, k := range keys {
+		key, ok := t.cat.RecordInputField("Task", k)
+		if !ok || !records.WritableField(t.cat, t.actor, "Task", key, false) {
+			return records.ErrForbidden
+		}
+		keys[i] = key
+	}
+	if err := t.checkAccess(records.Ref{Object: "Task", ID: id}, "update", keys); err != nil {
+		return err
 	}
 	if field == "resourceId" {
 		values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
@@ -202,6 +211,36 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	return nil
 }
 
+func taskMoveValue(row records.Row, values map[string]any, key string) (string, error) {
+	value, present := values[key]
+	if !present {
+		var visible bool
+		value, visible = row.Values[key]
+		if !visible {
+			return "", records.ErrForbidden
+		}
+	}
+	id, _ := value.(string)
+	return id, nil
+}
+
+func (t *recordTx) incompatibleTaskField(row records.Row, values map[string]any, board string) (string, error) {
+	for _, candidate := range []struct{ field, object string }{{"listId", "TaskList"}, {"taskTypeId", "TaskType"}} {
+		id, err := taskMoveValue(row, values, candidate.field)
+		if err != nil {
+			return "", err
+		}
+		ok, err := t.taskMoveCompatible(candidate.object, id, board)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return candidate.field, nil
+		}
+	}
+	return "", records.ErrConflict
+}
+
 func (t *recordTx) taskMoveCompatible(object, id, board string) (bool, error) {
 	if id == "" {
 		return true, nil
@@ -214,7 +253,7 @@ func (t *recordTx) taskMoveCompatible(object, id, board string) (bool, error) {
 	if !visible {
 		return false, records.ErrForbidden
 	}
-	return pinned == nil || pinned == board, nil
+	return pinned == board || pinned == nil && object != "TaskStage", nil
 }
 
 func (s *continuation) checkTaskMoveVisible(t *recordTx) error {
@@ -240,8 +279,8 @@ func (s *continuation) checkAnswer(t *recordTx, prefix string) error {
 	if strings.TrimSpace(value) == "" {
 		return &workflows.Issue{Node: s.Node, Input: field}
 	}
-	if field == "taskTypeId" {
-		match, err := t.taskMoveCompatible("TaskType", value, s.TaskMove.BoardID)
+	if field == "taskTypeId" || field == "listId" || field == "stageId" {
+		match, err := t.taskMoveCompatible(s.Form[field].Target, value, s.TaskMove.BoardID)
 		if err != nil {
 			return err
 		}

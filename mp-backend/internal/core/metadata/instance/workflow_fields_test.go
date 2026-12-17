@@ -22,7 +22,7 @@ func TestPublishWorkflowFields(t *testing.T) {
 		f.accepted = next.Digest()
 		return nil
 	}
-	input := metadata.WorkflowFieldRequest{Object: "Lead", Key: "privateScore", Type: "integer", Revision: f.base}
+	input := metadata.WorkflowFieldRequest{Object: "Lead", Key: "privateScore", Type: "integer", Label: "Private score", Revision: f.base}
 	add := func() {
 		t.Helper()
 		rev, err := f.service.CreateWorkflowField(ctx, actor, input)
@@ -41,6 +41,9 @@ func TestPublishWorkflowFields(t *testing.T) {
 	input.Key, input.PublishExternal = "publicScore", true
 	add()
 	active := f.service.Snapshot()
+	if field, _, ok := active.ForWorkflowSteps().RecordField("Lead", "privateScore"); !ok || string(field.Settings["label"]) != `"Private score"` {
+		t.Fatal("workflow field lost its display label")
+	}
 	if active.FieldUse("Lead", "privateScore").Visible || active.FieldUse("Lead", "publicScore").Calculable || len(active.ServiceFields("Lead", true)) != 1 || !active.ForWorkflowSteps().FieldUse("Lead", "privateScore").Visible {
 		t.Fatal("invalid visibility")
 	}

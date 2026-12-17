@@ -28,7 +28,7 @@ import { ListSettings } from './ListSettings'
 import { contextTargets, TaskCatalog, TaskContext } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion } from './task-completion'
-import { editableTaskField, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
 import { useTaskRights } from './task-rights'
 import { useTaskPlan } from './task-plan'
@@ -113,7 +113,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     if (!listSchema) return
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
-      [...listProjection(listSchema, listSettings), 'name', 'list', 'assignee', 'status', 'parentTask', 'position']
+      [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'status', 'parentTask', 'position']
     return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))])
   }, [listSchema, timeline, selected, listSettings])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
@@ -153,13 +153,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   })
   const canCreate = !source && item?.actions.includes('create') && descriptor && editableTaskField(descriptor, 'name', true) &&
     (!byList || editableTaskField(descriptor, 'list', true))
-  const quick = (parent: RecordRow) => {
-    const list = parent.values.listId ?? (byList ? scope : undefined)
-    editor.create({ object: 'Task', initial: {
-      ...(list ? { listId: list } : {}),
-      parentTaskId: parent.id,
-    } })
-  }
+  const [parentId, setParentId] = useState<string>()
+  useEffect(() => setParentId(undefined), [scope, selected])
+  const parent = parentId && records.get(parentId)
   function openTask(row: RecordRow) {
     if (unseen.has(row.id) && item) seen.mutate(row)
     open(row.id)
@@ -175,7 +171,8 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     }
     const edit = (mode: TaskMode) => add(mode, () => editor.show({ object: 'Task', mode, row }))
     if (unseen.has(row.id)) add('markSeen', () => seen.mutate(row))
-    if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true)) add('subtask', () => quick(row))
+    if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true) &&
+      (!row.values.listId || editableTaskField(descriptor, 'list', true))) add('subtask', () => setParentId(row.id))
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false)
       const completion = taskCompletion(descriptor, row)
@@ -278,7 +275,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     </div>}
     {editor.content}
     {selected === 'list' && canCreate && <div className="shell-inset mt-1.25 min-w-0">
-      <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} />
+      {parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
+        initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
+        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} />}
     </div>}
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {context && targets.length > 0 && <TaskContext row={context} dark={dark} csrfToken={csrfToken} targets={targets} close={() => link(undefined)} />}

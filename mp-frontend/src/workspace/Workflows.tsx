@@ -1,10 +1,9 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { IconArrowLeft, IconCheck, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
-import { useLinkedCard } from './card-navigation'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { RecordRequestError, request } from '../records'
@@ -20,7 +19,8 @@ import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog
 import { Choice } from './BuilderFields'
 import { LaunchButton } from './WorkflowButton'
 import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
-import { WorkflowHistory } from './WorkflowHistory'
+import { WorkflowIntegrations } from './WorkflowIntegration'
+import { WorkflowHistory, WorkflowRecordLink } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
@@ -38,8 +38,7 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   canRead?: boolean; canCreate?: boolean; canUpdate?: boolean
   canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
 }
-// A published webhook remains active until replaced or deactivated, even
-// after an edit removes the webhook from the draft.
+// Removing a webhook from the draft must not bypass the active version's grant.
 function canPublishWorkflow(props: Props, webhook?: boolean) {
   return props.admin || !!(!props.actionsOnly && props.canRead && props.canUpdate && props.canPublish && (!webhook || props.canWebhook))
 }
@@ -116,15 +115,14 @@ function Library(props: Props) {
 }
 
 function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }) {
-  const record = useLinkedCard('other')
   const { w, t, action, problem } = useWorkflowLabels(dark)
   const actions = usePublishedActions(!tasks)
   const inbox = useWorkflowInbox(tasks)
   const current = tasks ? inbox : actions
   const [picked, pick] = useState<WorkflowSelection>()
   const rows: WorkflowSelection[] = tasks ? (inbox.data ?? []).filter(task => task.status === 'waiting')
-    .map(task => ({ title: workflowTaskTitle(task, w) || [task.process, task.node].join(' · '), task })) :
-    (actions.data ?? []).map(action => ({ title: action.label || action.key, action }))
+    .map(task => ({ title: workflowTaskTitle(task, w), task })) :
+    (actions.data ?? []).map(action => ({ title: action.label || w('noLabel'), action }))
   return <div className="grid gap-2">
     <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
       disabled={current.isFetching} onClick={() => void current.refetch()} />
@@ -132,7 +130,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
       current.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !rows.length ? <p>{w(tasks ? 'noTasks' : 'noActions')}</p> :
       rows.map(row => {
         const subject = 'task' in row ? row.task : row.action
-        const object = items.find(item => item.object === subject.object)?.label || subject.object
+        const object = items.find(item => item.object === subject.object)?.label || w('unavailableObject')
         return <div key={'task' in row ? row.task.id : row.action.key}
           className="flex flex-wrap items-center gap-2 border-b border-divider py-2">
           <div className="me-auto min-w-0">
@@ -140,8 +138,7 @@ function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }
             {'task' in row && row.task.task?.description &&
               <p className="line-clamp-3 text-sm whitespace-pre-wrap wrap-anywhere">{row.task.task.description}</p>}
             <p className="text-sm text-muted">{object}
-              {'task' in row ? row.task.recordId && <Link state={record} className="ms-2 crm-link"
-                to={'/crm/' + row.task.object + '/record/' + row.task.recordId}>{row.task.recordId}</Link>
+              {'task' in row ? <WorkflowRecordLink run={row.task} />
                 : ' · ' + w(row.action.scope) + ' · ' + w('version') + ' ' + row.action.version}</p>
           </div>
           {'task' in row ? <ButtonControl label={w('openTask')} appearance={action} onClick={() => pick(row)} /> :
@@ -204,11 +201,10 @@ function List(props: Props) {
   const columns: RecordColumns<Row>[number][] = [
     { id: 'name', header: w(actionsOnly ? 'buttonLabel' : 'label'), cell: ({ row: { original: row } }) => <>
       <Link to={actionsOnly ? '?edit=' + row.key : workflows + '/' + row.key}
-        className="crm-link">{actionsOnly && row.button?.label || row.label || row.key}</Link>
-      <p className="text-xs text-muted">{row.key}</p>
+        className="crm-link">{actionsOnly && row.button?.label || row.label || w('noLabel')}</Link>
     </> },
     { id: 'object', header: w('object'), cell: ({ row: { original: row } }) =>
-      items.find(item => item.object === row.object)?.label || row.object },
+      items.find(item => item.object === row.object)?.label || w('unavailableObject') },
   ]
   if (actionsOnly) columns.push(
     { id: 'scope', header: w('scope'), cell: ({ row }) => row.original.scope && w(row.original.scope) },
@@ -224,7 +220,7 @@ function List(props: Props) {
       const operation = activity(row)
       if (actionsOnly) return <ButtonControl label={w(operation)} appearance={action}
         disabled={busy} onClick={() => confirm({ row, operation })} />
-      return <SwitchControl label={w(operation)} appearance={{ ...action, variant: 'none' }}
+      return <SwitchControl hideLabel label={w(operation)} appearance={{ ...action, variant: 'none' }}
         checked={!!row.published} disabled={busy} onCheckedChange={() => operation === 'publish'
           ? confirm({ row, operation }) : change.mutate({ row, operation })} />
     } },
@@ -232,7 +228,7 @@ function List(props: Props) {
   if (!actionsOnly) columns.push({ id: 'history', header: w('history'), cell: ({ row }) =>
     <div className="flex items-center justify-between gap-1">
       <ButtonControl label={w('history')} appearance={action} leading={<IconHistory />} onClick={() => show(row.original.key)} />
-      {admin && <ButtonControl iconOnly label={w('deleteWorkflow') + ' · ' + (row.original.label || row.original.key)}
+      {admin && <ButtonControl iconOnly label={w('deleteWorkflow') + ' · ' + (row.original.label || w('noLabel'))}
         appearance={action} leading={<IconTrash className="text-danger" />} disabled={busy}
         onClick={() => confirm({ row: row.original, operation: 'delete' })} />}
     </div> })
@@ -246,18 +242,18 @@ function List(props: Props) {
     </header>
     {list.isError && <Alert dark={dark} tone="error" title={problem(list.error)} />}
     {change.error && <Alert dark={dark} tone="error" title={inUse ? w('workflowInUse') : issue ? w('invalid') : problem(change.error)}
-      description={issue ? [change.variables?.row.key, issue.node, issue.input].filter(Boolean).join(' · ') : undefined} />}
+      description={issue ? change.variables?.row.label : undefined} />}
     {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
         rowId={row => row.key} columns={columns} lineCount={2} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{w(actionsOnly ? list.hasNextPage ? 'noActionsPage' : 'noActions' : 'empty')}</p>}
     {readable && list.hasNextPage && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
       onClick={() => void list.fetchNextPage()} />}
-    {history && <WorkflowHistory process={history} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
+    {history && <WorkflowHistory process={history} processLabel={rows.find(item => item.key === history)?.label} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
     {pending && <MessageDialog open dark={dark} size="md" tone="warning" onClose={() => confirm(undefined)}
       title={w(pending.operation === 'delete' ? 'confirmDeleteWorkflow' : pending.row.published ? 'confirmStop' :
         pending.row.previousVersion ? 'confirmResume' : 'confirmPublish')}
-      description={(pending.row.label || pending.row.key) + ' · ' + (pending.operation === 'delete' ? w('deletionEffect') :
+      description={(pending.row.label || w('noLabel')) + ' · ' + (pending.operation === 'delete' ? w('deletionEffect') :
         w('revision') + ' ' + (pending.row.previousVersion ?? pending.row.revision))}
       cancelLabel={t('cancel')} confirm={{ label: pending.operation === 'delete' ? w('deleteWorkflow') : t('confirm'),
         onClick: () => { change.mutate(pending); confirm(undefined) } }} />}
@@ -280,14 +276,17 @@ function Editor(props: Props & { source: Draft }) {
   const [definition, set] = useState(source.definition)
   const editAction = admin || !!actionsOnly || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
   // An empty schedule, date or webhook has no wire representation yet.
-  const [launchSource, selectSource] = useState(() => triggerKind(source.definition))
-  const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'resume' | 'reload' | 'deleteGroup'>()
+  const [launchSource, selectSource] = useState(() => source.definition.draftTrigger ?? triggerKind(source.definition))
+  const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'reload' | 'deleteGroup'>()
   const [selected, select] = useState(definition.start || triggerId)
   const [branch, choose] = useState<Branch>('next')
   const [invalid, report] = useState<ReturnType<typeof graphProblem>>()
   const locations = stepLocations(definition)
-  const objects = [...new Set([...locations.values()].flatMap(({ step }) =>
-    step.kind === 'read' && step.object && step.fields?.length ? [step.object] : []))]
+  const objects = [...new Set([
+    ...definition.trigger?.pipeline && definition.object ? [definition.object] : [],
+    ...[...locations.values()].flatMap(({ step }) =>
+      step.kind === 'read' && step.object && step.fields?.length ? [step.object] : []),
+  ])]
   const sources = useQueries({ queries: objects.map(object => schemaQuery(subject, object, i18n.locale)) })
   const service = useQueries({ queries: objects.map(object => serviceFieldsQuery(subject, object)) })
   const schemas = new Map(objects.map((object, i) => [object, stepSchema(sources[i].data, service[i].data)]))
@@ -300,37 +299,64 @@ function Editor(props: Props & { source: Draft }) {
   const dirty = !base.revision || base.definition !== definition
   useDraftGuard(base.definition !== definition || !initial && !!customKey)
   const validKey = workflowKey.safeParse(key).success
-  const ready = validKey && (!actionsOnly || admin || !!definition.placements?.length) &&
-    (actionsOnly || launchSource === 'combined' || triggerKind(definition) === launchSource)
+  const ready = validKey && (!actionsOnly || admin || !!definition.placements?.length)
+  const incompleteTrigger = !actionsOnly && launchSource !== 'combined' && triggerKind(definition) !== launchSource
   const canInsert = writable && nodeKeys.length < 64
   const edge = innerGraph(node, branch) ? branch : branch === 'else' && node && branching(node.kind) ? 'else' : 'next'
   const canFinish = isInner(edge) ? !innerGraph(node, edge)?.start : node ? node.kind !== 'end' && !node[edge] : !definition.start
   const path = endpoint + '/' + key
+  const active = !!base.published
+  const mayUnpublish = canPublishWorkflow(props, base.publishedWebhook)
+  function remember(next: Draft, updateActions: boolean) {
+    client.setQueryData(['crm', 'workflow', subject, key, readsGraph(props)], next)
+    void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
+    if (updateActions) {
+      void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
+      void client.invalidateQueries({ queryKey: ['crm', 'schema'] })
+    }
+    saved(next)
+  }
+  async function publishRevision(draft: Draft, operation: 'deactivate' | 'publish') {
+    return draftSchema.parse(await request(path + '/publish', {
+      method: 'POST', body: publicationRequest(draft, operation), csrfToken,
+    }))
+  }
+  // Withdrawing is a separate revision. Editing can continue during this
+  // request, so only advance the saved base and never replace the local graph.
+  const withdrawing = useRef(false)
+  const withdraw = useMutation({
+    ...quiet,
+    mutationFn: () => publishRevision(base, 'deactivate'),
+    onSuccess: next => remember(next, true),
+    onSettled: () => { withdrawing.current = false },
+  })
   const execute = useMutation({
     ...quiet,
-    mutationFn: async (operation: 'save' | Activity | 'reload') => {
+    mutationFn: async (operation: 'save' | 'publish' | 'deactivate' | 'reload') => {
       if (operation === 'reload') return draftSchema.parse(await request(path, { method: 'GET' }))
-      const body = operation === 'save' ? { revision: base.revision, definition: saveDefinition(definition) }
-        : publicationRequest(base, operation)
-      return draftSchema.parse(await request(operation === 'save' ? path : path + '/publish', {
-        method: operation === 'save' ? 'PUT' : 'POST', body, csrfToken,
-      }))
+      if (operation === 'deactivate') return publishRevision(base, operation)
+      let revision = base
+      if (dirty) {
+        revision = draftSchema.parse(await request(path, {
+          method: 'PUT', body: { revision: base.revision, definition: saveDefinition(definition, incompleteTrigger ? launchSource : undefined) }, csrfToken,
+        }))
+        if (operation === 'save') return revision
+        // If publication is refused, retry against this exact saved revision.
+        remember(revision, false)
+        set(revision.definition)
+      }
+      return publishRevision(revision, 'publish')
     },
     onSuccess: (next, operation) => {
-      client.setQueryData(['crm', 'workflow', subject, key, readsGraph(props)], next)
-      void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
-      if (operation !== 'save') {
-        void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
-        void client.invalidateQueries({ queryKey: ['crm', 'schema'] })
-      }
+      withdraw.reset()
+      remember(next, operation !== 'save')
       if (!initial) {
         const nextPath = actionsOnly ? '?edit=' + key : root + '/' + key
         return navigate(admin || canRead ? nextPath : root, { replace: true })
       }
       report(undefined)
-      saved(next)
       set(next.definition)
-      selectSource(triggerKind(next.definition))
+      selectSource(next.definition.draftTrigger ?? triggerKind(next.definition))
       if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
     onError: error => {
@@ -350,6 +376,10 @@ function Editor(props: Props & { source: Draft }) {
   })
   function edit(value: Definition) {
     if (!writable) return
+    if (active && mayUnpublish && !withdrawing.current && !withdraw.isError) {
+      withdrawing.current = true
+      withdraw.mutate()
+    }
     execute.reset()
     launch.reset()
     report(undefined)
@@ -430,13 +460,13 @@ function Editor(props: Props & { source: Draft }) {
     },
   })])
   useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy || actionsOnly })
-  const error = execute.error ?? launch.error
+  const error = execute.error ?? withdraw.error ?? launch.error
   const issue = error instanceof RecordRequestError && error.workflowIssue
-  const message = error instanceof z.ZodError ? error.issues[0]?.path.join('.') :
+  const message = error instanceof z.ZodError ? w('invalidSetting') :
     issue ? [
       issue.node && locations.has(issue.node) && stepTitle(locations.get(issue.node)!.step, w),
       issue.input === 'process' ? w('publishChildFirst') : issue.input && ['seconds', 'next', 'items', 'assignee', 'object', 'limit'].includes(issue.input)
-        ? w(issue.input) : issue.input,
+        ? w(issue.input) : issue.input && w('invalidSetting'),
     ].filter(Boolean).join(' · ') : undefined
   const close = () => show(undefined)
   const leave = () => void navigate(root)
@@ -449,38 +479,40 @@ function Editor(props: Props & { source: Draft }) {
     ].filter(Boolean).join(' · ')} />}
     {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
-  const processKey = <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
+  const processKey = <details className="p-[5px]">
+    <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
+    <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
-  const settings = <Settings dark={dark} csrfToken={csrfToken} value={definition} source={launchSource} selectSource={selectSource}
+  </details>
+  const settings = <Settings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
-  return <div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
+  return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
         onClick={() => dirty ? show('leave') : leave()} />
-      <h1 className="me-auto truncate text-lg font-semibold">{definition.label || key || w('new')}</h1>
+      <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
       {!!base.revision && <>
         <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
-        <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy}
+        <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
           onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
         {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
       </>}
-      {!!base.published && canPublishWorkflow(props, base.publishedWebhook) &&
-        <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || dirty} onClick={() => show('stop')} />}
-      {!!base.previousVersion && !base.published && canPublishWorkflow(props, base.previousWebhook) &&
-        <ButtonControl label={w('resume')} appearance={action} disabled={busy || dirty} onClick={() => show('resume')} />}
-      {admin && launchable && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
+      {admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
         onClick={() => launch.mutate()} />}
-      {writable && <ButtonControl label={t('draft')} disabled={busy || !ready || !dirty} appearance={action} onClick={() => execute.mutate('save')} />}
-      {canPublishWorkflow(props, base.publishedWebhook || !!definition.trigger?.webhookKey) &&
-        <ButtonControl label={w('publish')} disabled={busy || dirty || base.revision === base.published}
-        appearance={primary} leading={<IconCheck />} onClick={publish} />}
+      {writable && <ButtonControl label={w('save')} disabled={busy || !ready || !dirty || withdraw.isPending || withdraw.isError}
+        appearance={action} onClick={() => execute.mutate('save')} />}
+      {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
+        onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
+      {!active && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
+        <ButtonControl label={w('publish')} disabled={busy || !ready || incompleteTrigger || dirty && !writable}
+          appearance={primary} onClick={publish} />}
     </header>
     {actionsOnly && <p className="text-sm text-muted">{w(admin ? 'actionHelp' : 'delegatedActionHelp')} {readsGraph(props) && initial && !dirty &&
       <Link to={workflows + '/' + initial} className="crm-link">{w('editSteps')}</Link>}</p>}
     {actionsOnly ? <fieldset disabled={busy || !writable} className="mx-auto grid w-full max-w-xl gap-2 rounded-lg border border-divider bg-surface p-3">
       {feedback}
-      {processKey}
       {settings}
+      {processKey}
     </fieldset> : <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
       @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
       <section inert={!writable} ref={palette} aria-label={w('addStep')} className="min-w-0 overflow-y-auto rounded-lg bg-surface p-2
@@ -509,7 +541,7 @@ function Editor(props: Props & { source: Draft }) {
       </section>
       <div className="min-w-0 overflow-hidden rounded-lg border border-divider @max-[1100px]:h-[65dvh]">
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <Canvas dark={dark} graph={definition} triggerType={launchSource} selected={selected} select={focusStep} connect={writable ? connect : undefined}
+          <Canvas dark={dark} objectLabels={Object.fromEntries(items.map(item => [item.object, item.label]))} graph={definition} triggerType={launchSource} selected={selected} select={focusStep} connect={writable ? connect : undefined}
             insert={canInsert ? insert : undefined} locations={locations}
             splice={writable ? (id, source, branch, positions) => {
               const next = spliceStep(definition, locations, id, source, branch)
@@ -527,10 +559,9 @@ function Editor(props: Props & { source: Draft }) {
         </ViewTabList>
         <div className="shrink-0 px-[5px] empty:hidden">{feedback}</div>
         <Tabs.Panel key={selected} value="settings" className="min-h-0 overflow-y-auto">
-          <div className="p-[5px]">
-            {node ? <Choice dark={dark} label={w('selected')} items={nodeKeys} display={stepLabel}
-              value={selected} change={focusStep} /> : processKey}
-          </div>
+          {node && <div className="p-[5px]">
+            <Choice dark={dark} label={w('selected')} items={nodeKeys} display={stepLabel} value={selected} change={focusStep} />
+          </div>}
           <fieldset disabled={!writable} className="contents">
           {node ? <WorkflowNode dark={dark} csrfToken={csrfToken} name={selected} current={key}
             definition={local} items={items} locations={locations} schemas={schemas} inherited={current?.inherited} canCreate={admin || canCreate}
@@ -549,6 +580,7 @@ function Editor(props: Props & { source: Draft }) {
             remove={() => (node.body && Object.keys(node.body.nodes).length || node.branches?.some(lane => Object.keys(lane.nodes).length))
               ? show('deleteGroup') : removeSelected()} /> : <>
             {settings}
+            {processKey}
             {nodeKeys.length > 0 && <div className="p-[5px]">
               <Choice dark={dark} label={w('start')} items={Object.keys(definition.nodes)} display={stepLabel} value={definition.start}
                 change={start => edit({ ...definition, start })} />
@@ -558,19 +590,18 @@ function Editor(props: Props & { source: Draft }) {
         </Tabs.Panel>
       </Tabs.Root>
     </div>}
-    {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} close={close} />}
+    {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
     {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
-    {(dialog === 'leave' || dialog === 'stop' || dialog === 'resume' || dialog === 'reload' || dialog === 'deleteGroup') &&
+    {(dialog === 'leave' || dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
       <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
-        title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') :
-          dialog === 'resume' ? w('confirmResume') : t('unsaved')}
-        description={dialog === 'resume' ? w('revision') + ' ' + base.previousVersion : undefined} cancelLabel={t('cancel')}
+        title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
+        cancelLabel={t('cancel')}
         confirm={{ label: t('confirm'), onClick: () => {
           close()
           if (dialog === 'deleteGroup') removeSelected()
           else if (dialog === 'leave') leave()
           else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
         } }} />}
-  </div>
+  </div></WorkflowIntegrations>
 }

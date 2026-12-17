@@ -52,6 +52,15 @@ func (rt *Router) workflowFields(w http.ResponseWriter, r *http.Request, p iam.P
 		input.Key, _ = body["key"].(string)
 		input.Type, _ = body["type"].(string)
 		input.Revision, _ = body["revision"].(string)
+		if rawLabel, exists := body["label"]; exists {
+			label, ok := rawLabel.(string)
+			if !ok {
+				reject(w, 400, "invalid_metadata_request")
+				return
+			}
+			input.Label = label
+			delete(body, "label")
+		}
 		if flag, exists := body["publishExternal"]; exists {
 			enabled, ok := flag.(bool)
 			if !ok {

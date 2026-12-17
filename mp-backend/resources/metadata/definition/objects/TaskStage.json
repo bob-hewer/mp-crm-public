@@ -1,0 +1,46 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "board": {
+      "type": "relation",
+      "settings": {
+        "required": true
+      }
+    },
+    "outcome": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          "open",
+          "completed",
+          "cancelled"
+        ],
+        "defaultValue": "open"
+      }
+    },
+    "position": {
+      "type": "integer",
+      "settings": {
+        "min": 0,
+        "max": 2147483647
+      }
+    }
+  },
+  "relations": {
+    "board": {
+      "targets": [
+        "TaskBoard"
+      ]
+    }
+  }
+}

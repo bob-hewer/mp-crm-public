@@ -71,13 +71,14 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
     {column.collapsed}
   </section>
   return (
-    <section ref={drag.ref} data-column={column.id} aria-label={column.label}
+    <section ref={move ? drag.ref : undefined} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
       className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition}
         data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
         ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
-      <header ref={drag.handleRef} role="group" aria-label={column.label} data-board-handle={move ? '' : undefined} tabIndex={move ? 0 : undefined}
+      {/* A disabled drag handle also marks its nested actions as aria-disabled. */}
+      <header ref={move ? drag.handleRef : undefined} role="group" aria-label={column.label} data-board-handle={move ? '' : undefined} tabIndex={move ? 0 : undefined}
         aria-keyshortcuts={move ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
         className={`-mx-2 -mt-2 mb-1 flex flex-wrap items-center gap-1.5 rounded-t-lg px-3 pt-3 pb-2
           ${move ? 'touch-none cursor-grab focus-visible:outline-record-selection active:cursor-grabbing' : ''}`}

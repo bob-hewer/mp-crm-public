@@ -21,7 +21,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { useRelatedFields } from './useRelationColumns'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, taskRequests, type Layout,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, taskDependencies, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -51,7 +51,7 @@ import { useCardDisplay } from './useCardRelations'
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview'> & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
-  row: RecordProjection; admin: boolean; version?: number; writable: boolean
+  row: RecordProjection; admin: boolean; version?: number; writable: boolean; canRelate?: boolean
   issues: RecordRequestError['issues']; editing: boolean; configure: (active: boolean) => void
   onLayoutChange?: (dirty: boolean) => void
   onRelatedFieldsChange?: (selection: string) => void
@@ -63,6 +63,7 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
 
 const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
 const TaskLinks = lazy(() => import('./TaskLinks'))
+const TaskDependencyField = lazy(() => import('./TaskDependencyField'))
 const TaskResources = lazy(() => import('./TaskResources'))
 const sensors = [PointerSensor, SlotKeyboard]
 function activityWidget(widget: string) {
@@ -144,7 +145,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     return { layout, version: current.data.version }
   }, [admin, mode, current.data, draft, local.revision, sourceLayout])
   const layout = copy?.layout ?? sourceLayout
-  const paths = useMemo(() => layoutFields(layout).filter(key => key.includes('.')).sort(), [layout])
+  const placements = useMemo(() => layoutFields(layout), [layout])
+  const paths = useMemo(() => placements.filter(key => key.includes('.')).sort(), [placements])
   const related = useRelatedFields(local, paths)
   const { schema } = related
   // Share one display projection across tabs. A missing target must not
@@ -393,6 +395,16 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   })
   const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
+  // An authored placement wins. Older task layouts often omit both directions.
+  const dependencies = schema.object === 'Task' && index === pages.find(page => !page.service)?.index
+    ? taskDependencies.filter(name => visible(name) && schema.fields[name].relation === 'many' &&
+      !placements.includes(name) && (version || name === 'predecessors' && schema.fields[name].create)) : []
+  function dependency(name: typeof taskDependencies[number], caption: string, allowAdd = true) {
+    return <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+      <TaskDependencyField schema={schema} dark={dark} csrfToken={csrfToken} row={row} name={name}
+        caption={caption} writable={writable && !!props.canRelate && allowAdd} disabled={props.disabled} onOpen={props.onOpen} />
+    </Suspense>
+  }
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
   // Candidate queries select logical fields, but a compound field returns
   // separate attributes. Project only the ones placed on this card.
@@ -430,6 +442,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       sectionKind(layout[cell.tab], group.section ?? 0) === 'table'
     const placement = cell && slot !== 'editor' && group && !dedicatedTable ? { tab: cell.tab, group: cell.group, row: cell.row, field: name } : undefined
     const configurable = editing && placement && group && eligible(schema, group, name)
+    const taskLink = version && schema.object === 'Task' && options?.relationView !== 'table' &&
+      options?.relationView !== 'rows' && taskDependencies.find(field => field === name)
     return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
       className={'relative min-w-0 ' + (dimensions ? '@min-[480px]/widget:col-[span_var(--tile-units)] ' : '') +
         (dedicatedTable ? 'w-full ' : '') +
@@ -439,6 +453,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       <LayoutFieldContent id={placement && placementId(placement)} linear={linear}>
         {asLine => <CardFieldSlot layout={!cell && !slot ? 'title' : asLine ? 'linear' : 'tile'}>
           <FieldSet copy={copyLabels}>
+            {taskLink ? dependency(taskLink, label(name, field), options?.allowAdd) :
             <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
               cardDescription={slot === 'editor' && name === description}
               hideLabel={slot === 'tags' || slot === 'editor' || slot === 'checklist' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
@@ -457,7 +472,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
               onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
               relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
                 options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
-              field={writable || !version ? field : { ...field, update: false }} {...feedback} />
+              field={writable || !version ? field : { ...field, update: false }} {...feedback} />}
           </FieldSet>
         </CardFieldSlot>}
       </LayoutFieldContent>
@@ -751,6 +766,14 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
               </div>
             })}
+            {!!dependencies.length && <CardSection title={i18n._('tasks.dependencyLinks')} height={metrics.sectionHeight}
+              dark={dark} disclosure={disclosure('dependencies', true, dependencies.some(name => invalid.has(name)))}>
+              <FieldSet layout="linear" usage="card">
+                <FieldLayoutGroup labelWidth={first.labelWidth}>
+                  {dependencies.map(name => renderField(name, undefined, 'main'))}
+                </FieldLayoutGroup>
+              </FieldSet>
+            </CardSection>}
           </>,
         })}>
         {mainRows(fields, showDescription ? 'before' : undefined)}

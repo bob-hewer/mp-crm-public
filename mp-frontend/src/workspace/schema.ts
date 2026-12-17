@@ -296,6 +296,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
   return tileRecordInfo(data)
 }
 export const taskRequests = ['requestedPerformers', 'requestedResources']
+export const taskDependencies = ['predecessors', 'successors'] as const
 
 export function descriptionKey(schema: Schema) {
   const key = schema.descriptionField
@@ -315,7 +316,8 @@ export function describeLayout(schema: Schema): Layout {
   const description = descriptionKey(schema)
   const checklist = primaryChecklistKey(schema)
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
-    name !== description && name !== checklist && !(resources && taskRequests.includes(name)))
+    name !== description && name !== checklist && !(resources && taskRequests.includes(name)) &&
+    !(schema.object === 'Task' && taskDependencies.some(field => field === name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   const info = fields.filter(isAuditField)
   const primary: Layout[number] = { title: '', groups: [
@@ -341,11 +343,12 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
 }
 
 export function factoryCaptions(object: string, locale: string) {
-  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
+  if (object === 'Task' || object === 'TaskBoard' || object === 'TaskStage' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
     const text = locale === 'ru' ? ruTasks : enTasks
     return {
       label: text[`tasks.${object}Label`], pluralLabel: text[`tasks.${object}`],
-      field: (name: string) => text[`tasks.field.${name}` as keyof typeof text],
+      field: (name: string) => object === 'TaskStage' && name === 'outcome' ? text['tasks.field.stageOutcome'] :
+        text[`tasks.field.${name}` as keyof typeof text],
     }
   }
   if (object === 'PlanningResource' || object === 'ResourceWorkingHours' || object === 'ResourceSection' ||
@@ -437,9 +440,9 @@ export function translateSchema(data: Schema, locale: string): Schema {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       fields[key] = { ...fields[key], booleanLabels: { yes: text.presenceRequired, no: text.durationOnly, unset: text.bothModes } }
     }
-    const priority = data.object === 'Task' && key === 'priority'
-    const taskStatus = data.object === 'Task' && key === 'status'
-    const task = data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' && (key === 'status' || priority || key === 'repeat' || key === 'repeatWeekdays')
+    const taskStatus = data.object === 'Task' && key === 'status' || data.object === 'TaskStage' && key === 'outcome'
+    const task = taskStatus || data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' &&
+      ['priority', 'repeat', 'repeatWeekdays', 'importedWorkflowStatus', 'importedLocation'].includes(key)
     const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
     if (Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
@@ -452,9 +455,10 @@ export function translateSchema(data: Schema, locale: string): Schema {
         if (!task && !resourceKind) return option
         const key = typeof option === 'string' ? option :
           option && typeof option === 'object' && !Array.isArray(option) &&
-          (!option.label || priority && option.label === option.key) ? option.key : undefined
+          (!option.label || task && option.label === option.key) ? option.key : undefined
         if (typeof key !== 'string') return option
-        const caption = task ? tasks[`tasks.${key}` as keyof typeof tasks]
+        const caption = data.object === 'TaskStage' ? tasks[`tasks.stage.${key}` as keyof typeof tasks]
+          : task ? tasks[`tasks.${key}` as keyof typeof tasks]
           : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined
         if (!caption) return option
         const color = taskStatus ? statusColors[key] : undefined

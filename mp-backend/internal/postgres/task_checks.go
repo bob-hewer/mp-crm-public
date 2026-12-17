@@ -69,6 +69,9 @@ type taskScope struct {
 }
 
 func (t *recordTx) validateTaskChanges() error {
+	if err := t.validateTaskStages(); err != nil {
+		return err
+	}
 	var hierarchy, dependencies []string
 	var schedule, parent, predecessor, destination, assignment, outcome taskScope
 	var wipTasks, wipBoards []string

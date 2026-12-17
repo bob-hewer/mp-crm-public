@@ -45,20 +45,27 @@ export type Target = typeof targets[number]
 export type Kind = typeof kinds[number]
 
 const ref = z.strictObject({ ref: z.string().min(1) })
-const expression = z.strictObject({ expression: z.string().min(1) })
+const expression = z.strictObject({ expression: z.string() })
 const text = z.strictObject({ literal: z.string() })
-const json = z.strictObject({ json: z.string().refine(value => {
-  try { return z.json().safeParse(JSON.parse(value)).success } catch { return false }
-}) })
+const json = z.strictObject({ json: z.string() })
+const pending = z.strictObject({ draft: z.strictObject({ kind: z.enum(['json', 'expression']), source: z.string() }) })
 // Keep partially typed JSON in the editor. Only the binding's value is
 // decoded, so arbitrary object keys inside a literal stay unchanged.
 const binding = z.codec(
-  z.union([ref, expression, z.strictObject({ literal: z.json() })]),
+  z.union([ref, expression, z.strictObject({ literal: z.json() }), pending]),
   z.union([ref, expression, text, json]),
   {
-    decode: b => 'literal' in b
-      ? typeof b.literal === 'string' ? { literal: b.literal } : { json: JSON.stringify(b.literal) } : b,
-    encode: b => 'json' in b ? { literal: z.json().parse(JSON.parse(b.json)) } : b,
+    decode: b => {
+      if ('draft' in b) return b.draft.kind === 'json' ? { json: b.draft.source } : { expression: b.draft.source }
+      if ('literal' in b) return typeof b.literal === 'string' ? { literal: b.literal } : { json: JSON.stringify(b.literal) }
+      return b
+    },
+    encode: b => {
+      if ('expression' in b && !b.expression) return { draft: { kind: 'expression' as const, source: b.expression } }
+      if (!('json' in b)) return b
+      try { return { literal: z.json().parse(JSON.parse(b.json)) } }
+      catch { return { draft: { kind: 'json' as const, source: b.json } } }
+    },
   },
 )
 const bindings = z.record(z.string(), binding)
@@ -116,17 +123,20 @@ const trigger = z.strictObject({
   zone: z.string().optional(), pipeline: z.boolean().optional(), webhookKey: z.guid().optional(),
 })
 const definition = z.strictObject({
+  draftTrigger: z.enum(['schedule', 'webhook', 'dateField', 'action']).optional(),
   label: z.string(), object: z.string(), scope: z.enum([...scopes, '']), placements: z.string().array().optional(),
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
 export const draftSchema = z.object({
+  integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),
   revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
 })
 export const catalog = z.object({
-  items: draftSchema.omit({ definition: true, publishedInputs: true }).extend({
+  items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
+    hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
@@ -139,8 +149,9 @@ export type Command = z.infer<typeof command>
 export type Definition = z.infer<typeof definition>
 export type Draft = z.infer<typeof draftSchema>
 
-export function saveDefinition(value: Definition) {
-  return z.encode(definition, value)
+export function saveDefinition(value: Definition, unfinished?: string) {
+  const draftTrigger = unfinished ? definition.shape.draftTrigger.parse(unfinished) : undefined
+  return z.encode(definition, { ...value, draftTrigger })
 }
 
 // The trigger is projected from the definition. It cannot collide with a legal step key.
@@ -382,25 +393,28 @@ export type Location = { graph: Graph; owner?: string; inherited?: string[]; ste
 // to one graph, including the graphs nested inside a loop.
 export function stepLocations(definition: Definition) {
   const result = new Map<string, Location>()
-  function collect(graph: Graph, owner?: string, inherited?: string[]) {
+  function collect(graph: Graph, owner?: string, inherited?: string[], parents: Graph[] = []) {
+    // A branch can loop over an outer query serialized after the branch.
+    // Resolve its columns from the enclosing graphs regardless of traversal order.
+    const scopes = [graph, ...parents]
     for (const [id, step] of Object.entries(graph.nodes)) {
       result.set(id, { graph, owner, inherited, step })
       if (!step.body && !step.branches) continue
       const outer = availableReferences({ ...definition, ...graph }, id, inherited)
-      step.branches?.forEach(branch => collect(branch, id, outer))
+      step.branches?.forEach(branch => collect(branch, id, outer, scopes))
       if (!step.body) continue
       const refs = outer.filter(key => !key.startsWith('loop.'))
       refs.push('loop.item', 'loop.index')
       if (step.items && 'ref' in step.items) {
         const [source, field] = step.items.ref.split('.')
-        const read = graph.nodes[source] ?? result.get(source)?.step
+        const read = scopes.find(scope => Object.hasOwn(scope.nodes, source))?.nodes[source]
         if (field === 'items' && read?.query) {
           refs.push('loop.item.id', 'loop.item.version', ...(read.fields ?? []).map(key => 'loop.item.' + key))
         }
         const parameter = source === 'input' ? definition.parameters?.[field] : read?.form?.[field]
         for (const column of Object.keys(parameter?.columns ?? {})) refs.push('loop.item.' + column)
       }
-      collect(step.body, id, refs)
+      collect(step.body, id, refs, scopes)
     }
   }
   collect(definition)

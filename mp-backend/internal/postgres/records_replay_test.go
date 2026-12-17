@@ -377,6 +377,48 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	}
 }
 
+func TestDraftTaskContextRollsBackAndReplaysWithOriginalCard(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"settings":{"tasksEnabled":true}}`)}})
+	client, ns := draftredis.Client(t)
+	store := redis.NewDraftStore(client, ns)
+	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
+	note := fCreate(t, repo, p, "Note", map[string]any{"name": "Source"})
+	target := records.Ref{Object: "Note", ID: note.ID}
+	missing := records.Ref{Object: "Note", ID: records.NewID()}
+	d, err := svc.Open(ctx, p, "Task", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := records.Ref{Object: "Task", ID: d.ID}
+	d, err = svc.Patch(ctx, p, ref, d.Revision, records.DraftPatch{Values: map[string]any{"name": "Follow up"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, missing); err == nil {
+		t.Fatal("attached to a missing source")
+	}
+	if _, err := repo.Get(ctx, p, "Task", ref.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("orphaned task", err)
+	}
+	for range 2 {
+		row, err := svc.SaveTask(ctx, p, ref, d.Revision, target)
+		if err != nil || row.ID != ref.ID || row.Version != 1 {
+			t.Fatal(row, err)
+		}
+	}
+	links, err := repo.TaskContexts(ctx, p, ref.ID, 0)
+	if err != nil || len(links.Items) != 1 || links.Items[0].Object != "Note" || links.Items[0].ID != note.ID {
+		t.Fatal(links, err)
+	}
+	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, missing); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("replayed with a different context", err)
+	}
+	if _, err := svc.Save(ctx, p, ref, d.Revision); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("replayed without the context", err)
+	}
+}
+
 func TestDraftCancellationDuringHistoryAppendThawsRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

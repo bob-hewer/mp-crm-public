@@ -539,19 +539,23 @@ it('adds service counts to a field-only layout and hides a forbidden file tree w
 it('renders imported task placements in the shared card', async () => {
   const many = { type: 'relation_many', multiple: true, create: true, update: true,
     relation: 'many', attributes: [], targets: ['PlanningResource'] }
+  const dependency = { ...many, targets: ['Task'] }
   const model = translateSchema({ ...schema, object: 'Task', fields: {
     title: field('title'),
     completedAt: { ...field('completedAt'), type: 'datetime', update: false, create: false },
     isCrmRoot: { ...field('isCrmRoot'), type: 'boolean', update: false, create: false },
     status: { ...field('status'), type: 'enum', settings: { options: ['open', 'in_progress', 'completed'] } },
     requestedPerformers: many, requestedResources: many,
+    predecessors: dependency, successors: { ...dependency, update: false, create: false },
   } }, 'en')
   const layout: Layout = [{ title: '', groups: [
-    { ...blank(0), rows: [['status'], ['isCrmRoot']] }, blank(0, 'taskContexts'),
+    { ...blank(0), rows: [['status'], ['isCrmRoot'], ['predecessors']], settings: { predecessors: { title: 'After' } } },
+    blank(0, 'taskContexts'),
     { ...blank(0), rows: [['requestedPerformers'], ['requestedResources'], ['completedAt']] },
   ] }]
   const record = { object: 'Task', id: row.id, values: { title: 'Order', completedAt: '2026-02-13T10:15:00Z',
     isCrmRoot: true, status: 'completed',
+    predecessors: [{ id: nextID, name: 'Proofread', canOpen: true }], successors: [],
     requestedPerformers: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', name: 'Director', canOpen: true }],
     requestedResources: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0ce', name: 'Studio', canOpen: true }],
   } }
@@ -569,6 +573,11 @@ it('renders imported task placements in the shared card', async () => {
   expect(document.querySelector('[data-placement="isCrmRoot"]')).toHaveTextContent('Yes')
   await screen.findByText('Director')
   await screen.findByText('Studio')
+  expect(await screen.findByText('Proofread')).toBeVisible()
+  expect(screen.getByText('After')).toBeVisible()
+  expect(screen.getByText('Dependent tasks')).toBeVisible()
+  expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: 'Add dependent task' })).toBeNull()
   expect(screen.getByText('Completed')).toBeVisible()
 })
 

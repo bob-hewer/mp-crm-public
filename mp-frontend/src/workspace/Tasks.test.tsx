@@ -413,6 +413,39 @@ it('opens an inline quick task without a server draft, cancels outside and submi
   expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
 })
 
+it('focuses quick entry for a subtask and preserves its parent, list, board and column', async () => {
+  const schema = { ...descriptor, fields: { ...descriptor.fields,
+    parentTask: relation('parentTask', 'Task'), stage: relation('stage', 'TaskStage'),
+  } }
+  const placement = { listId: list, boardId: second, stageId: member }
+  const written: RecordValues[] = []
+  loadTasks((path, body) => {
+    if (path === 'POST records/TaskStage/query') return Response.json({ items: [
+      { id: member, version: 1, values: { boardId: second, name: 'Review' } },
+    ] })
+    if (path === 'POST records/TaskList/query') return Response.json({ items: [
+      { id: list, version: 1, values: { boardId: second, name: 'Meetings' } },
+    ] })
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values as RecordValues)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema, { ...task, values: { ...task.values, ...placement } })
+  await click('Task actions · Prepare notes')
+  await click('Add subtask', 'menuitem')
+  const input = await screen.findByRole('textbox', { name: 'Add subtask' })
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await userEvent.keyboard('Confirm')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled())
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('textbox', { name: 'Add task' })).toBeVisible()
+  expect(written).toEqual([{ name: 'Confirm', parentTaskId: first, ...placement }])
+})
+
 it('sends the rich description as a document from quick task creation', async () => {
   const schema = { ...descriptor, descriptionField: 'description', fields: { ...descriptor.fields,
     description: { ...field('description', 'rich_text'), attributes: [
@@ -618,8 +651,10 @@ it.each([
   }, 'all', descriptor, current)
   const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
   await waitFor(() => expect(checkbox).toBeEnabled())
-  if (next === 'open') expect(checkbox).toBeChecked()
-  else expect(checkbox).not.toBeChecked()
+  if (next === 'open') {
+    expect(checkbox).toBeChecked()
+    expect(checkbox.querySelector(status === 'cancelled' ? '.tabler-icon-x' : '.tabler-icon-check')).not.toBeNull()
+  } else expect(checkbox).not.toBeChecked()
   await userEvent.click(checkbox)
   if (next === 'completed') fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Submitted' } })
   await click('Preview changes')
@@ -629,13 +664,15 @@ it.each([
   expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
 })
 
-it('keeps the selected board and explicit status on a compact task draft', async () => {
+const columnSchema = { ...descriptor, fields: { ...descriptor.fields, stage: relation('stage', 'TaskStage') } }
+
+it.each(['status', 'stageId'])('keeps the selected board and explicit %s on a compact task draft', async placement => {
   const { TaskQuickEntry } = await import('./TaskEditor')
   const { wrapper, fetch } = setup()
-  const initial = { listId: list, boardId: member, status: 'in_progress' }
+  const initial = { listId: list, boardId: member, [placement]: placement === 'stageId' ? second : 'in_progress' }
   const written: RecordValues[] = []
   fetch.mockImplementation(async (url, init) => {
-    if (url.endsWith('Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('Task/schema')) return Response.json(initial.stageId ? columnSchema : descriptor)
     if (url.endsWith('drafts')) return Response.json({ id: first, revision: 1, values: { status: 'open' } })
     if (init.method === 'PATCH') {
       const { values } = JSON.parse(String(init.body))
@@ -651,7 +688,40 @@ it('keeps the selected board and explicit status on a compact task draft', async
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('drafts'))).toBe(true))
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(written).toEqual([{ name: 'Plan', ...initial }]))
-  expect(fetch.mock.calls.some(([url]) => url.includes('/TaskList/'))).toBe(false)
+  expect(fetch.mock.calls.some(([url]) => /\/(TaskList|TaskStage)\//.test(url))).toBe(false)
+})
+
+it('offers the named columns of a compact task destination and requires a choice before saving', async () => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const written: RecordValues[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('Task/schema')) return Response.json(columnSchema)
+    if (url.endsWith('TaskStage/query')) {
+      const { filter, cursor } = JSON.parse(String(init.body))
+      expect(filter).toEqual({ field: 'board', op: 'has', value: member })
+      return Response.json(cursor === 'more'
+        ? { items: [{ id: second, version: 1, values: { name: 'In review' } }] }
+        : { items: [{ id: list, version: 1, values: { name: 'Ready to start' } }], nextCursor: 'more' })
+    }
+    if (url.endsWith('drafts')) return Response.json({ id: first, revision: 1, values: { status: 'open' } })
+    if (init.method === 'PATCH') {
+      const { values } = JSON.parse(String(init.body))
+      written.push(values)
+      return Response.json({ id: first, revision: 2, values })
+    }
+    return Response.json(task)
+  })
+  render(<TaskQuickEntry {...props} compact initial={{ boardId: member }} />, { wrapper })
+  const entry = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(entry, 'Plan{Enter}')
+  expect(written).toEqual([])
+  await click('Board column', 'combobox')
+  expect(await screen.findByRole('option', { name: 'Ready to start' })).toBeVisible()
+  await click('In review', 'option')
+  await userEvent.click(entry)
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(written).toEqual([{ name: 'Plan', boardId: member, stageId: second }]))
 })
 
 it('refuses a stale task projection before allowing edits', async () => {

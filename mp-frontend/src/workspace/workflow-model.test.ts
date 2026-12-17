@@ -65,7 +65,11 @@ it('round trips every supported binding without dropping missing optional keys o
   }
   const result = draftSchema.parse({ revision: 1, published: 0, definition })
   expect(saveDefinition(result.definition)).toEqual(definition)
-  expect(() => saveDefinition({ ...result.definition, nodes: { stop: { kind: 'condition', test: { json: 'bad' } } } })).toThrow()
+  const unfinished = { ...result.definition, nodes: { stop: { kind: 'condition' as const, test: { json: 'bad' } } } }
+  const wire = saveDefinition(unfinished, 'schedule')
+  expect(wire.nodes.stop.test).toEqual({ draft: { kind: 'json', source: 'bad' } })
+  expect(draftSchema.parse({ revision: 1, published: 0, definition: wire }).definition)
+    .toMatchObject({ ...unfinished, draftTrigger: 'schedule' })
 })
 
 it('keeps task presets and a loop body on the parent graph without persisting return paths', () => {
@@ -90,6 +94,25 @@ it('keeps task presets and a loop body on the parent graph without persisting re
   expect(canConnect(placed, locations, 'batch', 'next', 'tasks')).toBe(false)
   expect(availableReferences(placed, 'end')).not.toContain('edit.id')
   expect(draftSchema.parse({ revision: 1, published: 0, definition: wire }).definition).toEqual(placed)
+})
+
+it('keeps the query row fields in a branch loop when its parent is serialized before the query', () => {
+  const write = { kind: 'command', commands: [{ object: 'Task', op: 'update',
+    id: { ref: 'loop.item.id' }, version: { ref: 'loop.item.version' }, values: { name: { ref: 'loop.item.name' } },
+  }] }
+  const each = { kind: 'foreach', items: { ref: 'readTask.items' }, limit: 50, body: { start: 'write', nodes: { write } } }
+  const { definition } = draftSchema.parse({ revision: 1, published: 0, definition: {
+    ...newDraft('Task').definition, start: 'readTask', nodes: {
+      parallel: { kind: 'parallel', branches: [
+        { start: 'each', nodes: { each } },
+        { start: 'wait', nodes: { wait: { kind: 'wait', seconds: 10 } } },
+      ] },
+      readTask: { kind: 'read', object: 'Task', query: { limit: 50 }, fields: ['name'], next: 'parallel' },
+    },
+  } })
+  expect(stepLocations(definition).get('write')?.inherited).toEqual(expect.arrayContaining([
+    'loop.item.id', 'loop.item.version', 'loop.item.name',
+  ]))
 })
 
 it('preserves task columns, call context and nested literal values including nulls', () => {

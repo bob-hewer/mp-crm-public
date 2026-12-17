@@ -221,6 +221,10 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 			return err
 		}
 	}
+	graph, err := t.taskPlacements(graph)
+	if err != nil {
+		return err
+	}
 	// Internal graph callers may reuse the submitted edits if this
 	// transaction fails. Apply defaults to a detached graph on this path too.
 	if t.defaultError != nil {

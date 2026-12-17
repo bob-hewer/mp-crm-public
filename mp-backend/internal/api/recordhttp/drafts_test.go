@@ -16,7 +16,7 @@ import (
 type draftCalls struct {
 	DraftService
 	action, key string
-	ref         records.Ref
+	ref, target records.Ref
 	actor       iam.Principal
 	revision    int64
 	change      records.DraftPatch
@@ -38,6 +38,10 @@ func (d *draftCalls) Save(_ context.Context, p iam.Principal, ref records.Ref, r
 	d.action, d.actor, d.ref, d.revision = "save", p, ref, rev
 	return records.Row{ID: ref.ID, Version: 1}, nil
 }
+func (d *draftCalls) SaveTask(ctx context.Context, p iam.Principal, ref records.Ref, rev int64, target records.Ref) (records.Row, error) {
+	d.target = target
+	return d.Save(ctx, p, ref, rev)
+}
 func (d *draftCalls) Discard(_ context.Context, p iam.Principal, ref records.Ref, rev int64) error {
 	d.action, d.actor, d.ref, d.revision = "discard", p, ref, rev
 	return nil
@@ -46,6 +50,37 @@ func (d *draftCalls) Discard(_ context.Context, p iam.Principal, ref records.Ref
 const draftID = "ef399da7-7e06-4759-8c11-bb4821416dba"
 const draftCollection = "/records/Invoice/drafts"
 const draftPath = draftCollection + "/" + draftID
+
+func TestDraftTaskContext(t *testing.T) {
+	const id = "44645486-04e2-450e-a3bb-23efbcd633b1"
+	const link = `{"object":"Invoice","id":"` + id + `"}`
+	for _, tc := range []struct {
+		object, keyID, target string
+		valid                 bool
+	}{
+		{"Task", "", link, true},
+		{"Invoice", "", link, false},
+		{"Task", "api", link, false},
+		{"Task", "", "null", false},
+		{"Task", "", `{"object":"Invoice","id":"bad"}`, false},
+		{"Task", "", `{"object":"Invoice","id":"` + id + `","extra":true}`, false},
+		{"Task", "", link + `,"extra":true`, false},
+	} {
+		store := new(draftCalls)
+		h := Handler{Drafts: store}
+		r := httptest.NewRequest("POST", "/records/"+tc.object+"/drafts/"+draftID+"/save", strings.NewReader(`{"revision":7,"taskContext":`+tc.target+`}`))
+		r.Header.Set("Content-Type", "application/json")
+		route, _ := Match(r.URL.Path)
+		result, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{SubjectID: "owner", KeyID: tc.keyID}, route)
+		if !tc.valid {
+			if !errors.Is(err, records.ErrInvalid) || store.action != "" {
+				t.Fatal(tc, err, store)
+			}
+		} else if err != nil || result.Status != 201 || store.revision != 7 || store.target != (records.Ref{Object: "Invoice", ID: id}) {
+			t.Fatal(tc, result, err, store)
+		}
+	}
+}
 
 func TestDraftExchange(t *testing.T) {
 	actor := iam.Principal{SubjectID: "owner", KeyID: "integration"}

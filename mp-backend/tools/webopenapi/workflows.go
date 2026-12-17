@@ -13,7 +13,7 @@ func workflowEndpoints() []endpoint {
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
-		{"GET", "/workflow-runs", "List this account's runs, optionally for one process, newest first", "200", ""},
+		{"GET", "/workflow-runs", "List accessible runs, newest first. Administrators can inspect all initiators", "200", ""},
 		{"GET", "/admin/workflows/{key}", "Read a workflow draft and active revision", "200", ""},
 		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
 		{"DELETE", "/admin/workflows/{key}", "Remove an unreferenced workflow as an administrator and preserve its run history", "204", "DeleteWorkflow"},
@@ -103,10 +103,18 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	}
 	shared["WorkflowAction"]["properties"].(obj)["button"] = ref("WorkflowButton")
 	shared["WorkflowAction"]["properties"].(obj)["inline"] = flag
+	for _, projection := range []string{"WorkflowEntry", "WorkflowRun"} {
+		fields := shared[projection]["properties"].(obj)
+		fields["nodeLabel"], fields["nodeKind"] = text, text
+	}
+	shared["WorkflowRun"]["properties"].(obj)["processLabel"] = text
+	shared["WorkflowRun"]["properties"].(obj)["recordLabel"] = text
+	shared["WorkflowRun"]["properties"].(obj)["actorLabel"] = text
+	shared["WorkflowRun"]["properties"].(obj)["canControl"] = flag
 	shared["WorkflowRun"]["properties"].(obj)["task"] = ref("WorkflowTask")
 	shared["WorkflowRun"]["properties"].(obj)["approval"] = flag
 	shared["WorkflowRun"]["properties"].(obj)["taskMove"] = object(obj{
-		"field": enum("outcome", "taskTypeId", "resourceId"), "boardId": ref("RecordId"),
+		"field": enum("outcome", "taskTypeId", "listId", "stageId", "resourceId"), "boardId": ref("RecordId"),
 	}, "field")
 	shared["WorkflowRun"]["properties"].(obj)["result"] = obj{}
 	shared["WorkflowRun"]["properties"].(obj)["root"] = ref("RecordId")
@@ -181,7 +189,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},
 		"parameters": ref("WorkflowParameters"), "trigger": trigger, "start": text, "button": ref("WorkflowButton"),
 		"nodes": nodes, "triggerPosition": position,
-		"suppressTriggers": flag, "compensation": key,
+		"suppressTriggers": flag, "compensation": key, "draftTrigger": enum("action", "schedule", "webhook", "dateField"),
 	}, "label", "object", "scope", "start", "nodes")
 	definition["description"] = "A draft can be incomplete. Publishing checks the graph, field bindings, input types, trigger compatibility, child versions and configured HTTP destinations."
 	answer := object(obj{"node": key, "values": obj{"type": "object", "propertyNames": key}}, "node", "values")
@@ -193,27 +201,29 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	draftSummary := object(obj{"key": key, "label": text, "object": text, "revision": ref("RecordVersion"), "published": revision,
 		"previousVersion": ref("RecordVersion"), "previousWebhook": flag,
 		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
-		"publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
+		"hasPublishedInputs": flag, "publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
 		"webhook": flag, "publishedWebhook": flag, "combined": flag,
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}},
 		"key", "label", "object", "revision", "published")
 	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
+		"processLabel": text, "nodeLabel": text, "nodeKind": text, "actorLabel": text,
 		"node": key, "createdAt": obj{"type": "string", "format": "date-time"}}, "id", "process", "version", "status", "node", "createdAt")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"WorkflowFields":        object(obj{"revision": digest, "add": flag, "fields": obj{"type": "object", "additionalProperties": ref("RecordFieldDescription")}}, "revision", "add", "fields"),
 		"WorkflowFieldRevision": object(obj{"revision": digest}, "revision"),
-		"CreateWorkflowField":   object(obj{"object": text, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),
+		"CreateWorkflowField":   object(obj{"object": text, "label": obj{"type": "string", "maxLength": 120}, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),
 		"WorkflowButton":        button,
 		"WorkflowTask":          task,
 		"WorkflowDraftPage":     page(draftSummary, key),
 		"WorkflowRunPage":       page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{
 			object(obj{"ref": text}, "ref"), object(obj{"literal": obj{}}, "literal"), object(obj{"expression": text}, "expression"),
-		}, "description": "A frame reference, typed JSON literal or expression. Only outputs available along every incoming path are in scope."},
+			object(obj{"draft": object(obj{"kind": enum("json", "expression"), "source": text}, "kind", "source")}, "draft"),
+		}, "description": "A frame reference, typed JSON literal or expression. Unfinished draft inputs cannot run. Only outputs available along every incoming path are in scope."},
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
 		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag,
-			"publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
+			"integrationLabels": obj{"type": "object", "additionalProperties": text}, "publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
 			"previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
 		"SaveWorkflow":   object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),

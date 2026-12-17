@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 7,
+  "RevisionVersion": 8,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -162,6 +162,10 @@
       "open": false
     },
     "importedLocationObject": {
+      "visible": true,
+      "open": false
+    },
+    "stage": {
       "visible": true,
       "open": false
     }

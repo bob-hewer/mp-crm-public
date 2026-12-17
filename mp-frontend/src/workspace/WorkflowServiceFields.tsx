@@ -44,39 +44,46 @@ export function WorkflowServiceField({ dark, object, csrfToken, revision, create
   const client = useQueryClient()
   const subject = useSubject()
   const [open, show] = useState(false)
+  const [caption, rename] = useState('')
   const [key, name] = useState('')
   const [type, select] = useState(types[0])
   const [publishExternal, publish] = useState(false)
-  const valid = workflowKey.safeParse(key).success && key !== 'description'
+  const valid = !key || workflowKey.safeParse(key).success && key !== 'description'
   function reset() {
     show(false)
     name('')
+    rename('')
     select(types[0])
     publish(false)
   }
   const create = useMutation({
     ...quiet,
     mutationFn: async () => {
-      await request(path, { method: 'POST', csrfToken, body: { object, revision, key, type, publishExternal } })
+      const id = key || 'field' + crypto.randomUUID().replaceAll('-', '')
+      await request(path, { method: 'POST', csrfToken, body: { object, revision, key: id, type, publishExternal, label: caption.trim() || undefined } })
       await Promise.all([
         client.invalidateQueries({ queryKey: serviceFieldsQuery(subject, object).queryKey }),
         client.invalidateQueries({ queryKey: ['crm', 'schema', subject, object] }),
       ])
-      return key
+      return id
     },
     onError: () => void client.invalidateQueries({ queryKey: serviceFieldsQuery(subject, object).queryKey }),
   })
   if (!open) return <ButtonControl label={w('update.newServiceField')} appearance={action}
     leading={<IconPlus />} onClick={() => { create.reset(); show(true) }} />
   return <fieldset className="col-span-full! grid gap-2 rounded-md border border-divider p-2!" disabled={create.isPending}>
-    <Entry dark={dark} label={w('update.serviceKey')} value={key} required change={name} maxLength={63}
-      issue={key && !valid ? w('keyRules') : undefined} />
+    <Entry dark={dark} label={w('caption')} value={caption} required={!key} change={rename} maxLength={120} />
+    <details>
+      <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
+      <Entry dark={dark} label={w('update.serviceKey')} value={key} placeholder={w('automatic')} change={name} maxLength={63}
+        issue={!valid ? w('keyRules') : undefined} />
+    </details>
     <Choice dark={dark} label={w('inputComponent')} items={types} display={key => i18n._('builder.' + key)}
       value={type} change={select} />
     <Toggle dark={dark} label={w('update.publishExternal')} value={publishExternal} change={publish} />
     {create.error && <Alert dark={dark} tone="error" title={problem(create.error)} />}
     <div className="flex flex-wrap gap-2">
-      <ButtonControl label={w('update.createServiceField')} appearance={primary} disabled={!valid || create.isPending}
+      <ButtonControl label={w('update.createServiceField')} appearance={primary} disabled={!valid || !key && !caption.trim() || create.isPending}
         onClick={() => create.mutate(undefined, { onSuccess: key => { created(key); reset() } })} />
       <ButtonControl label={t('cancel')} appearance={action} onClick={reset} />
     </div>

@@ -9,11 +9,11 @@ import { CardSection } from '../ui/card/CardSection'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { ExpressionField } from '../ui/ExpressionField'
-import type { ExpressionItem } from '../ui/expression'
 import { SelectControl } from '../ui/ChoiceControls'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { NumberControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
+import { parameterTitle, referenceMenu, referencePath, stepLabels, type ReferenceLabel } from './workflow-labels'
 import { WorkflowParameterLiteral } from './WorkflowParameterLiteral'
 import { Choice } from './BuilderFields'
 import { useExpressionCatalog } from './expression-catalog'
@@ -23,11 +23,12 @@ import { parseFilterTime } from './filter-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext, zones } from './preferences'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import { label, objectKey, options as fieldOptions, type CatalogItem, type FieldInfo } from './schema'
+import { label, objectKey, type CatalogItem, type FieldInfo } from './schema'
+import { WorkflowChoices, workflowChoices } from './WorkflowChoices'
 import { LaunchButton } from './WorkflowButton'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { WorkflowTargets } from './WorkflowTargets'
-import { buttonSchema, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, scopes, stepTitle, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
+import { buttonSchema, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, scopes, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
 
 export function useWorkflowLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -38,11 +39,7 @@ export function useWorkflowLabels(dark: boolean) {
 }
 
 export function describeStep(definition: Definition, key: string, w: (key: string) => string) {
-  const step = Object.hasOwn(definition.nodes, key) && definition.nodes[key]
-  if (!step) return key
-  const label = stepTitle(step, w)
-  const matches = Object.keys(definition.nodes).filter(id => stepTitle(definition.nodes[id], w) === label)
-  return matches.length === 1 ? label : label + ' ' + (matches.indexOf(key) + 1)
+  return stepLabels(definition.nodes, w).get(key) ?? w('unavailableStep')
 }
 
 export function useObjectFields(object: string) {
@@ -77,7 +74,7 @@ export function Multiple({ value, change, items, display, ...props }: Props & Ed
   const { w } = useWorkflowLabels(props.dark)
   return <CrmField {...props} standalone widthUnits="full" fieldType="multi_enum">
     {control => <MultiChoiceControl {...control} width="full" value={value} items={items}
-      itemLabels={Object.fromEntries(items.map(key => [key, display(key)]))} removeLabel={w('remove')}
+      itemLabels={Object.fromEntries([...items, ...value].map(key => [key, display(key)]))} removeLabel={w('remove')}
       emptyLabel={w('none')} onValueChange={change} />}
   </CrmField>
 }
@@ -85,7 +82,7 @@ export function Multiple({ value, change, items, display, ...props }: Props & Ed
 export function ObjectChoice({ dark, items, value, change }: Editable<string> & { dark: boolean; items: CatalogItem[] }) {
   const { w } = useWorkflowLabels(dark)
   return <Choice dark={dark} label={w('object')} value={value} change={change}
-    items={items.map(item => item.object)} display={key => items.find(item => item.object === key)?.label || key} />
+    items={items.map(item => item.object)} display={key => items.find(item => item.object === key)?.label || w('unavailableObject')} />
 }
 
 export function OptionalChoice({ items, value, change, display, ...props }: Props & Editable<string> & {
@@ -177,9 +174,10 @@ export function ProcessChoice({ current, bindings, update, create, context, csrf
     <OptionalChoice {...props} items={available.map(item => item.key)} display={key => {
       const row = available.find(item => item.key === key)
       const title = row?.publishedLabel || row?.label || (key === props.value && contract?.label)
-      if (!title) return key
-      return available.some(item => item.key !== key && (item.publishedLabel || item.label) === title)
-        ? title + ' · ' + key : title
+      if (!title) return list.isFetching || draft.isFetching ? t('loading') : w('unavailableProcess')
+      const matches = available.filter(item => (item.publishedLabel || item.label) === title)
+      const position = matches.findIndex(item => item.key === key)
+      return matches.length > 1 && position >= 0 ? title + ' ' + (position + 1) : title
     }} />
     {!context && !props.value && create && <NewChild {...create} csrfToken={csrfToken} dark={props.dark} bindings={bindings} created={props.change} />}
     {linked && <ButtonControl label={w('child')} appearance={action} leading={<IconArrowRight />} nativeButton={false}
@@ -196,7 +194,7 @@ export function ProcessChoice({ current, bindings, update, create, context, csrf
   </>
 }
 
-export const BindingSources = createContext<{ keys: string[]; kinds?: ReadonlyMap<string, string> }>({ keys: [] })
+export const BindingSources = createContext<{ keys: string[]; kinds?: ReadonlyMap<string, string>; labels?: ReadonlyMap<string, ReferenceLabel> }>({ keys: [] })
 
 export function AddKey({ dark, label, keys, add }: Props & { keys: string[]; add: (key: string) => void }) {
   const { action, w } = useWorkflowLabels(dark)
@@ -231,6 +229,11 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
   dark: boolean; objects?: CatalogItem[]; reserved?: string[]; columns?: boolean
 } & Editable<Parameters>) {
   const { action, w, i18n } = useWorkflowLabels(dark)
+  const [title, rename] = useState('')
+  const keys = new Set([...Object.keys(value), ...reserved])
+  const base = columns ? 'column' : 'parameter'
+  let n = 1
+  while (keys.has(base + n)) n++
   return <div className="grid gap-2">
     {Object.entries(value).map(([name, parameter]) => {
       const array = parameter.kind.endsWith('[]')
@@ -238,12 +241,12 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
       const set = (patch: Partial<typeof parameter>) => change({ ...value, [name]: { ...parameter, ...patch } })
       return <div key={name} className="grid gap-1 rounded-md border border-divider p-2">
         <div className="flex items-end gap-1">
-          <Choice dark={dark} label={name} items={valueTypes} value={kind} display={w}
+          <Choice dark={dark} label={w('typedValue')} items={valueTypes} value={kind} display={w}
             change={next => set({ kind: next + (array ? '[]' : ''), options: undefined, target: undefined, columns: undefined, component: undefined })} />
-          <ButtonControl label={w('remove') + ' ' + name} appearance={action} iconOnly leading={<IconTrash />}
+          <ButtonControl label={w('remove') + ' ' + parameterTitle(name, parameter, w)} appearance={action} iconOnly leading={<IconTrash />}
             onClick={() => { const next = { ...value }; delete next[name]; change(next) }} />
         </div>
-        <Entry dark={dark} label={w('caption')} value={parameter.label ?? ''} maxLength={120} change={label => set({ label: label || undefined })} />
+        <Entry dark={dark} label={w('caption')} value={parameter.label ?? ''} placeholder={parameterTitle(name, {}, w)} maxLength={120} change={label => set({ label: label || undefined })} />
         <div className="grid grid-cols-2 gap-1">
           <Toggle dark={dark} label={w('required')} value={!!parameter.required} change={required => set({ required })} />
           {!columns && <Toggle dark={dark} label={w('array')} value={array}
@@ -256,16 +259,36 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
         {kind === 'text' && !parameter.component && <ParameterOptions dark={dark} value={parameter.options ?? []}
           change={options => set({ options: options.length ? options : undefined })} />}
         {kind === 'uuid' && objects && <OptionalChoice dark={dark} label={w('chooseObject')} value={parameter.target ?? ''}
-          items={objects.map(item => item.object)} display={key => objects.find(item => item.object === key)?.label || key}
+          items={objects.map(item => item.object)} display={key => objects.find(item => item.object === key)?.label || w('unavailableObject')}
           change={target => set({ target: target || undefined })} />}
         {!columns && kind === 'json' && array && <ParameterFields dark={dark} columns objects={objects}
           value={parameter.columns ?? {}} change={next => set({ columns: Object.keys(next).length ? next : undefined })} />}
       </div>
     })}
-    {Object.keys(value).length < (columns ? 4 : 128) && <AddKey dark={dark} label={w(columns ? 'column' : 'parameter')}
-      keys={[...Object.keys(value), ...reserved]}
-      add={key => change({ ...value, [key]: { kind: 'text' } })} />}
+    {Object.keys(value).length < (columns ? 4 : 128) && <div className="flex items-end gap-1">
+      <Entry dark={dark} label={w(columns ? 'newColumn' : 'newParameter')} value={title} change={rename} maxLength={120} />
+      <ButtonControl label={w('add')} leading={<IconPlus />} disabled={!title.trim()} appearance={action}
+        onClick={() => {
+          change({ ...value, [base + n]: { kind: 'text', label: title.trim() } })
+          rename('')
+        }} />
+    </div>}
   </div>
+}
+
+export function TaskTemplate({ dark, label, value, change, insertLabel, kinds }: Props & Editable<string> & {
+  insertLabel: string; kinds: ReadonlyMap<string, string>
+}) {
+  const { t } = useInputLabels()
+  const { w } = useWorkflowLabels(dark)
+  const { keys, labels } = useContext(BindingSources)
+  const fields = referenceMenu(keys.filter(key => {
+    const kind = kinds.get(key)
+    return kind !== 'json' && !kind?.endsWith('[]')
+  }), labels, w)
+  return <ExpressionField dark={dark} label={label} widthUnits="full" fieldType="dynamicFilter" template
+    fields={fields} formulas={{ kind: 'group', key: 'formulas', label: '', items: [] }}
+    insertLabel={insertLabel} clearLabel={t('clear')} fxLabel={t('formulaMode')} value={value} onValueChange={change} />
 }
 
 export function BindingField({ dark, label, value, change, kind, field, literal }: Props & {
@@ -275,7 +298,7 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
   const { w, i18n, problem } = useWorkflowLabels(dark)
   const { t, locale } = useInputLabels()
   const { timeZone } = useContext(PreferencesContext)
-  const { keys, kinds } = useContext(BindingSources)
+  const { keys, kinds, labels } = useContext(BindingSources)
   // Keep unresolved child results and existing draft references editable. The
   // server checks the published child contract and exact scalar kind on publish.
   const sources = kinds && (kind === 'uuid' || kind === 'integer' || kind === 'decimal')
@@ -283,9 +306,7 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
   const fx = !!value && 'expression' in value
   const reference = value && 'ref' in value ? value.ref : ''
   const catalog = useExpressionCatalog(fx, 'go')
-  const fields: ExpressionItem[] = [...new Set(reference ? [...sources, reference] : sources)].map(key => ({
-    key, label: key.startsWith('context.') || key === 'loop.item' || key === 'loop.index' ? w(key) : key, kind: 'field', palette: 'sky',
-  }))
+  const fields = referenceMenu(reference ? [...sources, reference] : sources, labels, w)
   const formulas = catalog.formulas(t('formula'))
   // Only the active editor contributes a binding to the saved definition.
   const [alternate, setAlternate] = useState<Binding>()
@@ -301,15 +322,11 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
     if (kind === 'boolean') return <SelectControl {...control} items={['true', 'false']} value={text || null}
       itemLabels={{ true: i18n._('flow.yes'), false: i18n._('flow.no') }} emptyLabel={t('empty')}
       onValueChange={next => change({ json: next ?? '' })} />
+    const choices = field && workflowChoices(field)
+    if (choices) return <WorkflowChoices control={control} choices={choices} multiple={field?.multiple} value={value} change={change} />
     if (kind === 'json' || !kind && value && 'json' in value) {
       return <TextareaControl {...control} placeholder={i18n._('flow.json')}
         value={value && 'literal' in value && text ? JSON.stringify(text) : text} onValueChange={json => change({ json })} />
-    }
-    if (field && (field.component ?? field.type) === 'enum') {
-      const options = fieldOptions(field).filter(item => item.active || item.key === text)
-      return <SelectControl {...control} items={options.map(item => item.key)} value={text || null} emptyLabel={t('empty')}
-        itemLabels={Object.fromEntries(options.map(item => [item.key, item.label]))}
-        onValueChange={next => change({ literal: next ?? '' })} />
     }
     return <InputControl {...control} id={id} value={text}
       inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : 'text'}
@@ -339,6 +356,7 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
   csrfToken?: string; groups?: Map<string, string[]>
 } & Editable<Record<string, Binding>>) {
   const { w, action } = useWorkflowLabels(dark)
+  const { labels } = useContext(BindingSources)
   const keys = [...new Set([...Object.keys(parameters ?? {}), ...Object.keys(value)])]
   // Parameter controls stay visible after removal. Reset only that editor,
   // including pending collection rows and the alternate expression draft.
@@ -352,7 +370,7 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
   const unmatched = parameters && Object.keys(value).some(key => !Object.hasOwn(parameters, key))
   function caption(key: string) {
     const parameter = parameters && Object.hasOwn(parameters, key) ? parameters[key] : undefined
-    const name = parameter?.label || options?.get(key) || key
+    const name = parameter ? parameterTitle(key, parameter, w) : options?.get(key) || (fields ? w('unavailableField') : parameters ? parameterTitle(key, {}, w) : key)
     return parameter?.required ? name + ' · ' + w('required') : name
   }
   // Subprocesses use the parameter's typed control. Compound record
@@ -373,27 +391,37 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
       const binding = Object.hasOwn(value, key) ? value[key] : undefined
       const field = fields?.[key]
       const parameter = parameters && Object.hasOwn(parameters, key) ? parameters[key] : undefined
-      const target = field?.relation === 'one' && field.targets?.length === 1 ? field.targets[0] : undefined
+      const target = (field?.relation === 'one' || field?.relation === 'many') && field.targets?.length === 1 ? field.targets[0] : undefined
+      const many = field?.relation === 'many'
+      let members: string[] | undefined
+      if (target && many && binding && 'json' in binding && binding.json) {
+        try {
+          members = z.array(z.object({ id: z.guid() })).parse(JSON.parse(binding.json)).map(item => item.id)
+        } catch { /* Leave an incompatible old literal editable as JSON. */ }
+      }
       const board = target === 'TaskBoard' && key === 'boardId'
       const backlog = board && !!binding && 'json' in binding && binding.json === 'null'
       return <div key={key + ':' + (resets.get(key) ?? 0)} className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
           {parameters && !parameter ? <div className="wrap-anywhere">
-            <span>{key}</span>
-            {binding && <div className="text-sm text-muted">{'ref' in binding ? binding.ref :
+            <span>{parameterTitle(key, {}, w)}</span>
+            {binding && <div className="text-sm text-muted">{'ref' in binding ? referencePath(labels?.get(binding.ref)) ?? w('unavailableField') :
               'expression' in binding ? binding.expression : 'literal' in binding ? binding.literal : binding.json}</div>}
           </div> :
             !backlog && <BindingField dark={dark} label={caption(key)} kind={kind(key)} field={field} value={binding}
             literal={parameter && csrfToken ? control => <WorkflowParameterLiteral dark={dark} control={control}
               csrfToken={csrfToken} field={parameter} binding={binding} change={entry => change({ ...value, [key]: entry })} />
-              : target && csrfToken ? control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken}
-              object={target} disabled={false} multiple={false} value={binding && 'literal' in binding ? binding.literal : undefined}
-              change={ids => change({ ...value, [key]: ids[0] ? { literal: ids[0] } : { json: 'null' } })} /> : undefined}
+              : target && csrfToken && (!many || members || !binding || !('json' in binding && binding.json))
+                ? control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken}
+                  object={target} disabled={false} multiple={many} values={members ?? []}
+                  value={binding && 'literal' in binding ? binding.literal : undefined}
+                  change={ids => change({ ...value, [key]: many ? { json: JSON.stringify(ids.map(id => ({ id }))) }
+                    : ids[0] ? { literal: ids[0] } : { json: 'null' } })} /> : undefined}
             change={entry => change({ ...value, [key]: entry })} />}
           {board && <Toggle dark={dark} label={w('toBacklog')} value={backlog}
             change={enabled => change({ ...value, [key]: enabled ? { json: 'null' } : { literal: '' } })} />}
         </div>
-        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + key} iconOnly leading={<IconTrash />} appearance={action}
+        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + caption(key)} iconOnly leading={<IconTrash />} appearance={action}
           onClick={() => remove(key)} />}
       </div>
     })}
@@ -445,8 +473,25 @@ function ButtonSettings({ dark, fallback, value, change, expanded }: Editable<Wo
   </CardSection>
 }
 
-export function Settings({ dark, csrfToken, items, value: d, change, actionsOnly, editAction = true, source, selectSource }: Editable<Definition> & {
-  dark: boolean; csrfToken: string; items: CatalogItem[]; actionsOnly?: boolean; editAction?: boolean; source: string; selectSource: (kind: string) => void
+function Compensation({ dark, current, value, change }: Editable<string> & { dark: boolean; current: string }) {
+  const { w, action, problem, t } = useWorkflowLabels(dark)
+  const list = useWorkflowCatalog()
+  const candidates = list.data?.pages.flatMap(page => page.items).filter(item =>
+    item.key !== current && item.published && item.publishedScope === 'object' && !item.hasPublishedInputs) ?? []
+  return <div className="grid gap-1">
+    <OptionalChoice dark={dark} label={w('compensate')} value={value} change={change}
+      items={candidates.map(item => item.key)} display={key => {
+        const match = candidates.find(row => row.key === key)
+        return match?.publishedLabel || match?.label || (list.isFetching ? t('loading') : w('unavailableProcess'))
+      }} />
+    {list.error && <Alert tone="error" dark={dark} title={problem(list.error)} />}
+    {(list.hasNextPage || list.error) && <ButtonControl label={list.error ? t('retry') : w('more')} appearance={action}
+      disabled={list.isFetching} onClick={() => list.error ? void list.refetch() : void list.fetchNextPage()} />}
+  </div>
+}
+
+export function Settings({ dark, csrfToken, items, current, canRead, value: d, change, actionsOnly, editAction = true, source, selectSource }: Editable<Definition> & {
+  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; actionsOnly?: boolean; editAction?: boolean; source: string; selectSource: (kind: string) => void
 }) {
   const { w, problem, action } = useWorkflowLabels(dark)
   const [filtering, filter] = useState(false)
@@ -519,7 +564,7 @@ export function Settings({ dark, csrfToken, items, value: d, change, actionsOnly
       {watch && schema.data && <>
         {tr.events?.includes('update') && <>
           <Multiple dark={dark} label={w('watchFields')} items={Object.keys(fields)} value={tr.fields ?? []}
-            display={key => fields[key] ? label(key, fields[key]) : key}
+            display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')}
             change={fields => trigger({ fields, fieldMode: fields.length ? tr.fieldMode : undefined })} />
           {!!tr.fields?.length && <Choice dark={dark} label={w('fieldMode')} items={['any', 'all']}
             value={tr.fieldMode ?? 'any'} display={w} change={mode => trigger({ fieldMode: mode === 'all' ? 'all' : 'any' })} />}
@@ -527,10 +572,10 @@ export function Settings({ dark, csrfToken, items, value: d, change, actionsOnly
         {tr.events?.some(key => key === 'relate' || key === 'unrelate') && <>
           <OptionalChoice dark={dark} label={w('watchRelation')} value={tr.relationKey ?? ''}
             items={Object.keys(fields).filter(key => fields[key].targets?.length)}
-            display={key => fields[key] ? label(key, fields[key]) : key}
+            display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')}
             change={key => trigger({ relationKey: key || undefined, targetKey: undefined })} />
           {tr.relationKey && <OptionalChoice dark={dark} label={w('targetObject')} value={tr.targetKey ?? ''}
-            items={fields[tr.relationKey]?.targets ?? []} display={key => items.find(item => item.object === key)?.label || key}
+            items={fields[tr.relationKey]?.targets ?? []} display={key => items.find(item => item.object === key)?.label || w('unavailableObject')}
             change={key => trigger({ targetKey: key || undefined })} />}
         </>}
         <ButtonControl label={w(tr.filter ? 'changeFilter' : 'filterRecords')} appearance={action}
@@ -543,7 +588,7 @@ export function Settings({ dark, csrfToken, items, value: d, change, actionsOnly
       </>}
       {byDate && <>
         <OptionalChoice dark={dark} label={w('dateField')} value={tr.dateField ?? ''} items={dates}
-          display={key => fields[key] && label(key, fields[key])} change={key => trigger({ dateField: key || undefined,
+          display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')} change={key => trigger({ dateField: key || undefined,
             ...key ? {} : { zone: undefined, offsetSeconds: undefined } })} />
         {tr.dateField && <CrmField dark={dark} standalone widthUnits="full" fieldType="integer" label={w('offsetSeconds')}>
           {control => <NumberControl {...control} min={-31536000} max={31536000} value={tr.offsetSeconds ?? 0}
@@ -574,8 +619,8 @@ export function Settings({ dark, csrfToken, items, value: d, change, actionsOnly
         change={webhookKey => trigger({ webhookKey })} />}
       <Toggle dark={dark} label={w('suppress')} value={!!d.suppressTriggers}
         change={suppressTriggers => edit({ suppressTriggers })} />
-      <Entry dark={dark} label={w('compensation')} description={w('compensationHelp')} value={d.compensation ?? ''}
-        change={key => edit({ compensation: key || undefined })} />
+      {canRead && <Compensation dark={dark} current={current} value={d.compensation ?? ''}
+        change={key => edit({ compensation: key || undefined })} />}
     </>}
     <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
     <fieldset className="col-span-full! min-w-0" disabled={keepAction}>

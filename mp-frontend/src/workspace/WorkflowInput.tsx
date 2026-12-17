@@ -18,6 +18,7 @@ import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
 import { editableDocument } from './RecordDocument'
 import { WorkflowTargets } from './WorkflowTargets'
+import { parameterTitle } from './workflow-labels'
 import { taskBoardFilter, type Parameters } from './workflow-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext } from './preferences'
@@ -68,7 +69,8 @@ function countIssue(count: number, feedback: FeedbackLabels) {
   if (count > 200) return feedback('max_items', { maxItems: 200 })
 }
 
-export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZone: string, feedback: FeedbackLabels) {
+export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZone: string,
+  feedback: FeedbackLabels, w: (key: string) => string) {
   const { kind } = field
   if (typeof draft === 'string') {
     const value = parseItem(kind, draft, timeZone, field.component)
@@ -85,7 +87,7 @@ export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZo
         if (!input && !column.required) continue
         const cell = input ? parseItem(column.kind, input, timeZone, column.component) : undefined
         if (cell == null) return { issue: feedback('rowMessage', {
-          row: index + 1, message: (column.label || key) + ' · ' + feedback('invalid_value'),
+          row: index + 1, message: parameterTitle(key, column, w) + ' · ' + feedback('invalid_value'),
         }) }
         result[key] = cell
       }
@@ -139,7 +141,8 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
     const item = column.kind.replace(/\[\]$/, '')
     if (item === 'uuid' && column.target) {
-      const filter = column.target === 'TaskType' ? taskBoardFilter(taskTypeBoard)
+      const filter = column.target === 'TaskType' || column.target === 'TaskList' ? taskBoardFilter(taskTypeBoard)
+        : column.target === 'TaskStage' && taskTypeBoard ? { field: 'board', op: 'has', value: taskTypeBoard }
         : bookPerson && column.target === 'PlanningResource' ? { field: 'kind', op: 'eq', value: 'person' } : undefined
       return <WorkflowTargets control={control} object={column.target} filter={filter}
         dark={props.dark} csrfToken={csrfToken} value={value || undefined} multiple={false} disabled={props.disabled}
@@ -192,7 +195,8 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
       addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
       onValuesChange={rows => change(rows.length ? { rows } : '')}>
       {row => <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
-        {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone label={column.label || key}
+        {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone
+          label={parameterTitle(key, column, key => i18n._('workflows.' + key))}
           widthUnits="full" required={column.required} disabled={control.disabled} fieldType={column.kind}>
           {cell => entry(cell, row.value[key] ?? '', next => row.onValueChange({ ...row.value, [key]: next }), column)}
         </CrmField>)}

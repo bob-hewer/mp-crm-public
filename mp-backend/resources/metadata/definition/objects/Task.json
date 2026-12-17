@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 8,
+  "RevisionVersion": 9,
   "settings": {
     "titleField": "name"
   },
@@ -131,6 +131,9 @@
     "afterCompletion": {
       "type": "boolean"
     },
+    "stage": {
+      "type": "relation"
+    },
     "board": {
       "type": "relation"
     },
@@ -251,6 +254,9 @@
     }
   },
   "relations": {
+    "stage": {
+      "targets": ["TaskStage"]
+    },
     "board": {
       "targets": [
         "TaskBoard"

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { arrows, elapsed, stageWindow } from '../ui/card/card-stages'
 import {
-  catalog, describeLayout, display, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
+  catalog, describeLayout, display, options, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
   translateCatalog, translateSchema,
 } from './schema'
 
@@ -266,6 +266,46 @@ it('localizes task priorities without replacing their calendar colors or custom 
     ({ ...item, label: ['Низкий', 'Обычный', 'Important', 'Срочный'][index] })))
   expect(translateSchema(source, 'en').fields.priority.settings?.options).toContainEqual({ ...priorities[3], label: 'Urgent' })
   expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields.priority.settings?.options).toEqual(priorities)
+})
+
+it('labels imported task fields and workflow values without changing saved keys', () => {
+  const field = schema.fields.title
+  const source = { ...schema, object: 'Task', fields: {
+    importedCompletedAt: { ...field, type: 'datetime' },
+    importedCrmRoot: { ...field, type: 'boolean' },
+    importedRollUpDueDate: { ...field, type: 'boolean' },
+    importedLocationObject: field,
+    importedWorkflowStatus: { ...field, type: 'enum', settings: { options: ['form', 'approval', 'completed', 'cancelled'] } },
+    importedLocation: { ...field, type: 'enum', settings: {
+      options: ['list', 'inbox', 'crm'].map(key => ({ key, label: key })),
+    } },
+  } }
+  const ru = translateSchema(source, 'ru').fields
+  const en = translateSchema(source, 'en').fields
+  for (const [key, field] of Object.entries(ru)) {
+    expect(field.settings?.label).toMatch(/\(импорт\)$/)
+    expect(en[key].settings?.label).toMatch(/\(imported\)$/)
+  }
+  expect(options(ru.importedWorkflowStatus).map(item => item.label)).toEqual(['Форма', 'Согласование', 'Выполнена', 'Отменена'])
+  expect(options(en.importedWorkflowStatus).map(item => item.label)).toEqual(['Form', 'Approval', 'Completed', 'Cancelled'])
+  expect(options(ru.importedLocation).map(item => item.label)).toEqual(['Список', 'Входящие', 'CRM'])
+  expect(options(en.importedLocation).map(item => item.label)).toEqual(['List', 'Inbox', 'CRM'])
+  expect(options(ru.importedLocation).map(item => item.key)).toEqual(['list', 'inbox', 'crm'])
+  expect(translateSchema({ ...source, object: 'Order' }, 'ru').fields).toEqual(source.fields)
+})
+
+it('distinguishes board column behavior from task status captions', () => {
+  const values = { ...schema.fields.title, type: 'enum', settings: { options: [
+    { key: 'open', label: 'open' }, 'completed', { key: 'cancelled', label: 'Rejected' },
+  ] } }
+  const board = translateSchema({ ...schema, object: 'TaskStage', fields: { outcome: values } }, 'ru')
+  expect(board.fields.outcome.settings?.options).toEqual([
+    { key: 'open', label: 'Обычная', color: 'blue' },
+    { key: 'completed', label: 'Завершает задачу', color: 'emerald' },
+    { key: 'cancelled', label: 'Rejected' },
+  ])
+  const task = translateSchema({ ...schema, object: 'Task', fields: { status: values } }, 'en')
+  expect(task.fields.status.settings?.options).toContainEqual({ key: 'open', label: 'Open', color: 'blue' })
 })
 
 it('labels resource booking and management limits only on the resource card', () => {

@@ -353,6 +353,42 @@ it('renders only projected task details, pages in context and opens a task witho
   expect(open).toHaveBeenCalledWith('Task', fileId)
 })
 
+it.each(['Album', 'Task'])('adds a task in the %s card and refreshes the same list', async object => {
+  const child = object === 'Task'
+  const task = { id: fileId, version: 1, values: { name: 'Follow up' } }
+  const writes: unknown[] = []
+  let saved = false
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('tasks/query')) {
+      expect(JSON.parse(String(init.body))).toMatchObject(child ? { scope: 'children', id } : { scope: 'context', object, id })
+      return Response.json({ items: saved ? [task] : [] })
+    }
+    if (url.endsWith('/records')) return Response.json({
+      revision: 'r1', items: [{ object: 'Task', navigation: false, actions: ['read', 'create', 'relate', 'update'] }],
+    })
+    if (url.endsWith('Task/schema')) return Response.json({ ...schema, object: 'Task', fields: { name,
+      parentTask: { ...name, type: 'relation', relation: 'one', targets: ['Task'],
+        attributes: [{ key: 'parentTaskId', role: 'id', kind: 'uuid', sortable: false }] },
+    } })
+    if (url.endsWith('/Task/drafts')) return Response.json({ id: fileId, revision: 1, values: {} })
+    const body = JSON.parse(String(init.body))
+    writes.push(body)
+    if (url.endsWith('/drafts/' + fileId)) return Response.json({ id: fileId, revision: 2, values: body.values })
+    expect(url).toBe('/api/web/records/Task/drafts/' + fileId + '/save')
+    saved = true
+    return Response.json(task)
+  })
+  mount(<Activity {...props} schema={{ ...schema, object }} widget="tasks" row={{ id, object, values: {} }} canRelate />)
+  const title = await screen.findByRole('textbox', { name: child ? 'Add subtask' : 'Add task' })
+  await userEvent.click(title)
+  await userEvent.keyboard('Follow up{Enter}')
+  expect(await screen.findByRole('button', { name: 'Follow up' })).toBeVisible()
+  expect(writes).toEqual([
+    { revision: 1, values: { name: 'Follow up', ...(child && { parentTaskId: id }) } },
+    { revision: 2, ...(!child && { taskContext: { object, id } }) },
+  ])
+})
+
 it('reports focus for editable record fields only, clears it on blur and deduplicates viewers', async () => {
   const panel = createRef<HTMLDivElement>()
   const report = vi.fn()

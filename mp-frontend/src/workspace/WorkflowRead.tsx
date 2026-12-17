@@ -54,7 +54,7 @@ function ReadQuery({ dark, csrfToken, schema, value, change }: {
 export function WorkflowRead({ dark, csrfToken, items, node, edit }: {
   dark: boolean; csrfToken: string; items: CatalogItem[]; node: Step; edit: (patch: Partial<Step>) => void
 }) {
-  const { w, problem } = useWorkflowLabels(dark)
+  const { w, t, problem } = useWorkflowLabels(dark)
   const schema = useWorkflowFields(node.object || '')
   const fields = schema.data?.fields ?? {}
   const [alternate, store] = useState<Pick<Step, 'id' | 'query'>>({})
@@ -71,11 +71,13 @@ export function WorkflowRead({ dark, csrfToken, items, node, edit }: {
       }} />
     {node.query ? schema.base && <ReadQuery dark={dark} csrfToken={csrfToken} schema={schema.base}
       value={node.query} change={query => edit({ query })} /> :
-      <RecordBinding dark={dark} csrfToken={csrfToken} object={node.object} label={w('id')} value={node.id} change={id => edit({ id })} />}
+      node.object && <RecordBinding dark={dark} csrfToken={csrfToken} object={node.object} label={w('id')}
+        value={node.id} change={id => edit({ id })} />}
     {schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}
-    <div className="col-span-full!">
+    {node.object && <div className="col-span-full!">
       <Multiple dark={dark} label={w('fields')} items={Object.keys(fields)} value={node.fields ?? []}
-        display={key => label(key, fields[key])} change={fields => edit({ fields })} />
-    </div>
+        display={key => fields[key] ? label(key, fields[key]) : !schema.data && !schema.error ? t('loading') : w('unavailableField')}
+        change={fields => edit({ fields })} />
+    </div>}
   </>
 }

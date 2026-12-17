@@ -1696,6 +1696,54 @@ test('card tabs share visible task and file totals and show a lower bound while 
   expect(calls).toEqual({ tasks: 1, files: 1, history: 2 })
 })
 
+test('quick entry in a CRM card retries with the same task draft and refreshes the linked count', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
+  await useHeadline(page)
+  const permissions = [...actions, 'relate']
+  const task = { id: 'b92ac30f-b9b4-43c9-b3f0-159831937f46', version: 1, values: { name: 'Follow up' } }
+  const drafts = '**/api/web/records/Task/drafts'
+  let attempts = 0
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions: permissions },
+    { object: 'Task', navigation: false, serviceOnly: true, actions: permissions },
+  ] } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id, version: 1, actions: permissions }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Task', fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/tasks/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ scope: 'context', object: 'Order', id })
+    return route.fulfill({ json: attempts === 2 ? { items: [task], total: 1 } : { items: [], total: 0 } })
+  })
+  await page.route(drafts, route => route.fulfill({ json: { id: task.id, revision: 1, values: {} } }))
+  await page.route(drafts + '/' + task.id, route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 1, values: task.values })
+    return route.fulfill({ json: { id: task.id, revision: 2, values: task.values } })
+  })
+  await page.route(drafts + '/' + task.id + '/save', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 2, taskContext: { object: 'Order', id } })
+    if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    return route.fulfill({ status: 201, json: task })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const tab = card.getByRole('tab', { name: 'Tasks', exact: true })
+  await tab.click()
+  const panel = card.getByRole('tabpanel', { name: 'Tasks' })
+  const input = panel.getByRole('textbox', { name: 'Add task' })
+  await input.click()
+  await input.fill(task.values.name)
+  await input.press('Enter')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(input).toHaveValue(task.values.name)
+  await input.press('Enter')
+  await expect(tab).toHaveText('Tasks1')
+  await expect(panel.getByRole('button', { name: task.values.name })).toBeVisible()
+  await expect(input).toHaveValue('')
+})
+
 test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page, iam }) => {
   await page.setViewportSize(twoColumnViewport)
   iam.preferences = { mode: 'dark' }

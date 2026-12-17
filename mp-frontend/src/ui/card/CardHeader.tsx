@@ -16,7 +16,7 @@ import type { ScheduleValue } from './schedule'
 export type TaskHeaderData = {
   recordKey: string | number
   pending?: boolean
-  completion?: { checked: boolean; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
+  completion?: { checked: boolean; indicator?: 'cross'; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
   schedule?: Omit<ScheduleProps, 'dark' | 'locale' | 'compact' | 'columnWidth'>
   priority?: ReactNode
 }
@@ -69,7 +69,7 @@ export function CardHeader(props: CardHeaderProps) {
       style={{ marginBottom: layout.scheduleBelow || compact ? layout.gap : undefined }}>
       {completion && <>
         <div className={`w-control-sm shrink-0 ${pendingStyle}`}>
-          <CheckboxControl {...completion} label={completion.label ?? t('completeRecord')} appearance={{ ...appearance, variant: 'none' }}>{false}</CheckboxControl>
+          <CheckboxControl {...completion} checkedTone={completion.indicator ? 'neutral' : undefined} label={completion.label ?? t('completeRecord')} appearance={{ ...appearance, variant: 'none' }}>{false}</CheckboxControl>
         </div>
         <span aria-hidden data-card-divider="" className="h-icon-sm w-px shrink-0 bg-divider" />
       </>}

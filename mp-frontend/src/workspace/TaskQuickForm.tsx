@@ -23,6 +23,7 @@ type Props = {
   busy: boolean
   disabled: boolean
   compact?: boolean
+  parentTitle?: string
   ready: boolean
   prepare: () => void
   available: (name: string) => boolean
@@ -57,7 +58,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
   return value
 }
 
-export function QuickTaskForm({ dark, values, busy, disabled, compact, ready, prepare, available, render, change,
+export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
   submit, discard, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
@@ -66,6 +67,14 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, ready, pr
   const { timeZone } = useContext(PreferencesContext)
   const [expanded, expand] = useState(false)
   const host = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const prompt = text(values.parentTaskId ? 'subtask' : 'quick')
+  useEffect(() => {
+    if (!parentTitle) return
+    // Let the action menu return focus to its trigger first.
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [parentTitle])
   const portal = useRef<HTMLDivElement>(null)
   const tags = useRef<HTMLDivElement>(null)
   const [addingTag, addTag] = useState(false)
@@ -137,9 +146,10 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, ready, pr
           cancel()
         }}
         onSubmit={event => { event.preventDefault(); if (!disabled) submit() }}>
+        {parentTitle && <div className="truncate px-1 text-xs text-neutral-ink">{parentTitle}</div>}
         <div className="flex min-w-0 items-center gap-1">
           <div className="min-w-0 flex-1">
-            <InputControl label={text('quick')} leading={<IconPlus />} placeholder={text('quick')} disabled={busy}
+            <InputControl ref={input} label={prompt} leading={<IconPlus />} placeholder={prompt} disabled={busy}
               value={String(values.name ?? '')} onFocus={() => expand(true)} onClick={() => expand(true)}
               appearance={{ ...action, variant: 'none' }} onValueChange={name => change({ name })} />
           </div>
@@ -147,6 +157,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, ready, pr
             options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
             disabled={busy} onChange={(priority: string) => change({ priority })} />}
         </div>
+        {expanded && available('stage') && render('stage')}
         {expanded && <div className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
             available={{ interval, deadline, allDay }} />}

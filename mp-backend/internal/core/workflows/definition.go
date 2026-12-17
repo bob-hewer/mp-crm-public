@@ -58,7 +58,15 @@ type Task struct {
 }
 
 type Parameters map[string]Parameter
+
+// DraftInput preserves an incomplete editor value without interpreting it as
+// a runtime string. It is never a valid operand during publication.
+type DraftInput struct {
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+}
 type Binding struct {
+	Draft      *DraftInput     `json:"draft,omitempty"`
 	Ref        string          `json:"ref,omitempty"`
 	Literal    json.RawMessage `json:"literal,omitempty"`
 	Expression string          `json:"expression,omitempty"`
@@ -96,7 +104,8 @@ func (cmd Command) MovesTask() bool {
 	_, list := cmd.Values["listId"]
 	_, typ := cmd.Values["taskTypeId"]
 	_, status := cmd.Values["status"]
-	return board || list || typ || status
+	_, stage := cmd.Values["stageId"]
+	return board || list || typ || status || stage
 }
 
 type Position struct {
@@ -158,6 +167,7 @@ type Trigger struct {
 }
 
 type Definition struct {
+	DraftTrigger     string          `json:"draftTrigger,omitempty"`
 	Label            string          `json:"label"`
 	Object           string          `json:"object"`
 	Scope            string          `json:"scope"`
@@ -181,13 +191,14 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
-	PublishedInputs  *PublishedInputs `json:"publishedInputs,omitempty"`
-	Revision         int64            `json:"revision"`
-	Published        int64            `json:"published"`
-	Definition       Definition       `json:"definition"`
-	PublishedWebhook bool             `json:"publishedWebhook,omitempty"`
-	PreviousVersion  int64            `json:"previousVersion,omitempty"`
-	PreviousWebhook  bool             `json:"previousWebhook,omitempty"`
+	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
+	PublishedInputs   *PublishedInputs  `json:"publishedInputs,omitempty"`
+	Revision          int64             `json:"revision"`
+	Published         int64             `json:"published"`
+	Definition        Definition        `json:"definition"`
+	PublishedWebhook  bool              `json:"publishedWebhook,omitempty"`
+	PreviousVersion   int64             `json:"previousVersion,omitempty"`
+	PreviousWebhook   bool              `json:"previousWebhook,omitempty"`
 }
 
 // Plan is the immutable runtime representation. Node keys are globally
@@ -205,32 +216,37 @@ type Page[T any] struct {
 }
 
 type DraftSummary struct {
-	Key              string   `json:"key"`
-	Label            string   `json:"label"`
-	Object           string   `json:"object"`
-	Revision         int64    `json:"revision"`
-	Published        int64    `json:"published"`
-	PublishedLabel   string   `json:"publishedLabel,omitempty"`
-	PublishedObject  string   `json:"publishedObject,omitempty"`
-	Pipeline         bool     `json:"pipeline,omitempty"`
-	Scope            string   `json:"scope,omitempty"`
-	Placements       []string `json:"placements,omitempty"`
-	Button           Button   `json:"button,omitzero"`
-	PublishedScope   string   `json:"publishedScope,omitempty"`
-	Webhook          bool     `json:"webhook,omitempty"`
-	PublishedWebhook bool     `json:"publishedWebhook,omitempty"`
-	Combined         bool     `json:"combined,omitempty"`
-	PreviousVersion  int64    `json:"previousVersion,omitempty"`
-	PreviousWebhook  bool     `json:"previousWebhook,omitempty"`
+	Key                string   `json:"key"`
+	Label              string   `json:"label"`
+	Object             string   `json:"object"`
+	Revision           int64    `json:"revision"`
+	Published          int64    `json:"published"`
+	PublishedLabel     string   `json:"publishedLabel,omitempty"`
+	PublishedObject    string   `json:"publishedObject,omitempty"`
+	Pipeline           bool     `json:"pipeline,omitempty"`
+	Scope              string   `json:"scope,omitempty"`
+	Placements         []string `json:"placements,omitempty"`
+	Button             Button   `json:"button,omitzero"`
+	PublishedScope     string   `json:"publishedScope,omitempty"`
+	Webhook            bool     `json:"webhook,omitempty"`
+	PublishedWebhook   bool     `json:"publishedWebhook,omitempty"`
+	Combined           bool     `json:"combined,omitempty"`
+	PreviousVersion    int64    `json:"previousVersion,omitempty"`
+	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
+	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
 }
 
 type RunSummary struct {
-	ID        string    `json:"id"`
-	Process   string    `json:"process"`
-	Version   int64     `json:"version"`
-	Status    string    `json:"status"`
-	Node      string    `json:"node"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID           string    `json:"id"`
+	Process      string    `json:"process"`
+	Version      int64     `json:"version"`
+	Status       string    `json:"status"`
+	Node         string    `json:"node"`
+	CreatedAt    time.Time `json:"createdAt"`
+	ProcessLabel string    `json:"processLabel,omitempty"`
+	NodeLabel    string    `json:"nodeLabel,omitempty"`
+	NodeKind     string    `json:"nodeKind,omitempty"`
+	ActorLabel   string    `json:"actorLabel,omitempty"`
 }
 
 type Action struct {
@@ -259,6 +275,8 @@ type Receipt struct {
 
 type Entry struct {
 	Node      string    `json:"node"`
+	NodeLabel string    `json:"nodeLabel,omitempty"`
+	NodeKind  string    `json:"nodeKind,omitempty"`
 	Iteration int       `json:"iteration"`
 	Status    string    `json:"status"`
 	Child     string    `json:"child,omitempty"`
@@ -274,25 +292,31 @@ type TaskMoveForm struct {
 }
 
 type Run struct {
-	Root     string        `json:"root,omitempty"`
-	Object   string        `json:"object"`
-	RecordID string        `json:"recordId,omitempty"`
-	ID       string        `json:"id"`
-	Process  string        `json:"process"`
-	Version  int64         `json:"version"`
-	Status   string        `json:"status"`
-	Node     string        `json:"node"`
-	Parent   string        `json:"parent,omitempty"`
-	Cause    string        `json:"cause,omitempty"`
-	Assignee string        `json:"assignee,omitempty"`
-	Form     Parameters    `json:"form,omitempty"`
-	TaskMove *TaskMoveForm `json:"taskMove,omitempty"`
-	Approval bool          `json:"approval,omitempty"`
-	Delivery string        `json:"delivery,omitempty"`
-	Task     Task          `json:"task,omitzero"`
-	WakeAt   *time.Time    `json:"wakeAt,omitempty"`
-	History  []Entry       `json:"history"`
-	Result   any           `json:"result,omitempty"`
+	Root         string        `json:"root,omitempty"`
+	Object       string        `json:"object"`
+	RecordID     string        `json:"recordId,omitempty"`
+	ID           string        `json:"id"`
+	Process      string        `json:"process"`
+	ProcessLabel string        `json:"processLabel,omitempty"`
+	NodeLabel    string        `json:"nodeLabel,omitempty"`
+	NodeKind     string        `json:"nodeKind,omitempty"`
+	RecordLabel  string        `json:"recordLabel,omitempty"`
+	ActorLabel   string        `json:"actorLabel,omitempty"`
+	CanControl   bool          `json:"canControl,omitempty"`
+	Version      int64         `json:"version"`
+	Status       string        `json:"status"`
+	Node         string        `json:"node"`
+	Parent       string        `json:"parent,omitempty"`
+	Cause        string        `json:"cause,omitempty"`
+	Assignee     string        `json:"assignee,omitempty"`
+	Form         Parameters    `json:"form,omitempty"`
+	TaskMove     *TaskMoveForm `json:"taskMove,omitempty"`
+	Approval     bool          `json:"approval,omitempty"`
+	Delivery     string        `json:"delivery,omitempty"`
+	Task         Task          `json:"task,omitzero"`
+	WakeAt       *time.Time    `json:"wakeAt,omitempty"`
+	History      []Entry       `json:"history"`
+	Result       any           `json:"result,omitempty"`
 }
 
 type Answer struct {

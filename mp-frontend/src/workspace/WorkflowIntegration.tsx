@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import type { CatalogItem } from './schema'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
@@ -8,16 +9,29 @@ import { TextEntry } from './BuilderFields'
 import { keyPageSize, useIntegrationDirectory, useSubscriptions } from './integration-directory'
 import { useIntegrationLabels } from './Memberships'
 
+const IntegrationNames = createContext<{
+  labels: Record<string, string>; items: CatalogItem[]; remember: (key: string, label: string) => void
+}>({ labels: {}, items: [], remember: () => undefined })
+
+export function WorkflowIntegrations({ items, labels, children }: {
+  items: CatalogItem[]; labels?: Record<string, string>; children: ReactNode
+}) {
+  const [picked, set] = useState<Record<string, string>>({})
+  return <IntegrationNames.Provider value={{ items, labels: { ...labels, ...picked },
+    remember: (key, label) => set(old => ({ ...old, [key]: label })) }}>{children}</IntegrationNames.Provider>
+}
+
 type Props = { dark: boolean; outgoing?: boolean; value?: string; change: (id?: string) => void }
 
 export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
   const { action, i18n } = useIntegrationLabels(dark)
+  const { labels } = useContext(IntegrationNames)
   const [open, show] = useState(false)
   const title = i18n._(outgoing ? 'workflows.pickDestination' : 'workflows.pickKey')
   return <div className="grid min-w-0 gap-1">
     {outgoing && <span className="text-sm text-muted">{i18n._('workflows.httpPolicy')}</span>}
     {value && <CrmValue label={i18n._(outgoing ? 'workflows.destination' : 'workflows.webhookKey')}
-      fieldType="uuid" widthUnits="full" value={value} />}
+      fieldType="short_text" widthUnits="full" value={labels[value] || i18n._('workflows.integrationMissing')} />}
     <div className="flex flex-wrap gap-1">
       <ButtonControl label={title} appearance={action} onClick={() => show(true)} />
       {value && <ButtonControl label={i18n._('workflows.remove')} appearance={action} onClick={() => change()} />}
@@ -31,6 +45,7 @@ export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
 
 function Directory({ dark, outgoing, title, change, close }: Props & { title: string; close: () => void }) {
   const { action, text, t, i18n, problem } = useIntegrationLabels(dark)
+  const { items, remember } = useContext(IntegrationNames)
   const [key, choose] = useState<string>()
   const { result, term, type, search, offset, select, invalid } = useIntegrationDirectory()
   const subscriptions = useSubscriptions(key)
@@ -38,7 +53,7 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
   const keys = result.data?.items.filter(item => !item.revokedAt && item.scopes.includes('records:read') &&
     (outgoing || item.scopes.includes('records:write'))) ?? []
   const options = key ? subscriptions.data?.items.filter(item => item.keyId === key)
-    .map(item => ({ id: item.id, label: item.origin + ' · ' + item.object })) ?? [] :
+    .map(item => ({ id: item.id, label: [item.origin, items.find(row => row.object === item.object)?.label].filter(Boolean).join(' · ') })) ?? [] :
     keys.map(item => ({ id: item.id, label: item.name }))
   const waiting = current.isPending || term.trim() !== search
   return <div className="grid w-[min(32rem,92vw)] grid-cols-1 gap-3 p-3">
@@ -54,8 +69,10 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
       {!options.length && <p>{text(key ? 'emptyWebhooks' : 'none')}</p>}
       {options.map(item => <div key={item.id} className="grid min-w-0 gap-1">
         <ButtonControl label={item.label} className="whitespace-normal! wrap-anywhere" appearance={action}
-          onClick={() => outgoing && !key ? choose(item.id) : change(item.id)} />
-        <span className="text-xs wrap-anywhere text-muted">{item.id}</span>
+          onClick={() => {
+            if (outgoing && !key) choose(item.id)
+            else { remember(item.id, item.label); change(item.id) }
+          }} />
       </div>)}
       {!key && (offset > 0 || result.data?.more) && <div className="flex justify-between gap-2">
         <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={offset === 0}

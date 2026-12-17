@@ -56,6 +56,9 @@ it('announces pending actions without showing a placeholder command', async () =
 it('requires a preview and sends typed input for a record action with a stable key on retry', async () => {
   const keys: (string | null)[] = []
   const mock = await open((url, init) => {
+    if (url === '/api/web/workflow-runs/' + processId) return Response.json({
+      ...assignment, status: 'running', nodeLabel: 'Review the offer', processLabel: action.label,
+    })
     expect(JSON.parse(String(init.body))).toEqual({ id, values: { quantity: 3, amount: '59.30' } })
     const headers = new Headers(init.headers)
     expect(headers.get('X-CSRF-Token')).toBe('csrf')
@@ -65,13 +68,16 @@ it('requires a preview and sends typed input for a record action with a stable k
     return Response.json({ id: processId, version: 3 }, { status: 202 })
   })
   await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
-  await userEvent.type(await screen.findByLabelText('quantity'), '3')
-  await userEvent.type(screen.getByLabelText('amount'), '59.30')
+  await userEvent.type(await screen.findByLabelText('Quantity'), '3')
+  await userEvent.type(screen.getByLabelText('Amount'), '59.30')
   await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Run process' }))
   await screen.findByRole('alert')
   await userEvent.click(screen.getByRole('button', { name: 'Run process' }))
   await screen.findByText('Process started')
+  expect(screen.queryByText(processId)).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Check status' }))
+  expect(await screen.findByText('Running · Review the offer')).toBeVisible()
   expect(keys[0]).toBeNull()
   expect(keys[1]).toBeTruthy()
   expect(keys[2]).toBe(keys[1])
@@ -171,11 +177,23 @@ it('opens only the inline form belonging to the action that just started', async
     <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
   </QueryClientProvider></I18nProvider>)
   await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
-  const field = await screen.findByRole('textbox', { name: /address/ })
+  const field = await screen.findByRole('textbox', { name: /Address/ })
   expect(screen.queryByText('Different action')).toBeNull()
   await userEvent.type(field, 'North')
   await userEvent.click(screen.getByRole('button', { name: 'Send answer' }))
   await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: { address: 'North' } }]))
+})
+
+it('shows the same generated column caption in a form and its row validation message', async () => {
+  const task = runSchema.parse({ ...assignment, form: { ...assignment.form,
+    lines: { kind: 'json[]', columns: { column1: { kind: 'integer', required: true } } },
+  } })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" picked={{ title: 'Review', task }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.type(await screen.findByRole('textbox', { name: /Column 1/ }), 'abc')
+  await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Row 1. Column 1')
 })
 
 it('collects an approval comment and typed rows and hides unavailable decisions', async () => {
@@ -193,7 +211,7 @@ it('collects an approval comment and typed rows and hides unavailable decisions'
   </QueryClientProvider></I18nProvider>)
   expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
   await userEvent.type(await screen.findByRole('textbox', { name: 'Comment' }), 'OK')
-  await userEvent.type(screen.getAllByRole('textbox', { name: /qty/ })[0], '24')
+  await userEvent.type(screen.getAllByRole('textbox', { name: /Qty/ })[0], '24')
   await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
   await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: {
     approved: true, comment: 'OK', lines: [{ qty: 24 }],

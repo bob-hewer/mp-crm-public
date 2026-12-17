@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 )
 
 type Backend interface {
@@ -18,7 +19,7 @@ type Backend interface {
 	CanOpenDraft(context.Context, access.Principal, string, ...string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any, ...string) ([]records.FieldError, error)
 	// ReplayDraft reports the outcome of the whole transaction, including its receipt.
-	ReplayDraft(context.Context, access.Principal, records.Ref, int64, records.Mutation) (records.MutationResponse, Outcome, error)
+	ReplayDraft(context.Context, access.Principal, records.Ref, int64, records.Ref, records.Mutation) (records.MutationResponse, Outcome, error)
 }
 
 // Generated values live outside the editable JSON. Only explicit writes
@@ -163,9 +164,22 @@ func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.R
 	return nil
 }
 func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref, revision int64) (records.Row, error) {
+	return s.save(ctx, p, ref, revision, records.Ref{})
+}
+
+// SaveTask attaches the new task to its originating card inside the draft's
+// transaction. A lost permission or a deleted card must not leave an orphan.
+func (s *Service) SaveTask(ctx context.Context, p access.Principal, ref records.Ref, revision int64, target records.Ref) (records.Row, error) {
+	if ref.Object != "Task" || p.KeyID != "" || !metadata.ValidObjectKey(target.Object) || !records.ValidID(target.ID) {
+		return records.Row{}, records.ErrInvalid
+	}
+	return s.save(ctx, p, ref, revision, target)
+}
+
+func (s *Service) save(ctx context.Context, p access.Principal, ref records.Ref, revision int64, target records.Ref) (records.Row, error) {
 	owner := ForPrincipal(p)
 	var frozen Frozen
-	result, outcome, err := s.backend.ReplayDraft(ctx, p, ref, revision, func(tx records.Repository, _ *metadata.Catalog) (records.MutationResponse, error) {
+	result, outcome, err := s.backend.ReplayDraft(ctx, p, ref, revision, target, func(tx records.Repository, catalog *metadata.Catalog) (records.MutationResponse, error) {
 		var err error
 		// Replay reserves the receipt before the graph is frozen. A retry
 		// that finds a committed receipt needs no surviving Redis state.
@@ -179,6 +193,18 @@ func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref,
 		row, err := tx.Create(ctx, p, ref.Object, records.Change{ID: ref.ID, Values: frozen.Root.Values, Related: frozen.Related})
 		if err != nil {
 			return records.MutationResponse{}, err
+		}
+		if target != (records.Ref{}) {
+			if !catalog.TasksEnabled(target.Object) {
+				return records.MutationResponse{}, records.ErrInvalid
+			}
+			links, ok := tx.(tasks.Repository)
+			if !ok {
+				return records.MutationResponse{}, records.ErrUnavailable
+			}
+			if err := links.TaskContext(ctx, p, row.ID, row.Version, target, false); err != nil {
+				return records.MutationResponse{}, err
+			}
 		}
 		raw, err := json.Marshal(row)
 		return records.MutationResponse{Status: 201, Body: raw}, err

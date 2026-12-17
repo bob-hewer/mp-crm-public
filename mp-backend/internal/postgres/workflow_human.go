@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -24,19 +25,46 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 		if err != nil {
 			return err
 		}
-		if err := s.visible(t); err != nil {
-			return err
+		audit := !s.participant(t)
+		if audit {
+			// A browser administrator may inspect progress, but never gains
+			// the assignee's form, generated task copy or initiator's output.
+			if err := lockAdministrator(ctx, t.Tx, p, records.ErrNotFound); err != nil {
+				return err
+			}
+			if err := s.visibleContext(t); err != nil {
+				return err
+			}
+			out = workflows.Run{
+				ID: s.ID, Object: s.Object, RecordID: s.RecordID, Process: s.Process, Version: s.Version,
+				Status: s.Status, Node: s.Node, Parent: s.Parent, WakeAt: s.WakeAt,
+			}
+		} else {
+			if err := s.visible(t); err != nil {
+				return err
+			}
+			out = s.Run
 		}
-		if result, ok := s.frame["result"]; ok && s.Status == "completed" && p.KeyID == "" {
+		if result, ok := s.frame["result"]; ok && s.Status == "completed" && p.KeyID == "" && !audit {
 			// A previously visible read result must not outlive its grants.
 			if err := s.authorize(t); err == nil {
-				s.Result = result.Data
+				out.Result = result.Data
 			} else if !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
 				return err
 			}
 		}
-		out = s.Run
-		if p.KeyID == "" && s.Task.Template {
+		if p.KeyID == "" {
+			out.CanControl = s.actor.SubjectID == p.SubjectID && s.actor.KeyID == ""
+			out.ProcessLabel = s.d.Label
+			out.NodeLabel, out.NodeKind = s.d.Nodes[s.Node].Label, s.d.Nodes[s.Node].Kind
+			if err := t.workflowRecordLabels(&out); err != nil {
+				return err
+			}
+			if err := t.workflowActorLabels([]string{id}, func(_ string, name string) { out.ActorLabel = name }); err != nil {
+				return err
+			}
+		}
+		if p.KeyID == "" && !audit && s.Task.Template {
 			out.Task, err = s.renderTask(t)
 			if err != nil {
 				return err
@@ -55,26 +83,106 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 			return err
 		}
 		var e workflows.Entry
-		_, err = pgx.ForEachRow(rows, []any{&e.Node, &e.Iteration, &e.Status, &e.Child, &e.Delivery, &e.At}, func() error { out.History = append(out.History, e); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&e.Node, &e.Iteration, &e.Status, &e.Child, &e.Delivery, &e.At}, func() error {
+			if p.KeyID == "" {
+				node := s.d.Nodes[e.Node]
+				e.NodeLabel, e.NodeKind = node.Label, node.Kind
+			}
+			out.History = append(out.History, e)
+			return nil
+		})
 		return err
 	})
 	return
 }
 
+// Labels follow today's record and field grants, independently of the pinned
+// process caption. Batch the visible inbox page by object and never resolve
+// a purged identity against a newly created record with the same ID.
+func (t *recordTx) workflowRecordLabels(runs ...*workflows.Run) error {
+	byID := map[string]*workflows.Run{}
+	grouped := map[string][]string{}
+	for _, run := range runs {
+		if run.RecordID != "" {
+			byID[run.ID] = run
+			grouped[run.Object] = append(grouped[run.Object], run.ID)
+		}
+	}
+	for object, ids := range grouped {
+		err := t.workflowLabels(object, ids, false, func(id, label string) { byID[id].RecordLabel = label })
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *recordTx) workflowActorLabels(ids []string, set func(string, string)) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := t.allow("User", "read"); err != nil {
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	return t.workflowLabels("User", ids, true, set)
+}
+
+func (t *recordTx) workflowLabels(object string, ids []string, actor bool, set func(string, string)) error {
+	title := t.relationTitle(object)
+	if title == "" {
+		return nil
+	}
+	join := "o.id=(r.frame->'context.id'->>'Data')::uuid AND NOT (r.frame ? 'context.purged')"
+	if actor {
+		join = "o.id=r.actor"
+	}
+	plan := t.baseSelection(object)
+	query := "SELECT r.id::text,o." + attr(title) + "," + plan.mask + plan.tables +
+		" JOIN " + workflowRuns + " r ON " + join + plan.from +
+		" AND r.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+	rows, err := t.Query(t.ctx, query, plan.args...)
+	if err != nil {
+		return err
+	}
+	var id string
+	var text *string
+	var mask metadata.RowScopes
+	_, err = pgx.ForEachRow(rows, []any{&id, &text, &mask}, func() error {
+		if text != nil && t.decisions[object].PermitsValue("read", mask, title, title) {
+			set(id, *text)
+		}
+		return nil
+	})
+	return err
+}
+
+func (s *continuation) participant(t *recordTx) bool {
+	return t.actor.SubjectID == s.actor.SubjectID && t.actor.KeyID == s.actor.KeyID ||
+		s.Assignee == t.actor.SubjectID && t.actor.KeyID == ""
+}
+
 func (s *continuation) visible(t *recordTx) error {
-	if (t.actor.SubjectID != s.actor.SubjectID || t.actor.KeyID != s.actor.KeyID) && (s.Assignee != t.actor.SubjectID || t.actor.KeyID != "") {
+	if !s.participant(t) {
 		return records.ErrNotFound
 	}
+	if err := s.visibleContext(t); err != nil {
+		return err
+	}
+	if s.TaskMove != nil {
+		return s.checkTaskMoveVisible(t)
+	}
+	return nil
+}
+
+func (s *continuation) visibleContext(t *recordTx) error {
 	if err := t.allow(s.d.Object, "read"); err != nil {
 		return err
 	}
 	if s.frame["context.purged"].Data == true && !t.decisions[s.d.Object].Admin {
 		return records.ErrForbidden
-	}
-	if s.TaskMove != nil {
-		if err := s.checkTaskMoveVisible(t); err != nil {
-			return err
-		}
 	}
 	if id, ok := s.frame["context.id"].Data.(string); ok {
 		return t.checkAccess(records.Ref{Object: s.d.Object, ID: id}, "read", nil)
@@ -122,9 +230,15 @@ func (r *RecordRepository) WorkflowRuns(ctx context.Context, p access.Principal,
 		if err := authorizePrincipal(ctx, t.Tx, p, ""); err != nil {
 			return err
 		}
+		membership, err := loadActorMembership(ctx, t.Tx, p)
+		if err != nil {
+			return err
+		}
+		t.membership = membership
+		args := []any{p.SubjectID, key, membership.Administrator}
 		rows, err := t.Query(ctx, `SELECT DISTINCT v.definition->>'object' FROM `+workflowVersions+` v
 			WHERE ($2='' OR v.key=$2) AND EXISTS (SELECT FROM `+workflowRuns+` r
-				WHERE r.actor=$1 AND r.credential='' AND r.key=v.key AND r.version=v.version)`, p.SubjectID, key)
+				WHERE ($3 OR r.actor=$1 AND r.credential='') AND r.key=v.key AND r.version=v.version)`, args...)
 		if err != nil {
 			return err
 		}
@@ -132,29 +246,44 @@ func (r *RecordRepository) WorkflowRuns(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
-		args := []any{p.SubjectID, key}
 		visible, err := t.workflowVisibility(objects, &args)
 		if err != nil || visible == "" {
 			return err
 		}
-		stmt := `SELECT r.id::text,r.key,r.version,r.status,r.node,r.created_at FROM ` + workflowRuns + ` r
+		stmt := `SELECT r.id::text,r.key,r.version,r.status,r.node,r.created_at,
+			v.definition->>'label',coalesce(v.definition->'nodes'->r.node->>'label',''),v.definition->'nodes'->r.node->>'kind'
+			FROM ` + workflowRuns + ` r
 			JOIN ` + workflowVersions + ` v USING(key,version)
-			WHERE r.actor=$1 AND r.credential='' AND ($2='' OR r.key=$2) AND (` + visible + `)`
+			WHERE ($3 OR r.actor=$1 AND r.credential='') AND ($2='' OR r.key=$2) AND (` + visible + `)`
 		if cursor != "" {
 			stmt += ` AND (r.created_at, r.id) < (SELECT created_at, id FROM ` + workflowRuns + `
-				WHERE actor=$1 AND credential='' AND ($2='' OR key=$2) AND id=` + addArg(&args, cursor) + `)`
+				WHERE ($3 OR actor=$1 AND credential='') AND ($2='' OR key=$2) AND id=` + addArg(&args, cursor) + `)`
 		}
 		stmt += " ORDER BY r.created_at DESC,r.id DESC LIMIT " + addArg(&args, limit+1)
 		rows, err = t.Query(ctx, stmt, args...)
 		if err != nil {
 			return err
 		}
-		out.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[workflows.RunSummary])
+		out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.RunSummary, error) {
+			var run workflows.RunSummary
+			err := row.Scan(&run.ID, &run.Process, &run.Version, &run.Status, &run.Node, &run.CreatedAt,
+				&run.ProcessLabel, &run.NodeLabel, &run.NodeKind)
+			return run, err
+		})
+		if err != nil {
+			return err
+		}
 		if len(out.Items) > limit {
 			out.Items = out.Items[:limit]
 			out.NextCursor = out.Items[limit-1].ID
 		}
-		return err
+		ids := make([]string, len(out.Items))
+		byID := make(map[string]*workflows.RunSummary, len(out.Items))
+		for i := range out.Items {
+			ids[i] = out.Items[i].ID
+			byID[ids[i]] = &out.Items[i]
+		}
+		return t.workflowActorLabels(ids, func(id, label string) { byID[id].ActorLabel = label })
 	})
 	return
 }
@@ -187,6 +316,7 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 		}
 		stmt := `SELECT r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
     v.definition->>'object',coalesce(r.frame->'context.id'->>'Data',''),
+    v.definition->>'label',coalesce(v.definition->'nodes'->r.node->>'label',''),
     v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form',
     coalesce(v.definition->'nodes'->r.node->'task','{}'::jsonb),
     coalesce(v.definition->'nodes'->r.node->>'delivery',''),
@@ -197,10 +327,10 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.Run, error) {
-			var kind string
 			s := workflows.Run{Status: "waiting", Assignee: p.SubjectID, History: []workflows.Entry{}}
-			err := row.Scan(&s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID, &kind, &s.Form, &s.Task, &s.Delivery, &s.Root)
-			if kind == "approval" {
+			err := row.Scan(&s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID,
+				&s.ProcessLabel, &s.NodeLabel, &s.NodeKind, &s.Form, &s.Task, &s.Delivery, &s.Root)
+			if s.NodeKind == "approval" {
 				s.Approval = true
 				s.Form = approvalForm(s.Form)
 			}
@@ -240,7 +370,11 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 			filtered = append(filtered, out[i])
 		}
 		out = filtered
-		return nil
+		visibleRuns := make([]*workflows.Run, len(out))
+		for i := range out {
+			visibleRuns[i] = &out[i]
+		}
+		return t.workflowRecordLabels(visibleRuns...)
 	})
 	return
 }

@@ -22,5 +22,15 @@
   "board.allBoards": "Все доски",
   "board.backlog": "Без доски",
   "board.unplaced": "Без колонки",
-  "board.stageSettings": "Этап и переходы"
+  "board.stageSettings": "Этап и переходы",
+  "board.customColumns": "Настроить свои колонки",
+  "board.firstColumn": "Первая колонка заменит четыре стандартные на этой доске. Задачи сохранят свои статусы.",
+  "board.addColumn": "Добавить колонку",
+  "board.editColumn": "Изменить колонку",
+  "board.deleteColumn": "Удалить колонку",
+  "board.confirmDeleteColumn": "Удалить пустую колонку?",
+  "board.lastColumn": "После удаления последней колонки вернутся четыре стандартные.",
+  "board.columnName": "Название колонки",
+  "board.columnUnavailable": "Колонка недоступна",
+  "board.columnInUse": "Чтобы изменить поведение колонки или удалить её, сначала переместите из неё задачи."
 }

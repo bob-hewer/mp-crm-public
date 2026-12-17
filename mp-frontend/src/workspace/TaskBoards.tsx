@@ -20,6 +20,7 @@ import { PreferencesContext } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
+import { useBoardColumns } from './TaskBoardColumns'
 import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import type { ViewSettings } from './record-view-settings'
@@ -71,6 +72,7 @@ export function TaskBoards(props: Props) {
     visible.push(selected.data)
   }
   const id = mandatory ?? (readable && picked !== 'all' ? picked : undefined)
+  const setup = useBoardColumns({ ...props, id })
   const editor = useTaskEditor({ dark, csrfToken })
   const settings = useMutation({
     ...quiet,
@@ -133,6 +135,7 @@ export function TaskBoards(props: Props) {
         disabled={boards.isFetching} onClick={() => void boards.fetchNextPage()} />}
       {id && item?.actions.includes('update') && <ButtonControl label={b('boardSettings')} appearance={action} leading={<IconSettings />}
         disabled={settings.isPending} onClick={() => settings.mutate(id)} />}
+      {id && setup.controls}
       {canCreate && <ButtonControl label={b('newBoard')} appearance={action} leading={<IconPlus />}
         onClick={() => { key.current = undefined; save.reset(); create('') }} />}
     </div>}
@@ -154,7 +157,7 @@ export function TaskBoards(props: Props) {
       quickEntry={props.initial ? preset => <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark}
         csrfToken={csrfToken} initial={{ ...props.initial, ...preset }} /></div> : undefined}
       criteria={byList ? { filter: { field: 'listId', op: 'eq', value: scope } } : {}} /> :
-      <TasksByColumn key={id ?? 'all'} {...props} options={options} id={id} mandatory={!!mandatory} />}
+      <TasksByColumn key={id ?? 'all'} {...props} setup={setup} options={options} id={id} mandatory={!!mandatory} />}
   </FieldSet>
 }
 
@@ -164,7 +167,7 @@ function useBoardTasks({ scope, weekStart, csrfToken, schema }: Props, boardId: 
   const selection = scope.startsWith('crm-') ? { scope: 'crm', object: scope.slice(4) } :
     z.guid().safeParse(scope).success ? { scope: 'list', id: scope } : { scope }
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
-  const fields = ['name', 'position', 'status', 'deadline'].filter(key => schema.fields[key])
+  const fields = ['name', 'position', 'status', 'deadline', 'stage'].filter(key => schema.fields[key])
   const filter = { ...selection, ...dates, boardId, fields, limit: 50 }
   return useInfiniteQuery({
     ...quiet, enabled, queryKey: ['crm', 'task-workspace', subject, scope, 'board', filter], initialPageParam: 0,
@@ -179,14 +182,16 @@ function useBoardTasks({ scope, weekStart, csrfToken, schema }: Props, boardId: 
   })
 }
 
-function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
+function TasksByColumn(props: Props & { id?: string; mandatory: boolean; setup: ReturnType<typeof useBoardColumns> }) {
   const { dark, csrfToken, catalog, schema, id, scope, mandatory, initial, open, options, updateSettings } = props
   const { t, b, i18n, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const client = useQueryClient()
   const [expanded, expand] = useWorkspaceState('tasks.backlog.' + scope, z.boolean(), false)
-  const stages = lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
-  const move = (from: number, to: number) => {
+  const { setup } = props
+  const stages = setup.custom ? [...setup.choices.values()] :
+    lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
+  const move = setup.custom ? setup.move : (from: number, to: number) => {
     const laneOrder = stages.map(stage => stage.value)
     laneOrder.splice(to, 0, ...laneOrder.splice(from, 1))
     updateSettings({ groupBy: 'status', laneOrder })
@@ -214,9 +219,9 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
       const unassign = lane.id === 'none'
       const values: RecordValues = {}
       if (id && unassignedIDs.has(row.id) !== unassign) values.boardId = unassign ? null : id
-      if (!lane.fixed && lane.id !== row.values.status) {
+      if (!lane.fixed && lane.id !== row.values[setup.custom ? 'stageId' : 'status']) {
         if (!stages.some(stage => stage.value === lane.id && stage.active)) throw new RecordRequestError(400)
-        values.status = lane.id
+        values[setup.custom ? 'stageId' : 'status'] = lane.id
       }
       if (Object.keys(values).some(key => !canWrite(row, key))) throw new RecordRequestError(403)
       const order = taskOrder(schema, records, grants, false, unassign ? free.hasNextPage : tasks.hasNextPage)
@@ -239,12 +244,15 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
       if (error instanceof RecordRequestError && error.status === 409) void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
     },
   })
+  if (setup.query.isError) return <LoadError error={setup.query.error} dark={dark} reload={() => void setup.query.refetch()} />
   if (tasks.isError) return <LoadError error={tasks.error} dark={dark} reload={() => void tasks.refetch()} />
-  if (!tasks.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const busy = transfer.isPending
+  if (setup.loading || !tasks.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  const busy = transfer.isPending || setup.busy
   function entry(stage?: Lane) {
     if (!initial || !item?.actions.includes('create') || stage && id && !editableTaskField(schema, 'board', true)) return
-    const preset = stage ? boardPreset(schema, 'status', stage, undefined, options?.createInOptions) : {}
+    if (stage && setup.custom && !editableTaskField(schema, 'stage', true)) return
+    const preset = stage && setup.custom ? { stageId: stage.value } :
+      stage ? boardPreset(schema, 'status', stage, undefined, options?.createInOptions) : {}
     if (preset) return <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
       initial={{ ...initial, ...preset, ...stage && id && { boardId: id } }} /></div>
   }
@@ -254,10 +262,17 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
   }
   const byColumn = new Map<string, RecordRow[]>()
   const stageIds = new Set(stages.map(stage => stage.value))
+  const firstByStatus = new Map<unknown, string>()
+  for (const stage of setup.choices.values()) {
+    if (stage.outcome && !firstByStatus.has(stage.outcome)) firstByStatus.set(stage.outcome, stage.value)
+  }
   for (const row of records.values()) {
-    const key = row.values.status
-    const lane = unassignedIDs.has(row.id) ? 'none' :
-      typeof key === 'string' && stageIds.has(key) && row.ruleStates?.status?.visible !== false ? key : 'unplaced'
+    // Existing tasks keep their status when the board is customized. An
+    // explicit stage always wins, including two columns with the same outcome.
+    const status = row.ruleStates?.status?.visible !== false ? row.values.status : undefined
+    const key = !setup.custom ? status : row.ruleStates?.stage?.visible === false ? undefined :
+      row.values.stageId ?? firstByStatus.get(status === 'in_progress' ? 'open' : status)
+    const lane = unassignedIDs.has(row.id) ? 'none' : typeof key === 'string' && stageIds.has(key) ? key : 'unplaced'
     const rows = byColumn.get(lane) ?? []
     rows.push(row)
     byColumn.set(lane, rows)
@@ -287,7 +302,8 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
       id: stage.value, label: stage.label, heading: stage.label,
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [], quickEntry: entry(stage),
-      summary: <ColumnMenu dark={dark} label={stage.label} commands={[]}
+      summary: <ColumnMenu dark={dark} label={stage.label} commands={busy ? [] : setup.menu(index, !!byColumn.get(stage.value)?.some(
+        row => row.values.stageId === stage.value))}
         index={index} length={stages.length} move={busy ? undefined : move} />,
     })
   })
@@ -304,8 +320,8 @@ function TasksByColumn(props: Props & { id?: string; mandatory: boolean }) {
     <div className="min-h-0 flex-1 overflow-auto">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')}
         columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
-        canMove={row => [...(backlog ? ['boardId'] : []), 'status', 'position'].some(key => canWrite(row, key))}
-        onMoveColumn={(from, to) => move(from - start, to - start)}
+        canMove={row => [...(backlog ? ['boardId'] : []), setup.custom ? 'stageId' : 'status', 'position'].some(key => canWrite(row, key))}
+        onMoveColumn={move && ((from, to) => move(from - start, to - start))}
         onMove={(row, lane, index) => transfer.mutate({ row, lane, index })}>
         {row => <RecordCard title={name(row)} onOpen={() => open(row.id)}
           summary={field(row, 'status')} footer={field(row, 'deadline')} />}

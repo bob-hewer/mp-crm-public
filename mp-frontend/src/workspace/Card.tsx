@@ -337,7 +337,7 @@ function CardSession(props: Props & {
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
-    writable={grants.includes('update')} issues={inputIssues}
+    writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
     onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: relation }))}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />

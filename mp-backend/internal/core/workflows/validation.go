@@ -231,6 +231,9 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 		return err
 	}
 	bad := func(key string) error { return &Issue{Input: key} }
+	if d.DraftTrigger != "" {
+		return bad("trigger." + d.DraftTrigger)
+	}
 	if !c.ObjectUse(d.Object).Visible || d.Label == "" || len(d.Label) > 256 || d.Scope == "" {
 		return bad("object")
 	}

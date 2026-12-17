@@ -8,7 +8,7 @@ import { LaunchButton } from './WorkflowButton'
 import { useLabels, type Screen } from './runtime'
 
 export function CardActionWidget({ dark, csrfToken, schema, id, disabled }: Screen & { id: string; disabled?: boolean }) {
-  const { action, t, problem } = useLabels(dark)
+  const { action, t, problem, i18n } = useLabels(dark)
   const [picked, pick] = useState<WorkflowSelection>()
   const actions = usePublishedActions(true)
   const direct = useRecordAction(dark, csrfToken)
@@ -21,7 +21,7 @@ export function CardActionWidget({ dark, csrfToken, schema, id, disabled }: Scre
   return <FieldSet usage="admin" layout="tile">
     <div className="flex flex-wrap gap-1">
       {visible.map(item => {
-        const title = item.button?.label || item.label || item.key
+        const title = item.button?.label || item.label || i18n._('workflows.action')
         return <LaunchButton key={item.key} dark={dark} button={item.button} label={title} disabled={disabled || direct.busy}
           onClick={() => direct.launch(item, id, () => pick({ title, action: item }))} />
       })}

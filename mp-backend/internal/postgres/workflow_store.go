@@ -209,7 +209,8 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			coalesce(d.draft->'trigger'->>'webhookKey','')<>'',
 			coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
 			coalesce(jsonb_array_length(d.draft->'placements'),0)>0 AND coalesce(d.draft->'trigger','{}'::jsonb)<>'{}'::jsonb,
-			coalesce(previous.version,0),coalesce(previous.webhook,'')<>''`+workflowDraftSource+`
+			coalesce(previous.version,0),coalesce(previous.webhook,'')<>'',
+      coalesce(v.definition->'parameters','{}'::jsonb)<>'{}'::jsonb`+workflowDraftSource+`
 			WHERE d.deleted_at IS NULL AND d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
 			 AND jsonb_array_length(d.draft->'placements')>0 AND coalesce(d.draft->'trigger','{}'::jsonb)='{}'::jsonb))
 			ORDER BY d.key LIMIT $2`, cursor, limit+1, editor != actionEditor, objects)
@@ -221,7 +222,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			for i := range out.Items {
 				item := &out.Items[i]
 				item.PublishedLabel, item.PublishedObject, item.PublishedScope, item.Pipeline = "", "", "", false
-				item.PublishedWebhook = false
+				item.PublishedWebhook, item.HasPublishedInputs = false, false
 				item.PreviousVersion, item.PreviousWebhook = 0, false
 			}
 		}
@@ -272,6 +273,9 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 				return err
 			}
 			d.PublishedInputs = &inputs
+		}
+		if editor != actionEditor {
+			return t.workflowIntegrationLabels(&d)
 		}
 		return nil
 	})
@@ -423,6 +427,9 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.ErrConflict
 		}
+		if err == nil && readGraph {
+			return t.workflowIntegrationLabels(&d)
+		}
 		return err
 	})
 	if err != nil {
@@ -571,6 +578,9 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 			return err
 		}
 		out = source.draft
+		if err := t.workflowIntegrationLabels(&out); err != nil {
+			return err
+		}
 		if !active || out.Published != revision {
 			// Field dates are future trigger occurrences. Once a step has
 			// started, its timers remain part of the pinned run.

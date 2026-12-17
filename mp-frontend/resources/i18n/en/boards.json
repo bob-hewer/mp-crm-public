@@ -22,5 +22,15 @@
   "board.allBoards": "All boards",
   "board.backlog": "Without a board",
   "board.unplaced": "No column",
-  "board.stageSettings": "Stage and transitions"
+  "board.stageSettings": "Stage and transitions",
+  "board.customColumns": "Set up custom columns",
+  "board.firstColumn": "Your first column replaces the four default columns on this board. Existing tasks keep their status.",
+  "board.addColumn": "Add column",
+  "board.editColumn": "Edit column",
+  "board.deleteColumn": "Delete column",
+  "board.confirmDeleteColumn": "Delete empty column?",
+  "board.lastColumn": "Deleting the last column restores the four default columns.",
+  "board.columnName": "Column name",
+  "board.columnUnavailable": "Column unavailable",
+  "board.columnInUse": "Move all tasks out of this column before changing its behavior or deleting it."
 }

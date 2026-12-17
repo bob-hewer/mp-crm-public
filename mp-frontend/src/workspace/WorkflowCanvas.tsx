@@ -2,23 +2,26 @@ import { Graph as LayoutGraph, layout } from '@dagrejs/dagre'
 import { useDragDropMonitor } from '@dnd-kit/react'
 import { IconPlus, IconUnlink } from '@tabler/icons-react'
 import {
-  Background, BaseEdge, EdgeLabelRenderer, getNodesBounds, getSmoothStepPath, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals,
+  Background, BaseEdge, EdgeLabelRenderer, getNodesBounds, Handle, MarkerType, Position, ReactFlow, useUpdateNodeInternals,
   type Edge, type EdgeProps, type Node, type NodeProps, type OnSelectionChangeFunc, type ReactFlowInstance,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
+import { stepLabels } from './workflow-labels'
+import { useDiagramEdge } from './diagram-edge'
 import { GraphControls } from './GraphControls'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { canSplice } from './workflow-splice'
 import { useWorkflowLabels } from './WorkflowFields'
 import {
-  branching, branchPort, canConnect, palette, stepBlock, stepTitle, triggerId, type Block, type Branch, type Definition,
+  branching, branchPort, canConnect, palette, stepBlock, triggerId, type Block, type Branch, type Definition,
   type Graph, type Location, type Point, type Step,
 } from './workflow-model'
 
 type Props = {
+  objectLabels: Record<string, string | undefined>
   dark: boolean; graph: Definition; triggerType: string; selected: string; locations: Map<string, Location>
   select: (key: string, branch?: Branch) => void
   insert?: (kind: Block, source?: string, branch?: Branch, positions?: Map<string, Point>, point?: Point) => string | undefined
@@ -29,7 +32,7 @@ type Props = {
 type StepNode = Node<{
   label: string; caption: string; block: Block | 'trigger'; split: boolean; loop: boolean; inside: boolean; inlets?: number; branches?: number; slot?: { owner: string; branch: Branch }
 }, 'step'>
-type Path = Edge<{ branch: Branch; returning: boolean; via?: number }, 'path'>
+type Path = Edge<{ branch: Branch; returning: boolean }, 'path'>
 const DiagramContext = createContext<Pick<Props, 'dark' | 'selected' | 'connect' | 'insert' | 'select'> | null>(null)
 const DropEdge = createContext<string | undefined>(undefined)
 const width = 196
@@ -85,44 +88,22 @@ function StepBlock({ data, id }: NodeProps<StepNode>) {
   </div>
 }
 
-// A long connection across several rows can otherwise run through the
-// middle of a block, including its interactive label and remove button.
-function route(props: EdgeProps<Path>): [string, number, number] {
-  const { sourceX: sx, sourceY: sy, targetX: tx, targetY: ty } = props
-  const side = props.data?.via
-  if (side === undefined || ty - sy < gapY) {
-    const [path, x, y] = getSmoothStepPath(props)
-    return [path, x, y]
-  }
-  const r = 6 * Math.sign(side - sx)
-  const s = 6 * Math.sign(tx - side)
-  const a = sy + 25
-  const b = ty - 25
-  const path = `M ${sx} ${sy} V ${a - 6} Q ${sx} ${a} ${sx + r} ${a} H ${side - r} Q ${side} ${a} ${side} ${a + 6}
-    V ${b - 6} Q ${side} ${b} ${side + s} ${b} H ${tx - s} Q ${tx} ${b} ${tx} ${b + 6} V ${ty}`
-  return [path, side, (a + b) / 2]
-}
-
 function Connection(props: EdgeProps<Path>) {
-  const { source, target, sourceX, sourceY, targetX, targetY, markerEnd, data, label } = props
+  const { source, markerEnd, data, label } = props
   const { dark, insert, connect } = useContext(DiagramContext)!
   const { w, action } = useWorkflowLabels(dark)
-  const [path, x, y] = route(props)
-  const loop = source === target
+  const [path, x, y] = useDiagramEdge(props, width, height, !!connect)
   const branch = data!.branch
   const hovered = useContext(DropEdge) === props.id
   const showActions = !!connect && (!data!.returning || !!insert)
-  const line = loop
-    ? `M ${sourceX} ${sourceY} C ${sourceX + gapX} ${sourceY - 38} ${targetX + gapX} ${targetY + 38} ${targetX} ${targetY}`
-    : path
   return <>
     <g data-workflow-edge={props.id} data-drop-target={hovered || undefined}>
-      <BaseEdge id={props.id} path={line} markerEnd={markerEnd}
+      <BaseEdge id={props.id} path={path} markerEnd={markerEnd}
         style={hovered ? { ...props.style, strokeWidth: 5, stroke: 'var(--color-record-selection)', strokeDasharray: 'none' } : props.style}
         interactionWidth={30} />
     </g>
     <EdgeLabelRenderer>
-      <div style={{ transform: `translate(-50%, -50%) translate(${loop ? sourceX + gapX : x}px, ${loop ? sourceY - 20 : y}px)` }}
+      <div style={{ transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}
         data-workflow-edge={props.id}
         className="nodrag nopan group pointer-events-auto absolute z-10 flex min-h-6 min-w-12 items-center justify-center text-xs text-content">
         {label && <span className="rounded bg-surface px-1 py-0.5">{label}</span>}
@@ -193,7 +174,7 @@ function slotId(id: string, index: number) {
   return '$slot:' + id + ':' + index
 }
 
-function diagram({ graph, locations, triggerType }: Props, w: (key: string) => string) {
+function diagram({ graph, locations, triggerType, objectLabels }: Props, w: (key: string) => string) {
   const { positions } = arrange(graph, true)
   // A block inserted after a manual layout can inherit the same Dagre slot
   // as a pinned neighbour. Reserve all pinned positions before placing it.
@@ -209,15 +190,18 @@ function diagram({ graph, locations, triggerType }: Props, w: (key: string) => s
   }
   const edges: Path[] = []
   const nodes: StepNode[] = []
+  const names = stepLabels(Object.fromEntries([...locations].map(([key, { step }]) => [key, step])), w)
+  names.set(triggerId, w('trigger'))
   function add(id: string, step?: Step, owner?: string) {
     const block = step ? stepBlock(step) : 'trigger'
-    const label = step ? stepTitle(step, w) : w('trigger')
+    const label = names.get(id) ?? w('unavailableStep')
+    const object = step?.commands?.[0]?.object || step?.object
     const caption = !step ? w(triggerType === 'read' ? 'viewRecord' : triggerType)
       : step.label ? w(block) : step.seconds ? step.seconds + ' ' + w('secondsShort')
-      : step.branches ? w('branchCount') + ' ' + step.branches.length : step.commands?.[0]?.object || step.object || ''
+      : step.branches ? w('branchCount') + ' ' + step.branches.length : object ? objectLabels[object] ?? '' : ''
     const split = !!step && branching(step.kind)
     const position = (step ? step.position : graph.triggerPosition) ?? freePosition(id)
-    nodes.push({ id, type: 'step', ariaLabel: label + ' · ' + (step ? id : caption), position,
+    nodes.push({ id, type: 'step', ariaLabel: [label, caption].filter(Boolean).join(' · '), position,
       data: { label, caption, block, split, loop: !!step?.body, inside: !!owner, branches: step?.branches?.length } })
     function link(branch: Branch, destination?: string, fallback?: string) {
       const target = destination || fallback
@@ -231,7 +215,7 @@ function diagram({ graph, locations, triggerType }: Props, w: (key: string) => s
       edges.push({
         id: id + ':' + branch, type: 'path', source: id, target, sourceHandle: branch, label,
         targetHandle: loopReturn ? 'return' : undefined, data: { branch, returning },
-        ariaLabel: [id, label, target].filter(Boolean).join(' → '),
+        ariaLabel: [names.get(id), label, names.get(target)].filter(Boolean).join(' → '),
         style: { stroke: ink, strokeWidth: 2, strokeDasharray: returning || branch === 'else' ? '5 4' : undefined },
         markerEnd: { type: MarkerType.ArrowClosed, color: ink },
       })
@@ -274,19 +258,6 @@ function diagram({ graph, locations, triggerType }: Props, w: (key: string) => s
     target.data.inlets = incoming.length
     incoming.sort((a, b) => (x.get(a.source) ?? 0) - (x.get(b.source) ?? 0))
     incoming.forEach((edge, index) => { edge.targetHandle = 'in' + index })
-  }
-  const positionsById = new Map(nodes.map(node => [node.id, node.position]))
-  for (const edge of edges) {
-    const from = positionsById.get(edge.source)
-    const to = positionsById.get(edge.target)
-    if (!from || !to || edge.targetHandle === 'return' || !edge.data || to.y - from.y < 2 * height + gapY) continue
-    const between = nodes.filter(({ position }) => position.y > from.y + height && position.y + height < to.y)
-    const left = Math.min(from.x, to.x)
-    const right = Math.max(from.x, to.x) + width
-    if (!between.some(({ position }) => position.x < right && position.x + width > left)) continue
-    const before = Math.min(left, ...between.map(item => item.position.x)) - gapX / 2
-    const after = Math.max(right, ...between.map(item => item.position.x + width)) + gapX / 2
-    edge.data.via = left - before < after - right ? before : after
   }
   return { nodes, edges }
 }
@@ -372,7 +343,7 @@ function Diagram(props: Props) {
   })
   const [{ nodes, edges: initialEdges }] = useState(() => diagram(props, w))
   const [edges, setEdges] = useState(initialEdges)
-  const topology = JSON.stringify([i18n.locale, graph.start, graph.triggerPosition, triggerType,
+  const topology = JSON.stringify([i18n.locale, props.objectLabels, graph.start, graph.triggerPosition, triggerType,
     [...locations].map(([id, { step }]) => [id, stepBlock(step), step.label, step.position, step.next, step.else, step.seconds, step.object, step.commands?.[0]?.object, step.body?.start, step.branches?.map(b => b.start)])])
   const previous = useRef(topology)
   const selection = useCallback<OnSelectionChangeFunc<StepNode>>(({ nodes }) => {

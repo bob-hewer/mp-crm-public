@@ -96,7 +96,9 @@ func literalItemKind(items []any) string {
 	return kind
 }
 
-func (b Binding) empty() bool { return b.Ref == "" && b.Expression == "" && len(b.Literal) == 0 }
+func (b Binding) empty() bool {
+	return b.Draft == nil && b.Ref == "" && b.Expression == "" && len(b.Literal) == 0
+}
 
 func validKind(k string) bool {
 	switch strings.TrimSuffix(k, "[]") {
@@ -167,6 +169,9 @@ func (params Parameters) Bind(f Frame, prefix string, values map[string]any) err
 
 func (b Binding) resolve(f Frame, kind string, check bool) (expressions.Value, error) {
 	invalid := expressions.Value{}
+	if b.Draft != nil {
+		return invalid, records.ErrInvalid
+	}
 	var result expressions.Value
 	switch {
 	case b.Ref != "" && b.Expression == "" && b.Literal == nil:

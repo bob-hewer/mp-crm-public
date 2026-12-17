@@ -16,7 +16,7 @@ export function taskCompletion(schema: Schema, row: Pick<RecordRow, 'values' | '
   const target = checked ? 'open' : 'completed'
   const allowed = row.ruleStates?.status?.optionKeys
   const available = (!allowed || allowed.includes(target)) && options(field).some(item => item.key === target && item.active)
-  return { checked, mode, target, available } as const
+  return { checked, cancelled: status === 'cancelled', mode, target, available } as const
 }
 
 export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, grant: TaskGrant | undefined,
@@ -32,7 +32,7 @@ export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, g
   const disabled = busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
   const name = row.ruleStates?.name?.visible === false ? row.id : taskName(row)
   return {
-    dark, label: text(state.mode) + ' · ' + name, checked: state.checked, disabled,
+    dark, label: text(state.mode) + ' · ' + name, checked: state.checked, cancelled: state.cancelled, disabled,
     onChange(checked: boolean) {
       if (!disabled && checked !== state.checked) show({ object: 'Task', mode: state.mode, row })
     },

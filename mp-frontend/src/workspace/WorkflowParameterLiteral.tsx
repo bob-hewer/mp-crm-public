@@ -1,3 +1,4 @@
+import { useLingui } from '@lingui/react'
 import { useContext, useState } from 'react'
 import { z } from 'zod'
 import type { FieldControl } from '../ui/CrmField'
@@ -41,10 +42,12 @@ export function WorkflowParameterLiteral({ dark, control, csrfToken, field, bind
 }) {
   const { timeZone } = useContext(PreferencesContext)
   const { feedback } = useInputLabels()
+  const { i18n } = useLingui()
   const [draft, set] = useState<{ value: WorkflowValue; entry: Binding; issue?: string }>()
   const local = draft && draft.entry === binding ? draft : undefined
   function edit(value: WorkflowValue) {
-    const result = value === '' ? { value: null, issue: undefined } : readWorkflowValue(field, value, timeZone, feedback)
+    const result = value === '' ? { value: null, issue: undefined }
+      : readWorkflowValue(field, value, timeZone, feedback, key => i18n._('workflows.' + key))
     const entry = typeof result.value === 'string' ? { literal: result.value } : { json: JSON.stringify(result.value) ?? '' }
     set({ value, entry, issue: result.issue })
     change(entry)

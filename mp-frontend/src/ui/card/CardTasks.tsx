@@ -1,3 +1,4 @@
+import { IconSquare, IconSquareCheck, IconSquareX } from '@tabler/icons-react'
 import { Hint } from '../Hint'
 import { RecordLabel, type RelationRecord } from '../RelationPicker'
 import { Tag } from '../Tag'
@@ -12,6 +13,8 @@ export type RelatedTask = {
   id: string
   title: string
   complete: boolean
+  cancelled?: boolean
+  hasState?: boolean
   stage?: string
   assignee?: RelationRecord | string | null
   date?: string
@@ -31,7 +34,12 @@ export function CardTasks({ tasks, t, dark }: { tasks: readonly RelatedTask[]; t
           ${task.complete ? '[&_[data-record-title]]:line-through' : ''}`}>
           <RecordLine layout="twoLines" title={task.title} onOpen={task.onOpen}
             reference={null} detail={null} amount={null}
-            selection={task.onComplete && { dark, label: t('completeRecord') + ' ' + task.title, checked: task.complete, onChange: task.onComplete }}
+            icon={!task.onComplete && task.hasState && (task.cancelled ? <IconSquareX aria-hidden /> :
+              task.complete ? <IconSquareCheck aria-hidden /> : <IconSquare aria-hidden />)}
+            selection={task.onComplete && {
+              dark, label: t('completeRecord') + ' ' + task.title,
+              checked: task.complete || !!task.cancelled, cancelled: task.cancelled, onChange: task.onComplete,
+            }}
             status={(task.complete || task.stage) && <Tag shape="badge" label={task.complete ? t('doneStage') : task.stage ?? ''} appearance={{
               dark, size: '2xs', state: 'normal', variant: 'soft', border: defaultAppearance.border,
               tone: buttonTone(dark, task.complete ? 'emerald' : 'blue'),

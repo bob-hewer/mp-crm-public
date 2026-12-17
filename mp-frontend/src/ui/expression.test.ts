@@ -4,6 +4,29 @@ import { substitutionOptions, expressionInsertion, expressionPresentation, expre
 const price = { kind: 'field', key: 'price', label: 'Стоимость', palette: 'sky' } as const
 const sum = { kind: 'function', key: 'SUM', label: 'SUM', palette: 'violet', arity: 2 } as const
 
+it('uses the full workflow caption in search, selected formulas and templates even for names with dots', () => {
+  const qualifiedLabel = 'Estimate v.2.Cost'
+  const fields: ExpressionItem[] = [{ kind: 'group', key: 'read1', label: 'Estimate v.2', items: [
+    { ...price, key: 'read1.price', label: 'Cost', qualifiedLabel },
+  ] }]
+  const catalog = substitutionOptions(fields)
+  expect(catalog.fields[0]).toMatchObject({ path: qualifiedLabel, caption: qualifiedLabel, item: { label: 'Cost' } })
+  const ref = '{read1.price}'
+  expect(expressionPresentation(ref, fields, ref.length, true).tokens[0].label).toBe(qualifiedLabel)
+  expect(expressionPresentation('{' + ref + '}', fields, null, false, true).tokens[0].label).toBe(qualifiedLabel)
+})
+
+it('folds only double-braced template references and inserts without rewriting surrounding prose', () => {
+  const source = 'Use "{price}" ({{ price }})'
+  const start = source.indexOf('{{')
+  const end = source.indexOf('}}') + 2
+  expect(expressionPresentation(source, [price], null, false, true)).toEqual({
+    tokens: [{ start, end, label: price.label, palette: price.palette }], highlights: [],
+  })
+  expect(expressionPresentation(source, [price], end, true, true).tokens).toHaveLength(1)
+  expect(expressionInsertion(source, start, end, price, true)).toEqual({ start, end, text: '{{price}}', caret: start + 9 })
+})
+
 const items: ExpressionItem[] = [
   price,
   { kind: 'field', key: 'discount', label: 'Скидка', palette: 'sky' },

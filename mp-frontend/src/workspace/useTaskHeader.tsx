@@ -141,7 +141,8 @@ export function useTaskHeader(props: Props) {
   const completion = taskCompletion(schema, row)
   if (completion?.available && visible('status', 'enum') && writable('status')) {
     const { checked, mode, target } = completion
-    task.completion = { checked, label: i18n._('tasks.' + mode), disabled: locked, onCheckedChange() {
+    task.completion = { checked, indicator: completion.cancelled ? 'cross' : undefined,
+      label: i18n._('tasks.' + mode), disabled: locked, onCheckedChange() {
       if (locked) return
       if (draft) change({ status: target })
       else if (row.version) editor.show({ object: 'Task', mode, row: { ...row, version: row.version } })

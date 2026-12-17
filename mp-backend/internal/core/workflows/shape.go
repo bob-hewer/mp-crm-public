@@ -17,6 +17,9 @@ func (d Definition) ValidateDraft() error {
 	if !slices.Contains([]string{"", "object", "record", "selection"}, d.Scope) {
 		return bad("scope")
 	}
+	if !slices.Contains([]string{"", "webhook", "dateField", "schedule", "action"}, d.DraftTrigger) {
+		return bad("trigger")
+	}
 	if !d.TriggerPosition.valid() {
 		return bad("triggerPosition")
 	}
@@ -101,8 +104,11 @@ func (n Node) draftIssue() string {
 	if n.Mode != "" && (n.Kind != "call" || n.Mode != "inputs" && n.Mode != "context" || n.Mode == "context" && len(n.With) != 0) {
 		return "mode"
 	}
-	if n.Delivery != "" && (n.Kind != "form" || n.Delivery != "inline" && n.Delivery != "task") {
-		return "delivery"
+	if n.Delivery != "" {
+		move := n.Kind == "command" && len(n.Commands) == 1 && n.Commands[0].MovesTask()
+		if n.Kind != "form" && !move || n.Delivery != "inline" && n.Delivery != "task" {
+			return "delivery"
+		}
 	}
 	if n.Task.Decision != "" && (n.Kind != "approval" || n.Task.Decision != "approve" && n.Task.Decision != "reject") {
 		return "task"
@@ -191,7 +197,7 @@ func (n Node) draftIssue() string {
 		if !cmd.ID.validOptional() || !cmd.Version.validOptional() || !cmd.TargetID.validOptional() || !cmd.Values.validDraft() {
 			return "commands"
 		}
-		if cmd.MoveResponsible != nil && (n.Kind != "command" || !cmd.MovesTask() || !cmd.MoveResponsible.validOptional()) {
+		if cmd.MoveResponsible != nil && (n.Kind != "command" || n.Delivery == "inline" || !cmd.MovesTask() || !cmd.MoveResponsible.validOptional()) {
 			return "moveResponsible"
 		}
 		if src := cmd.TaskSource; src != nil {
@@ -205,6 +211,9 @@ func (n Node) draftIssue() string {
 }
 
 func (b Binding) validOptional() bool {
+	if b.Draft != nil {
+		return (b.Draft.Kind == "json" || b.Draft.Kind == "expression") && b.Ref == "" && b.Expression == "" && b.Literal == nil
+	}
 	if b.Literal != nil {
 		return len(b.Literal) > 0 && b.Ref == "" && b.Expression == ""
 	}

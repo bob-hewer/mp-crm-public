@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var workflowTypes = []string{"short_text", "long_text", "integer", "decimal", "boolean", "date", "datetime", "duration"}
@@ -13,6 +16,7 @@ func WorkflowFieldTypes() []string { return slices.Clone(workflowTypes) }
 type WorkflowFieldRequest struct {
 	Object          string `json:"object"`
 	Revision        string `json:"revision"`
+	Label           string `json:"label,omitempty"`
 	Key             string `json:"key"`
 	Type            string `json:"type"`
 	PublishExternal bool   `json:"publishExternal"`
@@ -33,7 +37,14 @@ func (c *Catalog) NewWorkflowField(input WorkflowFieldRequest) (Field, error) {
 		return Field{}, ErrRevisionConflict
 	}
 	raw, err := json.Marshal(map[string]bool{"publishExternal": input.PublishExternal})
-	return Field{Type: input.Type, Settings: map[string]json.RawMessage{"hidden": json.RawMessage("true"), "workflowService": raw}}, err
+	field := Field{Type: input.Type, Settings: map[string]json.RawMessage{"hidden": json.RawMessage("true"), "workflowService": raw}}
+	if input.Label != "" {
+		if strings.TrimSpace(input.Label) == "" || utf8.RuneCountInString(input.Label) > 120 || strings.IndexFunc(input.Label, unicode.IsControl) >= 0 {
+			return Field{}, ErrInvalidChange
+		}
+		field.Settings["label"], _ = json.Marshal(strings.TrimSpace(input.Label))
+	}
+	return field, err
 }
 
 // Service columns live on the record. Only a step's record adapter can lift

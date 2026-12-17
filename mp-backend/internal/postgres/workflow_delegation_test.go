@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
 	wf "mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -132,6 +133,13 @@ func TestWorkflowGraphDelegation(t *testing.T) {
 	if err != nil || len(runs.Items) != 1 || runs.Items[0].Status != "completed" {
 		t.Fatal("publisher did not see their scheduled run", runs, err)
 	}
+	page, err := r.WorkflowRuns(ctx, admin, "daily", "", 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != runs.Items[0].ID || page.Items[0].ActorLabel == "" {
+		t.Fatal("administrator did not see the publisher's scheduled run", page, err)
+	}
+	if run, err := r.WorkflowRun(ctx, admin, runs.Items[0].ID); err != nil || run.CanControl || run.Result != nil || run.Status != "completed" {
+		t.Fatal("scheduled run audit", run, err)
+	}
 	restricted := f.publish("restricted", `{"label":"Restricted","object":"Note","scope":"object","start":"add",
 		"nodes":{"add":{"kind":"command","commands":[{"op":"create","object":"Note"}]}}}`)
 	off, err := r.PublishWorkflow(ctx, admin, "restricted", restricted.Revision, false)
@@ -196,6 +204,15 @@ func TestWorkflowWebhookDelegation(t *testing.T) {
 	}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if draft.IntegrationLabels[key.ID] == "" {
+		t.Fatal("save response lost the integration caption")
+	}
+	for _, viewer := range []access.Principal{admin, editor} {
+		view, err := r.WorkflowDraft(ctx, viewer, "send")
+		if err != nil || (view.IntegrationLabels[key.ID] != "") != (viewer.SubjectID == admin.SubjectID) {
+			t.Fatal("integration label must follow directory permissions", view.IntegrationLabels, err)
+		}
 	}
 	list, err := r.WorkflowDrafts(ctx, editor, "", 10)
 	if err != nil || len(list.Items) != 1 || !list.Items[0].Webhook || !list.Items[0].Combined || list.Items[0].PublishedWebhook {

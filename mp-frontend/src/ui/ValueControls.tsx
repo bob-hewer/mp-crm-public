@@ -4,7 +4,7 @@ import { NumberField } from '@base-ui/react/number-field'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
-import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
+import { IconCheck, IconMinus, IconPlus, IconX } from '@tabler/icons-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
 import { colorTransition } from './button-preview'
@@ -89,11 +89,11 @@ function mark(tone: 'accent' | 'neutral' = 'accent') {
     group-data-indeterminate/choice:bg-accent group-data-indeterminate/choice:inset-ring-accent ${colorTransition}`
 }
 
-type Checkable = Control & { children?: ReactNode; checkedTone?: 'accent' | 'neutral' } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'indeterminate' | 'onCheckedChange'>
+type Checkable = Control & { indicator?: 'cross'; children?: ReactNode; checkedTone?: 'accent' | 'neutral' } & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'indeterminate' | 'onCheckedChange'>
 
-export function CheckboxControl({ appearance, label, children, checkedTone, ...props }: Checkable) {
+export function CheckboxControl({ appearance, label, children, checkedTone, indicator, ...props }: Checkable) {
   const frame = choiceFrame(appearance)
-  const Icon = props.indeterminate ? IconMinus : IconCheck
+  const Icon = props.indeterminate ? IconMinus : indicator === 'cross' ? IconX : IconCheck
   const disabled = useControlDisabled(props.disabled)
   return (
     <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
@@ -133,7 +133,7 @@ export function RadioControl({ appearance, label, options, ...props }: Choice) {
 
 type Toggle = Control & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
-export function SwitchControl({ appearance, label, ...props }: Toggle) {
+export function SwitchControl({ appearance, label, hideLabel, ...props }: Toggle & { hideLabel?: boolean }) {
   const frame = choiceFrame(appearance)
   const disabled = useControlDisabled(props.disabled)
   return (
@@ -143,7 +143,7 @@ export function SwitchControl({ appearance, label, ...props }: Toggle) {
         group-data-checked/choice:bg-accent ${colorTransition}`}>
         <Switch.Thumb className="aspect-square h-full rounded-full bg-surface shadow-xs motion-safe:transition-transform data-checked:translate-x-full" />
       </span>
-      {label}
+      {!hideLabel && label}
     </Switch.Root>
   )
 }

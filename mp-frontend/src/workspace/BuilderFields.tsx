@@ -46,7 +46,8 @@ export function Choice({ items, display, value, change, ...props }: Entry & {
 }) {
   return <CrmField {...props} standalone widthUnits="full" fieldType="enum">
     {control => <SelectControl {...control} items={items} width="full" emptyLabel={props.label}
-      itemLabels={display && Object.fromEntries(items.map(key => [key, display(key)]))}
+      itemLabels={display && Object.fromEntries((value && !items.includes(value) ? [...items, value] : items)
+        .map(key => [key, display(key)]))}
       value={value || null} onValueChange={selected => { if (selected) change(selected) }} />}
   </CrmField>
 }

@@ -7,19 +7,31 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
 import { WorkflowNode } from './WorkflowNode'
+import { translateSchema } from './schema'
 import { changeGraph, saveDefinition, stepLocations, type Definition, type Graph, type Step } from './workflow-model'
 
 const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
 const field = { create: true, update: true, type: 'short_text', multiple: false,
   attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
-const task = { object: 'Task', revision: 'r', maxHops: 2, fields: {
+const task = { object: 'Task', revision: 'r', maxHops: 2, tagField: 'tags', fields: {
+  tags: { ...field, type: 'multi_enum', multiple: true, settings: { options: [
+    { key: 'ce32bf90', label: 'New customer', active: true }, { key: 'e331c427', label: 'VIP', active: true },
+    { key: 'dc4336ad', label: 'Former', active: false },
+  ] }, attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] },
+  category: { ...field, type: 'enum', settings: { label: 'Category', options: [
+    { key: 'x001', label: 'Domestic' }, { key: 'x002', label: 'International' },
+  ] }, attributes: [{ key: 'category', role: 'value', kind: 'text', sortable: true }] },
   status: { ...field, type: 'enum', settings: { options: ['open', 'in_progress', 'completed', 'cancelled'] },
     attributes: [{ key: 'status', role: 'value', kind: 'text', sortable: true }] },
   board: { ...field, type: 'relation', relation: 'one', targets: ['TaskBoard'],
     attributes: [{ key: 'boardId', role: 'id', kind: 'uuid', sortable: false }] },
+  stage: { ...field, type: 'relation', relation: 'one', targets: ['TaskStage'],
+    attributes: [{ key: 'stageId', role: 'id', kind: 'uuid', sortable: false }] },
+  watchers: { ...field, type: 'relation_many', multiple: true, settings: { label: 'Watchers' }, relation: 'many', targets: ['User'],
+    attributes: [{ key: 'watcherIds', role: 'id', kind: 'json', sortable: false }] },
   taskType: { ...field, type: 'relation', relation: 'one', targets: ['TaskType'],
     attributes: [{ key: 'taskTypeId', role: 'id', kind: 'uuid', sortable: false }] },
-  quantity: { ...field, type: 'integer', attributes: [{ key: 'quantity', role: 'value', kind: 'integer', sortable: true }] },
+  quantity: { ...field, settings: { label: 'Budget' }, type: 'integer', attributes: [{ key: 'quantity', role: 'value', kind: 'integer', sortable: true }] },
   price: { ...field, type: 'decimal', attributes: [{ key: 'price', role: 'value', kind: 'decimal', sortable: true }] },
   name: field, assignee: { ...field, type: 'relation', relation: 'one', targets: ['User'],
     attributes: [{ key: 'assigneeId', role: 'id', kind: 'uuid', sortable: false },
@@ -32,6 +44,9 @@ function mount(node: Step, api?: (path: string, init: RequestInit) => Response, 
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const path = url.slice('/api/web/'.length)
     if (path === 'records/Task/schema') return Response.json(task)
+    if (/^records\/(User|TaskBoard|TaskType|TaskList|TaskStage)\/schema$/.test(path)) {
+      return Response.json({ object: path.split('/')[1], revision: 'r', maxHops: 2, titleField: 'name', fields: { name: field } })
+    }
     if (path === 'admin/workflow-fields?object=Task') return Response.json({ revision: 'r', add: false, fields: {} })
     if (path === 'admin/workflows') return Response.json({ items: [] })
     if (!api) throw new Error('Unexpected request ' + path)
@@ -45,7 +60,7 @@ function mount(node: Step, api?: (path: string, init: RequestInit) => Response, 
     const locations = stepLocations(value)
     const current = locations.get('first')!
     return <WorkflowNode dark={false} csrfToken="csrf" canCreate current="workflow" definition={{ ...value, ...current.graph }}
-      locations={locations} schemas={new Map([['Task', task]])} inherited={current.inherited}
+      locations={locations} schemas={new Map([['Task', translateSchema(task, 'en')]])} inherited={current.inherited}
       name="first" remove={vi.fn()} items={['Task', 'User'].map(object => ({ object, navigation: true, actions: ['read'] }))}
       change={step => {
         graph = changeGraph(value, current.graph, local => ({ ...local, nodes: { ...local.nodes, first: step } }))
@@ -55,7 +70,7 @@ function mount(node: Step, api?: (path: string, init: RequestInit) => Response, 
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <FieldSet usage="admin" locale="en"><Inspector /></FieldSet>
   </QueryClientProvider></I18nProvider>)
-  return { fetch, saved: () => saveDefinition(graph).nodes.first }
+  return { fetch, saved: () => saveDefinition(graph).nodes.first, definition: () => saveDefinition(graph) }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -77,15 +92,40 @@ it('offers only matching predecessor values for integer and decimal command fiel
     values: { quantity: { json: '1' }, price: { json: '2' } } }] }, undefined, first => ({
     start: 'make', nodes: {
       make: { kind: 'command', commands: [{ object: 'Task', op: 'create' }], next: 'load' },
-      load: { kind: 'read', object: 'Task', fields: ['quantity', 'price', 'name', 'assignee'], next: 'first' },
+      load: { kind: 'read', label: 'Review estimate', object: 'Task', fields: ['quantity', 'price', 'name', 'assignee'], next: 'first' },
       first,
     },
   }))
   await screen.findByRole('combobox', { name: 'Add task field' })
-  expect(await suggestions('quantity')).toEqual(['Initial record version', 'make.version', 'load.version', 'load.quantity'])
-  await userEvent.click(screen.getByRole('menuitem', { name: 'load.quantity' }))
+  expect(await suggestions('Budget')).toEqual(['Initial record version', 'Create task 1', 'Review estimate'])
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Review estimate' }))
+  const budget = await screen.findByRole('menuitem', { name: 'Budget' })
+  expect(within(budget.closest<HTMLElement>('[role=menu]')!).getAllByRole('menuitem').map(item => item.textContent))
+    .toEqual(['Record version', 'Budget'])
+  await userEvent.click(budget)
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Budget' })).toHaveValue('Review estimate.Budget'))
   await waitFor(() => expect(saved().commands?.[0].values?.quantity).toEqual({ ref: 'load.quantity' }))
-  expect(await suggestions('price')).toEqual(['load.price'])
+  expect(await suggestions('price')).toEqual(['Review estimate'])
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Review estimate' }))
+  await screen.findByRole('menuitem', { name: 'price' })
+  expect(screen.queryByRole('menuitem', { name: 'Budget' })).not.toBeInTheDocument()
+})
+
+it('keeps two equally named step menus separate even when their captions contain dots', async () => {
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'create',
+    values: { quantity: { json: '1' } } }] }, undefined, first => ({
+    start: 'before', nodes: {
+      before: { kind: 'read', label: 'Review v.2', object: 'Task', fields: ['quantity'], next: 'after' },
+      after: { kind: 'read', label: 'Review v.2', object: 'Task', fields: ['quantity'], next: 'first' },
+      first,
+    },
+  }))
+  await screen.findByRole('combobox', { name: 'Add task field' })
+  expect(await suggestions('Budget')).toEqual(['Initial record version', 'Review v.2 1', 'Review v.2 2'])
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Review v.2 2' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Budget' }))
+  await waitFor(() => expect(saved().commands?.[0].values?.quantity).toEqual({ ref: 'after.quantity' }))
+  expect(screen.getByRole('combobox', { name: 'Budget' })).toHaveValue('Review v.2 2.Budget')
 })
 
 it('keeps task IDs and versions separate inside a loop and pairs the selected row with its version', async () => {
@@ -95,11 +135,16 @@ it('keeps task IDs and versions separate inside a loop and pairs the selected ro
       each: { kind: 'foreach', items: { ref: 'batch.items' }, body: { start: 'first', nodes: { first } } },
     },
   }))
-  expect(await suggestions('Version')).toEqual(['Initial record version', 'batch.count', 'batch.total', 'Iteration index (zero-based)', 'loop.item.version'])
-  await userEvent.keyboard('{Escape}')
-  expect(await suggestions('Record ID')).toEqual(['Run initiator', 'Record ID', 'loop.item.id', 'loop.item.assignee.id'])
-  await userEvent.click(screen.getByRole('menuitem', { name: 'loop.item.id' }))
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Version' })).toHaveValue('loop.item.version'))
+  expect(await suggestions('Version')).toEqual(['Initial record version', 'Read tasks', 'Iteration index (zero-based)', 'Current item'])
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Read tasks' }))
+  await screen.findByRole('menuitem', { name: 'Records returned' })
+  expect(screen.getByRole('menuitem', { name: 'Total matches' })).toBeVisible()
+  await userEvent.keyboard('{Escape}{Escape}')
+  expect(await suggestions('Record')).toEqual(['Run initiator', 'Record ID', 'Current item'])
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Current item' }))
+  const assignee = await screen.findByRole('menuitem', { name: 'Assignee · Record ID' })
+  await userEvent.click(within(assignee.closest<HTMLElement>('[role=menu]')!).getByRole('menuitem', { name: 'Record ID' }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Version' })).toHaveValue('Current item.Record version'))
 })
 
 it('keeps a readable name separate from the key and removes the second operand of a presence check', async () => {
@@ -153,6 +198,57 @@ it('writes only the ID attribute when assigning a new task', async () => {
   expect(saved().commands?.[0].values).toEqual({ assigneeId: { literal: record } })
 })
 
+it('shows catalog labels for single and multiple choices while retaining their stored keys', async () => {
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'create',
+    values: { tags: { json: '["e331c427","dc4336ad"]' }, category: { literal: 'x001' } } }] })
+  expect(await screen.findByRole('combobox', { name: 'Category' })).toHaveTextContent('Domestic')
+  await click('combobox', 'Category')
+  await click('option', 'International')
+  await screen.findByRole('button', { name: 'Remove Former' })
+  await click('combobox', 'Tags')
+  expect(screen.queryByRole('option', { name: 'Former' })).toBeNull()
+  await click('option', 'New customer')
+  expect(saved().commands?.[0].values).toEqual({
+    category: { literal: 'x002' }, tags: { literal: ['e331c427', 'dc4336ad', 'ce32bf90'] },
+  })
+  expect(document.body).not.toHaveTextContent('ce32bf90')
+})
+
+it('offers a single named option when testing membership in a list of tags', async () => {
+  const { saved } = mount({ kind: 'condition', condition: { operator: 'contains',
+    left: { ref: 'load.tags' }, right: { literal: 'ce32bf90' } } }, undefined, first => ({
+    start: 'load', nodes: { load: { kind: 'read', object: 'Task', fields: ['tags'], next: 'first' }, first },
+  }))
+  expect(await screen.findByRole('combobox', { name: 'Compare with' })).toHaveTextContent('New customer')
+  await click('combobox', 'Compare with')
+  await click('option', 'VIP')
+  expect(saved().condition?.right).toEqual({ literal: 'e331c427' })
+})
+
+it('resolves a loop row status using the queried schema', async () => {
+  const { definition } = mount({ kind: 'condition', condition: { operator: 'eq', left: { ref: 'loop.item.status' } } },
+    undefined, first => ({ start: 'load', nodes: {
+      load: { kind: 'read', object: 'Task', query: { limit: 50 }, fields: ['status'], next: 'each' },
+      each: { kind: 'foreach', items: { ref: 'load.items' }, body: { start: 'first', nodes: { first } } },
+    } }))
+  await click('combobox', 'Compare with')
+  await click('option', 'In progress')
+  expect(definition().nodes.each.body!.nodes.first.condition?.right).toEqual({ literal: 'in_progress' })
+})
+
+it('resolves the board comparison from the read relation target', async () => {
+  const { saved } = mount({ kind: 'condition', condition: { operator: 'eq', left: { ref: 'load.board.id' } } },
+    path => {
+      expect(path).toBe('records/TaskBoard/query')
+      return Response.json({ items: [{ id: record, version: 1, values: { name: 'Dispatch' } }] })
+    }, first => ({ start: 'load', nodes: {
+      load: { kind: 'read', object: 'Task', fields: ['board'], next: 'first' }, first,
+    } }))
+  await click('combobox', 'Compare with')
+  await click('option', 'Dispatch')
+  expect(saved().condition?.right).toEqual({ literal: record })
+})
+
 it('keeps the query and record picker independent when switching read mode', async () => {
   const { saved } = mount({ kind: 'read', object: 'Task', query: { limit: 50, sort: [{ field: 'name' }] } })
   await screen.findByRole('textbox', { name: 'Maximum records' })
@@ -180,6 +276,7 @@ it('offers a compatible type and status directly on a new update task step', asy
   const typeId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
   const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'update' }] }, (path, init) => {
     if (path === 'records/TaskBoard/query') return Response.json({ items: [{ id: record, version: 1, values: { name: 'Dispatch' } }] })
+    if (path === 'records/TaskStage/query') return Response.json({ items: [] })
     expect(path).toBe('records/TaskType/query')
     expect(JSON.parse(String(init.body)).filter.args).toContainEqual({ field: 'board', op: 'has', value: record })
     return Response.json({ items: [{ id: typeId, version: 3, values: { name: 'Delivery' } }] })
@@ -193,6 +290,50 @@ it('offers a compatible type and status directly on a new update task step', asy
   await click('combobox', 'Task stage')
   await click('option', 'In progress')
   expect(saved().commands?.[0].values).toEqual({ boardId: { literal: record }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } })
+})
+
+it('hydrates named relation members and saves the command as record links', async () => {
+  const other = '3b4dafc3-e753-4841-9c64-2656fa0ca896'
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'create',
+    values: { watchers: { json: JSON.stringify([{ id: record }]) } } }] }, (path, init) => {
+    expect(path).toBe('records/User/query')
+    return Response.json({ items: JSON.parse(String(init.body)).id ? [{ id: record, version: 1, values: { name: 'Alex' } }]
+      : [{ id: other, version: 1, values: { name: 'Alice' } }] })
+  })
+  await screen.findByText('Alex')
+  await click('combobox', 'Watchers')
+  await click('option', 'Alice')
+  expect(saved().commands?.[0].values?.watchers).toEqual({ literal: [{ id: record }, { id: other }] })
+})
+
+it('uses the selected board’s columns instead of statuses and resets incompatible choices', async () => {
+  const stage = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
+  const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'update',
+    values: { status: { literal: 'open' } }, moveResponsible: { ref: 'context.actor' } }] }, (path, init) => {
+    if (path === 'records/TaskBoard/query') return Response.json({ items: [{ id: record, version: 1, values: { name: 'Dispatch' } }] })
+    expect(path).toBe('records/TaskStage/query')
+    expect(JSON.parse(String(init.body)).filter).toEqual({ field: 'board', op: 'has', value: record })
+    return Response.json({ items: [{ id: stage, version: 1, values: { name: 'Packaging' } }] })
+  })
+  await click('combobox', 'Destination board')
+  await click('option', 'Task board')
+  await click('combobox', 'Task board')
+  await click('option', 'Dispatch')
+  await click('combobox', 'Task stage')
+  expect(screen.queryByRole('option', { name: 'Open' })).toBeNull()
+  await click('option', 'Packaging')
+  expect(saved().commands?.[0].values).toEqual({ boardId: { literal: record }, stageId: { literal: stage } })
+  await click('combobox', 'Resolve move conflicts')
+  await click('option', 'Ask the initiator immediately')
+  expect(saved().delivery).toBe('inline')
+  expect(saved().commands?.[0].moveResponsible).toBeUndefined()
+  expect(screen.queryByRole('combobox', { name: 'Who resolves move conflicts' })).toBeNull()
+  await click('combobox', 'Destination board')
+  await click('option', 'Backlog')
+  expect(saved().commands?.[0].values).toEqual({ boardId: { literal: null } })
+  await click('combobox', 'Destination board')
+  await click('option', 'Leave board unset')
+  expect(saved().delivery).toBeUndefined()
 })
 
 it('keeps the HTTP body modes exclusive while reusing the destination and request headers', async () => {
@@ -274,7 +415,7 @@ it('creates an unpublished child with inputs and links it without saving or navi
   await click('button', 'Create subprocess')
   await waitFor(() => expect(saved().process).toMatch(/^wf[a-f\d]{32}$/))
   expect(children).toEqual([{ label: 'Prepare', object: 'Task', scope: 'object', start: '', nodes: {}, parameters: { note: { kind: 'text' } } }])
-  await screen.findByRole('combobox', { name: 'note' })
+  await screen.findByRole('combobox', { name: 'Note' })
   expect(screen.queryByRole('textbox', { name: 'Input name' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Open child process' })).toHaveAttribute('href', '/crm/workflows/' + saved().process)
 })
@@ -293,6 +434,7 @@ it('publishes a service field with external access off by default and binds it t
     return Response.json({ revision: 'r1' })
   })
   await click('button', 'New service field')
+  fireEvent.click(screen.getByText('For integrations'))
   fill('Service field key', 'marker')
   expect(screen.getByRole('switch', { name: 'Publish in the external API' })).not.toBeChecked()
   await click('button', 'Create service field')

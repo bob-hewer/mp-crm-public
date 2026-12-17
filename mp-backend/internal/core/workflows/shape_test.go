@@ -109,12 +109,36 @@ func TestWorkflowIterationScopeAndTaskTemplates(t *testing.T) {
 	}
 }
 
+func TestWorkflowIncompleteDraftCannotRun(t *testing.T) {
+	d := Definition{DraftTrigger: "webhook", Nodes: map[string]Node{}}
+	var issue *Issue
+	if err := d.ValidateDraft(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Validate(nil, nil); !errors.As(err, &issue) || issue.Input != "trigger.webhook" {
+		t.Fatalf("unfinished source reached publication: %v", err)
+	}
+	for _, partial := range []DraftInput{{Kind: "expression"}, {Kind: "json", Source: "["}} {
+		binding := Binding{Draft: &partial}
+		if !binding.validOptional() || binding.empty() {
+			t.Fatalf("lost incomplete input: %+v", partial)
+		}
+		for _, check := range []bool{true, false} {
+			if _, err := binding.resolve(Frame{}, "", check); err == nil {
+				t.Fatalf("accepted unfinished input: %+v", partial)
+			}
+		}
+	}
+}
+
 func TestWorkflowDraftShape(t *testing.T) {
 	// Empty editors, incomplete actions and unresolved targets are valid drafts.
 	for _, raw := range []string{
 		`{"nodes":{}}`,
 		`{"nodes":{"each":{"kind":"foreach","label":"Line items","body":{"start":"","nodes":{}}}}}`,
 		`{"nodes":{"stage":{"kind":"command","next":"missing"}}}`,
+		`{"nodes":{"move":{"kind":"command","delivery":"inline","commands":[{"op":"update","object":"Task","values":{"boardId":{"literal":null}}}]}}}`,
+		`{"nodes":{"move":{"kind":"command","delivery":"task","commands":[{"op":"update","object":"Task","values":{"listId":{"literal":null}},"moveResponsible":{"ref":"context.actor"}}]}}}`,
 		`{"scope":"selection","nodes":{"stage":{"kind":"condition","test":{"ref":"missing.value"}}}}`,
 		`{"nodes":{"stage":{"kind":"command","commands":[{"op":"create","object":"Pending","values":{"title":{"literal":null}}}]}}}`,
 		`{"button":{"label":"Review","icon":"bolt","color":"green","variant":"solid","iconOnly":true,"position":-100},"nodes":{"stage":{"kind":"approval","task":{"title":"Sign","description":"Check the invoice","approve":"Accept","reject":"Return"}}}}`,
@@ -130,12 +154,17 @@ func TestWorkflowDraftShape(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"nodes":{},"scope":"all"}`,
+		`{"nodes":{},"draftTrigger":"unknown"}`,
+		`{"nodes":{"step":{"kind":"end","result":{"draft":{"kind":"json","source":"["},"literal":true}}}}`,
 		`{"nodes":{"item":{"kind":"end","body":{"nodes":{}}}}}`,
 		`{"nodes":{"item":{"kind":"foreach","process":"child","body":{"nodes":{}}}}}`,
 		`{"nodes":{"item":{"kind":"foreach","with":{"a":{"literal":true}},"body":{"nodes":{}}}}}`,
 		`{"nodes":{"item":{"kind":"foreach","body":{"nodes":{"item":{"kind":"end"}}}}}}`,
 		`{"nodes":{"item":{"kind":"foreach","result":{"literal":"bad"}}}}`,
 		`{"nodes":{"item":{"kind":"approval","delivery":"inline"}}}`,
+		`{"nodes":{"move":{"kind":"command","delivery":"inline","commands":[{"op":"update","object":"Task","values":{"boardId":{"literal":null}},"moveResponsible":{"ref":"context.actor"}}]}}}`,
+		`{"nodes":{"move":{"kind":"command","delivery":"inline","commands":[{"op":"update","object":"Task","values":{"name":{"literal":"Task"}}}]}}}`,
+		`{"nodes":{"move":{"kind":"compound-command","delivery":"inline","commands":[{"op":"update","object":"Task","values":{"listId":{"literal":null}}}]}}}`,
 		`{"nodes":{"item":{"kind":"approval","task":{"decision":"other"}}}}`,
 		`{"nodes":{"item":{"kind":"approval","form":{"comment":{"kind":"text"}}}}}`,
 		`{"nodes":{"item":{"kind":"call","mode":"context","with":{"title":{"literal":"extra"}}}}}`,

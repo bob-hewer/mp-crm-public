@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { lazy, Suspense, useContext, useState } from 'react'
 import { z } from 'zod'
-import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request } from '../records'
+import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
 import { Activity as CardActivity } from '../ui/card/CardBody'
@@ -21,9 +21,13 @@ import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, schemaQuery, type Screen, useLabels, useSubject } from './runtime'
 import { display, label } from './schema'
 import { localDateTime, useFieldDisplay } from './field-display'
+import { subtaskInitial } from './task-model'
+
+const TaskQuickEntry = lazy(() => import('./TaskEditor').then(module => ({ default: module.TaskQuickEntry })))
 
 type Props = Screen & {
   id: string; focusComments?: string; onOpen?: (object: string, id: string) => void
+  row?: RecordProjection; canRelate?: boolean; disabled?: boolean
   onDiscussionDenied?: (denied: boolean) => void
 }
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
@@ -144,11 +148,16 @@ function History({ schema, id, dark, csrfToken }: Props) {
   </div>
 }
 
-function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
+function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const { timeZone } = useContext(PreferencesContext)
   const tasks = useTasks(schema.object, id, csrfToken, true)
+  const catalog = useQuery({ ...catalogQuery(useSubject(), i18n.locale), enabled: !!canRelate, refetchOnMount: false })
+  const actions = catalog.data?.items.find(entry => entry.object === 'Task')?.actions
+  const child = schema.object === 'Task'
+  const allowCreate = canRelate && actions?.includes('create') && actions.includes('relate') &&
+    (child || actions.includes('update'))
   if (tasks.isError) return <>
     <Alert dark={dark} tone="error" title={problem(tasks.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={tasks.isFetching} onClick={() => void tasks.refetch()} />
@@ -156,6 +165,10 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
   if (!tasks.data) return null
   const rows = new Map(tasks.data.pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
   return <div className="grid gap-1">
+    {allowCreate && row?.id === id && <Suspense fallback={null}><div inert={disabled}>
+      <TaskQuickEntry key={schema.object + id} dark={dark} csrfToken={csrfToken}
+        initial={child ? subtaskInitial(row) : {}} taskContext={child ? undefined : { object: schema.object, id }} />
+    </div></Suspense>}
     <CardTasks dark={dark} t={frameLabels[locale]} tasks={[...rows.values()].map(({ id, values, ruleStates }) => {
       const visible = (field: string) => ruleStates?.[field]?.visible !== false
       const status = visible('status') && values.status
@@ -164,8 +177,8 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
       const due = typeof deadline === 'string' ? Date.parse(deadline) : NaN
       return {
         id, title: visible('name') && typeof values.name === 'string' ? values.name :
-          visible('title') && typeof values.title === 'string' ? values.title : id,
-        complete: status === 'completed',
+          visible('title') && typeof values.title === 'string' ? values.title : i18n._('tasks.untitled'),
+        complete: status === 'completed', cancelled: status === 'cancelled', hasState: !!status,
         stage: typeof status === 'string' && ['open', 'in_progress', 'cancelled'].includes(status)
           ? i18n._('tasks.' + status) : undefined,
         assignee: typeof assignee === 'string' ? assignee : undefined,
