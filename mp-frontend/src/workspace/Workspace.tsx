@@ -39,7 +39,7 @@ import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
-import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
+import { LayoutHeader, LayoutSettings, WorkspaceLayouts } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
@@ -462,18 +462,19 @@ function WorkspaceContent({ session, appearance }: Props) {
     setMenuWidth(current => current === menu ? undefined : current)
   }
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
-    <LayoutCommandsProvider avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
+    <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SearchProvider dark={dark} csrfToken={csrfToken} items={items} requestLeave={leaveCard}>
     <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
-        setWidth, toolbar: <LayoutActions dark={dark} sidebar />,
+        setWidth,
         account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
+      <LayoutHeader dark={dark} />
       <h1 className="sr-only" aria-current="page">{pageTitle}</h1>
       {inTasks && taskNavigation.content}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}
@@ -483,7 +484,7 @@ function WorkspaceContent({ session, appearance }: Props) {
           go(categoryPath(id))
         }} />}
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
-      {!settings && !calendar && !inTasks && !trash && navigation.error && <>
+      {(navigation.commands?.editing || !settings && !calendar && !inTasks && !trash) && navigation.error && <>
         <Alert dark={dark} tone="error" title={navigation.error} />
         {navigation.reload && <ButtonControl label={i18n._('navigation.reload')} appearance={action}
           disabled={preferences.read.isFetching} onClick={navigation.reload} />}
@@ -587,7 +588,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     </TagCatalogAdmin>
     </SearchProvider>
     </CardSectionsProvider>
-    </LayoutCommandsProvider>
+    </WorkspaceLayouts>
   </FieldSet></PreferencesContext.Provider>
 }
 

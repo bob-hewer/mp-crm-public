@@ -9,6 +9,7 @@ import { CardColumnsContext, type CardColumns } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
 import { CardLayout } from './CardLayout'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
+import { LayoutDraftsContext, useLayoutDrafts, useLayoutSession } from './layout-session'
 import { describeLayout, layoutFields, type Schema } from './schema'
 
 const schema: Schema = {
@@ -137,4 +138,100 @@ it('leaves untouched layouts unpublished when switching size and saving', async 
   await screen.findByRole('button', { name: 'Layout settings' })
   expect(writes).toEqual([])
   expect(dirty).not.toHaveBeenCalledWith(true)
+})
+
+it('leaves a reverted tab name unpublished', async () => {
+  const { writes } = mount()
+  await click('Layout settings')
+  await rename('Temporary')
+  await rename('compact')
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  expect(writes).toEqual([])
+})
+
+function workspace() {
+  const client = new QueryClient()
+  const changed = vi.fn()
+  const configure = vi.fn()
+  function Panel({ model, editing, admin }: { model: Schema; editing: boolean; admin: boolean }) {
+    const session = useLayoutSession({ schema: model, csrfToken: 'csrf', admin, editing, configure, onLayoutChange: changed })
+    const path = 'records/' + model.object + '/layouts/compact'
+    return <>
+      <button onClick={() => session.change(path, {
+        layout: describeLayout(model), version: 3, revision: model.revision, queryKey: ['layout', model.object],
+      })}>Edit</button>
+      <button onClick={session.cancel}>Close card</button>
+      {session.shared && session.draft(path) && <span>Pending {model.object}</span>}
+    </>
+  }
+  function Workspace({ model, editing, admin }: { model?: Schema; editing: boolean; admin: boolean }) {
+    const drafts = useLayoutDrafts('csrf', true)
+    return <LayoutDraftsContext value={drafts}>
+      {model && <Panel key={model.object} model={model} editing={editing} admin={admin} />}
+      <button onClick={() => drafts.publish.mutate()} disabled={!drafts.dirty || !drafts.valid}>Publish</button>
+      <button onClick={drafts.cancel}>Discard</button>
+      {drafts.publish.isError && <span>Failed</span>}
+    </LayoutDraftsContext>
+  }
+  const view = (model?: Schema, editing = true, admin = true) => <QueryClientProvider client={client}>
+    <Workspace model={model} editing={editing} admin={admin} />
+  </QueryClientProvider>
+  const { rerender } = render(view(schema))
+  return { client, changed, configure, show: (model?: Schema, editing?: boolean, admin?: boolean) =>
+    rerender(view(model, editing, admin)) }
+}
+
+it('keeps workspace drafts after closing cards and retries only unpublished documents using their own schemas', async () => {
+  const writes: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    writes.push(url + '/' + body.revision)
+    if (writes.length === 2) return new Response(null, { status: 503 })
+    return Response.json({ ...body, version: 4 })
+  })
+  const { client, show, changed, configure } = workspace()
+  await click('Edit')
+  await click('Close card')
+  expect(configure).toHaveBeenCalledWith(false)
+  const artist = { ...schema, object: 'Artist', revision: 'r2', fields: { label: schema.fields.author } }
+  show(artist)
+  await click('Edit')
+  show(schema, false)
+  expect(screen.getByText('Pending Album')).toBeVisible()
+  expect(changed).not.toHaveBeenCalledWith(true)
+  show()
+  await click('Publish')
+  await screen.findByText('Failed')
+  expect(client.getQueryData(['layout', 'Album'])).toMatchObject({ version: 4 })
+  show(schema)
+  expect(screen.queryByText('Pending Album')).toBeNull()
+  show(artist)
+  expect(screen.getByText('Pending Artist')).toBeVisible()
+  show()
+  await click('Publish')
+  await waitFor(() => expect(screen.getByText('Publish')).toBeDisabled())
+  expect(client.getQueryData(['layout', 'Artist'])).toMatchObject({ version: 4 })
+  expect(writes).toEqual(['/api/web/records/Album/layouts/compact/r1', '/api/web/records/Artist/layouts/compact/r2',
+    '/api/web/records/Artist/layouts/compact/r2'])
+})
+
+it('only stages authorized edits and blocks a changed object revision until workspace cancellation', async () => {
+  const { show } = workspace()
+  show(schema, false)
+  await click('Edit')
+  show(schema, true, false)
+  await click('Edit')
+  expect(screen.getByText('Publish')).toBeDisabled()
+  show(schema)
+  await click('Edit')
+  expect(screen.getByText('Publish')).toBeEnabled()
+  show({ ...schema, revision: 'r3' })
+  expect(screen.getByText('Publish')).toBeDisabled()
+  expect(screen.getByText('Pending Album')).toBeVisible()
+  show()
+  expect(screen.getByText('Publish')).toBeDisabled()
+  await click('Discard')
+  show(schema)
+  expect(screen.queryByText('Pending Album')).toBeNull()
 })

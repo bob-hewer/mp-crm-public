@@ -1,18 +1,16 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { ContextMenu } from '@base-ui/react/context-menu'
-import { IconCheck, IconPalette, IconPencil, IconPlus } from '@tabler/icons-react'
+import { IconPencil, IconPlus } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
-import { ActionSubmenu } from '../ActionMenu'
+import { CatalogColorMenu } from '../CatalogColorMenu'
 import { ComboboxEntry, ComboboxPopup, itemClasses, popup } from '../ChoiceControls'
-import { colorIconLabels } from '../ColorIconField'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { RelationCollection, type RelationRecord } from '../RelationControl'
 import { CatalogIcon } from '../CatalogIcon'
 import { Tag } from '../Tag'
-import { catalogColors, colorAccent } from '../catalog-colors'
 import { tagLabel, type CatalogOption } from '../catalog-model'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext } from '../control-portal'
@@ -71,27 +69,12 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
           <ContextMenu.Item className={row} onClick={() => rename({ original: label, value: label })}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
           </ContextMenu.Item>
-          <ActionSubmenu dark={dark} label={t('tagColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}
-            items={[{ id: 'colors', content: <TagColors locale={locale} row={row} value={color}
-              select={next => onTagEdit(id, { color: next })} /> }]} />
+          <CatalogColorMenu dark={dark} label={t('tagColor')} locale={locale} value={color}
+            select={next => onTagEdit(id, { color: next })} />
         </ContextMenu.Popup>
       </ContextMenu.Positioner>
     </ContextMenu.Portal>
   </ContextMenu.Root>
-}
-
-function TagColors({ locale, row, value, select }: {
-  locale: InterfaceLocale; row: string; value?: string; select: (color: string) => void
-}) {
-  const colors = colorIconLabels(locale)
-  return <ContextMenu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
-    className="max-h-80 overflow-y-auto">
-    {catalogColors.map(key => <ContextMenu.RadioItem key={key} value={key} closeOnClick className={row}>
-      <span className="size-3 rounded-sm border border-divider" style={{ backgroundColor: colorAccent(key) }} />
-      <span className="flex-1">{colors(key)}</span>
-      <ContextMenu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></ContextMenu.RadioItemIndicator>
-    </ContextMenu.RadioItem>)}
-  </ContextMenu.RadioGroup>
 }
 
 export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false, onTagClick, onTagEdit }: TagActions & {

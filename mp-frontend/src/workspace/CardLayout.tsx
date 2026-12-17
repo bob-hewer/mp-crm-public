@@ -184,7 +184,7 @@ export function CardLayout(props: Props) {
     canSave: admin && valid && !current.isFetching && !!current.data?.layout,
     start() {
       if (!admin || !current.data?.layout) return
-      publish.reset()
+      if (!session.shared) publish.reset()
       previewPage(activeId)
       setPreview(state)
       configure(true)
@@ -257,7 +257,7 @@ export function CardLayout(props: Props) {
       ])))
     }
     normalizeLinearBlocks(next, hasMainBlock(next), schema)
-    session.change(path, { ...updated, queryKey, template: selectedTemplate, revision: schema.revision })
+    session.change(path, { ...updated, queryKey, template: selectedTemplate, revision: schema.revision }, copy?.layout)
   }
   function apply(next: Layout, page: number, createMain = false) {
     if (!copy || publish.isPending) return
@@ -638,7 +638,7 @@ export function CardLayout(props: Props) {
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(preferences.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void preferences.reload()} />
     </div>}
-    {mode && (publish.isError || !valid) && <Alert dark={dark} tone="error"
+    {mode && !session.shared && (publish.isError || !valid) && <Alert dark={dark} tone="error"
       title={publish.isError ? problem(publish.error) : t('layoutInvalid')} />}
     <DragDropProvider sensors={sensors} onCollision={layoutCollisions} onDragMove={hover.onDragMove} onDragOver={hover.onDragOver}
       onDragStart={({ operation }) => setDragging(operation.source?.data.location)}

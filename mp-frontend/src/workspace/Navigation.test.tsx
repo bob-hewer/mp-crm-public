@@ -1,12 +1,12 @@
 import { I18nProvider } from '@lingui/react'
 import { IconTable } from '@tabler/icons-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { LayoutCommandsProvider, LayoutActions, LayoutSettings } from './layout-commands'
+import { WorkspaceLayouts, LayoutHeader, LayoutSettings } from './layout-commands'
 import { useNavigation } from './navigation'
 import { useWorkspacePreferences } from './preferences'
 
@@ -27,17 +27,17 @@ function Workspace({ settings }: { settings: boolean }) {
   const preferences = useWorkspacePreferences('staff', 'csrf')
   const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
     go: vi.fn(), label: 'Objects', enabled: true, dark: false, expand: vi.fn() })
-  return <LayoutCommandsProvider navigation={menu.commands}>
-    {settings && <><LayoutSettings /><LayoutActions dark={false} sidebar /></>}
+  return <WorkspaceLayouts admin csrfToken="csrf" navigation={menu.commands}>
+    {settings && <><LayoutSettings /><LayoutHeader dark={false} /></>}
     {menu.error && <div role="alert">{menu.error}</div>}
     {menu.reload && <button onClick={menu.reload}>Reload</button>}
     {menu.groups.map(group => <section key={group.id}>
-      {group.actions}
+      {group.editor}{group.actions}
       {group.items.map(row => <div key={row.id}>
-        <button aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>{row.actions}
+        {row.editor ?? <button aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>}{row.actions}
       </div>)}
     </section>)}
-  </LayoutCommandsProvider>
+  </WorkspaceLayouts>
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -78,9 +78,10 @@ it('opens the current folder by default and stores a collapse only for this acco
 it('saves an explicit object placement without removing an inaccessible entry or another workspace setting', async () => {
   const calls = mount(true)
   await click('Layout settings')
-  await click('More · Invoice')
-  await userEvent.hover(await screen.findByRole('menuitem', { name: 'Move' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Sales' }))
+  await click('More · Sales')
+  expect(screen.queryByRole('menuitem', { name: 'Move' })).toBeNull()
+  await userEvent.hover(await screen.findByRole('menuitem', { name: 'Add object' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Invoice' }))
   expect(calls).toHaveBeenCalledTimes(1)
   await click('Save')
   await screen.findByRole('button', { name: 'Layout settings' })
@@ -96,9 +97,9 @@ it('keeps unsaved menu changes after a conflict and never silently overwrites th
   await click('Layout settings')
   await click('Add · Objects')
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Add folder' }))
-  const form = within(await screen.findByRole('dialog'))
-  await userEvent.type(form.getByRole('textbox', { name: /Menu label/ }), 'New folder')
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  const input = await screen.findByRole('textbox', { name: 'Menu label' })
+  await userEvent.clear(input)
+  await userEvent.type(input, 'New folder{Enter}')
   await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
   expect(screen.getByRole('button', { name: 'More · New folder' })).toBeVisible()
@@ -131,4 +132,19 @@ it('only replaces an unknown document after explicit reset and Save', async () =
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
     revision: 3, formatVersion: 1, values: { defaultCountry: 'RU' },
   })
+})
+
+it('skips the workspace write after an inline rename has been reverted', async () => {
+  const calls = mount(true)
+  await click('Layout settings')
+  for (const [before, after] of [['Sales', 'Temporary'], ['Temporary', 'Sales']]) {
+    await click('More · ' + before)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const input = await screen.findByRole('textbox', { name: 'Menu label' })
+    await userEvent.clear(input)
+    await userEvent.type(input, after + '{Enter}')
+  }
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  expect(calls).toHaveBeenCalledTimes(1)
 })

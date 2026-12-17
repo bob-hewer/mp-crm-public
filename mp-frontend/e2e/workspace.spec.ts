@@ -32,10 +32,25 @@ async function filterView(page: Page, text: string) {
   await expect(input).toHaveValue(text)
 }
 
+const layoutActions = (page: Page) => page.locator('[data-shell=layout] [data-layout-actions]')
+
+// The workspace toolbar moves the panel down. Its contents keep their positions inside the panel.
+function cardGeometry(items: Locator, measure: 'box' | 'text' = 'box') {
+  return items.evaluateAll((nodes, mode) => nodes.map(node => {
+    const panel = node.closest('[data-record-panel]')!.getBoundingClientRect()
+    const target = mode === 'text' ? document.createRange() : node
+    if (target instanceof Range) target.selectNodeContents(node.lastChild!)
+    if (!target.getClientRects().length) return null
+    const { x, y, width, height } = target.getBoundingClientRect()
+    return { x: x - panel.x, y: y - panel.y, width, height }
+  }), measure)
+}
+
 async function editLayout(page: Page) {
   const menu = await openUserMenu(page)
   await menu.getByRole('button', { name: 'Layout settings' }).click()
-  await expect(page.locator('[data-card-canvas] header [data-layout-actions]')).toBeVisible()
+  await expect(layoutActions(page)).toBeVisible()
+  await expect(page.locator('[data-card-canvas] [data-layout-actions]')).toHaveCount(0)
 }
 
 async function openCardAddMenu(page: Page) {
@@ -55,7 +70,7 @@ async function addSummarySection(page: Page) {
 }
 
 async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
-  const actions = page.locator('[data-card-canvas] header [data-layout-actions]')
+  const actions = layoutActions(page)
   await actions.getByRole('button', { name }).click()
   await expect(actions).toHaveCount(0)
 }
@@ -655,6 +670,7 @@ test('card header keeps the open panel in place when a draft becomes a record', 
 })
 
 test('the card follows the live window order and keeps its size when paging and expanding', async ({ page }) => {
+  await columnWorkspace(page)
   const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const rows = [
     { id, version: 1, values: { name: 'First', stage: 'new' } },
@@ -708,16 +724,14 @@ test('the card follows the live window order and keeps its size when paging and 
   await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await next.click()
   await expect(title).toHaveValue('Second')
-  await editLayout(page)
+  await expect(layoutActions(page)).toBeVisible()
   await addSummarySection(page)
   await first.click()
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
-  await leave.getByRole('button', { name: 'Cancel' }).click()
-  await expect(title).toHaveValue('Second')
-  await expect(page.locator('[data-layout-actions]')).toBeVisible()
-  await first.click()
-  await leave.getByRole('button', { name: 'Leave without saving' }).click()
   await expect(title).toHaveValue('First')
+  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
+  await expect(card.locator('[data-layout-section="1"]')).toContainText('Summary')
+  await finishLayout(page, 'Cancel')
+  await expect(card.locator('[data-layout-section="1"]')).toHaveCount(0)
   await page.setViewportSize({ width: 1280, height: 245 })
   const top = (await title.boundingBox())!.y
   const scroll = await card.locator('[data-card-scroll]').evaluate(node => {
@@ -1118,6 +1132,8 @@ test('imported opening settings distinguish table rows, new records, search and 
   await page.goto('/crm/Order/record/' + id)
   await dialog.getByRole('button', { name: 'User menu' }).click()
   await page.getByRole('button', { name: 'Layout settings' }).click()
+  await expect(dialog.locator('[data-layout-actions]')).toBeVisible()
+  await expect(layoutActions(page)).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Main block' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).click()
   await expect(page.getByRole('textbox', { name: 'Find a field' })).toBeVisible()
@@ -1194,6 +1210,27 @@ test('creation uses one draft across reload and switches to the saved card', asy
   await expect(title).toHaveValue('Second')
 })
 
+test('closing a new record in layout mode still asks before discarding unsaved data', async ({ page }) => {
+  await columnWorkspace(page)
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  const close = card.getByRole('button', { name: 'Close', exact: true })
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  await expect(title).toBeVisible()
+  await editLayout(page)
+  await title.fill('Unsaved subject')
+  await close.click()
+  await leave.getByRole('button', { name: 'Cancel' }).click()
+  await expect(title).toHaveValue('Unsaved subject')
+  await expect(layoutActions(page)).toBeVisible()
+  await close.click()
+  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(card).toHaveCount(0)
+  await finishLayout(page, 'Cancel')
+})
+
 test('publish tabs with admin controls and show the result on a card', async ({ page }) => {
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     canManage: true, workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 0, values: {} },
@@ -1205,12 +1242,17 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   await expectColumns(card, 2)
   const field = card.locator('[data-field-type=short_text]').first()
   await expect(field).toBeVisible()
-  const before = await field.boundingBox()
+  const before = await cardGeometry(field)
   await card.getByRole('button', { name: 'Tab options' }).click()
   await page.getByRole('menuitem', { name: 'Layout settings' }).click()
   await expect(card.locator('[data-layout-menu=main]')).toBeVisible()
+  await expect(layoutActions(page)).toBeVisible()
+  await expect(card.locator('[data-layout-actions]')).toHaveCount(0)
+  const header = (await page.locator('[data-shell=layout]').boundingBox())!
+  expect(header.y).toBe(0)
+  expect((await card.boundingBox())!.y).toBe(header.height)
   await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Add · Objects' })).toHaveCount(1)
-  expect(await field.boundingBox()).toEqual(before)
+  expect(await cardGeometry(field)).toEqual(before)
   await expect(card.getByRole('button', { name: 'Card layout' })).toHaveCount(0)
   const tabs = card.getByRole('tablist', { name: 'Tabs' })
   await openCardAddMenu(page)
@@ -1672,7 +1714,7 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   const pills = tabs.getByRole('tab')
   const indicator = tabs.locator('[data-tab-pill]')
   const tab = (name: string) => tabs.getByRole('tab', { name, exact: true })
-  const geometry = () => pills.evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()))
+  const geometry = () => cardGeometry(pills)
   const checkActive = async (name: string) => {
     await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
@@ -2080,13 +2122,9 @@ test('layout keeps linear fields full width with small editable labels and acces
   await expect(stage.locator('[data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await expect(linear.getByText('Linear fields', { exact: true })).toHaveCount(0)
   await expectColumns(card, 2)
-  const geometry = () => card.locator('[data-card-title], [data-placement], [data-layout-section], [data-field-caption], [data-widget]').evaluateAll(
-    nodes => nodes.map(node => node.getBoundingClientRect().toJSON()))
-  const heading = () => section.getByText('Summary', { exact: true }).evaluate(button => {
-    const range = document.createRange()
-    range.selectNodeContents(button.lastChild!)
-    return range.getBoundingClientRect().toJSON()
-  })
+  const geometry = () => cardGeometry(card.locator(
+    '[data-card-title], [data-placement], [data-layout-section], [data-field-caption], [data-widget]'))
+  const heading = () => cardGeometry(section.getByText('Summary', { exact: true }), 'text')
   await tile.hover()
   await expect(tile).toHaveCSS('outline-style', 'none')
   const before = await geometry()
@@ -2153,9 +2191,9 @@ test('card sizes share published placements and disclosure without shifting cont
   await expect(input).toBeVisible()
   await expect(card.locator('[data-placement=stage]')).toBeVisible()
   await expect(card).toHaveCSS('margin-inline-end', '0px')
-  const before = await input.boundingBox()
+  const before = await cardGeometry(input)
   await editLayout(page)
-  expect(await input.boundingBox()).toEqual(before)
+  expect(await cardGeometry(input)).toEqual(before)
   await input.getByText('Subject', { exact: true }).click()
   const caption = input.getByRole('textbox', { name: 'Field label on this card' })
   await caption.fill('Compact subject')
@@ -2252,22 +2290,31 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   await expectColumns(card, 1)
   await expect(tab('Extended')).toBeVisible()
   await card.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' }).click()
-  await resize('Expand')
-  await expect(tab('Extended')).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/Order')
   expect(stored).toBeUndefined()
+  expect(attempts).toBe(0)
   await expect(separator).toHaveCount(1)
   expect(workspace.workspace.revision).toBe(1)
-  const save = card.locator('[data-layout-actions]').getByRole('button', { name: 'Save' })
+  const save = layoutActions(page).getByRole('button', { name: 'Save' })
+  await expect(save).toBeInViewport({ ratio: 1 })
   await save.click()
   await expect.poll(() => attempts).toBe(1)
   await expect(save).toBeEnabled()
-  await expect(tab('Extended')).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await expect(separator).toHaveCount(1)
   expect(workspace.workspace.revision).toBe(2)
   await finishLayout(page)
   expect(attempts).toBe(2)
   expect(workspace.workspace.revision).toBe(2)
   expect(stored).toBeDefined()
+  await page.reload()
+  await expect(separator).toHaveCount(1)
+  await page.getByRole('row', { name: /First/ }).click()
+  await expect(tab('Extended')).toBeVisible()
+  await resize('Expand')
+  await expectColumns(card, 2)
   await expect(tab('Extended')).toBeVisible()
   await editLayout(page)
   await addSeparator()
@@ -2277,6 +2324,8 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   await rename('Temporary compact')
   await expect(separator).toHaveCount(2)
   await finishLayout(page, 'Cancel')
+  expect(attempts).toBe(2)
+  expect(workspace.workspace.revision).toBe(2)
   await expect(separator).toHaveCount(1)
   await expect(tab('Extended')).toBeVisible()
   await resize('Expand')
@@ -5637,12 +5686,12 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(attach).toBeVisible()
   await attach.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(attach).toHaveCount(0)
-  const before = await table.boundingBox()
+  const before = await cardGeometry(table)
   await editLayout(page)
   await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
   await table.hover()
   await expectRelationActionStyle(header.locator('[data-layout-menu=section]'), heading)
-  expect(await table.boundingBox()).toEqual(before)
+  expect(await cardGeometry(table)).toEqual(before)
   await finishLayout(page, 'Cancel')
   await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New person')

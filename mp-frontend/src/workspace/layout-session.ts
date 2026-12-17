@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { replaceEqualDeep, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { publication, publishable, type WorkingCopy } from './card-layout-model'
 import { quiet } from './runtime'
@@ -16,6 +16,7 @@ type Options = {
   csrfToken: string
   admin: boolean
   editing: boolean
+  disabled?: boolean
   configure: (active: boolean) => void
   publishing?: (busy: boolean) => void
   onLayoutChange?: (dirty: boolean) => void
@@ -38,29 +39,44 @@ export async function publishLayout(client: QueryClient, schema: Schema, csrfTok
   client.setQueryData(queryKey, data)
 }
 
-// Keep edits bound to their original document even if the task’s selected
-// template changes while its card is open.
-export function useLayoutSession({ schema, csrfToken, admin, editing, configure, publishing, onLayoutChange }: Options) {
-  const client = useQueryClient()
-  const [drafts, setDrafts] = useState(() => new Map<string, Edit>())
-  useLayoutEffect(() => {
-    // The host can also end editing when reloading a failed record.
-    if (!editing && drafts.size) setDrafts(new Map())
-    onLayoutChange?.(editing && drafts.size > 0)
-  }, [editing, drafts.size, onLayoutChange])
+type Document = { edit: Edit; schema: Schema; initial?: Edit['layout']; stale?: boolean }
 
-  function end() {
-    configure(false)
-    setDrafts(new Map())
-  }
+// A layout path can outlive the card that opened it. Parse and publish each
+// document against its own schema, even after switching objects or templates.
+function useDocuments(csrfToken: string, admin: boolean, local?: Options) {
+  const client = useQueryClient()
+  const { editing, onLayoutChange } = local ?? {}
+  const [drafts, setDrafts] = useState(() => new Map<string, Document>())
+  const dirty = drafts.size > 0
+  const valid = useMemo(() => [...drafts.values()].every(({ edit, schema, stale }) =>
+    !stale && edit.revision === schema.revision && publishable(edit.layout, schema)), [drafts])
+  const observeSchema = useCallback((object: string, revision: string) => {
+    setDrafts(previous => {
+      let next = previous
+      for (const [path, document] of previous) {
+        if (document.schema.object !== object || document.stale || document.edit.revision === revision) continue
+        if (next === previous) next = new Map(previous)
+        next.set(path, { ...document, stale: true })
+      }
+      return next
+    })
+  }, [])
+  useLayoutEffect(() => {
+    // A standalone editor belongs to one card. The workspace owns its copies
+    // independently of card mount, focus and local editing state.
+    if (editing === false && dirty) setDrafts(new Map())
+    if (editing !== undefined) onLayoutChange?.(editing && dirty)
+  }, [editing, onLayoutChange, dirty])
+
   const publish = useMutation({
     ...quiet,
-    onMutate: () => publishing?.(true),
-    onSettled: () => publishing?.(false),
+    onMutate: () => local?.publishing?.(true),
+    onSettled: () => local?.publishing?.(false),
     mutationFn: async () => {
       if (!admin) throw new RecordRequestError(403)
+      if (!valid) throw new RecordRequestError(409)
       // A retry after a partial failure must only submit the remaining documents.
-      for (const [path, edit] of drafts) {
+      for (const [path, { edit, schema }] of drafts) {
         await publishLayout(client, schema, csrfToken, path, edit)
         setDrafts(previous => {
           const next = new Map(previous)
@@ -69,24 +85,59 @@ export function useLayoutSession({ schema, csrfToken, admin, editing, configure,
         })
       }
     },
-    onSuccess: end,
+    onSuccess: () => local?.configure(false),
   })
-  const valid = useMemo(() => [...drafts.values()].every(item =>
-    item.revision === schema.revision && publishable(item.layout, schema)), [drafts, schema])
-
   return {
-    publish, valid,
-    draft(path: string) { return drafts.get(path) },
-    change(path: string, edit: Edit) {
+    dirty, valid, publish, observeSchema,
+    draft(path: string) { return drafts.get(path)?.edit },
+    change(path: string, edit: Edit, schema: Schema, initial?: Edit['layout']) {
       if (!admin || publish.isPending) return
-      setDrafts(previous => new Map(previous).set(path, edit))
+      setDrafts(previous => {
+        const original = previous.get(path)
+        if (original?.stale) return previous
+        const baseline = original?.initial ?? initial
+        const next = new Map(previous)
+        if (baseline && replaceEqualDeep(baseline, edit.layout) === baseline) next.delete(path)
+        else next.set(path, { edit, schema: original?.schema ?? schema, initial: baseline })
+        return next
+      })
     },
     cancel() {
       if (publish.isError) {
-        for (const { queryKey } of drafts.values()) void client.invalidateQueries({ queryKey })
+        for (const { edit } of drafts.values()) void client.invalidateQueries({ queryKey: edit.queryKey })
       }
       publish.reset()
-      end()
+      setDrafts(new Map())
+    },
+  }
+}
+
+export function useLayoutDrafts(csrfToken: string, admin: boolean) {
+  return useDocuments(csrfToken, admin)
+}
+
+export const LayoutDraftsContext = createContext<(ReturnType<typeof useLayoutDrafts> & { saving?: boolean }) | undefined>(undefined)
+
+export function useLayoutSession(options: Options) {
+  const { schema, admin, csrfToken, editing, disabled, configure } = options
+  const shared = useContext(LayoutDraftsContext)
+  const local = useDocuments(csrfToken, admin, shared ? undefined : options)
+  const documents = shared ?? local
+  const { observeSchema } = documents
+  useLayoutEffect(() => {
+    observeSchema(schema.object, schema.revision)
+  }, [observeSchema, schema.object, schema.revision])
+  return {
+    shared: !!shared,
+    publish: documents.publish,
+    valid: documents.valid,
+    draft: documents.draft,
+    change(path: string, edit: Edit, initial?: Edit['layout']) {
+      if (admin && editing && !disabled && !shared?.saving) documents.change(path, edit, schema, initial)
+    },
+    cancel() {
+      if (!shared) local.cancel()
+      configure(false)
     },
   }
 }

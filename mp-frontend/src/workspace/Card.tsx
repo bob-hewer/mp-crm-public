@@ -34,6 +34,7 @@ import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
 import { CardLayout } from './CardLayout'
 import { useCalculationPreview } from './useCalculationPreview'
+import { LayoutDraftsContext } from './layout-session'
 import { LayoutActions, LayoutCommandHost } from './layout-commands'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import { useCardDisplay, useCardRelations } from './useCardRelations'
@@ -86,11 +87,14 @@ function OpenedCard(props: Props & { slideIn: boolean }) {
   const [shown, show] = useState(props.id)
   const switching = !props.draft && shown !== props.id
   const sessions = switching ? [shown, props.id] : [props.id]
+  const drafts = useContext(LayoutDraftsContext)
   return <LayoutCommandHost.Provider value={covered || switching ? 'covered' : opening.mode === 'dialog' ? 'dialog' : 'panel'}>
+    <LayoutDraftsContext.Provider value={opening.mode === 'dialog' ? undefined : drafts}>
     {sessions.map(id => <CardSession key={id} {...props} id={id} opening={opening} card={labels}
       retiring={id !== props.id} onReady={switching && id === props.id ? show : undefined}
       covered={covered || switching} requestLeave={present && !switching ? props.requestLeave : null}
       size={size} width={width} />)}
+    </LayoutDraftsContext.Provider>
   </LayoutCommandHost.Provider>
 }
 
@@ -234,7 +238,8 @@ function CardSession(props: Props & {
       }
     },
   })
-  const blocked = pending || save.isPending || publishing
+  const savingLayout = useContext(LayoutDraftsContext)?.saving
+  const blocked = pending || save.isPending || publishing || !!savingLayout
   const unsaved = !!(dirty || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
     if (blocked) return
@@ -338,7 +343,7 @@ function CardSession(props: Props & {
       <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
       <Favorite {...props} />
     </>}
-    <LayoutActions dark={dark} />
+    {modal && <LayoutActions dark={dark} />}
     {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
       <div className="contents" inert={checking || blocked}>
         <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}
@@ -369,7 +374,7 @@ function CardSession(props: Props & {
         else { refresh(); remount(true) }
       })} />}
       {!failed && (!row || waiting) && !error && <ShellLoading>{t('loading')}</ShellLoading>}
-      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || save.isPending}
+      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || save.isPending || savingLayout}
         aria-busy={retiring || undefined}>
         <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>
       </div>}

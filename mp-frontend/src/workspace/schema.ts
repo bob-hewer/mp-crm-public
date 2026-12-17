@@ -13,13 +13,14 @@ import { displayPath } from './display-path'
 import { defaultPipelineLabel } from './pipeline'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
+export const catalogColor = z.union([z.enum(catalogColors), z.string().regex(/^#[0-9a-f]{6}$/i)])
 export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
     bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
-    pluralLabel: z.string().optional(), icon: z.string().optional(), color: z.union([z.enum(catalogColors), z.string().regex(/^#[0-9a-f]{6}$/i)]).optional(),
+    pluralLabel: z.string().optional(), icon: z.string().optional(), color: catalogColor.optional(),
   })),
 })
 export type CatalogItem = z.infer<typeof catalog>['items'][number]

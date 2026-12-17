@@ -1,104 +1,71 @@
+import { useLingui } from '@lingui/react'
 import {
-  IconAdjustments, IconArrowDown, IconArrowsMove, IconArrowUp, IconExternalLink, IconFolderOpen,
-  IconFolderPlus, IconLayoutRows, IconLink, IconPalette, IconPencil, IconPlus, IconRestore, IconSeparatorHorizontal, IconTable, IconTrash,
+  IconAdjustments, IconExternalLink, IconFolderPlus, IconLayoutRows, IconLink, IconPencil, IconPlus, IconRestore,
+  IconSeparatorHorizontal, IconTable, IconTrash,
 } from '@tabler/icons-react'
-import { useState } from 'react'
-import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import { useRef, useState, type KeyboardEvent } from 'react'
+import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
-import { CrmField } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { CatalogColorMenu } from '../ui/CatalogColorMenu'
+import { Hint } from '../ui/Hint'
 import { MoreButton } from '../ui/MoreButton'
 import { MessageDialog } from '../ui/feedback/Feedback'
-import { FieldSet } from '../ui/field-presentation'
-import { TextEntry } from './BuilderFields'
-import { canNest, linkTarget, moveEntry, removeEntry, type NavigationEntry } from './navigation-model'
-import { objectIcons } from './object-icons'
+import { linkTarget, moveEntry, removeEntry, type NavigationEntry } from './navigation-model'
 import { useLabels } from './runtime'
 import type { CatalogItem } from './schema'
 
+export type NamedEntry = Exclude<NavigationEntry, { kind: 'separator' }>
 type Props = {
   dark: boolean
   rows: NavigationEntry[]
   items: CatalogItem[]
   id: string
   change: (rows: NavigationEntry[]) => void
+  edit: (row: NamedEntry, before?: string) => void
   reset: () => void
   resetOnly: boolean
   disabled: boolean
   openFolder: (id: string) => void
 }
-type NamedEntry = Exclude<NavigationEntry, { kind: 'separator' }>
-type Edit = { title: string; item: NamedEntry; colorOnly?: boolean }
 
-const defaultFolderColor = '#64748b'
 const objectName = (item: CatalogItem) => item.pluralLabel || item.label || item.object
 
-function useMenuLabels(dark: boolean) {
-  const ui = useLabels(dark)
-  return { ...ui, text: (name: string) => ui.i18n._('navigation.' + name), b: (name: string) => ui.i18n._('builder.' + name) }
-}
-
-function moveCommands(entry: NavigationEntry, { rows, items, change, openFolder }: Props, t: (key: string) => string) {
-  const sections = rows.filter(row => row.kind === 'section')
-  const allowed = new Set(items.filter(item => item.navigation).map(item => item.object))
-  const peers = entry.kind === 'section' ? sections : rows.filter(row => row.parentId === entry.parentId &&
-    (row.kind !== 'object' || !row.hidden && allowed.has(row.objectKey)) &&
-    (row.kind !== 'link' || linkTarget(row.target, allowed)))
-  const index = peers.indexOf(entry)
-
-  function move(parent: string | null, before?: string) {
-    change(moveEntry(rows, entry.id, parent, before))
-    if (parent) openFolder(parent)
-  }
-  const order: Command[] = [
-    { id: 'up', label: t('up'), icon: <IconArrowUp />, disabled: index <= 0,
-      onClick: () => move(entry.parentId, peers[index - 1].id) },
-    { id: 'down', label: t('down'), icon: <IconArrowDown />, disabled: index < 0 || index === peers.length - 1,
-      onClick: () => move(entry.parentId, peers[index + 2]?.id) },
-  ]
-  if (entry.kind === 'section') return sections.length > 1 ? order : []
-  const groups = [{ id: 'objects', label: t('objects') }, ...sections]
-  const targets = groups.map(({ id, label }, i) => ({
-    id, label, icon: <IconLayoutRows />, onClick: () => move(null, sections[i]?.id),
-  }))
-  const folders = rows.flatMap(row => {
-    if (row.kind !== 'folder' || row.id === entry.parentId || !canNest(row, entry)) return []
-    const Icon = objectIcons.get(row.icon) ?? IconFolderOpen
-    return [{ id: row.id, label: row.label, icon: <Icon color={row.color} />, onClick: () => move(row.id) }]
-  })
-  return commandGroups(order, targets, folders)
-}
-
-export function NavigationActions(props: Props) {
-  const { dark, rows, items, id, change, reset, disabled, openFolder } = props
-  const { t, text, b, action } = useMenuLabels(dark)
-  const [editor, edit] = useState<Edit | 'reset'>()
+export function NavigationActions({ dark, rows, items, id, change, edit, reset, resetOnly, disabled, openFolder }: Props) {
+  const { t, i18n, action } = useLabels(dark)
+  const text = (name: string) => i18n._('navigation.' + name)
+  const b = (name: string) => i18n._('builder.' + name)
+  const [confirm, ask] = useState(false)
   const [open, show] = useState(false)
+  const editing = useRef(false)
   const entry = rows.find(row => row.id === id)
-  const section = id === 'objects' || entry?.kind === 'section'
+  const root = id === 'objects'
+  const section = root || entry?.kind === 'section'
   const parentId = entry?.kind === 'folder' ? entry.id : null
   const object = entry?.kind === 'object' && items.find(item => item.navigation && item.object === entry.objectKey)
   const title = !entry ? t('objects') : entry.kind === 'separator' ? text('separator') :
     entry.label || (object ? objectName(object) : id)
 
-  function replace(next: NavigationEntry) {
-    change(rows.map(row => row.id === next.id ? next : row))
-  }
-  function insert(next: NavigationEntry) {
-    // Sections are root markers. A folder's children can be anywhere in the document.
-    const start = rows.findIndex(row => row.id === id)
-    const before = parentId ? undefined : rows.find((row, i) => i > start && row.kind === 'section')?.id
-    const entries = [...rows.filter(row => row.id !== next.id), next]
-    change(moveEntry(entries, next.id, parentId, before))
-    if (parentId) openFolder(parentId)
-  }
   function configure(key: string) {
     // Keep the open layout draft in this tab.
     window.open('/crm/settings/' + key, '_blank', 'noopener,noreferrer')
   }
+  function begin(row: NamedEntry, before?: string) {
+    editing.current = true
+    edit(row, before)
+  }
   function additions(): ActionMenuEntry[] {
-    const restore = { id: 'reset', label: text('reset'), icon: <IconRestore />, onClick: () => edit('reset') }
-    if (props.resetOnly) return [restore]
+    const restore = { id: 'reset', label: text('reset'), icon: <IconRestore />, onClick: () => ask(true) }
+    if (resetOnly) return [restore]
+    // Sections are root markers. A folder's children can be anywhere in the document.
+    const start = rows.findIndex(row => row.id === id)
+    const before = parentId ? undefined : rows.find((row, i) => i > start && row.kind === 'section')?.id
+    function insert(next: NavigationEntry) {
+      if (next.kind === 'object' || next.kind === 'separator') {
+        const entries = [...rows.filter(row => row.id !== next.id), next]
+        change(moveEntry(entries, next.id, parentId, before))
+      } else begin(next, before)
+      if (parentId) openFolder(parentId)
+    }
     const objects = items.filter(item => item.navigation).map(item => ({
       id: item.object, label: objectName(item), onClick: () => {
         const key = 'object-' + item.object
@@ -113,97 +80,84 @@ export function NavigationActions(props: Props) {
           { id: 'create', label: b('newObject'), icon: <IconExternalLink />, onClick: () => configure('new') },
         ])} /> },
       ...section ? [{ id: 'folder', label: text('addFolder'), icon: <IconFolderPlus />, onClick: () =>
-        edit({ title: text('addFolder'), item: { kind: 'folder', id: crypto.randomUUID(), label: '', parentId: null,
-          icon: 'folder', color: defaultFolderColor } }) }] : [],
+        insert({ kind: 'folder', id: crypto.randomUUID(), label: text('folder'), parentId: null, icon: 'folder-open', color: 'neutral' }) }] : [],
       { id: 'link', label: text('addLink'), icon: <IconLink />, onClick: () =>
-        edit({ title: text('addLink'), item: { kind: 'link', id: crypto.randomUUID(), parentId, label: '', target: '' } }) },
+        insert({ kind: 'link', id: crypto.randomUUID(), parentId, label: text('link'), target: '' }) },
       { id: 'separator', label: text('addSeparator'), icon: <IconSeparatorHorizontal />, onClick: () =>
         insert({ kind: 'separator', id: crypto.randomUUID(), parentId }) },
       ...section ? [{ id: 'section', label: text('addSection'), icon: <IconLayoutRows />, onClick: () =>
-        edit({ title: text('addSection'), item: { kind: 'section', id: crypto.randomUUID(), parentId: null, label: '' } }) }] : [],
-      ...id === 'objects' ? [{ ...restore, separatorBefore: true }] : [],
+        insert({ kind: 'section', id: crypto.randomUUID(), parentId: null, label: text('section') }) }] : [],
+      ...root ? [{ ...restore, separatorBefore: true }] : [],
     ]
   }
   function commands(row: NavigationEntry) {
     const options: ActionMenuEntry[] = []
     if (row.kind !== 'separator') {
-      options.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () =>
-        edit({ title: t('renameView'), item: { ...row, label: title } }) })
+      options.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => begin({ ...row, label: title }) })
     }
     if (row.kind === 'folder') {
-      const Icon = objectIcons.get(row.icon) ?? IconFolderOpen
-      options.push(
-        { id: 'icon', content: <ActionSubmenu dark={dark} label={b('icon')} icon={<Icon color={row.color} />}
-          items={Array.from(objectIcons, ([icon, Glyph]) => ({
-            id: icon, label: b('icon.' + icon), icon: <Glyph color={row.color} />, onClick: () => replace({ ...row, icon }),
-          }))} /> },
-        { id: 'color', label: b('color'), icon: <IconPalette color={row.color} />, onClick: () =>
-          edit({ title: b('color'), item: row, colorOnly: true }) },
-      )
+      options.push({ id: 'color', content: <CatalogColorMenu dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'}
+        label={b('color')} value={row.color} select={color => change(rows.map(item => item.id === id ? { ...row, color } : item))} /> })
     }
     if (object) options.push({ id: 'settings', label: t('builder'), icon: <IconAdjustments />, onClick: () => configure(object.object) })
-    const moves = moveCommands(row, props, t)
-    if (moves.length) options.push({ id: 'move', content:
-      <ActionSubmenu dark={dark} label={text('move')} icon={<IconArrowsMove />} items={moves} /> })
-    return commandGroups<ActionMenuEntry>(row.kind === 'folder' ? additions() : [], options, [
+    return commandGroups<ActionMenuEntry>(row.kind === 'folder' || row.kind === 'section' ? additions() : [], options, [
       { id: 'remove', label: text(row.kind === 'object' ? 'hide' : 'delete'), icon: <IconTrash />, tone: 'danger',
         onClick: () => change(removeEntry(rows, id)) },
     ])
   }
-  const add = text('add') + ' · ' + title
-  const more = t('more') + ' · ' + title
-  // Build catalog and movement choices only for the open menu.
+  if (!entry && !root) return null
+  const label = (root ? text('add') : t('more')) + ' · ' + title
   return <>
-    {section && <ActionMenu label={add} appearance={action} onOpenChange={show} items={open ? additions() : []}
-      trigger={<ButtonControl label={add} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} />} />}
-    {entry && <ActionMenu label={more} appearance={action} onOpenChange={show} items={open ? commands(entry) : []}
-      trigger={<MoreButton aria-label={more} disabled={disabled} className="h-control-xs w-5" />} />}
-    {editor === 'reset' ? <MessageDialog open dark={dark} title={text('resetConfirm')} tone="warning"
-      cancelLabel={t('cancel')} onClose={() => edit(undefined)}
-      confirm={{ label: text('reset'), onClick: () => { edit(undefined); reset() } }} /> :
-      editor && <MenuEntryForm dark={dark} editor={editor} items={items} disabled={disabled} close={() => edit(undefined)}
-      apply={next => {
-        if (next.id === id) replace(next)
-        else insert(next)
-        edit(undefined)
-      }} />}
+    <ActionMenu label={label} appearance={action} onOpenChange={next => {
+      if (next) editing.current = false
+      show(next)
+    }} finalFocus={() => !editing.current} items={open ? entry ? commands(entry) : additions() : []}
+      trigger={root ? <ButtonControl label={label} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} /> :
+        <MoreButton aria-label={label} disabled={disabled} className="h-control-xs w-5" />} />
+    {confirm && <MessageDialog open dark={dark} title={text('resetConfirm')} tone="warning"
+      cancelLabel={t('cancel')} onClose={() => ask(false)}
+      confirm={{ label: text('reset'), onClick: () => { ask(false); reset() } }} />}
   </>
 }
 
-function MenuEntryForm({ dark, editor, items, apply, close, disabled }: Pick<Props, 'dark' | 'items' | 'disabled'> & {
-  editor: Edit; apply: (next: NamedEntry) => void; close: () => void
+export function NavigationEditor({ row, items, finish }: {
+  row: NamedEntry; items: CatalogItem[]; finish: (row?: NamedEntry) => void
 }) {
-  const { t, text, primary, i18n } = useMenuLabels(dark)
-  const { item, title, colorOnly } = editor
-  const [label, caption] = useState(item.label ?? '')
-  const [color, setColor] = useState(item.kind === 'folder' ? item.color : defaultFolderColor)
-  const [target, setTarget] = useState(item.kind === 'link' ? item.target : '')
-  const invalid = item.kind === 'link' && !linkTarget(target.trim(), new Set(items.filter(i => i.navigation).map(i => i.object)))
-  const blocked = disabled || invalid || !label.trim()
-  return <Modal title={title} open onClose={close}>
-    <FieldSet usage="admin" locale={i18n.locale}>
-      <form className="grid w-sm max-w-full grid-cols-1 gap-3 p-3" onSubmit={event => {
-        event.preventDefault()
-        if (blocked) return
-        const name = label.trim()
-        if (item.kind === 'link') apply({ ...item, label: name, target: target.trim() })
-        else if (item.kind === 'folder') apply({ ...item, label: name, color })
-        else apply({ ...item, label: name })
-      }}>
-        <h2 className="font-semibold">{title}</h2>
-        {colorOnly ? <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={title}>
-          {control => <InputControl {...control} type="color" value={color} onValueChange={setColor} />}
-        </CrmField> : <TextEntry dark={dark} label={text('label')} value={label} change={caption} />}
-        {item.kind === 'link' && <>
-          <TextEntry dark={dark} label={text('target')} value={target} change={setTarget}
-            description={text('linkHint')} issue={target && invalid ? text('badTarget') : undefined} />
-          <p className="text-sm text-muted">{text('scope')}</p>
-        </>}
-        <footer className="flex justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-          <ButtonControl type="submit" label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={blocked} />
-        </footer>
-      </form>
-    </FieldSet>
-  </Modal>
+  const { i18n } = useLingui()
+  const text = (name: string) => i18n._('navigation.' + name)
+  const [name, rename] = useState(row.label ?? '')
+  const [target, setTarget] = useState(row.kind === 'link' ? row.target : '')
+  const address = useRef<HTMLInputElement>(null)
+  const label = name.trim()
+  const url = target.trim()
+  const invalid = row.kind === 'link' && !!url && !linkTarget(url, new Set(items.filter(item => item.navigation).map(item => item.object)))
+  function apply() {
+    if (!label || row.kind === 'link' && !url) return finish()
+    if (invalid) return
+    finish(row.kind === 'link' ? { ...row, label, target: url } : { ...row, label })
+  }
+  function keyboard(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.key !== 'Enter' && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Escape') finish()
+    else if (label && address.current && event.currentTarget !== address.current && (!url || invalid)) address.current.focus()
+    else apply()
+  }
+  const input = 'min-w-0 w-full cursor-text bg-transparent p-0 text-inherit outline-none selection:bg-accent/40'
+  const caption = <input autoFocus aria-label={text('label')} value={name} onChange={event => rename(event.currentTarget.value)}
+    style={{ font: 'inherit' }} className={input} onFocus={event => event.currentTarget.select()} onKeyDown={keyboard}
+    onBlur={row.kind === 'link' ? undefined : apply} />
+  if (row.kind !== 'link') return caption
+  return <div className="grid min-w-0 flex-1 grid-cols-1" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) apply()
+  }}>
+    {caption}
+    <Hint pinned placement={{ side: 'right' }} tone={invalid ? 'danger' : 'neutral'}
+      content={(invalid ? text('badTarget') + ' ' : '') + text('linkHint') + ' ' + text('scope')} trigger={
+        <input ref={address} aria-label={text('target')} placeholder={text('target')} aria-invalid={invalid || undefined}
+          value={target} onChange={event => setTarget(event.currentTarget.value)} onKeyDown={keyboard}
+          className={input + ' text-sm'} />
+      } />
+  </div>
 }

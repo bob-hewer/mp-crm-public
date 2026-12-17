@@ -145,16 +145,16 @@ function IconPicker({ dark, value, select, t }: Picker<string | undefined>) {
   </>
 }
 
-type SegmentProps = { disabled: boolean; content?: ReactNode; accent?: string; trigger?: ReactElement } & (
+type SegmentProps = { disabled: boolean; content?: ReactNode; accent?: string; trigger?: ReactElement; label?: string } & (
   | Picker<CatalogColor> & { kind: 'color' }
   | Picker<string | undefined> & { kind: 'icon' }
 )
 
-function Segment({ kind, dark, disabled, value, select, t, content, accent, trigger }: SegmentProps) {
+function Segment({ kind, dark, disabled, value, select, t, content, accent, trigger, label: triggerLabel }: SegmentProps) {
   const portal = useContext(ControlPortalContext)
   const [open, show] = useState(false)
   const swatch = kind === 'color'
-  const label = t(kind)
+  const label = triggerLabel ?? t(kind)
   function choose<T>(onSelect: (next: T) => void) {
     return (next: T) => {
       if (!disabled) onSelect(next)
@@ -165,7 +165,7 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent, trig
     'flex size-[min(22rem,var(--available-width),var(--available-height))] flex-col gap-2 p-2'
   return <Popover.Root open={open && !disabled} onOpenChange={show}>
     <Hint content={value ? label + ' · ' + value : label} trigger={
-      <Popover.Trigger disabled={disabled} render={trigger ??
+      <Popover.Trigger {...triggerLabel && { 'aria-label': triggerLabel }} disabled={disabled} render={trigger ??
         <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="w-full! p-0!"
           appearance={{ ...defaultAppearance, dark, variant: 'subtle', tone: accent ? 'accent' : 'content' }}
           style={{ '--color-control-accent': accent } as CSSProperties} />
@@ -198,6 +198,14 @@ export function ColorPicker({ dark, value, onChange, trigger, disabled }: {
   const t = usePickerLabels()
   const inactive = useControlDisabled(disabled)
   return <Segment kind="color" dark={dark} t={t} value={value} disabled={inactive} trigger={trigger} select={onChange} />
+}
+
+export function IconPickerButton({ disabled, ...props }: {
+  dark: boolean; label: string; value?: string; disabled?: boolean; trigger: ReactElement; select: (next: string | undefined) => void
+}) {
+  const t = usePickerLabels()
+  const inactive = useControlDisabled(disabled)
+  return <Segment {...props} kind="icon" t={t} disabled={inactive} />
 }
 
 export function ColorIconField({ dark, label, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {

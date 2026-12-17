@@ -1,6 +1,6 @@
 import { Accessibility, defaultPreset, PointerActivationConstraints } from '@dnd-kit/dom'
 import { DragDropProvider, DragOverlay, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { ShellMenuGroup, ShellMenuItem } from './ShellSidebar'
 
 type Row = { group: ShellMenuGroup; item?: ShellMenuItem }
@@ -77,6 +77,40 @@ function destination(view: HTMLElement, rows: Row[], source: Row, point: Point) 
   return { mark: mark(edge, after ? 'bottom' : 'top'), apply: () => place(id, parent, before && rowId(before)) }
 }
 
+// Keep keyboard ordering on the rows themselves, independent of popup commands.
+// Moving a root item across a section marker changes which section owns it.
+function step(rows: Row[], event: KeyboardEvent<HTMLElement>) {
+  if (!event.shiftKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+  const element = event.target
+  if (!(element instanceof HTMLElement) || element.closest('[data-menu-actions]')) return
+  const key = element.closest<HTMLElement>('[data-menu-slot]')?.dataset.menuSlot
+  const source = rows.find(row => rowKey(row) === key)
+  if (!source?.group.place || (!source.item && source.group.fixed)) return
+  const id = rowId(source)!
+  const parent = source.item?.parentId ?? null
+  const roots = rows.filter(row => row.group.place && !row.item?.parentId)
+  event.preventDefault()
+  if (event.key === 'ArrowLeft') {
+    if (parent) source.group.place(id, null, rowIdAfter(roots, parent))
+  } else if (event.key === 'ArrowRight') {
+    const folder = roots[roots.indexOf(source) - 1]
+    if (source.item && !isFolder(source) && folder && isFolder(folder)) source.group.place(id, rowId(folder)!)
+  } else {
+    const siblings = parent ? rows.filter(row => row.item?.parentId === parent)
+      : source.item ? roots : roots.filter(row => !row.item)
+    const index = siblings.indexOf(source)
+    const up = event.key === 'ArrowUp'
+    if (up ? index <= (parent ? 0 : 1) : index === siblings.length - 1) return
+    const before = siblings[index + (up ? -1 : 2)]
+    source.group.place(id, parent, before && rowId(before))
+  }
+}
+
+function rowIdAfter(rows: Row[], id: string) {
+  const next = rows[rows.findIndex(row => rowId(row) === id) + 1]
+  return next && rowId(next)
+}
+
 export function MenuDrag({ groups, compact, children, className, label }: {
   groups: readonly ShellMenuGroup[]; compact: boolean; children: ReactNode; className: string; label: string
 }) {
@@ -105,14 +139,15 @@ export function MenuDrag({ groups, compact, children, className, label }: {
       if (!canceled && source) locate(String(source.id), point)?.apply()
     }}>
     <Indicator.Provider value={mark}>
-      <nav ref={nav} className={className} aria-label={label}>{children}</nav>
+      <nav ref={nav} className={className} aria-label={label} onKeyDown={event => !compact && step(rows, event)}>{children}</nav>
     </Indicator.Provider>
     <DragOverlay dropAnimation={null}>{source => {
       const row = rows.find(row => rowKey(row) === source.id)
       if (!row) return null
       const Icon = row.item?.icon
-      return <div inert className="pointer-events-none flex h-full items-center gap-2.5 rounded-md bg-(--shell-menu-bg) px-2.5 text-(color:--shell-menu-text) shadow-lg">
-        {Icon && !row.item?.separator && <Icon aria-hidden stroke={1.75} className="size-(--shell-menu-icon) shrink-0" color={row.item?.color} />}
+      return <div inert data-menu-preview="" className="pointer-events-none mx-auto flex h-6 w-fit max-w-40 items-center gap-1.5 rounded-md
+        bg-(--shell-menu-bg) px-2 text-sm text-(color:--shell-menu-text) opacity-65 shadow-sm">
+        {Icon && !row.item?.separator && <Icon aria-hidden stroke={1.75} className="size-icon-sm shrink-0" color={row.item?.color} />}
         {!compact && <span className="truncate">{row.item?.label ?? row.group.label}</span>}
       </div>
     }}</DragOverlay>

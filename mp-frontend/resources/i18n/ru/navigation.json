@@ -6,6 +6,9 @@
   "navigation.addLink": "Добавить ссылку",
   "navigation.addObject": "Добавить объект",
   "navigation.addSeparator": "Добавить разделитель",
+  "navigation.folder": "Папка",
+  "navigation.section": "Раздел",
+  "navigation.link": "Ссылка",
   "navigation.separator": "Разделитель",
   "navigation.hide": "Убрать из меню",
   "navigation.delete": "Удалить",
@@ -15,7 +18,6 @@
   "navigation.badTarget": "Этот адрес недоступен для меню.",
   "navigation.reset": "Вернуть стандартное меню",
   "navigation.resetConfirm": "Убрать добавленные ссылки, папки, разделы и разделители, вернуть исходные названия и порядок объектов?",
-  "navigation.move": "Переместить",
   "navigation.personalError": "Не удалось сохранить состояние папки. Обновите страницу и попробуйте ещё раз.",
   "navigation.invalid": "Редактирование этого формата меню недоступно. Показано стандартное меню.",
   "navigation.reload": "Загрузить сохранённое меню"

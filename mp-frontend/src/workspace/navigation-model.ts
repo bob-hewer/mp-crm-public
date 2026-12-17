@@ -1,12 +1,12 @@
 import { z } from 'zod'
-import { objectKey, type CatalogItem } from './schema'
+import { catalogColor, objectKey, type CatalogItem } from './schema'
 
 const label = z.string().trim().min(1)
 const root = { id: z.guid(), parentId: z.null(), label }
 const parentId = z.guid().nullable()
 const entry = z.discriminatedUnion('kind', [
   z.strictObject({ ...root, kind: z.literal('section') }),
-  z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: z.string().regex(/^#[0-9a-f]{6}$/i) }),
+  z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: catalogColor }),
   z.strictObject({ ...root, kind: z.literal('link'), parentId, target: z.string() }),
   z.strictObject({ id: z.guid(), kind: z.literal('separator'), parentId }),
   z.strictObject({ id: z.string(), kind: z.literal('object'), parentId, objectKey, label: label.optional(), hidden: z.literal(true).optional() }),

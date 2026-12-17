@@ -6,6 +6,9 @@
   "navigation.addLink": "Add link",
   "navigation.addObject": "Add object",
   "navigation.addSeparator": "Add separator",
+  "navigation.folder": "Folder",
+  "navigation.section": "Section",
+  "navigation.link": "Link",
   "navigation.separator": "Separator",
   "navigation.hide": "Remove from menu",
   "navigation.delete": "Delete",
@@ -15,7 +18,6 @@
   "navigation.badTarget": "This destination is not available in the menu.",
   "navigation.reset": "Restore default menu",
   "navigation.resetConfirm": "Remove custom links, folders, sections and separators, and restore the original object names and order?",
-  "navigation.move": "Move",
   "navigation.personalError": "Could not save your folder preference. Refresh and try again.",
   "navigation.invalid": "This menu format cannot be edited. The default menu is being shown.",
   "navigation.reload": "Reload saved menu"

@@ -6,6 +6,10 @@ import type { AvatarValue } from '../ui/ControlAvatar'
 import { profileAction, ShellAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useLabels } from './runtime'
+import { useDraftGuard } from '../unsaved'
+import { Alert } from '../ui/feedback/Feedback'
+import { LayoutDraftsContext, useLayoutDrafts } from './layout-session'
+import type { useNavigation } from './navigation'
 
 type Commands = {
   start: () => void
@@ -20,41 +24,98 @@ type Commands = {
 export const LayoutCommandHost = createContext<'panel' | 'dialog' | 'covered'>('panel')
 type Active = Commands & { host: 'panel' | 'dialog' }
 const Register = createContext<((commands?: Active) => void) | undefined>(undefined)
-const Current = createContext<{ commands?: Active; avatar?: AvatarValue; sidebar?: boolean }>({})
+const Current = createContext<{ commands?: Active; avatar?: AvatarValue }>({})
+type WorkspaceCommands = Commands & { menu: boolean }
+type ProviderProps = { children: ReactNode; avatar?: AvatarValue; suspended?: boolean }
 
-export function LayoutCommandsProvider({ children, avatar, suspended, navigation }: {
-  children: ReactNode; avatar?: AvatarValue; suspended?: boolean; navigation?: Commands & { setSaving: (value: boolean) => void }
+export function WorkspaceLayouts({ admin, csrfToken, navigation, ...props }: ProviderProps & {
+  admin: boolean; csrfToken: string; navigation?: ReturnType<typeof useNavigation>['commands']
 }) {
-  const [card, register] = useState<Active>()
-  const panel = card?.host === 'panel' ? card : undefined
-  // Opening a docked card from the list joins the same editing session.
-  // Linked dialogs have their own focus scope and independent save button.
+  const layouts = useLayoutDrafts(csrfToken, admin)
+  const [editing, configure] = useState(false)
+  const [saving, busy] = useState(false)
+  useDraftGuard(layouts.dirty || saving)
+  // The workspace can enter edit mode before CRM navigation has loaded.
   useLayoutEffect(() => {
-    if (navigation?.editing && panel && !panel.editing && !panel.disabled && !navigation.disabled && !suspended) panel.start()
-  }, [navigation?.editing, navigation?.disabled, panel, suspended])
-  const commands: Active | undefined = suspended ? undefined : !navigation || card?.host === 'dialog' ? card : {
-    host: 'panel',
-    editing: navigation.editing || !!panel?.editing,
-    disabled: navigation.disabled || !!panel?.disabled,
-    canSave: navigation.canSave && (!panel?.editing || panel.canSave),
-    start() { navigation.start(); panel?.start() },
-    cancel() { navigation.cancel(); if (panel?.editing) panel.cancel() },
+    if (editing && navigation && !navigation.editing && !saving) navigation.start()
+  }, [editing, navigation, saving])
+
+  function finish() {
+    configure(false)
+    navigation?.cancel()
+    layouts.cancel()
+  }
+  const workspace: WorkspaceCommands = {
+    editing, menu: !!navigation, disabled: saving || !!navigation?.disabled,
+    canSave: admin && layouts.valid && (navigation?.canSave ?? true),
+    start() { configure(true); navigation?.start() },
+    cancel: finish,
     async save() {
-      navigation.setSaving(true)
+      busy(true)
+      navigation?.setSaving(true)
       try {
-        if (await navigation.save() === false) return false
-        if (panel?.editing && await panel.save() === false) return false
-        navigation.cancel()
+        if (navigation && !await navigation.save()) return false
+        if (layouts.dirty) await layouts.publish.mutateAsync()
+        finish()
         return true
+      } catch {
+        // The global header reports the failed publication even if the
+        // edited card has since closed. Successful documents stay saved.
+        return false
       } finally {
-        navigation.setSaving(false)
+        navigation?.setSaving(false)
+        busy(false)
       }
     },
   }
-  const sidebar = !!commands?.editing && commands.host === 'panel' && !panel?.editing
+  return <LayoutDraftsContext.Provider value={{ ...layouts, saving }}>
+    <LayoutCommandsProvider {...props} workspace={workspace} />
+  </LayoutDraftsContext.Provider>
+}
+
+export function LayoutCommandsProvider({ children, avatar, suspended, workspace }: ProviderProps & {
+  workspace?: WorkspaceCommands
+}) {
+  const [card, register] = useState<Active>()
+  const panel = card?.host === 'panel' ? card : undefined
+  // A card opened later joins the current session. A linked record dialog
+  // keeps a separate focus scope and independent save button.
+  useLayoutEffect(() => {
+    if (workspace?.editing && panel && !panel.editing && !panel.disabled && !workspace.disabled && !suspended) panel.start()
+  }, [workspace?.editing, workspace?.disabled, panel, suspended])
+  const active = workspace && (workspace.menu || panel || workspace.editing)
+  const commands: Active | undefined = !active || card?.host === 'dialog' ? suspended ? undefined : card : {
+    host: 'panel',
+    editing: workspace.editing,
+    disabled: !!suspended || workspace.disabled || !!panel?.disabled,
+    canSave: workspace.canSave && (!panel?.editing || panel.canSave),
+    start() { workspace.start(); panel?.start() },
+    cancel() { workspace.cancel(); if (panel?.editing) panel.cancel() },
+    async save() {
+      if (await workspace.save() === false) return false
+      if (panel?.editing) panel.cancel()
+      return true
+    },
+  }
   return <Register.Provider value={register}>
-    <Current.Provider value={{ commands, avatar, sidebar }}>{children}</Current.Provider>
+    <Current.Provider value={{ commands, avatar }}>{children}</Current.Provider>
   </Register.Provider>
+}
+
+export function LayoutHeader({ dark }: { dark: boolean }) {
+  const { commands } = useContext(Current)
+  const layouts = useContext(LayoutDraftsContext)
+  const { t, problem } = useLabels(dark)
+  if (commands?.host !== 'panel' || !commands.editing) return null
+  return <header data-shell="layout" className="flex shrink-0 items-center justify-between gap-2 border-b border-divider bg-page px-2.5 py-1.5">
+    <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+      <IconLayoutDashboard className="size-icon-sm shrink-0" aria-hidden />
+      <span className="truncate">{t('layoutSettings')}</span>
+    </span>
+    {layouts && (!layouts.valid || layouts.publish.isError) && <Alert dark={dark} tone="error"
+      title={layouts.publish.isError ? problem(layouts.publish.error) : t('layoutInvalid')} />}
+    <LayoutActions dark={dark} />
+  </header>
 }
 
 export function useLayoutCommands(commands?: Commands) {
@@ -91,12 +152,12 @@ export function LayoutSettings({ close }: { close?: () => void }) {
   </Button>
 }
 
-export function LayoutActions({ dark, sidebar = false }: { dark: boolean; sidebar?: boolean }) {
-  const { commands, avatar, sidebar: inSidebar } = useContext(Current)
+export function LayoutActions({ dark }: { dark: boolean }) {
+  const { commands, avatar } = useContext(Current)
   const host = useContext(LayoutCommandHost)
   const { action, primary, i18n } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  if (!commands || commands.host !== host || sidebar !== !!inSidebar) return null
+  if (!commands || commands.host !== host) return null
   // The shell avatar is outside the dialog's focus scope.
   if (!commands.editing) return host === 'dialog' ? (
     <div className="flex [--header-control:var(--spacing-control-sm)] [--header-glyph:var(--spacing-icon-sm)]">
