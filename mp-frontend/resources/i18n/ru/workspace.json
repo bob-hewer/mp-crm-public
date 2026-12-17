@@ -304,7 +304,6 @@
   "crm.relationView": "Показывать связанные записи как",
   "crm.toManyRelation": "Мультисвязь",
   "crm.addToManyRelation": "Добавить связь",
-  "crm.moveToTable": "Переместить в новую таблицу",
   "crm.allowAdd": "Разрешить добавление записей",
   "crm.relatedColumnSource": "Добавить столбцы из связи",
   "crm.localColumns": "Без дополнительных связей",

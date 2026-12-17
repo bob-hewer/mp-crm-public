@@ -9,12 +9,13 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { FieldDialogFrame, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
+import { BuilderRelationTables, type TableChanges } from './BuilderRelationTables'
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf,
+  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, multipleRelation, objectValue, relation, relationType, setting, typeOf,
   captionTarget, withFieldTranslation, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
@@ -29,6 +30,7 @@ type Props = {
   draft: Definition
   update?: (next: Definition) => void
   editCatalog?: (id: string, options: CatalogOption[]) => void
+  tables?: { revision: string; changes: TableChanges; update: (next: TableChanges) => void }
 }
 
 const typeLabels = new Set<string>(fieldKinds)
@@ -117,13 +119,17 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, tables, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
-  const [settings, configure] = useState({ ...original?.settings })
-  const [endpoint, setEndpoint] = useState(related(field, draft))
+  const [initial] = useState(() => ({ settings: { ...original?.settings }, endpoint: related(field, draft) }))
+  const [settings, configure] = useState(initial.settings)
+  const [endpoint, setEndpoint] = useState(initial.endpoint)
+  const [choices, choose] = useState(tables?.changes.get(key))
+  const showTables = tables && multipleRelation(type) && !setting(field, 'archived')?.value && !settings.hidden
+  const tableEdit = showTables && choices !== tables.changes.get(key)
   // Only an authored field or the generated title supports an override.
   // Never synthesize a writable definition for audit or closed fields.
   const editable = Boolean(update && field.open && (original || key === 'name' && type === 'short_text'))
@@ -165,6 +171,16 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     return next
   }
   function save() {
+    if (tables && tableEdit && choices) {
+      const next = new Map(tables.changes)
+      if (choices.compact || choices.detail) next.set(key, choices)
+      else next.delete(key)
+      tables.update(next)
+      // Layout changes alone must not create metadata overrides, especially
+      // for an inherited endpoint whose definition is read-only.
+      if (!editable || settings === initial.settings && endpoint === initial.endpoint &&
+        label === caption(field) && !Object.keys(limits).length) return close()
+    }
     if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
     const next = configured()
     let objectSettings = draft.settings
@@ -180,7 +196,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }), ...(relations && { relations }) })
     close()
   }
-  return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
+  return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable || tableEdit ? save : undefined}
     blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)}>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
@@ -206,6 +222,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
         {canCascade && endpoint && <Toggle dark={dark} label={b('cascade')} checked={endpoint.cascadeDelete === true}
           change={cascadeDelete => setEndpoint({ ...endpoint, cascadeDelete })} />}
       </div>
+      {showTables && <BuilderRelationTables dark={dark} source={{ object: item.key, name: key, revision: tables.revision }}
+        value={choices} change={choose} />}
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters {...parameters} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}

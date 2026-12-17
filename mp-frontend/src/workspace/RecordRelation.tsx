@@ -362,10 +362,11 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     }
     return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
   }
-  const section = !expanded && props.relationSection
+  const section = !expanded && props.relationSection?.title ? props.relationSection : undefined
   const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
     {!section && (expanded || !props.hideLabel) && <strong data-field-caption="" className="relative truncate">{control.label}</strong>}
     <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
+    {!expanded && !section && props.relationSection?.edit?.menu}
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
     {!edit.active && view.commands}

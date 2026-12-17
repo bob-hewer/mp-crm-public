@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { publication, publishable, type WorkingCopy } from './card-layout-model'
@@ -19,6 +19,25 @@ type Options = {
   configure: (active: boolean) => void
   publishing?: (busy: boolean) => void
   onLayoutChange?: (dirty: boolean) => void
+}
+
+// Both the card and the relation editor publish the same versioned document.
+export async function publishLayout(client: QueryClient, schema: Schema, csrfToken: string, path: string, edit: Edit) {
+  const { queryKey, template, revision, version } = edit
+  if (revision !== schema.revision) throw new RecordRequestError(409)
+  const fields = layoutFields(edit.layout)
+  const content = parseLayout(edit.layout, fields, schema)
+  if (!content) throw new Error('Invalid layout')
+  await client.cancelQueries({ queryKey })
+  const result = publication.parse(await request(path, {
+    method: 'PUT', csrfToken, body: { fields, revision, version, content },
+  }))
+  const layout = parseLayout(result.content, result.fields, schema)
+  if (!layout || result.revision !== revision) throw new RecordRequestError(409)
+  const data = { version: result.version, layout, template }
+  client.setQueryData(queryKey, data)
+  // A creation layout may have been loaded through either fallback size.
+  client.setQueriesData({ queryKey: ['crm', 'layout', path, revision] }, data)
 }
 
 // Both sizes of the same record stay in one editor. A task may have separate
@@ -45,21 +64,7 @@ export function useLayoutSession({ schema, csrfToken, admin, editing, configure,
       // Each size has its own optimistic version. Once the server accepts a
       // size, a retry after a later failure must only submit the remaining ones.
       for (const [path, edit] of drafts) {
-        const { queryKey, template, revision, version } = edit
-        if (revision !== schema.revision) throw new RecordRequestError(409)
-        const fields = layoutFields(edit.layout)
-        const content = parseLayout(edit.layout, fields, schema)
-        if (!content) throw new Error('Invalid layout')
-        await client.cancelQueries({ queryKey })
-        const result = publication.parse(await request(path, {
-          method: 'PUT', csrfToken, body: { fields, revision, version, content },
-        }))
-        const layout = parseLayout(result.content, result.fields, schema)
-        if (!layout || result.revision !== revision) throw new RecordRequestError(409)
-        const data = { version: result.version, layout, template }
-        client.setQueryData(queryKey, data)
-        // A creation layout may have been loaded through either fallback size.
-        client.setQueriesData({ queryKey: ['crm', 'layout', path, revision] }, data)
+        await publishLayout(client, schema, csrfToken, path, edit)
         setDrafts(previous => {
           const next = new Map(previous)
           next.delete(path)

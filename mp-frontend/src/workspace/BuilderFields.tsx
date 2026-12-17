@@ -12,8 +12,9 @@ import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
+import { BuilderRelationTables } from './BuilderRelationTables'
 import {
-  destinations, generated, relation, relationType, setting, withSetting,
+  destinations, generated, multipleRelation, relation, relationType, setting, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -97,7 +98,7 @@ export function FieldDialogFrame({ dark, title, children, close, save, blocked }
 }
 
 export function FieldEditor({ dark, csrfToken, initial, types, targets, object, objects, catalogs, fieldTypes,
-  drafts, local, allowPipeline, problem, conditions, apply, close, title }: {
+  drafts, local, allowPipeline, allowCardTables, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
   initial: DraftField
@@ -111,6 +112,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
   local: string[]
   catalogs: Manager['optionCatalogs']
   allowPipeline: boolean
+  allowCardTables?: boolean
   problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
   apply: (next: DraftField, changed?: CatalogOption[]) => void
@@ -162,7 +164,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
         const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
         update({ type, settings: commonSettings(field.settings, target), target: '', targets: [],
-          catalog: '', inverse: '', cascade: false, pipeline: false, reopen: false, moves: new Map(),
+          catalog: '', inverse: '', cascade: false, cardTables: undefined, pipeline: false, reopen: false, moves: new Map(),
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
@@ -178,6 +180,8 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
       change={value => update({ inverse: value === '$owner' ? '' : value })} />}
     {relationType(field.type) && <Toggle dark={dark} label={b('cascade')} checked={field.cascade}
       change={cascade => update({ cascade })} />}
+    {allowCardTables && multipleRelation(field.type) && !field.settings.hidden &&
+      <BuilderRelationTables dark={dark} value={field.cardTables} change={cardTables => update({ cardTables })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
     {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}

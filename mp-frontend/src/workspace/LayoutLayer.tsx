@@ -19,8 +19,6 @@ type Props = {
   dimensions?: TileDimensions; resize: (widths: number[]) => void
 }
 
-const highlight = 'bg-record-selection/10 inset-ring-2 inset-ring-record-selection'
-
 // Explicit and automatic widths use exactly the same grid, including when
 // the enclosing widget is narrower than the nominal 640/1280 px card.
 export function LayoutGrid({ capacity, children }: {
@@ -46,10 +44,10 @@ export function LayoutSpace({ location, free, accepts, children, append, zone, v
   return <div ref={ref} data-layout-space={free} data-new-row={append} data-drop-slot={isDropTarget || undefined}
     data-layout-anchor={zone}
     style={append ? undefined : { gridColumn: 'span ' + free }}
-    className={'relative flex min-h-control-md min-w-0 items-center justify-center self-stretch rounded-md ' +
-      (append ? 'col-span-full w-full border border-dashed border-accent/50 text-sm text-muted ' : '@max-[480px]/widget:hidden ') +
-      (isDropTarget ? highlight : '')}>
-    {children}
+    className={'relative flex min-h-control-md min-w-0 self-stretch rounded-md ' +
+      (append ? 'col-span-full w-full ' : '@max-[480px]/widget:hidden ') +
+      (append && !isDropTarget ? 'items-center justify-center border border-dashed border-accent/50 text-sm text-muted' : '')}>
+    {children && <span hidden={isDropTarget}>{children}</span>}
   </div>
 }
 
@@ -69,7 +67,8 @@ export function useLayoutStep() {
     const next = slots[current + (direction === 'up' || direction === 'left' ? -1 : 1)]
     if (current < 0 || !next) return
     void manager.actions.setDropTarget(next.id)
-    next.element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const slot = next.element?.closest('[data-placement]') ?? next.element
+    slot?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 }
 
@@ -87,7 +86,7 @@ export function LayoutLayer({ dark, caption, location, dimensions, resize, accep
   const { t } = useLabels(dark)
   const step = useLayoutStep()
   const id = placementId(location)
-  const { ref: drag, handleRef, isDragSource } = useDraggable({ id, data: { location, step }, sensors })
+  const { ref: drag, handleRef, isDragSource } = useDraggable({ id, data: { location, step, linearGrip }, sensors })
   const { ref: drop, isDropTarget } = useDroppable({
     id, data: { location, insert: linearGrip }, accept: item => !!item.data.location && accepts(item.data.location),
   })
@@ -100,8 +99,7 @@ export function LayoutLayer({ dark, caption, location, dimensions, resize, accep
   return <>
     <div ref={mount} role="button" tabIndex={0} data-placement-handle="" aria-label={caption}
       data-drop-slot={isDropTarget && !isDragSource || undefined}
-      className={'group/handle pointer-events-none absolute inset-0 rounded-md focus-visible:inset-ring focus-visible:inset-ring-accent ' +
-        (isDropTarget && !isDragSource ? highlight : '')}>
+      className="group/handle pointer-events-none absolute inset-0 rounded-md focus-visible:inset-ring focus-visible:inset-ring-accent">
       {linearGrip && <span data-layout-position="row"
         className="pointer-events-auto absolute start-0 top-1/2 z-10 flex w-3 -translate-y-1/2 cursor-grab touch-none text-muted
           opacity-0 group-hover/row:opacity-100 group-focus-visible/handle:opacity-100 pointer-coarse:opacity-100 active:cursor-grabbing">

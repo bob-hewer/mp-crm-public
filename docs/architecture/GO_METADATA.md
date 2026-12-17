@@ -324,6 +324,8 @@ The [object manager](../../mp-frontend/src/workspace/Builder.tsx) lists [active 
 
 [Object settings](../../mp-frontend/src/workspace/BuilderSettings.tsx) open first. Fields, Relations, Indexes, [Pipelines](GO_PIPELINES.md) and Permissions follow when available. Localization stays in its own directory. Fields and Relations share one draft but filter the type selector and the rows independently. Compound contact channels remain readable on existing definitions and are excluded from the creation menu.
 
+For multiple relations the Relations tab exposes [related table sections](LAYOUTS.md#related-tables) to administrators with layout access. The card layout owns each placement.
+
 Enabling Tasks also enables Calendar and locks that switch. Enabling a schedule without a bound start proposes ordinary date, duration and all-day fields in the same draft when the manager permits their creation. The builder chooses unused keys so existing fields retain their meaning. Disabling Tasks leaves Calendar available. The builder writes explicit calendar visibility for new objects. [Automatic views](RECORD_VIEWS.md#connected-workspace) derive a board per pipeline from the published schema. Additional boards are configured per view. The object editor preserves existing board defaults without synchronizing them to pipeline edits.
 
 ### Object priority

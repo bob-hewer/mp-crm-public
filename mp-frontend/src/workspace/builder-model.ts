@@ -318,8 +318,12 @@ export function creationTypes(types: Manager['fieldTypes'], relations: boolean) 
 export const computed = new Set(['expression', 'lookup', 'rollup'])
 export const generated = new Set([...computed, 'uuid', 'auto_number'])
 
+export function multipleRelation(type: string) {
+  return type === 'relation_many' || type === 'parent_many'
+}
+
 export function relationType(type: string) {
-  return type === 'relation' || type === 'relation_many' || type === 'parent' || type === 'parent_many'
+  return type === 'relation' || type === 'parent' || multipleRelation(type)
 }
 
 export const relation = z.object({
@@ -334,7 +338,10 @@ export function newField() {
     settings: {} as Settings,
   }
 }
-export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField }
+// Only the builder draft carries these choices. They address separate layout
+// documents and must never become field settings in the metadata request.
+export type CardTables = Partial<Record<'compact' | 'detail', { visible: boolean; version?: number }>>
+export type DraftField = ReturnType<typeof newField> & { automaticName?: GeneratedField; cardTables?: CardTables }
 export type NewTitle = { key: string; label?: string }
 
 export function titleName(title: NewTitle, locale: string) {

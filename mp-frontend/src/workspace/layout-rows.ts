@@ -1,5 +1,5 @@
 import {
-  blank, eligible, keepRowWidths, removePlacement, rowWidths, sectionFields, sectionGroups, setPlacement, withMainBlock,
+  blank, eligible, hasMainBlock, keepRowWidths, removePlacement, rowWidths, sectionFields, sectionGroups, setPlacement, withMainBlock,
   type FieldLocation, type Location,
 } from './card-layout-model'
 import type { Layout, LayoutGroup, Schema } from './schema'
@@ -9,8 +9,8 @@ export function tiles(section: number): LayoutGroup {
 }
 
 export function relationBlock(group: LayoutGroup) {
-  return (group.widget === 'relations' || group.widget === 'fields') && group.rows.length === 1 && group.rows[0].length === 1 &&
-    (group.widget === 'relations' && !!group.hideTitle || group.settings?.[group.rows[0][0]]?.relationView === 'table')
+  return group.rows.length === 1 && group.rows[0].length === 1 &&
+    group.settings?.[group.rows[0][0]]?.relationView === 'table'
 }
 
 // Keep named groups, tables and dedicated linear blocks intact. A flat tile
@@ -25,6 +25,18 @@ export function prepareLayout(layout: Layout, main: boolean) {
   const draft = structuredClone(layout)
   draft.forEach((page, tab) => {
     page.groups = page.groups.flatMap((group, i) => {
+      // Earlier relation tables could be switched back to a list or tags.
+      // In either case the resulting field is now an ordinary movable tile.
+      if (group.widget === 'relations' && group.hideTitle && !group.title && !group.titleKey &&
+        group.rows.length === 1 && group.rows[0].length === 1) {
+        const name = group.rows[0][0]
+        const view = group.settings?.[name]?.relationView
+        if (view === 'tags' || view === 'rows') {
+          group.widget = 'fields'
+          group.style = 'tile'
+          delete group.hideTitle
+        }
+      }
       group.rows = group.rows.filter(row => row.length)
       if (main && tab === 0 && i === 0 || !isTileRow(group) || group.rows.length < 2) return [group]
       return group.rows.map(keys => {
@@ -36,6 +48,7 @@ export function prepareLayout(layout: Layout, main: boolean) {
     })
     cleanRows(page, main && tab === 0)
   })
+  if (!main && hasMainBlock(draft) && draft[0].sections) draft[0].sections[0].titleKey = 'details'
   return draft
 }
 

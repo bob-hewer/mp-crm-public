@@ -1,35 +1,48 @@
 import { DragOverlay, useDragOperation, type DragDropEventHandlers } from '@dnd-kit/react'
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { rowWidths, type FieldLocation, type Location } from './card-layout-model'
+import type { Layout } from './schema'
 
 type Point = { x: number; y: number }
 
-// Look through the moving preview. A linear widget owns the pointer while
-// inside its bounds, even when it has no fields yet.
+// The heading of a dedicated linear section lives outside its only widget.
+// Older mixed sections still use the hovered widget or the section's tile row.
 function zoneAt(canvas: HTMLElement, point: Point) {
   const hit = document.elementFromPoint(point.x, point.y)
   if (!hit || !canvas.contains(hit)) return
   const main = hit.closest('[data-card-block="main"], [data-card-title]')
-  const block = main ? canvas.querySelector('[data-card-block="main"]') : hit.closest('[data-widget]')
+  const section = hit.closest<HTMLElement>('[data-layout-section]')
+  const widget = hit.closest<HTMLElement>('[data-widget]')
+  if (section?.dataset.sectionKind === 'table' || section?.dataset.sectionKind === 'analytics' ||
+    widget?.dataset.widget === 'analytics') return
+  const block = main ? canvas.querySelector('[data-card-block="main"]') :
+    section?.dataset.sectionKind === 'linear' ? section : widget
   const anchor = block?.querySelector<HTMLElement>('[data-layout-anchor^="block:"]') ??
-    hit.closest('[data-layout-section]')?.querySelector<HTMLElement>('[data-layout-anchor^="section:"]')
+    section?.querySelector<HTMLElement>('[data-layout-anchor^="section:"]')
   return anchor?.dataset.layoutAnchor
 }
 
 export function useFieldHover(canvas: RefObject<HTMLElement | null>, active: boolean) {
   const [zone, show] = useState<string>()
   const pending = useRef<string>(undefined)
+  const origin = useRef<Point>(undefined)
   const timer = useRef<number>(undefined)
   const pointer = useRef<Point>(undefined)
   function hover(next?: string) {
-    if (pending.current === next) return
+    // A slow pass through a tall section is not a request for a new row.
+    // Wait for the pointer to settle, otherwise the hint pushes the intended
+    // destination out from under it. Ignore a few pixels of hand jitter.
+    const start = origin.current
+    const point = pointer.current
+    if (pending.current === next && (!start || !point || Math.hypot(start.x - point.x, start.y - point.y) < 5)) return
     pending.current = next
+    origin.current = point
     window.clearTimeout(timer.current)
-    // Keep the current slot while crossing a sibling on the way to it.
-    // Only a sustained hover moves or dismisses the single hint.
     timer.current = window.setTimeout(() => show(next), 220)
   }
   function reset() {
     pointer.current = undefined
+    origin.current = undefined
     pending.current = undefined
     window.clearTimeout(timer.current)
     show(undefined)
@@ -58,90 +71,169 @@ export function useFieldHover(canvas: RefObject<HTMLElement | null>, active: boo
   return { zone, reset, onDragMove, onDragOver }
 }
 
-function Mirror({ element, destination }: { element?: Element; destination?: Element }) {
+// Adapt the existing field before taking its snapshot. In particular a
+// collection changes to tags in a linear slot. A second RecordInput would
+// register another editor and another set of live subscriptions.
+export function LayoutFieldContent({ id, linear, children }: {
+  id?: string; linear: boolean; children: (asLine: boolean) => ReactNode
+}) {
+  const { source, target } = useDragOperation()
+  let asLine = linear
+  if (id && source?.data.location && target?.data.location && source.id !== target.id) {
+    if (source.id === id) asLine = !!target.data.insert || target.data.append === 'block'
+    if (target.id === id && !target.data.insert) asLine = !!source.data.linearGrip
+  }
+  const field = useMemo(() => children(asLine), [children, asLine])
+  return <div data-placement-content="" className={source?.data.location ? 'pointer-events-none' : undefined}>{field}</div>
+}
+
+function snapshot(content: HTMLElement, dragged: boolean) {
+  const copy = content.cloneNode(true) as HTMLElement
+  copy.inert = true
+  copy.hidden = false
+  copy.removeAttribute('data-placement-content')
+  copy.setAttribute(dragged ? 'data-field-preview' : 'data-field-displaced', '')
+  for (const item of copy.querySelectorAll('[id], [name], [for], [form]')) {
+    item.removeAttribute('id')
+    item.removeAttribute('name')
+    item.removeAttribute('for')
+    item.removeAttribute('form')
+  }
+  return copy
+}
+
+function Mirror({ element }: { element?: Element }) {
   const preview = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const content = element?.querySelector('[data-placement-content]')
-    if (!content || !preview.current) return
-    // A view-only snapshot avoids mounting an extra live input while the
-    // original field is being dragged between independently rendered groups.
-    const copy = content.cloneNode(true) as HTMLElement
-    for (const item of copy.querySelectorAll('[id]')) item.removeAttribute('id')
-    preview.current.replaceChildren(copy)
+    const content = element?.querySelector<HTMLElement>('[data-placement-content]')
+    if (content) preview.current?.replaceChildren(snapshot(content, true))
   }, [element])
-  // The keyboard sensor changes only the logical destination. Follow it
-  // visually as well, so the preview does not cover the displaced field.
-  useLayoutEffect(() => {
-    const node = preview.current
-    if (!node || !element || !destination) return
-    const start = element.getBoundingClientRect()
-    const end = destination.getBoundingClientRect()
-    node.style.translate = (end.left - start.left) + 'px ' + (end.top - start.top) + 'px'
-    return () => { node.style.removeProperty('translate') }
-  }, [element, destination])
-  return <div ref={preview} data-field-preview="" inert
-    className="pointer-events-none rounded-md bg-surface shadow-lg motion-safe:transition-[translate] motion-safe:duration-150" />
+  return <div ref={preview} className="pointer-events-none rounded-md bg-surface shadow-lg" />
 }
 
-// Keep the collision rectangles stationary and translate only field content.
-// Advancing to the next slot cannot reverse the previous move under the pointer.
-function displace(from: HTMLElement, to: HTMLElement, insert: boolean) {
-  const shifted: HTMLElement[] = []
-  function move(slot: Element, dx: number, dy: number, width?: number) {
-    const body = slot.querySelector<HTMLElement>('[data-placement-content]')
-    if (!body) return
-    shifted.push(body)
-    body.style.translate = dx + 'px ' + dy + 'px'
-    if (width) body.style.width = width + 'px'
-  }
+type Destination = { location: Location; insert?: boolean; append?: 'block' | 'section'; free?: number }
+
+// Paint the snapshots inside their actual destination containers so they
+// inherit the correct width and theme and participate in row sizing. Moving
+// content through another widget's stacking context clips or occludes it.
+function displace(from: HTMLElement, to: HTMLElement, origin: FieldLocation, destination: Destination, layout: Layout, capacity: number) {
+  const cleanups: (() => void)[] = []
+  const { location, insert, append, free } = destination
+  const src = layout[origin.tab]?.groups[origin.group]
+  const dest = layout[location.tab]?.groups[location.group]
+  const options = src?.settings?.[origin.field]
   const row = to.closest<HTMLElement>('[data-layout-row]')
-  const block = row?.parentElement
-  const start = from.getBoundingClientRect()
-  const end = to.getBoundingClientRect()
-  let tail: HTMLElement | undefined
-  if (insert && row && block) {
-    const rows = [...block.querySelectorAll<HTMLElement>(':scope > [data-layout-row]')]
-    const origin = rows.findIndex(item => item.contains(from))
-    const destination = rows.indexOf(row)
-    const gap = parseFloat(getComputedStyle(block).rowGap) || 0
-    const down = origin >= 0 && origin < destination
-    const distance = (origin < 0 ? end.height : start.height) + gap
-    const displaced = down ? rows.slice(origin + 1, destination + 1) : rows.slice(destination, origin < 0 ? rows.length : origin)
-    for (const item of displaced) move(item, 0, down ? -distance : distance)
-    // Reserve room before the append target as well, even when it appears
-    // after the pointer has already displaced the last field.
-    if (origin < 0) {
-      tail = rows.at(-1)
-      if (tail) tail.style.marginBottom = distance + 'px'
+  const group = row?.parentElement
+  const reorder = insert && src && src === dest && group
+  const fields = reorder ? [...group.querySelectorAll<HTMLElement>(':scope > [data-layout-row] > [data-placement]')] : [from, to]
+  const before = new Map(fields.map(slot => [slot, slot.getBoundingClientRect()]))
+  const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches
+  function place(slot: HTMLElement, field: HTMLElement, replace: boolean) {
+    const content = field.querySelector<HTMLElement>('[data-placement-content]')
+    if (!content) return
+    const copy = snapshot(content, field === from)
+    const previous = slot.querySelector<HTMLElement>('[data-placement-content]')
+    if (replace && previous) {
+      previous.hidden = true
+      cleanups.push(() => { previous.hidden = false })
     }
+    slot.prepend(copy)
+    cleanups.push(() => copy.remove())
+    if (field === from) {
+      copy.className += ' self-start rounded-md bg-record-selection/10 inset-ring-2 inset-ring-record-selection'
+    } else if (animate) {
+      const start = before.get(field)!
+      const end = before.get(slot)!
+      const dx = Math.sign(start.left - end.left) * 12
+      const dy = Math.sign(start.top - end.top) * 12
+      copy.style.overflow = 'clip'
+      copy.firstElementChild?.animate([{ translate: dx + 'px ' + dy + 'px', opacity: .4 }, { translate: '0px 0px', opacity: 1 }],
+        { duration: 130, easing: 'ease-out' })
+    }
+    if (reorder && field.dataset.placement) {
+      const width = src.settings?.[field.dataset.placement]?.labelWidth ?? src.labelWidth
+      copy.style.setProperty('--spacing-field-label', width + 'px')
+    }
+    return copy
+  }
+  if (reorder) {
+    // Reordering a linear block rotates its occupied slots. Other rows and
+    // all drag handles retain their identity while the pointer traverses them.
+    const start = fields.indexOf(from)
+    const end = fields.indexOf(to)
+    if (start >= 0 && end >= 0) {
+      const step = start < end ? 1 : -1
+      for (let i = start; i !== end; i += step) place(fields[i], fields[i + step], true)
+      place(to, from, true)
+    }
+  } else if (location.field && !insert) {
+    const displaced = place(from, to, true)
+    if (displaced && !from.closest('[data-layout-grid]')) {
+      const width = dest?.settings?.[location.field]?.labelWidth ?? src?.labelWidth
+      if (width) displaced.style.setProperty('--spacing-field-label', width + 'px')
+    }
+    place(to, from, true)
   } else {
-    move(to, start.left - end.left, start.top - end.top, start.width)
-  }
-  return () => {
-    tail?.style.removeProperty('margin-bottom')
-    for (const item of shifted) {
-      item.style.removeProperty('translate')
-      item.style.removeProperty('width')
+    from.style.opacity = '0'
+    cleanups.push(() => from.style.removeProperty('opacity'))
+    const incoming = place(to, from, false)
+    if (incoming) {
+      incoming.style.width = '100%'
+      if (insert || append === 'block') {
+        const width = options?.labelWidth ?? dest?.labelWidth
+        if (width) incoming.style.setProperty('--spacing-field-label', width + 'px')
+        if (insert && group) incoming.style.marginBottom = getComputedStyle(group).rowGap
+      } else if (free) {
+        const names = src?.rows.find(row => row.includes(origin.field))
+        const width = names && names.length > 1 ? rowWidths(src, names, capacity)[names.indexOf(origin.field)] : options?.units
+        const units = Math.min(free, width ?? 2)
+        if (!append || to.clientWidth >= 480) incoming.style.width = 100 * units / (append ? capacity : free) + '%'
+      }
     }
   }
+  // A taller replacement can push its counterpart away from the pointer.
+  // Leave the hit rectangles in their original positions relative to
+  // the scrolling card. The visible fields themselves size the rows.
+  if (location.field) for (const [slot, rect] of before) {
+    const handle = slot.querySelector<HTMLElement>('[data-placement-handle]')
+    if (!handle) continue
+    const after = slot.getBoundingClientRect()
+    handle.style.top = rect.top - after.top + 'px'
+    handle.style.height = rect.height + 'px'
+    cleanups.push(() => {
+      handle.style.removeProperty('top')
+      handle.style.removeProperty('height')
+    })
+  }
+  return () => { for (const cleanup of cleanups) cleanup() }
 }
 
-export function LayoutFieldDrag() {
+export function LayoutFieldDrag({ layout, capacity }: { layout: Layout; capacity: number }) {
   const { source, target } = useDragOperation()
   const from = source?.data.location ? source.element : undefined
-  const to = target?.data.location?.field ? target.element?.closest('[data-placement]') : undefined
-  const insert = !!target?.data.insert
+  const originHeight = useRef(0)
   useLayoutEffect(() => {
-    if (!(from instanceof HTMLElement)) return
+    originHeight.current = from?.getBoundingClientRect().height ?? 0
+  }, [from])
+  const to = target?.data.location && source?.id !== target.id ?
+    target.data.location.field ? target.element?.closest('[data-placement]') : target.element : undefined
+  useLayoutEffect(() => {
+    if (!(from instanceof HTMLElement) || !source) return
+    if (to instanceof HTMLElement && target) {
+      const { location, append, insert, free } = target.data
+      // On insertion the hidden source still occupies its old slot. Changing
+      // its presentation must not move the destination and break hit testing.
+      if ((insert || !location.field) && originHeight.current) from.style.height = originHeight.current + 'px'
+      const restore = displace(from, to, source.data.location, { location, append, insert, free }, layout, capacity)
+      return () => {
+        from.style.removeProperty('height')
+        restore()
+      }
+    }
     from.style.opacity = '0'
     return () => { from.style.removeProperty('opacity') }
-  }, [from])
-  useLayoutEffect(() => {
-    if (!(from instanceof HTMLElement) || !(to instanceof HTMLElement) || from === to) return
-    return displace(from, to, insert)
-  }, [from, to, insert])
-  return <DragOverlay disabled={item => !item?.data.location} dropAnimation={null} className="pointer-events-none empty:hidden">
-    {item => <Mirror element={item.element}
-      destination={item.manager?.dragOperation.activatorEvent instanceof KeyboardEvent ? to ?? undefined : undefined} />}
+  }, [from, to, source, target, layout, capacity])
+  return <DragOverlay disabled={item => !item?.data.location} dropAnimation={null} className="pointer-events-none">
+    {item => to ? null : <Mirror element={item.element} />}
   </DragOverlay>
 }

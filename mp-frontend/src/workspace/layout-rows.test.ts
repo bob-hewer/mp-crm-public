@@ -130,10 +130,22 @@ it.each(['many', 'parents'] as const)('inserts a %s collection as tags in a line
   expect(layout[0].groups[0].settings?.people).toMatchObject({ units: 2, relationView: 'rows' })
 })
 
+it('lets a former table shown as tags move without promoting its first tile to the main block', () => {
+  const layout: Layout = [{ title: '', sections: [{ title: '', columns: 1 }], groups: [
+    { ...blank(0, 'relations'), hideTitle: true, rows: [['artist']], settings: { artist: { relationView: 'tags' } } },
+  ] }]
+  const next = prepareLayout(layout, false)
+  expect(hasMainBlock(next)).toBe(false)
+  expect(next[0].groups[0]).toMatchObject({ widget: 'fields', style: 'tile', settings: { artist: { relationView: 'tags' } } })
+  expect(appendField(next, { tab: 0, group: 0, field: 'artist' }, { tab: 0, group: -1 }, schema, false, true)
+    ?.[0].groups[0].rows).toEqual([['artist']])
+  expect(layout[0].groups[0].widget).toBe('relations')
+})
+
 it('inserts a linear field without swapping, rejects stale destinations and leaves relation tables alone', () => {
   const layout: Layout = [{ title: 'Details', groups: [
     { ...blank(0), linearBlock: true, rows: [['artist'], ['label']] },
-    { ...blank(0, 'relations'), hideTitle: true, rows: [['title']] },
+    { ...blank(0, 'relations'), hideTitle: true, rows: [['title']], settings: { title: { relationView: 'table' } } },
   ] }]
   const src = { tab: 0, group: 0, field: 'artist' }
   const target = { tab: 0, group: 0, row: 1 }

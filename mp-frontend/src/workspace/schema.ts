@@ -195,10 +195,11 @@ export const group = z.strictObject({
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
 const section = z.strictObject({
-  title: z.string(), titleKey, columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
+  title: z.string(), titleKey, hideTitle: z.literal(true).optional(), columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
 })
 const document = z.array(z.strictObject({
   title: z.string(), titleKey, groups: group.array().min(1), sections: section.array().min(1).optional(), start: z.boolean().optional(),
+  tabOrder: z.int().nonnegative().optional(),
 })).min(1)
 export type Layout = z.infer<typeof document>
 export type LayoutGroup = z.infer<typeof group>
@@ -231,6 +232,8 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
   const { data } = document.safeParse(content)
   if (!data) return
   if (data.filter(tab => tab.start).length > 1) return
+  const positions = data.map((page, index) => page.tabOrder ?? index)
+  if (new Set(positions).size !== data.length || positions.some(position => position >= data.length)) return
   const actual = layoutFields(data)
   const declared = new Set(fields)
   if (declared.size !== actual.length || fields.length !== actual.length ||

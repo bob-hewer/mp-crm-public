@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { activityTabs, CardBody } from '../ui/card/CardBody'
 import { initialCardLayout } from '../ui/card/card-layout'
-import { blank, layoutTabs, moveLayoutTab, removeLayoutTab } from './card-layout-model'
+import { blank, hasMainBlock, layoutTabs, moveLayoutTab, removeLayoutTab, startTab } from './card-layout-model'
 import { LayoutTabMenu, tabAddMenu } from './LayoutTabMenu'
 import { useLabels } from './runtime'
 import { layoutFields, parseLayout, type Layout } from './schema'
@@ -26,22 +26,53 @@ it('serializes the position of implicit services alongside custom tabs and the d
   const layout: Layout = [main, { title: '', groups: [blank(0, 'comments')] }, { title: 'Plan', groups: [blank(0)] }]
   const visible = layoutTabs(layout, activityTabs, enabled, translate)
   expect(visible.map(tab => tab.name)).toEqual(['Main', 'Plan', 'tasks', 'files', 'history'])
-  expect(moveLayoutTab(layout, visible, [], '0', 1, true)).toBeUndefined()
-  expect(moveLayoutTab(layout, visible, [], 'tasks', -1, true)).toBeUndefined()
-  const moved = moveLayoutTab(layout, visible, [], 'files', 0, true)!
-  expect(moved.active).toBe('files')
-  expect(moved.layout[1]).toEqual(layout[1])
+  expect(moveLayoutTab(layout, visible, '0', 0)).toBeUndefined()
+  expect(moveLayoutTab(layout, visible, 'tasks', -1)).toBeUndefined()
+  const moved = moveLayoutTab(layout, visible, 'files', 1)!
+  expect(moved[1]).toEqual(layout[1])
   expect(layout).toHaveLength(3)
-  const parsed = parseLayout(moved.layout, layoutFields(moved.layout), {
+  const parsed = parseLayout(moved, layoutFields(moved), {
     revision: 'one', maxHops: 1, object: 'Order', fields: {},
   })!
   const tabs = layoutTabs(parsed, activityTabs, enabled, translate)
   expect(tabs.map(tab => tab.name)).toEqual(['Main', 'files', 'Plan', 'tasks', 'history'])
-  const back = moveLayoutTab(parsed, tabs, moved.keys, 'files', 3, true)!
-  expect(layoutTabs(back.layout, activityTabs, enabled, translate).map(tab => tab.name))
+  const back = moveLayoutTab(parsed, tabs, 'files', 4)!
+  expect(layoutTabs(back, activityTabs, enabled, translate).map(tab => tab.name))
     .toEqual(['Main', 'Plan', 'tasks', 'history', 'files'])
-  expect(layoutTabs(back.layout, activityTabs, { ...enabled, files: false, tasks: false }, translate).map(tab => tab.name))
+  expect(layoutTabs(back, activityTabs, { ...enabled, files: false, tasks: false }, translate).map(tab => tab.name))
     .toEqual(['Main', 'Plan', 'history'])
+})
+
+it('keeps main fields in place while tabs move across unavailable services and a custom tab is removed', () => {
+  const layout: Layout = [
+    { title: '', groups: [{ ...blank(0), rows: [['artist']], settings: { artist: { title: 'Artist' } } }] },
+    { title: '', groups: [blank(0, 'tasks')] },
+    { title: 'Plan', groups: [blank(0)] },
+    { title: '', groups: [blank(0, 'history')] },
+  ]
+  const tabs = (data: Layout) => layoutTabs(data, activityTabs, { ...enabled, tasks: false }, translate)
+  const moved = moveLayoutTab(layout, tabs(layout), '0', 2)!
+  expect(hasMainBlock(moved)).toBe(true)
+  expect(moved[0].groups).toEqual(layout[0].groups)
+  expect(moved[1]).toEqual(layout[1])
+  expect(tabs(moved).map(tab => tab.name)).toEqual(['Plan', 'history', 'main', 'files'])
+  expect(layoutTabs(moved, activityTabs, enabled, translate).map(tab => tab.name))
+    .toEqual(['Plan', 'tasks', 'history', 'main', 'files'])
+  expect(startTab(moved, tabs(moved))).toBe(2)
+  moved[0].start = true
+  expect(startTab(moved, tabs(moved))).toBe(0)
+  expect(removeLayoutTab(moved, tabs(moved), 0, true)).toBeUndefined()
+  const removed = removeLayoutTab(moved, tabs(moved), 2, true)!
+  expect(tabs(removed.layout).map(tab => tab.name)).toEqual(['history', 'main', 'files'])
+  expect(removed.layout[0].groups).toEqual(layout[0].groups)
+  expect(startTab(removed.layout, tabs(removed.layout))).toBe(0)
+})
+
+it('rejects duplicate or invalid positions including conflicts with unnumbered legacy tabs', () => {
+  const schema = { revision: 'one', maxHops: 1, object: 'Order', fields: {} }
+  for (const tabOrder of [-1, 0.1, 1, 2]) {
+    expect(parseLayout([{ ...main, tabOrder }, main], [], schema)).toBeUndefined()
+  }
 })
 
 it('preserves imported placements and returns sections to the first regular page on removal', () => {

@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import type { Layout } from '../src/workspace/schema'
 
 const revision = 'a'.repeat(64)
 
@@ -9,6 +10,77 @@ test.beforeEach(async ({ iam, page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
+})
+
+test('relation settings mirror the card layouts and add a table only to the selected size', async ({ page }) => {
+  const field = { type: 'relation_many', settings: { label: 'Contacts' } }
+  const relation = { targets: ['Contact'] }
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'contacts', open: true, properties: [
+      { path: '/type', editable: false, value: field.type },
+      { path: '/settings/label', editable: true, value: field.settings.label },
+      { path: '/relation', editable: false, value: relation },
+    ] }] }
+  await page.route('**/api/web/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { revision, relationTargets: ['Contact'], objects: [item], fieldTypes: [] } })
+  })
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { fields: { contacts: field }, relations: { contacts: relation } } },
+    records: [],
+  } }))
+  const schema = { object: 'Deal', revision, maxHops: 2, fields: {
+    contacts: { ...field, ...relation, relation: 'many', multiple: true, create: true, update: true, attributes: [] },
+  } }
+  await page.route('**/records/Deal/schema', route => route.fulfill({ json: schema }))
+  const summary: Layout[number] = { title: 'Overview', sections: [{ title: 'Links', columns: 1 }], groups: [
+    { title: 'Quick links', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields',
+      rows: [['contacts']], settings: { contacts: { relationView: 'tags' } } },
+  ] }
+  const full: Layout = [summary, { title: 'Customers', sections: [{ title: 'Contact details', columns: 1 }], groups: [
+    { title: '', style: 'linear', labelWidth: 160, width: 'full', hideTitle: true, widget: 'relations',
+      rows: [['contacts']], settings: { contacts: { relationView: 'table', allowAdd: false } } },
+  ] }]
+  let compact: Layout = [summary]
+  let version = 5
+  await page.route('**/records/Deal/layouts/*', route => {
+    const request = route.request()
+    const side = request.url().endsWith('/compact')
+    if (request.method() === 'GET') return route.fulfill({ json: { schema, layout: {
+      revision, version: side ? version : 7, content: side ? compact : full, fields: ['contacts'],
+    } } })
+    expect(side).toBe(true)
+    expect(request.method()).toBe('PUT')
+    const body = request.postDataJSON()
+    expect(body).toMatchObject({ version: 5, revision, fields: ['contacts'] })
+    compact = body.content
+    version++
+    return route.fulfill({ json: { ...body, version } })
+  })
+  async function openSettings() {
+    await page.goto('/crm/settings/Deal')
+    await page.getByRole('tab', { name: 'Relations', exact: true }).click()
+    await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
+  }
+  const tables = page.getByRole('group', { name: 'Related table in a separate section' })
+  const side = tables.getByRole('switch', { name: 'Compact card' })
+  const detail = tables.getByRole('switch', { name: 'Full card' })
+  await openSettings()
+  await expect(side).not.toBeChecked()
+  await expect(detail).toBeChecked()
+  await side.click()
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  expect(version).toBe(5)
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect.poll(() => version).toBe(6)
+  expect(compact[0].groups[0]).toEqual(summary.groups[0])
+  expect(compact[0].sections).toEqual([...summary.sections!, { title: 'Contacts', columns: 1 }])
+  expect(compact[0].groups[1]).toMatchObject({ widget: 'relations', rows: [['contacts']], section: 1,
+    settings: { contacts: { relationView: 'table' } } })
+  await openSettings()
+  await expect(side).toBeChecked()
+  await expect(detail).toBeChecked()
 })
 
 test('shared options support reordering, localized edits and Enter in the persistent entry row', async ({ page }) => {

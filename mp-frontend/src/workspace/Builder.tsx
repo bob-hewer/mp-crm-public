@@ -24,6 +24,7 @@ import { BuilderIndexes } from './BuilderIndexes'
 import { BuilderPlan, preparationAvailable, useBuilderPlan } from './BuilderPlan'
 import { CatalogDirectory, SharedOptions, TagOptions, catalogOptions, serializeOptions } from './BuilderOptions'
 import { PublishedFields } from './BuilderPublished'
+import { TableReview, useTablePublication, type TableChanges } from './BuilderRelationTables'
 import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
 import { defaultPipelineLabel } from './pipeline'
@@ -31,7 +32,7 @@ import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, fieldProblem, normalizeViewBindings, objectValue, withSetting,
-  applyFieldCaptions, manager, managerCaptions, managerObjectCaptions, newField, policy, receipt, relationType, review, setting,
+  applyFieldCaptions, manager, managerCaptions, managerObjectCaptions, multipleRelation, newField, policy, receipt, relationType, review, setting,
   captionTarget, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
   type Publication, type CatalogEdits,
@@ -177,7 +178,7 @@ function useObjectSource(key: string, revision: string, csrfToken: string, enabl
   })
 }
 
-function usePublication(key: string, csrfToken: string, onPublished: Props['onPublished']) {
+function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void) {
   const preview = useMutation({
     ...quiet,
     mutationFn: async (body: Publication) => {
@@ -192,9 +193,9 @@ function usePublication(key: string, csrfToken: string, onPublished: Props['onPu
   const publish = useMutation({
     ...quiet,
     mutationFn: async (body: Publication) => receipt.parse(await request(path, { method: 'POST', csrfToken, body })),
-    onSuccess: (_, body) => {
+    onSuccess: ({ revision }, body) => {
       const settings = body.objects[key].settings
-      return onPublished(settings?.archived === true || settings?.deleted === true ? '' : key)
+      return onPublished(settings?.archived === true || settings?.deleted === true ? '' : key, revision)
     },
   })
   return { preview, publish }
@@ -285,10 +286,10 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
   </Tabs.Root>
 }
 
-function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDirty, tab: existingTab }: EditorProps & {
+function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPublished, reload, onDirty, tab: existingTab }: EditorProps & {
   source: Definition; item?: ObjectSummary; tab?: string
 }) {
-  const { t, b, action, primary, i18n: { locale } } = useBuilderLabels(dark)
+  const { t, b, action, primary, problem, i18n: { locale } } = useBuilderLabels(dark)
   const [key, setKey] = useState(item?.key ?? '')
   const [draft, setDraft] = useState(source)
   const [editedName, setName] = useState<string>()
@@ -305,6 +306,19 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   }
   const [editingField, edit] = useState<{ index: number; initial: DraftField }>()
   const [fields, setFields] = useState<DraftField[]>([])
+  const [tables, setTables] = useState<TableChanges>(() => new Map())
+  const [tableReview, reviewTables] = useState(false)
+  const canEditLayouts = admin && canManage
+  const placements = new Map(tables)
+  for (const name of placements.keys()) {
+    const options = draft.fields?.[name]?.settings
+    if (options?.hidden || options?.archived || options?.deleted) placements.delete(name)
+  }
+  for (const field of fields) {
+    if (multipleRelation(field.type) && !field.settings.hidden && (field.cardTables?.compact || field.cardTables?.detail)) {
+      placements.set(field.key, field.cardTables)
+    }
+  }
   const pipeline = objectValue(settings.pipeline)
   const stageFields = new Set([pipeline.field, pipeline.selector])
   for (const bound of stageFields) {
@@ -313,8 +327,9 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
     if (typeof id === 'string' && catalogs[id]) catalogs[id] = { ...catalogs[id], pipelineBound: true }
   }
   const [checked, check] = useState(false)
-  const dirty = !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
+  const definitionDirty = !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
     Boolean(name || key || firstTitle.key !== 'name' || firstTitle.label !== undefined || Object.keys(draft).length))
+  const dirty = definitionDirty || placements.size > 0
   const plan = useBuilderPlan(item?.key, csrfToken)
   useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
   const existing = new Set([...reserved, ...Object.keys(draft.fields ?? {}), ...item?.fields?.map(f => f.key) ?? []])
@@ -330,7 +345,9 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   const title = !item ? { ...newField(), key: firstTitle.key, label: titleName(firstTitle, locale), required: true } : undefined
   const titleIssue = title && fieldProblem(title, fields, new Set(reserved), conditions)
   const drafts = title && !titleIssue ? [title, ...fields] : fields
-  const { preview, publish } = usePublication(key, csrfToken, onPublished)
+  const cards = useTablePublication(key, csrfToken, canEditLayouts, placements, locale, onPublished)
+  const { preview, publish } = usePublication(key, csrfToken, (object, revision) =>
+    placements.size ? cards.publish.mutate(revision) : onPublished(object))
   const candidate = preview.data
   const proposedFields = candidate && managerObjectCaptions(candidate.proposed, locale).fields
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
@@ -338,8 +355,9 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   const approved = publish.variables?.retypes ?? []
   const confirm = migration && migration.object === key && candidate?.body.objects[key].fields?.[migration.field] &&
     !approved.some(item => item.field === migration.field)
-  const busy = publish.isPending || plan.start.isPending
+  const busy = publish.isPending || plan.start.isPending || cards.publish.isPending
   function revise() {
+    reviewTables(false)
     preview.reset()
     publish.reset()
     plan.forget()
@@ -348,8 +366,21 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
     published={() => { plan.forget(); onPublished(key) }} />
   const planError = plan.start.error
   const code = planError instanceof RecordRequestError && planError.issues[0]?.code
-  const background = candidate && item && !candidate.body.catalogOptions && !migration && preparationAvailable(source, candidate.body.objects[key])
-  if (candidate) return <div className="grid min-w-0 gap-4">
+  const background = candidate && item && !placements.size && !candidate.body.catalogOptions && !migration && preparationAvailable(source, candidate.body.objects[key])
+  if (cards.publish.isError) {
+    const { error, variables: revision } = cards.publish
+    const retry = !(error instanceof RecordRequestError && error.status < 500)
+    const description = [cards.size && b('presentation.' + cards.size), problem(error)].filter(Boolean).join(' · ')
+    return <div className="grid gap-3">
+      <Alert dark={dark} tone="error" title={b(tableReview ? 'cardTablesFailed' : 'metadataSavedTablesFailed')} description={description} />
+      <TableReview dark={dark} changes={placements} />
+      <div className="flex justify-end gap-2">
+        <ButtonControl label={b('openPublished')} appearance={action} onClick={() => onPublished(key)} />
+        {retry && <ButtonControl label={t('retry')} appearance={primary} onClick={() => cards.publish.mutate(revision)} />}
+      </div>
+    </div>
+  }
+  if (candidate || tableReview) return <div className="grid min-w-0 gap-4">
     <h2 className="font-semibold">{b('review')}</h2>
     <div className="grid gap-2 sm:grid-cols-2">
       <CrmValue fieldType="text" widthUnits="full" label={b('name')} value={name.trim()} />
@@ -360,7 +391,8 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
       settings[name] !== source.settings?.[name] && <div key={name}>
         {b(name === 'pipeline' ? 'pipelineTab' : name)} · {typeof settings[name] === 'string' ? settings[name] : b('modified')}
       </div>)}
-    {candidate.body.catalogOptions && <section>
+    {placements.size > 0 && <TableReview dark={dark} changes={placements} />}
+    {candidate?.body.catalogOptions && <section>
       <h3 className="font-semibold">{b('catalogChanges')}</h3>
       {Object.keys(candidate.body.catalogOptions).map(id => <p key={id}>{catalogs[id].displayName || catalogs[id].name} · {catalogs[id].options.length}</p>)}
     </section>}
@@ -378,7 +410,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
         </div>
       }}
     </RecordList>}
-    {confirm && migration ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
+    {candidate && confirm && migration ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => publish.reset()}
       confirm={{ label: b('confirmPublish'), onClick: () => publish.mutate({ ...candidate.body,
@@ -392,7 +424,11 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
       {background && <ButtonControl label={b('planStart')} appearance={action} disabled={busy}
         onClick={() => { publish.reset(); plan.start.mutate(candidate.body) }} />}
       <ButtonControl label={b('publish')} leading={<IconCheck />} appearance={primary} disabled={busy}
-        onClick={() => { plan.start.reset(); publish.mutate(candidate.body) }} />
+        onClick={() => {
+          plan.start.reset()
+          if (candidate) publish.mutate(candidate.body)
+          else cards.publish.mutate(data.revision)
+        }} />
     </div>
   </div>
 
@@ -466,6 +502,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
   function submit() {
     check(true)
     if (preview.isPending || keyIssue || titleIssue || !name.trim() || problems.some(Boolean)) return
+    if (!definitionDirty && placements.size) return reviewTables(true)
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
     if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title)
@@ -497,6 +534,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
       {item && <PublishedFields fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+        tables={canEditLayouts && relations ? { revision: data.revision, changes: tables, update: setTables } : undefined}
         objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={relations} editCatalog={editCatalog} />}
       {!item && !relations && <p className="text-sm text-muted">{b('defaultFields')}</p>}
       {!!pendingFields.length && <RecordList readOnly label={b(tab)} emptyLabel={t('empty')} data={pendingFields}
@@ -513,6 +551,7 @@ function Editor({ data, source, item, dark, csrfToken, onPublished, reload, onDi
         </div>}
       </RecordList>}
       {editingField && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
+        allowCardTables={canEditLayouts}
         title={b(editingField.index < fields.length ? 'editField' : relations ? 'addRelation' : 'add')}
         object={key} objects={data.objects} fieldTypes={data.fieldTypes} drafts={drafts}
         local={[...Object.keys(draft.fields ?? {}), ...drafts.map(f => f.key)]}

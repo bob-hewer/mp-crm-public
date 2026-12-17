@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { Builder } from './Builder'
 import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
-import { catalog, recordSchema, translateCatalog, translateSchema } from './schema'
+import { catalog, layoutFields, recordSchema, translateCatalog, translateSchema, type Layout } from './schema'
 import { catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
@@ -55,6 +55,129 @@ async function click(name: string) {
 async function openFields() {
   fireEvent.click(await screen.findByRole('tab', { name: 'Fields' }))
 }
+
+const sources = { type: 'parent_many', relation: 'parents', create: true, update: true,
+  targets: ['Contact', 'Customer'], multiple: true, attributes: [], settings: { label: 'Sources' } }
+const sourceSchema = { object: 'Order', revision, maxHops: 2, fields: { sources } }
+const ordinary: Layout = [{ title: 'Overview', sections: [{ title: 'Line items', columns: 1 }],
+  groups: [{ title: 'Links', width: 'full', labelWidth: 160, style: 'tile', widget: 'fields',
+    rows: [['sources']], settings: { sources: { title: 'All links', relationView: 'rows' } } }] }]
+const dedicated: Layout = [{ ...ordinary[0], sections: [...ordinary[0].sections!, { title: 'Sources table', columns: 1 }],
+  groups: [...ordinary[0].groups, { widget: 'relations', title: '', hideTitle: true, width: 'full', section: 1, style: 'linear',
+    labelWidth: 160, rows: [['sources']], settings: { sources: { relationView: 'table', allowAdd: false } } }] }]
+
+async function openSources(admin = true) {
+  const field = { key: 'sources', open: true, properties: [
+    { path: '/type', editable: false, value: sources.type },
+    { path: '/settings/label', editable: true, value: 'Sources' },
+    { path: '/relation', editable: true, value: { targets: sources.targets } },
+  ] }
+  const versions = { compact: 3, detail: 4 }
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...entry, fields: [field] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: {
+        fields: { sources: { type: sources.type, settings: sources.settings } }, relations: { sources: { targets: sources.targets } },
+      } }, records: [],
+    })
+    if (url.endsWith('/schema')) return Response.json(sourceSchema)
+    if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
+    const compact = url.endsWith('/compact')
+    return Response.json({ schema: sourceSchema, layout: { revision, fields: ['sources'],
+      version: compact ? versions.compact : versions.detail, content: compact ? dedicated : ordinary } })
+  }, 'Order', { admin })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
+  fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
+  await screen.findByRole('dialog')
+  return { calls, published, versions }
+}
+
+it('mirrors each card size and removes only the dedicated table, keeping the ordinary field and custom section', async () => {
+  const { calls, published } = await openSources()
+  const compact = await screen.findByRole('switch', { name: 'Compact card' })
+  expect(compact).toBeChecked()
+  expect(await screen.findByRole('switch', { name: 'Full card' })).not.toBeChecked()
+  fireEvent.click(compact)
+  await click('Apply changes')
+  fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
+  expect(await screen.findByRole('switch', { name: 'Compact card' })).not.toBeChecked()
+  await click('Cancel')
+  await click('Preview')
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
+  await click('Publish')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][0]).toBe('/api/web/records/Order/layouts/compact')
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, version: 3, fields: ['sources'], content: ordinary })
+  expect(calls.mock.calls.some(([url, init]) => url.startsWith(path) && init.method === 'POST')).toBe(false)
+})
+
+it('rejects a changed layout version before replacing a relation section', async () => {
+  const { calls, published, versions } = await openSources()
+  fireEvent.click(await screen.findByRole('switch', { name: 'Compact card' }))
+  await click('Apply changes')
+  await click('Preview')
+  versions.compact++
+  await click('Publish')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
+  expect(published).not.toHaveBeenCalled()
+  expect(calls.mock.calls.some(([, init]) => init.method === 'PUT')).toBe(false)
+})
+
+it('does not request card layouts for a delegated metadata editor', async () => {
+  const { calls } = await openSources(false)
+  expect(screen.queryByText('Related table in a separate section')).toBeNull()
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
+})
+
+it('publishes the new relation first and retries just the failed size with the new catalog revision', async () => {
+  const writes: string[] = []
+  const user = userEvent.setup()
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, relationTargets: ['Line'],
+      fieldTypes: [{ key: 'relation_many', instanceOpen: true }] })
+    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [entry] })
+    if (url === path) return Response.json({ revision: candidate })
+    if (url.endsWith('/schema')) return Response.json({ ...sourceSchema, revision: candidate, fields: {
+      lines: { ...sources, type: 'relation_many', relation: 'many', settings: { label: 'Lines' }, targets: ['Line'] },
+    } })
+    if (init.method === 'GET') return new Response(null, { status: 404 })
+    writes.push(url.split('/').at(-1)!)
+    if (writes.length === 2) return new Response(null, { status: 503 })
+    return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
+  })
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await input('Field key', 'lines')
+  await input('Field name', 'Lines')
+  await user.click(screen.getByRole('combobox', { name: 'Related object' }))
+  await user.click(await screen.findByRole('option', { name: 'Line' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Compact card' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Full card' }))
+  await click('Apply changes')
+  await click('Preview')
+  await click('Publish')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Object settings published')
+  expect(published).not.toHaveBeenCalled()
+  await click('Retry')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  expect(writes).toEqual(['compact', 'detail', 'detail'])
+  const posts = calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')
+  expect(posts).toHaveLength(1)
+  const submitted = JSON.parse(String(posts[0][1].body)).objects.Order
+  expect(submitted.relations).toEqual({ lines: { targets: ['Line'] } })
+  expect(submitted.fields.lines).toEqual({ type: 'relation_many', settings: { label: 'Lines' } })
+  for (const [, init] of calls.mock.calls.filter(([, init]) => init.method === 'PUT')) {
+    const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ version: 0, revision: candidate, fields: ['lines'] })
+    expect(body.fields).toEqual(layoutFields(body.content))
+    expect(body.content[0].groups.at(-1)).toMatchObject({ widget: 'relations', hideTitle: true,
+      rows: [['lines']], settings: { lines: { relationView: 'table' } } })
+  }
+})
 
 it('resolves a shared catalog default in the live field without copying the options into the schema', async () => {
   const user = userEvent.setup()
@@ -1639,6 +1762,8 @@ it('preserves the list draft on a concurrent update until the user confirms disc
   expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
   expect(screen.getByDisplayValue('Priority')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Close' }))
+  expect(screen.getByDisplayValue('Priority')).toBeVisible()
   await click('Close')
   fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
   expect(await screen.findByRole('button', { name: 'Create list' })).toBeEnabled()

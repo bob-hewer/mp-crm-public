@@ -1,4 +1,4 @@
-import { IconFolderPlus, IconLayoutRows, IconPencil, IconStar, IconTrash } from '@tabler/icons-react'
+import { IconChartBar, IconLayoutList, IconLink, IconFolderPlus, IconLayoutRows, IconPencil, IconStar, IconTrash } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
 import { InputControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
@@ -16,7 +16,11 @@ type Options = {
   apply: (next: Layout, index: number) => void
 }
 
-export function tabAddMenu({ layout, tabs, selected, apply }: Options, addSection: () => void, t: (key: string) => string) {
+export type AddSectionKind = 'linear' | 'relation' | 'analytics'
+
+export function tabAddMenu({ layout, tabs, selected, apply }: Options, addSection: () => void, t: (key: string) => string,
+  special?: { add: (kind: AddSectionKind) => void; relations: boolean }) {
+  const disabled = !selected || !!selected.service
   return {
     label: t('addTabOrSection'),
     items: [
@@ -26,7 +30,13 @@ export function tabAddMenu({ layout, tabs, selected, apply }: Options, addSectio
         next.push({ title, groups: [tiles(0)] })
         apply(next, next.length - 1)
       } },
-      { id: 'section', label: t('addSection'), icon: <IconLayoutRows />, disabled: !selected || !!selected.service, onClick: addSection },
+      { id: 'section', label: t('addSection'), icon: <IconLayoutRows />, disabled, onClick: addSection },
+      ...special ? [
+        { id: 'linear', label: t('linearBlock'), icon: <IconLayoutList />, disabled, onClick: () => special.add('linear') },
+        ...special.relations ? [{ id: 'relation', label: t('addToManyRelation'), icon: <IconLink />,
+          disabled, onClick: () => special.add('relation') }] : [],
+        { id: 'analytics', label: t('analytics'), icon: <IconChartBar />, disabled, onClick: () => special.add('analytics') },
+      ] : [],
     ],
   }
 }

@@ -11,7 +11,7 @@ import type { RecordProjection, RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
-import { LayoutFieldActions, LayoutTools } from './LayoutTools'
+import { LayoutFieldActions, LayoutTools, SectionDialog } from './LayoutTools'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
@@ -735,23 +735,26 @@ async function editRelations(layout: Layout, group: number, relation: 'many' | '
   const client = new QueryClient()
   function Host() {
     const [draft, update] = useState(layout)
-    const index = draft[0].groups.findIndex(item => item.section === layout[0].groups[group].section &&
-      item.rows.flat().includes('tracks'))
+    const [adding, add] = useState(!fieldName)
+    const table = draft[0].groups.findIndex(item => item.settings?.tracks?.relationView === 'table')
+    const index = table < 0 ? group : table
     const apply = (next: Layout) => { latest = next; update(next) }
     return <>
-      <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={draft}
-        location={{ tab: 0, group }} main={false} capacity={4} kind="section" onApply={apply} />
-      {index >= 0 && <LayoutFieldActions dark={false} schema={source} caption="tracks" csrfToken="csrf"
+      {adding && <SectionDialog kind="relation" tab={0} dark={false} schema={source} csrfToken="csrf"
+        layout={draft} close={() => add(false)} add={next => { apply(next); add(false) }} />}
+      {table >= 0 ? <LayoutTools dark={false} schema={source} caption="Section" csrfToken="csrf" layout={draft}
+        location={{ tab: 0, group: index }} main={false} capacity={4} kind="section" onApply={apply} />
+        : <LayoutFieldActions dark={false} schema={source} caption="tracks" csrfToken="csrf"
         layout={draft} location={{ tab: 0, group: index, field: 'tracks' }} main={false} apply={apply} />}
     </>
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <Host />
   </QueryClientProvider></I18nProvider>)
-  await click(fieldName ? 'Field menu · ' + fieldName : 'Section')
+  if (fieldName) await click(layout[0].groups[group].settings?.tracks?.relationView === 'table' ? 'Section' : 'Field menu · ' + fieldName)
   return {
     get groups() { return latest[0].groups },
-    openField: () => click('Field menu · tracks'),
+    openField: () => click('Section'),
   }
 }
 
@@ -904,7 +907,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
   } } }
   const dedicated = section === 'dedicated'
   const widget = dedicated ? { ...blank(1, 'relations'), title: 'Tracks', collapsed: true, rows: [['tracks']] }
-    : { ...blank(0), rows: [['author'], ['tracks']] }
+    : { ...blank(0), rows: [['author', 'tracks']] }
   const layout: Layout = dedicated
     ? [{ title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Tracks', columns: 1 }],
       groups: [{ ...blank(0), rows: [['author']] }, widget] }]
@@ -963,7 +966,13 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
       expect(toolbar.getByRole('button', { name: 'Add a relation' })).toBeVisible()
       expect(toolbar.getByRole('button', { name: 'Expand tracks' })).toBeVisible()
       expect(screen.queryByText('tracks')).toBeNull()
-    } else expect(screen.getByText('tracks')).toBeVisible()
+    } else {
+      expect(screen.getByText('tracks')).toBeVisible()
+      const table = create.closest('[data-section-kind=table]')
+      expect(table).not.toBeNull()
+      const below = screen.getByRole('textbox', { name: 'author' }).closest('[data-section-kind=ordinary]')
+      expect(table!.nextElementSibling).toBe(below)
+    }
     const close = screen.getByRole('button', { name: 'Close' })
     await screen.findByText('Filled values · 1')
     const author = screen.getByRole('textbox', { name: 'author' })
@@ -1147,7 +1156,14 @@ it.each(['denied', 'outdated'])('keeps imported widths when the related schema i
   })
 })
 
-it('adds an independent to-many table and keeps columns and widths per target through view changes', async () => {
+it('limits ordinary to-many fields to tags or a list', async () => {
+  const tile = { ...blank(0), rows: [['tracks', 'author']] }
+  await editRelations([{ title: 'Music', groups: [tile] }], 0, 'many', ['Track'], 'tracks')
+  await command('Show related records as')
+  expect((await screen.findAllByRole('menuitemradio')).map(item => item.textContent)).toEqual(['List', 'Tags'])
+})
+
+it('adds a separate table section and keeps columns and widths per target', async () => {
   const target = { ...schema, object: 'Track', fields: {
     title: { ...field('title'), attributes: [{ key: 'title', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] },
     year: field('year'), hidden: { ...field('hidden'), settings: { presentation: { list: false } } },
@@ -1159,10 +1175,9 @@ it('adds an independent to-many table and keeps columns and widths per target th
   setPlacement(existing, 'tracks', { title: 'Featured', relationView: 'tags' })
   const editor = await editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: 'Tracks', columns: 1 }],
     groups: [existing, { ...blank(1), rows: [['author']] }] }], 1, 'parents', ['Track', 'Recording'])
-  await command('Add relation')
   await click('tracks')
   await editor.openField()
-  const view = await screen.findByRole('menuitem', { name: 'Show related records as' })
+  expect(screen.queryByRole('menuitem', { name: 'Show related records as' })).toBeNull()
   await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' }))
   await command('Columns')
   const settings = within(await screen.findByRole('dialog', { name: 'Columns' }))
@@ -1184,50 +1199,43 @@ it('adds an independent to-many table and keeps columns and widths per target th
   expect(second.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('')
   fill('Width in pixels', '123')
   await userEvent.click(second.getByRole('button', { name: 'Apply' }))
-  for (const option of ['List', 'Tags', 'Table']) {
-    await userEvent.click(view)
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: option }))
-    expect(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' })).not.toBeChecked()
-  }
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' })).not.toBeChecked()
   const { groups } = editor
   expect(groups[0]).toEqual(existing)
-  expect(groups[2]).toMatchObject({ section: 1, widget: 'relations', hideTitle: true, rows: [['tracks']], settings: { tracks: {
+  expect(groups[2]).toMatchObject({ section: 2, widget: 'relations', hideTitle: true, rows: [['tracks']], settings: { tracks: {
     relationView: 'table', allowAdd: false, tables: {
       Track: { columns: ['title'], widths: { title: 211 }, totals: { title: 'count' } }, Recording: { columns: ['title'], widths: { title: 123 } },
     },
   } } })
 })
 
-it('moves a local relation into a table and retries loading columns without losing its label', async () => {
+it('keeps the existing relation placement independent and retries loading table columns', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ ...schema, object: 'Track' }))
   vi.stubGlobal('fetch', fetch)
   const existing = { ...blank(0), rows: [['tracks'], ['author']] }
   setPlacement(existing, 'tracks', { title: 'Favorites', allowAdd: false })
   const editor = await editRelations([{ title: 'Music', groups: [existing] }], 0, 'many', ['Track'])
-  await command('Add relation')
   const choices = within(await screen.findByRole('dialog', { name: 'Add relation' }))
   expect(choices.queryByRole('button', { name: /owner|hidden/ })).toBeNull()
-  await userEvent.click(choices.getByRole('button', { name: /tracks.*Move/i }))
+  await userEvent.click(choices.getByRole('button', { name: 'tracks' }))
   await editor.openField()
   await command('Retry')
   await command('Columns')
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('button', { name: 'Cancel' }))
   const { groups } = editor
-  expect(groups[0].rows).toEqual([['author']])
-  expect(groups[1].settings?.tracks).toEqual({ title: 'Favorites', allowAdd: false, relationView: 'table' })
+  expect(groups[0]).toEqual(existing)
+  expect(groups[1]).toMatchObject({ section: 1, rows: [['tracks']], settings: { tracks: { relationView: 'table' } } })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema', '/api/web/records/Track/schema'])
 })
 
-it('uses the empty group of a new section for a to-many table without adding an empty row above it', async () => {
+it('uses the empty placeholder on a new tab for its first table section', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ ...schema, object: 'Track' }))
-  const editor = await editRelations([{ title: 'Music', sections: [{ title: 'Info', columns: 1 }, { title: '', columns: 1 }],
-    groups: [{ ...blank(0), rows: [['author']] }, { ...blank(1), rows: [[]] }] }], 1, 'many', ['Track'])
-  await command('Add relation')
+  const editor = await editRelations([{ title: 'Music', groups: [{ ...blank(0), rows: [[]] }] }], 0, 'many', ['Track'])
   await click('tracks')
   await editor.openField()
   await screen.findByRole('menuitem', { name: 'Columns' })
   const { groups } = editor
-  expect(groups).toHaveLength(2)
-  expect(groups[1]).toMatchObject({ section: 1, widget: 'relations', hideTitle: true, rows: [['tracks']] })
+  expect(groups).toHaveLength(1)
+  expect(groups[0]).toMatchObject({ section: 0, widget: 'relations', hideTitle: true, rows: [['tracks']] })
 })

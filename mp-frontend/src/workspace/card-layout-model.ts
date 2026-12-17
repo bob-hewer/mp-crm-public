@@ -41,6 +41,7 @@ export async function readLayout(schema: Schema, variant: Variant, signal: Abort
     if (projection.object !== schema.object || layout.revision !== schema.revision ||
       projection.revision !== schema.revision) throw new RecordRequestError(409)
     const parsed = parseLayout(layout.content, layout.fields, projection, 'read')
+    if (parsed) separateRelationTables(parsed)
     return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema), template }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
@@ -61,15 +62,23 @@ export function layoutTitle(item: Pick<LayoutGroup, 'title' | 'titleKey'>, t: (k
   return item.title || (item.titleKey ? t(item.titleKey) : '')
 }
 
-export function startTab(layout: Layout) {
-  return Math.max(0, layout.findIndex(tab => tab.start))
-}
-
 type Service = typeof import('../ui/card/CardBody').activityTabs[number]
 export type LayoutTab = { id: string; index: number; name: string; service?: Service }
 
-// Keep page indices for field placements. Standalone activity pages determine
-// the order of service tabs. Legacy layouts can embed a service in a regular
+export function startTab(layout: Layout, tabs: LayoutTab[]) {
+  return tabs.find(tab => layout[tab.index]?.start)?.index ?? tabs[0]?.index
+}
+
+function tabPosition(layout: Layout, index: number) {
+  return layout[index]?.tabOrder ?? index
+}
+
+function setTabPosition(layout: Layout, index: number, position: number) {
+  if (index === position) delete layout[index].tabOrder
+  else layout[index].tabOrder = position
+}
+
+// Keep page indices for field placements. Legacy layouts can embed a service in a regular
 // page or omit it entirely. Those tabs appear once, after the authored pages.
 export function layoutTabs(layout: Layout, services: readonly Service[], enabled: Record<Service, boolean>,
   t: (key: string) => string) {
@@ -88,7 +97,7 @@ export function layoutTabs(layout: Layout, services: readonly Service[], enabled
   })
   let index = layout.length
   for (const service of pending) tabs.push({ id: service, index: index++, name: t(service), service })
-  return tabs
+  return tabs.sort((a, b) => tabPosition(layout, a.index) - tabPosition(layout, b.index))
 }
 
 // Add a position for each implicit tab only when an edit needs its index.
@@ -101,15 +110,16 @@ export function orderedLayout(layout: Layout, tabs: LayoutTab[]) {
   return next
 }
 
-export function moveLayoutTab(layout: Layout, tabs: LayoutTab[], keys: string[], id: string, position: number, pinned: boolean) {
-  const source = tabs.find(tab => tab.id === id)
-  const target = tabs[position + Number(pinned)]
-  if (!source || !target || source === target || position < 0 || pinned && source.index === 0) return
+// The primary block belongs to the first physical page even when its tab
+// is last. Only exchange visible positions, leaving inaccessible pages alone.
+export function moveLayoutTab(layout: Layout, tabs: LayoutTab[], id: string, position: number) {
+  const from = tabs.findIndex(tab => tab.id === id)
+  if (from < 0 || !tabs[position] || from === position) return
   const next = orderedLayout(layout, tabs)
-  const order = next.map((_, i) => keys[i] ?? String(i))
-  move(order, source.index, target.index)
-  move(next, source.index, target.index)
-  return { layout: next, keys: order, active: source.service ?? String(target.index) }
+  const order = tabs.map(tab => tab.index)
+  move(order, from, position)
+  order.forEach((index, i) => setTabPosition(next, index, tabPosition(layout, tabs[i].index)))
+  return next
 }
 
 // Removing a tab keeps its sections on the first remaining custom tab.
@@ -120,6 +130,13 @@ export function removeLayoutTab(layout: Layout, tabs: LayoutTab[], index: number
   const next = structuredClone(layout)
   const target = next[destination.index]
   const [removed] = next.splice(index, 1)
+  // Closing a gap in the document and closing the corresponding gap in
+  // the tab strip can affect different pages, including hidden services.
+  const removedPosition = tabPosition(layout, index)
+  next.forEach((_, i) => {
+    const position = tabPosition(layout, i < index ? i : i + 1)
+    setTabPosition(next, i, position < removedPosition ? position : position - 1)
+  })
   if (removed.start) target.start = true
   const [first] = removed.groups
   const empty = !removed.sections && removed.groups.length === 1 && first.widget === 'fields' &&
@@ -167,6 +184,54 @@ export function hasMainBlock(layout: Layout) {
     !first.title && !first.titleKey && !first.collapsed &&
     (section ? !first.section && !section.title && !section.titleKey && !section.collapsed :
       !page.title && !page.titleKey && page.groups.length === 1 && first.style === 'linear')
+}
+
+export function relationTable(section: number, name: string, settings?: Placement): LayoutGroup {
+  const options: Placement = { ...settings, relationView: 'table' }
+  delete options.units
+  delete options.style
+  return { ...blank(section, 'relations'), hideTitle: true, rows: [[name]], settings: { [name]: options } }
+}
+
+// Older authors could place a table in a tile row. Split the decoded copy
+// before either editor sees it. Keep the remaining fields below the table
+// and never split the pinned block or an explicitly linear collection.
+function separateRelationTables(layout: Layout) {
+  const primary = hasMainBlock(layout) && layout[0].groups[0]
+  for (const page of layout) {
+    const parts = sections(page)
+    if (!page.groups.some(group => Object.values(group.settings ?? {}).some(option => option.relationView === 'table'))) continue
+    for (let s = parts.length - 1; s >= 0; s--) {
+      if (s === 0 && primary && page === layout[0]) continue
+      const members = sectionGroups(page, s).map(i => page.groups[i])
+      const tables: LayoutGroup[] = []
+      const empty = new Set<LayoutGroup>()
+      for (const group of members) {
+        if (group === primary || group.linearBlock || !group.settings) continue
+        const names = group.rows.flat()
+        if (members.length === 1 && names.length === 1) continue
+        for (const name of names) {
+          const options = group.settings?.[name]
+          if (options?.relationView !== 'table') continue
+          tables.push(relationTable(s + tables.length, name, options))
+          removePlacement(group, name)
+          if (!group.rows.length) empty.add(group)
+        }
+      }
+      if (!tables.length) continue
+      const replace = empty.size === members.length
+      const offset = tables.length - Number(replace)
+      page.groups = page.groups.filter(group => !empty.has(group))
+      for (const group of page.groups) {
+        const index = group.section ?? 0
+        if (index >= s && group !== primary) group.section = index + offset
+      }
+      const headings = tables.map(group => ({ title: group.settings?.[group.rows[0][0]]?.title ?? '', columns: 1 }))
+      parts.splice(s, Number(replace), ...headings)
+      page.sections = parts
+      page.groups.push(...tables)
+    }
+  }
 }
 
 // Apply to a private document before rendering and after every layout edit.

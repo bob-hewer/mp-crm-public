@@ -45,13 +45,13 @@ type Props = {
   commands?: ReactNode
   add?: ComponentProps<typeof ViewTabList>['add']
   reserveAdd?: boolean
-  reorder?: { first: number; keys: string[]; moveTab: (id: string, index: number) => void }
+  moveTab?: (id: string, index: number) => void
   commentsLabel: string
   commentsDisclosure?: SectionDisclosure
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reserveAdd, reorder,
+export function CardBody({ layout, dark, label, stages, tags, editor, children, tabs, active, select, commands, add, reserveAdd, moveTab,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -73,8 +73,8 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
       const props = { value: id, name, active: active === id, actions: commands,
         description: count === undefined ? undefined : String(count),
         badge: count === undefined ? undefined : <span aria-hidden className="tabular-nums">{count}</span> }
-      return reorder && index >= reorder.first ?
-        <SortableViewTab key={reorder.keys[index]} {...props} index={index - reorder.first} moveTab={reorder.moveTab} /> :
+      return moveTab ?
+        <SortableViewTab key={id} {...props} index={index} moveTab={moveTab} /> :
         <ViewTab key={id} {...props} />
     })}
   </ViewTabList>
@@ -93,10 +93,10 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
         </CardMain>
         {tabs.length || add ? <Tabs.Root value={active} onValueChange={value => { if (typeof value === 'string') select(value) }}
           className="grid grid-cols-1" style={{ gap }}>
-          {reorder ? <SortableViewTabs moveTab={reorder.moveTab}>{headers}</SortableViewTabs> : headers}
+          {moveTab ? <SortableViewTabs moveTab={moveTab}>{headers}</SortableViewTabs> : headers}
           {tabs.map(({ id, keepMounted, content, surface }) => <Tabs.Panel key={id} value={id} keepMounted={keepMounted}
             className={surface ? 'rounded-lg bg-surface' : 'grid grid-cols-1 *:rounded-lg *:bg-surface' +
-              (reorder ? '' : ' *:overflow-clip')} style={{ gap }}>
+              (moveTab ? '' : ' *:overflow-clip')} style={{ gap }}>
             {content}
           </Tabs.Panel>)}
         </Tabs.Root> : null}
