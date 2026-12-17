@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,41 @@ func (s *queryStore) Search(_ context.Context, _ iam.Principal, q records.Search
 	s.calls++
 	s.search = q
 	return records.SearchPage{}, nil
+}
+
+func TestPresentationRelatedFields(t *testing.T) {
+	const path = "customer.name"
+	query := map[string]any{"fields": []any{}, "relatedFields": []any{path}}
+	board, err := decodeBoard(map[string]any{
+		"object": "Order", "query": query, "groupBy": "phase", "columns": []any{map[string]any{"value": "new"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := board.Pages()
+	if err != nil || len(pages) != 1 || pages[0].Fields == nil || !slices.Equal(pages[0].RelatedFields, []string{path}) {
+		t.Fatal("board projection", pages, err)
+	}
+	dataset, err := decodeDataset(map[string]any{"object": "Order", "kind": "records", "query": query})
+	if err != nil || dataset.Query.Fields == nil || !slices.Equal(dataset.Query.RelatedFields, []string{path}) {
+		t.Fatal("records projection", dataset, err)
+	}
+	related := map[string]any{"relatedFields": []any{path}}
+	for _, invalid := range []map[string]any{
+		{"object": "Order", "kind": "metric", "query": related, "measures": []any{map[string]any{"op": "count"}}},
+		{"object": "Order", "kind": "activity", "query": related},
+		{"object": "Order", "kind": "records", "query": map[string]any{"fields": []any{}, "relatedFields": []any{"name"}}},
+	} {
+		if _, err := decodeDataset(invalid); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("invalid projection accepted: %v", err)
+		}
+	}
+	if _, err := decodeCalendar(map[string]any{
+		"from": "2026-03-01", "to": "2026-03-02", "timeZone": "UTC",
+		"sources": []any{map[string]any{"object": "Order", "startField": "day", "query": query}},
+	}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("related display on calendar", err)
+	}
 }
 
 func TestQueryStrictBody(t *testing.T) {

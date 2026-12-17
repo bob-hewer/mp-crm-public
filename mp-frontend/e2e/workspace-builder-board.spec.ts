@@ -669,6 +669,44 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await expect(page.getByRole('dialog').getByText('Acme')).toBeVisible()
 })
 
+test('the board field picker shows related fields in a submenu and persists their values on cards', async ({ page, iam }) => {
+  const parent = { type: 'relation', relation: 'one', multiple: false, create: true, update: true,
+    targets: ['Deal'], settings: { label: 'Parent' }, attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, parent }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query, columns } = route.request().postDataJSON()
+    expect(query.fields).not.toContain('parent.name')
+    const row = { id, version: 1, values: { name: 'Acme', phase: 'new' },
+      relatedValues: query.relatedFields?.includes('parent.name') ? { 'parent.name': 'Parent deal' } : undefined }
+    return route.fulfill({ json: { scope, columns: columns.map(({ value }: { value: string | null }) =>
+      value === 'new' ? { items: [row], total: 1 } : { items: [], total: 0 }) } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const lane = page.getByRole('region', { name: 'New', exact: true })
+  await expect(lane.getByText('Acme')).toBeVisible()
+  await expect(lane.getByText('Parent deal')).toHaveCount(0)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await settings.getByRole('button', { name: 'Visible fields' }).click()
+  const picker = page.locator('[data-visible-fields]')
+  await picker.locator('button[data-field-group=parent]').click()
+  const submenu = page.getByRole('menu', { name: 'Parent' })
+  await submenu.getByRole('button', { name: 'Name', pressed: false }).click()
+  await expect(submenu.getByRole('button', { name: 'Name', pressed: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(picker.getByRole('button', { name: 'Parent.Name', pressed: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
+  await expect(lane.getByText('Parent deal')).toBeVisible()
+  await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
+    .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name'] } } } } })
+})
+
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }

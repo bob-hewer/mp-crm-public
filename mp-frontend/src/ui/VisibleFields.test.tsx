@@ -109,3 +109,36 @@ it('keeps focus on a field when it changes group', async () => {
   expect(list.getAllByRole('button')[2]).toBe(phone)
   expect(phone).toHaveFocus()
 })
+
+it('keeps the relation in a separate popup with its own search and the global field limit', async () => {
+  const user = userEvent.setup()
+  function Picker() {
+    const [active, expand] = useState<string>()
+    const [visible, show] = useState(false)
+    return <VisibleFields dark={false} label="Visible fields" searchLabel="Find" emptyLabel="No fields" max={2}
+      items={[{ key: 'name', label: 'Order', visible: true },
+        ...visible ? [{ key: 'buyer.city', label: 'Buyer.City', visible }] : []]}
+      relations={{ groups: [{ key: 'buyer', label: 'Buyer' }], active, expand, children: [
+        { key: 'buyer.phone', label: 'Phone', visible: false }, { key: 'buyer.city', label: 'City', visible },
+      ] }} change={(_, value) => show(value)} />
+  }
+  render(<Picker />)
+  await user.click(screen.getByRole('button', { name: 'Visible fields' }))
+  const parent = await screen.findByRole('dialog', { name: 'Visible fields' })
+  const list = within(parent)
+  await user.type(list.getByRole('textbox'), 'buy')
+  await user.keyboard('{ArrowDown}{ArrowRight}')
+  const child = await screen.findByRole('menu', { name: 'Buyer' })
+  expect(parent).not.toContainElement(child)
+  const menu = within(child)
+  await user.type(menu.getByRole('textbox'), 'city')
+  await user.keyboard('{Enter}')
+  expect(list.getByRole('textbox')).toHaveValue('buy')
+  expect(list.getByRole('button', { name: 'Buyer.City', pressed: true })).toBeVisible()
+  await user.clear(menu.getByRole('textbox'))
+  expect(menu.getAllByRole('button').map(field => field.textContent)).toEqual(['City', 'Phone'])
+  expect(menu.getByRole('button', { name: 'Phone' })).toBeDisabled()
+  await user.keyboard('{ArrowLeft}')
+  await waitFor(() => expect(child).not.toBeInTheDocument())
+  expect(parent).toBeVisible()
+})

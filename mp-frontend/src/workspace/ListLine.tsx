@@ -8,6 +8,7 @@ import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { defaultAppearance } from '../ui/control-appearance'
 import { RecordLine } from '../ui/records/RecordLine'
+import { displayValues } from './display-path'
 import { localDateTime, useFieldDisplay } from './field-display'
 import { listModel, type ListFields } from './list-model'
 import { PreferencesContext } from './preferences'
@@ -69,9 +70,10 @@ export function ListLine({ row, dark, schema, fields, csrfToken, access, onTagsS
   function content(key: string) {
     if (!visible(key)) return null
     const field = schema?.fields[key]
-    const raw = row.values[key]
+    const values = displayValues(row, key)
+    const raw = values[key]
     if (key === model.priority && field) return <RecordPriority dark={dark} field={field} raw={raw} />
-    let text = field && display(field, row.values, key)
+    let text = field && display(field, values, key)
     if (!schema) {
       if (key === 'status' && typeof raw === 'string' && ['open', 'in_progress', 'completed', 'cancelled'].includes(raw)) {
         text = i18n._('tasks.' + raw)

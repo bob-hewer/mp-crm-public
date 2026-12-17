@@ -836,9 +836,27 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 		t.Fatal("calendar projection input", calendar, err)
 	}
 
+	// A display path alone brings its target into scope. The traversal
+	// field must stay out of the selected record's local values.
+	rows.Query = records.Query{Fields: []string{}, RelatedFields: []string{"customer.name", "customer.limit"}}
+	got = read(rows, "Company", "Purchase").Records.Items[0]
+	if len(got.Values) != 0 || got.RelatedValues["customer.name"] != "Supplier" || got.RelatedValues["customer.limit"] == nil {
+		t.Fatal("records widget projection", got)
+	}
+	board, err = repo.Kanban(ctx, reader, presentation.Board{
+		Object: "Purchase", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}}, Query: rows.Query,
+	})
+	if err != nil || !slices.Equal(board.Scope.Objects, []string{"Company", "Purchase"}) ||
+		len(board.Columns[0].Items) != 1 || board.Columns[0].Items[0].RelatedValues["customer.name"] != "Supplier" {
+		t.Fatal("board projection", board, err)
+	}
+
 	// A readable result does not entitle the reader to discover its inputs.
 	grant.FieldAccess = map[string]metadata.AccessLevel{"limit": metadata.AccessNone}
 	publish("Company", grant)
+	if related := read(rows, "Company", "Purchase").Records.Items[0].RelatedValues; len(related) != 1 || related["customer.name"] != "Supplier" {
+		t.Fatal("restricted display field", related)
+	}
 	if masked := read(metric, "Purchase"); masked.Groups[0].Values[0] != "3" {
 		t.Fatal("private source changed independent result access", masked)
 	}

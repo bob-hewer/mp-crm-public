@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
+import { displayPath } from './display-path'
 import { RecordRequestError } from '../records'
 import { colorAccent } from '../ui/catalog-colors'
 import type { ColumnLayout } from '../ui/records/table-window'
@@ -23,14 +24,14 @@ const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 const lane = z.string().nullable()
 export { columnTotal, maxTableMeasures }
 const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional() })
-const columnLayout = column.extend({ pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
+const columnLayout = column.extend({ field: displayPath, pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
 const tab = z.strictObject({
   mode: kind.optional(),
   columns: column.array().max(1000).optional(),
-  visibleFields: field.array().min(1).max(1000).optional(),
+  visibleFields: displayPath.array().min(1).max(1000).optional(),
   sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
   layout: z.enum(['singleLine', 'twoLines']).optional(),
-  listFields: z.strictObject({ top: field.array().max(2), bottom: field.array().max(2) }).optional(),
+  listFields: z.strictObject({ top: displayPath.array().max(2), bottom: displayPath.array().max(2) }).optional(),
   listOrder: z.enum(['manual', 'automatic']).optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover', 'none']).optional(),
@@ -40,7 +41,7 @@ const tab = z.strictObject({
   groupBy: field.optional(),
   boardOrder: z.enum(['manual', 'automatic']).optional(),
   boardPipeline: z.string().max(128).optional(),
-  extra: field.array().optional(),
+  extra: displayPath.array().optional(),
   hidden: lane.array().optional(),
   laneOrder: lane.array().max(1001).optional(),
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),

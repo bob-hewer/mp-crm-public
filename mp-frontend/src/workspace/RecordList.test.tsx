@@ -28,6 +28,7 @@ const personal = { id: first, name: 'Mine', editable: true, scope: 'personal', v
 const shared = { id: second, name: 'Team', editable: false, scope: 'shared', version: 2 }
 const field = { type: 'short_text', create: true, update: true, multiple: false,
   attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true, operators: ['eq'] }] }
+const parent = { ...field, relation: 'one', targets: ['Order'], attributes: [{ ...field.attributes[0], role: 'id' }] }
 const schema: Schema = { object: 'Order', revision: 'r', maxHops: 2, fields: { name: field } }
 const data = { canCreatePersonal: true, canCreateShared: false, items: [personal, shared],
   preferences: { version: 2, defaultId: first, favorites: [second] } }
@@ -87,7 +88,6 @@ it('retains the canonical order of favorites while ignoring vanished tabs and ap
 })
 
 it('offers only a visible, singular and self-referencing parent with projected identity', () => {
-  const parent = { ...field, relation: 'one', targets: ['Order'], attributes: [{ ...field.attributes[0], role: 'id' }] }
   const model = { ...schema, fields: {
     parent, another: { ...parent, targets: ['User'] }, many: { ...parent, multiple: true },
     withoutType: { ...parent, relation: 'parent' }, hidden: { ...parent, settings: { presentation: { list: false } } },
@@ -382,16 +382,23 @@ async function option(name: string) {
   await userEvent.click(await screen.findByRole('menuitem', { name }))
 }
 
-async function columnSettings() {
+async function visibleFields() {
   await option('Visible fields')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Column settings' }))
+  const picker = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(picker.queryByRole('menuitem', { name: 'Column settings' })).toBeNull()
+  return picker
+}
+
+async function visibleOrder() {
+  const picker = await visibleFields()
+  return picker.getAllByRole('button', { pressed: true }).map(node => node.textContent)
 }
 
 function columnPreferences(delayed = false) {
   let resume!: () => void
   const delay = new Promise<void>(resolve => { resume = resolve })
   const model = { ...schema, titleField: 'name', fields: { code: field, name: field, extra: field } }
-  const table = { columns: [{ field: 'code', width: 290 }, { field: 'retired' }] }
+  const table = { columns: [{ field: 'code', width: 290 }, { field: 'retired' }], totals: { extra: 'count' } }
   const workspace = { formatVersion: 1, revision: 3, values: { 'recordViews.Order': { tabs: { table } } } }
   const other = { order: ['table', 'list'], tabs: { list: { layout: 'singleLine' }, table: { lines: 'twoLines' } } }
   const people: Record<string, WorkspaceSnapshot['personal']> = {
@@ -439,75 +446,57 @@ function columnPreferences(delayed = false) {
 
 it('shares column visibility and keeps separate orders and widths after revisiting an imported table', async () => {
   const { mount, workspace, people, write, other, table } = columnPreferences()
+  const adminSettings = { ...other, columnLayouts: { table: [
+    { field: 'code', width: 290 }, { field: 'name', width: 310 }, { field: 'extra', width: 270 },
+  ] } }
+  const readerSettings = { columnLayouts: { table: [
+    { field: 'name', width: 420 }, { field: 'extra', width: 150 }, { field: 'code', width: 190 },
+  ] } }
+  people.admin.values['recordViews.Order'] = adminSettings
+  people.reader.values['recordViews.Order'] = readerSettings
   const firstVisit = mount()
   await screen.findByRole('tab', { name: 'Table', selected: true })
-  await columnSettings()
-  const form = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  expect(form.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
-  expect(form.queryByRole('checkbox', { name: 'retired' })).toBeNull()
-  await userEvent.click(form.getByRole('checkbox', { name: 'extra' }))
-  await userEvent.click(form.getByRole('button', { name: 'Move up · code' }))
-  await userEvent.click(form.getByRole('button', { name: 'Column settings · name' }))
-  await userEvent.type(form.getByRole('textbox', { name: 'Width in pixels' }), '310')
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  const picker = await visibleFields()
+  expect(picker.queryByRole('button', { name: 'retired' })).toBeNull()
+  await userEvent.click(picker.getByRole('button', { name: 'extra', pressed: false }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
   expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { ...table, visibleFields: ['name', 'code', 'extra'] } } })
-  expect(people.admin.values).toEqual({ taskDayStart: '09:00', 'recordViews.Order': { ...other,
-    columnLayouts: { table: [{ field: 'code', width: 290 }, { field: 'name', width: 310 }, { field: 'extra' }] } } })
+  expect(people.admin.values).toEqual({ taskDayStart: '09:00', 'recordViews.Order': adminSettings })
   firstVisit.unmount()
 
   const reader = mount('reader')
   await screen.findByRole('tab', { name: 'Table', selected: true })
-  await columnSettings()
-  expect(screen.getByRole('checkbox', { name: 'name' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
-  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
-  expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'Move up · extra' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Column settings · name' }))
-  const width = screen.getByRole('textbox', { name: 'Width in pixels' })
-  expect(width).toHaveValue('')
-  await userEvent.type(width, '420')
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
-  expect(people.reader.values['recordViews.Order']).toMatchObject({
-    columnLayouts: { table: [{ field: 'name', width: 420 }, { field: 'extra' }, { field: 'code', width: 190 }] },
-  })
+  const assigned = (await visibleFields()).getAllByRole('button', { pressed: true })
+  expect(assigned.map(node => node.textContent)).toEqual(['name', 'extra', 'code'])
+  for (const button of assigned) expect(button).toBeDisabled()
+  expect(people.reader.values['recordViews.Order']).toEqual(readerSettings)
   expect(workspace.revision).toBe(4)
   reader.unmount()
 
   mount()
   await screen.findByRole('tab', { name: 'Table', selected: true })
-  await columnSettings()
-  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
-  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
-  await userEvent.click(screen.getByRole('button', { name: 'Column settings · name' }))
-  expect(screen.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('310')
+  expect(await visibleOrder()).toEqual(['code', 'name', 'extra'])
+  expect(write).toHaveBeenCalledOnce()
 })
 
-it('finishes both writes when leaving the table before the administrator save responds', async () => {
+it('finishes saving shared visibility when leaving the table before the administrator save responds', async () => {
   const { mount, workspace, people, write, table, resume } = columnPreferences(true)
   const firstVisit = mount()
   await screen.findByRole('tab', { name: 'Table', selected: true })
-  await columnSettings()
-  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
-  await userEvent.click(screen.getByRole('checkbox', { name: 'extra' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Move up · extra' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  const picker = await visibleFields()
+  await userEvent.click(picker.getByRole('button', { name: 'name', pressed: true }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   firstVisit.unmount()
   resume()
-  await waitFor(() => expect(people.admin.revision).toBe(10))
-  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { ...table, visibleFields: ['code', 'extra'] } } })
-  expect(people.admin.values['recordViews.Order']).toMatchObject({
-    columnLayouts: { table: [{ field: 'extra' }, { field: 'code', width: 290 }] },
-  })
+  await waitFor(() => expect(workspace.revision).toBe(4))
+  expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table: { ...table, visibleFields: ['code'] } } })
+  expect(people.admin.revision).toBe(9)
   mount('reader')
   await screen.findByRole('tab', { name: 'Table', selected: true })
-  await columnSettings()
-  expect(screen.queryByRole('checkbox', { name: 'name' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
-  expect(screen.getByRole('checkbox', { name: 'extra' })).toBeChecked()
+  const fields = await visibleFields()
+  expect(fields.queryByRole('button', { name: 'name' })).toBeNull()
+  expect(fields.getByRole('button', { name: 'code', pressed: true })).toBeDisabled()
+  expect(fields.queryByRole('button', { name: 'extra' })).toBeNull()
 })
 
 it('keeps personal names separate from published appearance and supports restoring the system name', async () => {
@@ -590,38 +579,34 @@ it.each(['Contact', 'Order'])('uses fresh revisions only for disjoint changes af
 
 it('keeps shared tab visibility separate from its definition when resetting personal columns', async () => {
   const { mount, people, workspace, write, other, table } = columnPreferences()
+  const settings = { ...other, columnLayouts: {
+    [second]: [{ field: 'name', width: 290, pinned: 'left' }, { field: 'code', width: 230, pinned: 'right' }],
+  } }
+  people.admin.values['recordViews.Order'] = settings
   const firstVisit = mount()
   await userEvent.click(await screen.findByRole('tab', { name: 'Team' }))
-  await columnSettings()
-  expect(screen.getByRole('checkbox', { name: 'name' })).not.toBeChecked()
-  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Move up · name' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
-  expect(people.admin.values['recordViews.Order']).toEqual({ ...other, columnLayouts: {
-    [second]: [{ field: 'name' }, { field: 'code', width: 230, pinned: 'right' }] } })
+  const picker = await visibleFields()
+  await userEvent.click(picker.getByRole('button', { name: 'name', pressed: false }))
+  await waitFor(() => expect(write).toHaveBeenCalledOnce())
+  expect(people.admin.values['recordViews.Order']).toEqual(settings)
   expect(workspace.values['recordViews.Order']).toEqual({ tabs: { table, [second]: { visibleFields: ['name', 'code'] } } })
   firstVisit.unmount()
   mount()
   await userEvent.click(await screen.findByRole('tab', { name: 'Team' }))
-  await columnSettings()
-  expect(screen.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(await visibleOrder()).toEqual(['name', 'code'])
+  await userEvent.keyboard('{Escape}{Escape}')
   await option('Reset')
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
   expect(people.admin.values['recordViews.Order']).toEqual(other)
-  await columnSettings()
-  expect(screen.getByRole('checkbox', { name: 'name' })).toBeChecked()
-  expect(screen.getByRole('button', { name: 'Move up · code' })).toBeDisabled()
+  expect(await visibleOrder()).toEqual(['code', 'name'])
 })
 
-it('remembers a private tab selection on Apply without publishing it', async () => {
+it('remembers a private tab selection immediately without publishing it', async () => {
   const { mount, people, workspace, write } = columnPreferences()
   const firstVisit = mount('reader')
   await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
-  await columnSettings()
-  await userEvent.click(screen.getByRole('checkbox', { name: 'name' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  const picker = await visibleFields()
+  await userEvent.click(picker.getByRole('button', { name: 'name', pressed: false }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   expect(people.reader.values['recordViews.Order']).toMatchObject({ tabs: {
     [first]: { visibleFields: ['name', 'extra'] }, table: { columns: [{ field: 'code', width: 190 }] },
@@ -630,9 +615,9 @@ it('remembers a private tab selection on Apply without publishing it', async () 
   firstVisit.unmount()
   mount('reader')
   await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
-  await columnSettings()
-  expect(screen.getByRole('checkbox', { name: 'name' })).toBeChecked()
-  expect(screen.getByRole('checkbox', { name: 'code' })).not.toBeChecked()
+  const fields = await visibleFields()
+  expect(fields.getByRole('button', { name: 'name', pressed: true })).toBeVisible()
+  expect(fields.getByRole('button', { name: 'code', pressed: false })).toBeVisible()
 })
 
 async function delegatedFilter(extra: object) {
@@ -746,15 +731,12 @@ it('keeps new views personal when the shared filter delegate has no active predi
 })
 
 it('preserves the full shared view editor for administrators', async () => {
-  const columns = [{ field: 'name', width: 240 }, { field: 'code' }]
+  const columns = [{ field: 'name', width: 240 }, { field: 'code', width: 308 }]
   const item = { ...shared, columns, editable: true, filter: { field: 'name', op: 'eq', value: 'First' }, sort: [{ field: 'name' }] }
   const views = { ...data, canCreateShared: true, items: [item], preferences: { ...data.preferences, defaultId: second } }
   const { calls } = await open(views, { ...schema, fields: { name: field, code: field } })
-  await columnSettings()
-  await userEvent.click(screen.getByRole('button', { name: 'Move up · code' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Column settings · code' }))
-  await userEvent.type(screen.getByRole('textbox', { name: 'Width in pixels' }), '308')
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(await visibleOrder()).toEqual(['name', 'code'])
+  await userEvent.keyboard('{Escape}{Escape}')
   await option('Update view')
   const toggle = screen.getByRole('switch', { name: 'Save only the filter' })
   expect(toggle).toBeEnabled()
@@ -891,27 +873,29 @@ it('replaces only an editable view and retains column settings, hidden fields, s
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({ ...definition, name: 'Renamed' })
 })
 
-it('can reset width and pin on one displayed column without altering hidden columns or filters', async () => {
+it('retains widths, pins, hidden fields and filters and keeps related fields out of saved view columns', async () => {
   const filter = { op: 'not', args: [{ fx: 'name != ""' }] }
   const hidden = { field: 'extra', width: 220, hidden: true, pinned: 'right' }
-  const mine = { ...personal, columns: [{ field: 'name', width: 345, pinned: 'left' }, hidden], filter }
-  const { calls } = await open({ ...data, items: [mine] }, { ...schema, fields: { name: field, extra: field } })
-  await columnSettings()
-  const form = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  await userEvent.click(form.getByRole('button', { name: 'Column settings · name' }))
-  const width = form.getByRole('textbox', { name: 'Width in pixels' })
-  expect(width).toHaveValue('345')
-  await userEvent.clear(width)
-  await userEvent.type(width, '4097')
-  expect(form.getByRole('button', { name: 'Apply' })).toBeDisabled()
-  await userEvent.click(form.getByRole('button', { name: 'Reset column' }))
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  const name = { field: 'name', width: 345, pinned: 'left' }
+  const mine = { ...personal, columns: [name, hidden], filter }
+  const model = { ...schema, fields: { name: field, extra: field, code: field, parent } }
+  const { calls } = await open({ ...data, items: [mine] }, model)
+  const picker = await visibleFields()
+  expect(picker.getByRole('button', { name: 'name', pressed: true })).toBeDisabled()
+  expect(picker.getByRole('button', { name: 'extra', pressed: false })).toBeVisible()
+  await userEvent.click(picker.getByRole('button', { name: 'code', pressed: false }))
+  await userEvent.click(picker.getByRole('menuitem', { name: 'parent' }))
+  const related = within(await screen.findByRole('menu', { name: 'parent' }))
+  await userEvent.click(related.getByRole('button', { name: 'name', pressed: false }))
+  expect(related.getByRole('button', { name: 'name', pressed: true })).toBeVisible()
+  expect(picker.getAllByRole('button', { pressed: true }).map(node => node.textContent)).toEqual(['name', 'code', 'parent.name'])
+  await userEvent.keyboard('{Escape}{Escape}{Escape}')
   await option('Update view')
   calls.mockResolvedValueOnce(Response.json({ ...mine, version: 2 }))
   await userEvent.click(screen.getByRole('button', { name: 'Update view' }))
   await waitFor(() => expect(calls.mock.calls.length).toBeGreaterThan(1))
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
-    name: 'Mine', scope: 'personal', version: 1, columns: [{ field: 'name' }, hidden], filter,
+    name: 'Mine', scope: 'personal', version: 1, columns: [name, hidden, { field: 'code' }], filter,
   })
 })
 
@@ -1129,7 +1113,7 @@ it('uses fixed list slots and selectable pairs independently of table columns an
     .toEqual(['name', 'phase', 'tags', 'owner'])
   expect(shareableSettings(model, [], { listFields: { top: ['owner'], bottom: ['hidden'] } })).toBe(false)
   const connect = live()
-  await open({ ...data, items: [{ ...personal, sort: [{ field: 'name' }] }] }, pipeline)
+  await open({ ...data, items: [{ ...personal, sort: [{ field: 'name' }] }] }, { ...pipeline, fields: { ...pipeline.fields, parent } })
   await option('List · for me')
   const list = connect()
   expect(list.sent[0]).toMatchObject({ query: { fields: ['name', 'phase', 'priority', 'tags'] } })
@@ -1138,11 +1122,26 @@ it('uses fixed list slots and selectable pairs independently of table columns an
   expect(screen.queryByText('Normal')).toBeNull()
   await option('View settings')
   const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
-  expect(dialog.getAllByRole('combobox')).toHaveLength(4)
-  await userEvent.click(dialog.getAllByRole('combobox')[0])
-  await userEvent.click(await screen.findByRole('option', { name: 'owner' }))
+  const top = within(dialog.getByRole('group', { name: 'Top row' }))
+  const bottom = within(dialog.getByRole('group', { name: 'Bottom row' }))
+  await userEvent.click(top.getByRole('button', { name: 'Visible fields' }))
+  const firstRow = within(await screen.findByRole('dialog', { name: 'Visible fields' }))
+  expect(firstRow.getByRole('button', { name: 'priority', pressed: true })).toBeVisible()
+  expect(firstRow.queryByRole('button', { name: /^(phase|name|hidden|tags)$/ })).toBeNull()
+  await userEvent.click(firstRow.getByRole('button', { name: 'owner', pressed: false }))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(bottom.getByRole('button', { name: 'Visible fields' }))
+  const secondRow = within(await screen.findByRole('dialog', { name: 'Visible fields' }))
+  expect(secondRow.queryByRole('button', { name: /^(priority|owner)$/ })).toBeNull()
+  await userEvent.click(secondRow.getByRole('button', { name: 'parent', expanded: false }))
+  const related = within(await screen.findByRole('menu', { name: 'parent' }))
+  await userEvent.click(related.getByRole('button', { name: 'name', pressed: false }))
+  expect(secondRow.getByRole('button', { name: 'parent.name', pressed: true })).toBeVisible()
+  await userEvent.keyboard('{Escape}{Escape}')
   await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name', 'phase', 'priority', 'owner', 'tags'] } }))
+  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({ query: {
+    fields: ['name', 'phase', 'priority', 'owner', 'tags'], relatedFields: ['parent.name'],
+  } }))
 })
 
 it('edits tags in a list with the current row grant and sends only the tag keys at the accepted version', async () => {

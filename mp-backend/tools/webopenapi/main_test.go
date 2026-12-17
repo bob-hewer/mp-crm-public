@@ -274,12 +274,16 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing presentation contract for %s", endpoint.path)
 		}
 	}
-	for _, name := range []string{"BoardQuery", "CalendarQuery", "DatasetQuery"} {
-		schema := dump(schemas[name])
-		if strings.Count(schema, "#/components/schemas/RecordQuery") != strings.Count(schema, `"relatedFields":false`) {
-			t.Errorf("%s must exclude relatedFields on each embedded query", name)
+	checkProjection := func(query any, related bool) {
+		t.Helper()
+		wire := dump(query)
+		if !strings.Contains(wire, "#/components/schemas/RecordQuery") || strings.Contains(wire, `"relatedFields":false`) == related {
+			t.Errorf("expected related fields support %t for %s", related, wire)
 		}
 	}
+	checkProjection(schemas["BoardQuery"]["properties"].(obj)["query"], true)
+	source := schemas["CalendarQuery"]["properties"].(obj)["sources"].(obj)["items"].(obj)
+	checkProjection(source["properties"].(obj)["query"], false)
 	if dump(schemas["DatasetQuery"]["not"]) != `{"required":["membersOf","recordId"]}` {
 		t.Fatal("recordId and membersOf must be mutually exclusive")
 	}
@@ -298,6 +302,7 @@ func TestWebContract(t *testing.T) {
 		}
 		source, ok := props["membersOf"].(obj)
 		kind := props["kind"].(obj)["const"]
+		checkProjection(props["query"], kind == "records")
 		if ok != (kind == "metric" || kind == "records") {
 			t.Fatal("only metric and records accept membersOf", props)
 		}

@@ -21,7 +21,7 @@ import {
 } from './card-layout-model'
 import { recordOpening, useWorkspacePreferences } from './preferences'
 import { usePersonalDocument } from './record-view-settings'
-import { describeLayout, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
+import { describeLayout, layoutDependencies, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
 import { useRelationColumns, useRelationPreference } from './useRelationColumns'
 import { useTaskHeader } from './useTaskHeader'
@@ -41,7 +41,7 @@ const analytics = {
 } as const
 
 function response(content: Layout, version = 5, model = schema) {
-  return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
+  return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutDependencies(content) } })
 }
 function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row,
   model = schema, onOpen?: (object: string, id: string) => void,
@@ -72,6 +72,110 @@ const fill = (name: string, value: string) => fireEvent.change(screen.getByRole(
 afterEach(() => vi.unstubAllGlobals())
 
 const nextID = '439d64f1-2432-4453-a3ba-911d5c9ca0cd'
+const linked: Schema = { ...schema, fields: { ...schema.fields,
+  artist: { ...field('artist'), type: 'relation', relation: 'one', targets: ['Artist'],
+    settings: { label: 'Artist' }, attributes: [{ key: 'artistId', role: 'id', kind: 'uuid', sortable: false }] },
+} }
+const artist: Schema = { ...schema, object: 'Artist', fields: {
+  title: field('title'), city: { ...field('cityValue'), settings: { label: 'City' } },
+  internal: { ...field('internal'), settings: { presentation: { layoutEditor: false } } },
+} }
+
+it('declares a local dependency once and checks display paths independently of their leaf permissions', () => {
+  const layout: Layout = [{ title: '', groups: [{ ...blank(0), rows: [['artist'], ['artist.title'], ['artist.city']] }] }]
+  expect(layoutDependencies(layout)).toEqual(['artist'])
+  expect(parseLayout(layout, ['artist'], linked)).toEqual(layout)
+  expect(parseLayout(layout, [], linked)).toBeUndefined()
+  for (const invalid of ['artist.city.more', 'artist.', 'artist.invalid/path', 'author.city']) {
+    layout[0].groups[0].rows = [[invalid]]
+    expect(parseLayout(layout, layoutDependencies(layout), linked)).toBeUndefined()
+  }
+})
+
+it('toggles a related field in the main block and publishes its path separately from local dependencies', async () => {
+  const fetch = mount((url, init) => {
+    if (url.endsWith('Artist/schema')) return Response.json(artist)
+    if (init.method === 'GET') return response(describeLayout(schema), 5, linked)
+    return Response.json({ ...JSON.parse(String(init.body)), version: 6 })
+  }, true, { ...row, relatedValues: { 'artist.cityValue': 'London' } }, linked)
+  await click('Layout settings')
+  await click('Main block')
+  await command('Visible fields')
+  const menu = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  await userEvent.click(menu.getByRole('menuitem', { name: 'Artist' }))
+  const related = () => screen.findByRole('menu', { name: 'Artist' })
+  await userEvent.click(await within(await related()).findByRole('button', { name: 'City', pressed: false }))
+  expect(within(await related()).queryByRole('button', { name: 'internal' })).toBeNull()
+  expect(await screen.findByText('London')).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(await menu.findByRole('button', { name: 'Artist.City', pressed: true }))
+  expect(screen.queryByText('London')).toBeNull()
+  await userEvent.click(menu.getByRole('menuitem', { name: 'Artist' }))
+  await userEvent.click(await within(await related()).findByRole('button', { name: 'City', pressed: false }))
+  await userEvent.keyboard('{Escape}{Escape}{Escape}')
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  const [, init] = fetch.mock.calls.find(([, options]) => options.method === 'PUT')!
+  const body = JSON.parse(String(init.body))
+  expect(body.fields).toEqual(['author', 'artist'])
+  expect(body.content[0].groups[0].rows).toEqual([['author'], ['artist.city']])
+  expect(screen.getByText('London')).toBeVisible()
+})
+
+it.each([false, true])('requests linked card placements and keeps their compound wire keys read-only (draft %s)', async draft => {
+  const content: Layout = [{ title: '', sections: [{ title: '', columns: 1 }, { title: 'Details', columns: 1 }],
+    groups: [{ ...blank(0), rows: [['artist'], ['artist.city']] }, { ...blank(1), rows: [['artist.city'], ['artist.lost']] }] }]
+  const initial = { id: row.id, version: 1, values: { ...row.values, artistId: nextID }, relationAccess: { artist: { canOpen: true } },
+    relatedValues: { 'artist.cityValue': 'London', 'artist.lost': 'Hidden' } }
+  const stream = vi.spyOn(live, 'useLiveRecords').mockReturnValue(draft ? { status: 'idle', rows: [] } : { status: 'ready', rows: [initial] })
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json({ revision: schema.revision,
+      items: [{ id: row.id, version: 1, actions: ['update'] }] })
+    if (url.includes('/layouts/')) return response(content, 1, linked)
+    if (url.endsWith('/Artist/schema')) return Response.json(artist)
+    if (url.endsWith('/Artist/query')) {
+      expect(JSON.parse(String(init.body))).toMatchObject({ fields: ['title', 'city'], candidateField: 'artist' })
+      return Response.json({ items: [{ id: row.id, version: 1, values: { title: 'Jane', cityValue: 'Paris' } }] })
+    }
+    if (url.includes('/drafts/')) {
+      reads.push(url)
+      if (init.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ revision: 1, values: { artistId: row.id } })
+        return Response.json({ ...initial, revision: 2, values: { ...initial.values, artistId: row.id },
+          relatedValues: { 'artist.cityValue': 'Paris updated' } })
+      }
+      return Response.json({ ...initial, revision: 1, relatedValues: url.includes('?') ? initial.relatedValues : undefined })
+    }
+    if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
+    return Response.json({ items: [] })
+  })
+  try {
+    render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <Card schema={linked} id={row.id} admin draft={draft} dark={false} csrfToken="csrf"
+        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+    </MemoryRouter></QueryClientProvider></I18nProvider>)
+    expect(await screen.findAllByText('London')).toHaveLength(2)
+    expect(screen.getAllByText('Artist.City')).toHaveLength(2)
+    expect(screen.queryByRole('textbox', { name: 'Artist.City' })).toBeNull()
+    expect(screen.queryByText('Hidden')).toBeNull()
+    if (draft) {
+      expect(reads.at(-1)).toMatch(/\?relatedFields=artist.city$/)
+      await click('Clear')
+      expect(screen.queryByText('London')).toBeNull()
+      await userEvent.click(await screen.findByRole('combobox'))
+      await userEvent.click(await screen.findByRole('option', { name: 'Jane' }))
+      expect(await screen.findAllByText('Paris')).toHaveLength(2)
+      expect(screen.queryByText('London')).toBeNull()
+      await click('Save draft')
+      expect(await screen.findAllByText('Paris updated')).toHaveLength(2)
+      expect(reads.at(-1)).toMatch(/\?relatedFields=artist.city$/)
+    } else expect(stream).toHaveBeenLastCalledWith(expect.objectContaining({
+      query: { fields: Object.keys(linked.fields), relatedFields: ['artist.city'] },
+    }))
+  } finally { stream.mockRestore() }
+})
+
 type Display = {
   id?: string; columns?: CardColumns; user?: string; draft?: boolean; focusComments?: string; issues?: RecordRequestError['issues']
   tasksEnabled?: boolean; historyEnabled?: boolean
@@ -1267,16 +1371,16 @@ it('projects imported to-one columns with prefixed read-only attributes from the
   expect(result.current?.columns).toEqual(['artist.balance', 'title', 'writer.title'])
   expect(result.current?.relatedFields).toEqual(['artist.balance', 'writer.title'])
   expect(result.current?.widths).toEqual({ 'artist.balance': 203 })
-  expect(result.current?.fields['writer.title'].settings?.label).toBe('Writer · Name')
+  expect(result.current?.fields['writer.title'].settings?.label).toBe('Writer.Name')
   expect(result.current?.fields['artist.balance']).toMatchObject({
-    type: 'currency', create: false, update: false, settings: { label: 'Artist · Fee' },
+    type: 'currency', create: false, update: false, settings: { label: 'Artist.Fee' },
     attributes: [
       { key: 'artist.balanceValue', role: 'value', sortable: false },
       { key: 'artist.balanceCurrency', role: 'currency', sortable: false },
     ],
   })
   expect(result.current?.fields['artist.balance'].attributes[0].operators).toBeUndefined()
-  expect(result.current?.available).toContain('artist.title')
+  expect(result.current?.available).not.toContain('artist.title')
   expect(result.current?.available).not.toContain('artist.hidden')
   expect(result.current?.available).not.toContain('artist.manager')
 })
@@ -1287,14 +1391,20 @@ it('lets an administrator add a related field without an imported column path', 
   const widget = { ...blank(0), rows: [['tracks']] }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: { columns: ['title'] } } })
   const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
-  const source = await screen.findByRole('menuitem', { name: 'Include columns from' })
+  await command('Visible fields')
+  expect(screen.queryByRole('menuitem', { name: /Columns|Include columns from/ })).toBeNull()
+  const menu = within(await screen.findByRole('menu', { name: 'Visible fields' }))
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema'])
-  await userEvent.click(source)
-  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Artist' }))
-  await command('Columns')
-  const columns = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  await userEvent.click(columns.getByRole('checkbox', { name: 'Artist · Fee' }))
-  await userEvent.click(columns.getByRole('button', { name: 'Apply' }))
+  expect(menu.getByRole('button', { name: 'Artist', pressed: false })).toBeVisible()
+  await userEvent.click(menu.getByRole('menuitem', { name: 'Artist' }))
+  const related = within(await screen.findByRole('menu', { name: 'Artist' }))
+  await userEvent.click(await related.findByRole('button', { name: 'Fee', pressed: false }))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Track/schema', '/api/web/records/Artist/schema'])
+  expect(menu.getAllByRole('button', { pressed: true }).map(node => node.textContent)).toEqual(['title', 'Artist.Fee'])
+  expect(menu.queryByRole('button', { name: /^(Fee|Name)$/ })).toBeNull()
+  expect(related.getByRole('button', { name: 'Fee', pressed: true })).toBeVisible()
+  expect(related.getByRole('button', { name: 'Name', pressed: false })).toBeVisible()
+  expect(related.queryByRole('button', { name: /^(manager|hidden)$/ })).toBeNull()
   expect(editor.groups[0].settings?.tracks.tables?.Track?.columns).toEqual(['title', 'artist.balance'])
 })
 
@@ -1305,12 +1415,15 @@ it('keeps linked fields available after hiding them in the same column menu', as
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
   const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
   await command('Visible fields')
-  await click('Artist · Fee')
+  await click('Artist.Fee')
   expect(editor.groups[0].settings?.tracks.tables?.Track).toMatchObject({
     columns: ['title', 'artist.hidden'], widths: settings.widths, expandedColumns: settings.columns,
   })
-  expect(screen.getByRole('button', { name: 'Artist · Fee', pressed: false })).toBeVisible()
-  await click('Artist · Fee')
+  expect(screen.queryByRole('button', { name: 'Artist.Fee' })).toBeNull()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Artist' }))
+  const related = within(await screen.findByRole('menu', { name: 'Artist' }))
+  await userEvent.click(await related.findByRole('button', { name: 'Fee', pressed: false }))
+  expect(screen.getByRole('button', { name: 'Artist.Fee', pressed: true })).toBeVisible()
   expect(editor.groups[0].settings?.tracks.tables?.Track).toMatchObject(settings)
 })
 
@@ -1320,36 +1433,34 @@ it('edits imported table columns independently and retains inaccessible paths, c
   const settings = {
     columns: ['title', 'artist.hidden', 'artist.balance'], widths: { title: 130, 'artist.hidden': 100, 'artist.balance': 150 },
     expandedColumns: ['artist.title', 'title'], expandedWidths: { 'artist.title': 310 },
-    filter: { field: 'title', op: 'eq', value: 'Debut' }, sort: [{ field: 'title', desc: true }],
+    totals: { title: 'count' as const }, filter: { field: 'title', op: 'eq', value: 'Debut' }, sort: [{ field: 'title', desc: true }],
   }
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
   const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
-  await command('Columns')
-  const compact = within(await screen.findByRole('dialog', { name: 'Columns' }))
+  await command('Visible fields')
+  const compact = within(await screen.findByRole('menu', { name: 'Visible fields' }))
   expect(compact.queryByText(/hidden/)).toBeNull()
-  await userEvent.click(compact.getByRole('button', { name: 'Column settings · Artist · Fee' }))
-  expect(compact.queryByRole('combobox', { name: 'Column total' })).toBeNull()
-  fill('Width in pixels', '240')
-  await userEvent.click(compact.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(compact.getByRole('button', { name: 'title', pressed: true }))
+  expect(compact.getByRole('button', { name: 'Artist.Fee', pressed: true })).toBeDisabled()
+  await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('menuitemcheckbox', { name: 'Expanded table' })).toBeNull()
   await userEvent.keyboard('{Escape}')
   const updated = editor.groups[0].settings?.tracks.tables?.Track
-  expect(updated).toEqual({ ...settings, widths: { ...settings.widths, 'artist.balance': 240 } })
+  expect(updated).toEqual({ ...settings, columns: ['artist.balance', 'artist.hidden'] })
   const change = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <RelationTableMenu dark={false} schema={tracks} csrfToken="csrf" expanded settings={updated} change={change} />
   </QueryClientProvider></I18nProvider>)
   await click('Related table options')
-  await command('Columns')
-  const expanded = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  await userEvent.click(expanded.getByRole('button', { name: 'Column settings · Artist · Name' }))
-  expect(expanded.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('310')
-  await userEvent.click(expanded.getByRole('button', { name: 'Reset column' }))
-  await userEvent.click(expanded.getByRole('checkbox', { name: 'Artist · Fee' }))
-  await userEvent.click(expanded.getByRole('button', { name: 'Apply' }))
+  await command('Visible fields')
+  const expanded = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(expanded.getByRole('button', { name: 'Artist.Name', pressed: true })).toBeVisible()
+  await userEvent.click(expanded.getByRole('menuitem', { name: 'Artist' }))
+  const related = within(await screen.findByRole('menu', { name: 'Artist' }))
+  expect(related.getByRole('button', { name: 'Name', pressed: true })).toBeVisible()
+  await userEvent.click(await related.findByRole('button', { name: 'Fee', pressed: false }))
   expect(change.mock.calls[0][0]).toEqual({
-    ...settings, widths: { ...settings.widths, 'artist.balance': 240 },
-    expandedColumns: ['artist.title', 'title', 'artist.balance'], expandedWidths: {},
+    ...updated, expandedColumns: ['artist.title', 'title', 'artist.balance'],
   })
 })
 
@@ -1391,14 +1502,12 @@ it.each(['denied', 'outdated'])('keeps imported widths when the related schema i
   setPlacement(widget, 'tracks', { relationView: 'table', tables: { Track: settings } })
   const editor = await editRelations([{ title: 'Music', groups: [widget] }], 0, 'many', ['Track'], 'tracks')
   await screen.findByText(/Some related fields could not be loaded/)
-  await command('Columns')
-  const columns = within(await screen.findByRole('dialog', { name: 'Columns' }))
+  await command('Visible fields')
+  const columns = within(await screen.findByRole('menu', { name: 'Visible fields' }))
   expect(columns.queryByText(/balance|Fee/)).toBeNull()
-  await userEvent.click(columns.getByRole('button', { name: 'Column settings · title' }))
-  fill('Width in pixels', '215')
-  await userEvent.click(columns.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(columns.getByRole('button', { name: 'Writer', pressed: false }))
   expect(editor.groups[0].settings?.tracks.tables?.Track).toEqual({
-    columns: settings.columns, widths: { 'artist.balance': 208, title: 215 }, expandedWidths: settings.widths,
+    ...settings, columns: [...settings.columns, 'writer'], expandedColumns: settings.columns,
   })
 })
 
@@ -1409,13 +1518,13 @@ it('limits ordinary to-many fields to tags or a list', async () => {
   expect((await screen.findAllByRole('menuitemradio')).map(item => item.textContent)).toEqual(['List', 'Tags'])
 })
 
-it('adds a separate table section and keeps columns and widths per target', async () => {
+it('adds a separate table section and keeps field choices per target', async () => {
   const target = { ...schema, object: 'Track', fields: {
     title: { ...field('title'), attributes: [{ key: 'title', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] },
     year: field('year'), hidden: { ...field('hidden'), settings: { presentation: { list: false } } },
   } }
   const fetch = vi.fn(async (url: string) => Response.json(url === '/api/web/records/Track/schema'
-    ? target : { ...schema, object: 'Recording', fields: { title: field('title') } }))
+    ? target : { ...schema, object: 'Recording', fields: { title: field('title'), code: field('code') } }))
   vi.stubGlobal('fetch', fetch)
   const existing = { ...blank(0), rows: [['tracks']] }
   setPlacement(existing, 'tracks', { title: 'Featured', relationView: 'tags' })
@@ -1425,32 +1534,24 @@ it('adds a separate table section and keeps columns and widths per target', asyn
   await editor.openField()
   expect(screen.queryByRole('menuitem', { name: 'Show related records as' })).toBeNull()
   await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' }))
-  await command('Columns')
-  const settings = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  expect(settings.queryByRole('checkbox', { name: 'hidden' })).toBeNull()
-  await userEvent.click(settings.getByRole('checkbox', { name: 'year' }))
-  await userEvent.click(settings.getByRole('button', { name: 'Column settings · title' }))
-  expect(settings.queryByRole('combobox', { name: /Pin column|Row height/ })).toBeNull()
-  await userEvent.click(settings.getByRole('combobox', { name: 'Column total' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Filled values' }))
-  fill('Width in pixels', '39')
-  expect(settings.getByRole('button', { name: 'Apply' })).toBeDisabled()
-  fill('Width in pixels', '211')
-  await userEvent.click(settings.getByRole('button', { name: 'Apply' }))
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Related object' }))
+  await command('Visible fields')
+  const settings = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(settings.queryByRole('button', { name: 'hidden' })).toBeNull()
+  await userEvent.click(settings.getByRole('button', { name: 'year', pressed: true }))
+  await userEvent.keyboard('{Escape}')
+  await command('Related object')
   await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Recording' }))
-  await command('Columns')
-  const second = within(await screen.findByRole('dialog', { name: 'Columns' }))
-  await userEvent.click(second.getByRole('button', { name: 'Column settings · title' }))
-  expect(second.getByRole('textbox', { name: 'Width in pixels' })).toHaveValue('')
-  fill('Width in pixels', '123')
-  await userEvent.click(second.getByRole('button', { name: 'Apply' }))
+  await command('Visible fields')
+  const second = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(second.queryByRole('button', { name: 'year' })).toBeNull()
+  await userEvent.click(second.getByRole('button', { name: 'title', pressed: true }))
+  await userEvent.keyboard('{Escape}')
   expect(screen.getByRole('menuitemcheckbox', { name: 'Allow adding records' })).not.toBeChecked()
   const { groups } = editor
   expect(groups[0]).toEqual(existing)
   expect(groups[2]).toMatchObject({ section: 2, widget: 'relations', hideTitle: true, rows: [['tracks']], settings: { tracks: {
     relationView: 'table', allowAdd: false, tables: {
-      Track: { columns: ['title'], widths: { title: 211 }, totals: { title: 'count' } }, Recording: { columns: ['title'], widths: { title: 123 } },
+      Track: { columns: ['title'] }, Recording: { columns: ['code'] },
     },
   } } })
 })
@@ -1467,8 +1568,9 @@ it('keeps the existing relation placement independent and retries loading table 
   await userEvent.click(choices.getByRole('button', { name: 'tracks' }))
   await editor.openField()
   await command('Retry')
-  await command('Columns')
-  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('button', { name: 'Cancel' }))
+  await command('Visible fields')
+  expect((await screen.findByRole('menu', { name: 'Visible fields' }))).toBeVisible()
+  await userEvent.keyboard('{Escape}')
   const { groups } = editor
   expect(groups[0]).toEqual(existing)
   expect(groups[1]).toMatchObject({ section: 1, rows: [['tracks']], settings: { tracks: { relationView: 'table' } } })
@@ -1480,7 +1582,7 @@ it('uses the empty placeholder on a new tab for its first table section', async 
   const editor = await editRelations([{ title: 'Music', groups: [{ ...blank(0), rows: [[]] }] }], 0, 'many', ['Track'])
   await click('tracks')
   await editor.openField()
-  await screen.findByRole('menuitem', { name: 'Columns' })
+  await screen.findByRole('menuitem', { name: 'Visible fields' })
   const { groups } = editor
   expect(groups).toHaveLength(1)
   expect(groups[0]).toMatchObject({ section: 0, widget: 'relations', hideTitle: true, rows: [['tracks']] })

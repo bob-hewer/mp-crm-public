@@ -19,8 +19,9 @@ import { canEditInput, RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
+import { useRelatedFields } from './useRelationColumns'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, priorityKey, taskRequests, type Layout,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -47,12 +48,13 @@ import { CardActionWidget } from './CardActionWidget'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
 
-type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts'> & {
+type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview'> & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
   row: RecordProjection; admin: boolean; version?: number; writable: boolean
   issues: RecordRequestError['issues']; editing: boolean; configure: (active: boolean) => void
   onLayoutChange?: (dirty: boolean) => void
+  onRelatedFieldsChange?: (selection: string) => void
   timingFields?: ReadonlySet<string>
   tasksEnabled?: boolean
   historyEnabled?: boolean
@@ -69,13 +71,13 @@ function activityWidget(widget: string) {
 export function CardLayout(props: Props) {
   const session = useLayoutSession(props)
   const counts = useActivityCounts(props)
-  const { dark, schema, csrfToken, admin, editing: mode, configure, row, version, writable, issues } = props
+  const { dark, schema: local, csrfToken, admin, editing: mode, configure, row, version, writable, issues, onRelatedFieldsChange } = props
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
   const { t: pipeline } = usePipelineLabels(dark)
   const display = useFieldDisplay()
   const creation = useMemberCreation(props)
-  const [lastTab, rememberTab] = useWorkspaceState('card.tab.' + schema.object,
+  const [lastTab, rememberTab] = useWorkspaceState('card.tab.' + local.object,
     z.object({ record: z.string(), tab: z.string() }).optional(), undefined)
   const [previewTab, previewPage] = useState<string>()
   const active = mode ? previewTab : lastTab?.record === row.id ? lastTab.tab : undefined
@@ -95,37 +97,46 @@ export function CardLayout(props: Props) {
   const hover = useFieldHover(canvas, !!dragging)
   const moved = useRef<string | undefined>(undefined)
   const variant = version ? 'compact' : 'create'
-  const task = schema.object === 'Task' && !!version
+  const task = local.object === 'Task' && !!version
   const contexts = useTaskContexts(csrfToken, row.id, task ? version : undefined, mode)
-  const contextPages = useCardDisplay(task ? [row.id, schema.revision] : undefined,
+  const contextPages = useCardDisplay(task ? [row.id, local.revision] : undefined,
     contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
   const template = task ? contextPages?.[0].templates?.compact : undefined
-  const { queryKey, queryFn } = layoutQuery(schema, variant, template)
+  const { queryKey, queryFn } = layoutQuery(local, variant, template)
   const current = useQuery({
     ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending,
     refetchOnWindowFocus: !mode, refetchOnReconnect: !mode, refetchOnMount: !mode,
   })
   const selectedTemplate = current.data?.template
-  const path = layoutPath(schema, variant, selectedTemplate)
+  const path = layoutPath(local, variant, selectedTemplate)
   const [widgetColumns, setWidgetColumns] = useWorkspaceState('card.columns.' + path,
     z.object({ version: z.number(), fields: z.record(z.string(), z.string().array().min(1)) }).optional(), undefined)
   // Prepare the same geometry for both modes. Opening the editor should
   // only add controls, even for imported rows and narrow card panels.
   const sourceLayout = useMemo(() => {
-    const source = current.data?.layout ?? describeLayout(schema)
+    const source = current.data?.layout ?? describeLayout(local)
     const main = hasMainBlock(source)
-    return normalizeLinearBlocks(prepareLayout(source, main, schema), main, schema)
-  }, [current.data?.layout, schema])
+    return normalizeLinearBlocks(prepareLayout(source, main, local), main, local)
+  }, [current.data?.layout, local])
   const draft = session.draft(path)
   const copy = useMemo(() => {
     if (!mode || !admin || !current.data?.layout) return
-    if (draft) return draft.revision === schema.revision ? draft : undefined
+    if (draft) return draft.revision === local.revision ? draft : undefined
     const main = hasMainBlock(sourceLayout)
     const layout = structuredClone(sourceLayout)
     // Keep the primary group pinned when a tab gets a name or a sibling.
     if (main) layout[0].sections ??= sections(layout[0])
     return { layout, version: current.data.version }
-  }, [admin, mode, current.data, draft, schema.revision, sourceLayout])
+  }, [admin, mode, current.data, draft, local.revision, sourceLayout])
+  const layout = copy?.layout ?? sourceLayout
+  const paths = useMemo(() => layoutFields(layout).filter(key => key.includes('.')).sort(), [layout])
+  const related = useRelatedFields(local, paths)
+  const { schema } = related
+  // Share one display projection across tabs. A missing target must not
+  // invalidate an otherwise usable card or become a write dependency.
+  const selectedPaths = paths.filter(key => Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], variant))
+  const selection = selectedPaths.join(',')
+  useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
   const editing = !!copy
   useLayoutEffect(() => {
     if (!editing) setDragging(undefined)
@@ -151,7 +162,7 @@ export function CardLayout(props: Props) {
   function visible(name: string) {
     if (name === selector || name === primary?.field) return false
     const field = schema.fields[name]
-    return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
+    return field && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
   }
   const errors = issues.length ? Object.keys(schema.fields).filter(name => visible(name) &&
     fieldFeedback(issues, { object: row.object, id: row.id, field: name,
@@ -185,7 +196,6 @@ export function CardLayout(props: Props) {
   if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
   if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const layout = copy?.layout ?? sourceLayout
   const card = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
   const showThread = !!version && (discussionDenied !== row.id || !!props.focusComments)
   const pages = layoutTabs(layout, activityTabs, {
@@ -369,6 +379,21 @@ export function CardLayout(props: Props) {
   const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
+  // Candidate queries select logical fields, but a compound field returns
+  // separate attributes. Project only the ones placed on this card.
+  function candidatePreview(name: string) {
+    if (!Object.hasOwn(related.titles, name)) return
+    const title = related.titles[name]
+    const paths = selectedPaths.filter(path => path.startsWith(name + '.'))
+    if (!paths.length) return
+    const fields = [...new Set([title, ...paths.map(path => path.slice(name.length + 1))])]
+    if (fields.length > 1000) return
+    const attributes = paths.flatMap(path => {
+      const field = schema.fields[path]
+      return field.multiple ? [path] : field.attributes.map(attr => attr.key)
+    })
+    return { title, fields, attributes: attributes.map(key => key.slice(name.length + 1)) }
+  }
   function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
     slot?: 'main' | 'tags' | 'editor' | 'checklist', heading?: RecordInputProps['relationSection']) {
     const group = cell && layout[cell.tab].groups[cell.group]
@@ -389,10 +414,13 @@ export function CardLayout(props: Props) {
     const dedicatedTable = cell && group && options?.relationView === 'table' &&
       sectionKind(layout[cell.tab], group.section ?? 0) === 'table'
     const placement = cell && slot !== 'editor' && group && !dedicatedTable ? { tab: cell.tab, group: cell.group, row: cell.row, field: name } : undefined
+    const configurable = editing && placement && group && eligible(schema, group, name)
     return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
       className={'relative min-w-0 ' + (dimensions ? '@min-[480px]/widget:col-[span_var(--tile-units)] ' : '') +
         (dedicatedTable ? 'w-full ' : '') +
-        (editing && placement && !dragging ? 'group/placement cursor-grab [&_label]:cursor-text [&_dt>span]:cursor-text' : '')} style={style}>
+        (configurable && !relationBlock(group) && !dragging
+          ? 'group/placement cursor-grab hover:rounded-md hover:outline hover:-outline-offset-1 hover:outline-accent/70 [&_label]:cursor-text [&_dt>span]:cursor-text'
+          : '')} style={style}>
       <LayoutFieldContent id={placement && placementId(placement)} linear={linear}>
         {asLine => <CardFieldSlot layout={!cell && !slot ? 'title' : asLine ? 'linear' : 'tile'}>
           <FieldSet copy={copyLabels}>
@@ -402,6 +430,7 @@ export function CardLayout(props: Props) {
               relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
               tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
               relationScope={mode ? undefined : scope}
+              candidatePreview={field.relation === 'one' ? candidatePreview(name) : undefined}
               onTableChange={editing && copy && cell && options?.relationView === 'table' ? (target, settings) => {
                 const next = structuredClone(layout)
                 setPlacement(next[cell.tab].groups[cell.group], name, {
@@ -417,7 +446,7 @@ export function CardLayout(props: Props) {
           </FieldSet>
         </CardFieldSlot>}
       </LayoutFieldContent>
-      {editing && copy && placement && group && eligible(schema, group, name) && <>
+      {configurable && <>
         <LayoutFieldActions dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
           layout={layout} caption={label(name, field)} apply={next => apply(next, index)} />
         {!relationBlock(group) && <LayoutLayer dark={dark} caption={label(name, field)} linearGrip={linear}
@@ -525,12 +554,12 @@ export function CardLayout(props: Props) {
   const columns = !editing && widgetColumns?.version === layoutVersion ? widgetColumns.fields : {}
   function analyticsTable(g: number) {
     const widget = tab.groups[g].analytics
-    if (widget?.kind !== 'table' || !Object.hasOwn(columns, widget.id)) return widget
+    if (!widget || widget.kind !== 'table' && widget.kind !== 'list' || !Object.hasOwn(columns, widget.id)) return widget
     return { ...widget, fields: columns[widget.id] }
   }
   function analyticsMenu(g: number) {
     const widget = analyticsTable(g)
-    if (editing || !version || widget?.kind !== 'table') return
+    if (editing || !version || !widget || widget.kind !== 'table' && widget.kind !== 'list') return
     return <AnalyticsTableMenu dark={dark} widget={widget}
       change={fields => setWidgetColumns({ version: layoutVersion, fields: { ...columns, [widget.id]: fields } })} />
   }
@@ -601,6 +630,10 @@ export function CardLayout(props: Props) {
   return <div ref={canvas} className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
     style={{ '--spacing-control-md': metrics.rowHeight + 'px' } as CSSProperties}>
     {!current.data.layout && <Alert dark={dark} tone="warning" title={t('invalidLayout')} />}
+    {related.failed && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
+      <ButtonControl appearance={action} label={t('retry')} onClick={related.retry} />
+    </div>}
     {!!preferences?.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(preferences.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void preferences.reload()} />

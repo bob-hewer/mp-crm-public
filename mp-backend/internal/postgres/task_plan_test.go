@@ -157,6 +157,11 @@ func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 		projected.Items[0].Values["boardName"] != "Sprint board" || projected.Items[0].Values["start"] != nil {
 		t.Fatal("unexpected board projection", projected, err)
 	}
+	related, err := repo.TaskWorkspace(ctx, p, tasks.Query{Scope: "all", BoardID: board.ID, Fields: []string{}, RelatedFields: []string{"list.name"}})
+	if err != nil || len(related.Items) != 1 || related.Items[0].RelatedValues["list.name"] != "Sprint" ||
+		len(related.Items[0].Values) != 0 || len(related.Items[0].RelationAccess) != 0 {
+		t.Fatal("expected only the selected list name", related, err)
+	}
 	project, err := repo.Query(ctx, p, "Task", records.Query{ID: active.ID, Fields: []string{"name"}})
 	if err != nil || len(project.Items) != 1 || len(project.Items[0].Values) != 1 || project.Items[0].Values["name"] != "Today" {
 		t.Fatal("expected only the selected task's title", project, err)
@@ -168,7 +173,8 @@ func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	private, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", BoardID: board.ID, Fields: []string{"name"}, IncludeTotal: true})
+	private, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", BoardID: board.ID, Fields: []string{"name"},
+		RelatedFields: []string{"list.name"}, IncludeTotal: true})
 	if err != nil || private.Total == nil || *private.Total != 0 || len(private.Items) > 0 {
 		t.Fatal("private task exposed in board selection", private, err)
 	}

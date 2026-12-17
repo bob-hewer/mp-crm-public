@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import type { usePersonalDocument } from './record-view-settings'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, layoutFields, parseLayout, priorityKey, recordSchema,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, layoutDependencies, layoutFields, parseLayout, priorityKey, recordSchema,
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
 
@@ -41,7 +41,7 @@ async function readLayout(schema: Schema, variant: Variant, signal: AbortSignal,
       projection.revision !== schema.revision) throw new RecordRequestError(409)
     const parsed = parseLayout(layout.content, layout.fields, projection, 'read')
     if (parsed) separateRelationTables(parsed)
-    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutFields(parsed), schema), template }
+    return { version: layout.version, layout: parsed && parseLayout(parsed, layoutDependencies(parsed), schema), template }
   } catch (reason) {
     if (reason instanceof RecordRequestError && reason.status === 404) {
       if (template) return readLayout(schema, variant, signal)
@@ -379,8 +379,7 @@ export function swapFields(layout: Layout, from: FieldLocation, to: FieldLocatio
 }
 
 export function publishable(layout: Layout, schema: Schema) {
-  const fields = layoutFields(layout)
-  return fields.length <= 1000 && !!parseLayout(layout, fields, schema)
+  return layoutFields(layout).length <= 1000 && !!parseLayout(layout, layoutDependencies(layout), schema)
 }
 
 // Imported tile widths may exceed the current grid. Reserve one unit per neighbour.

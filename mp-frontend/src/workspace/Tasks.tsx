@@ -16,7 +16,9 @@ import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runti
 import type { CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
+import { displayProjection } from './display-path'
 import { listProjection } from './list-model'
+import { useRelatedFields } from './useRelationColumns'
 import type { WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
 import { usePersonalDocument, useViewSettings, type WorkspacePreferences } from './record-view-settings'
@@ -103,21 +105,24 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const available = choices.filter(option => option.enabled && !active.includes(option.id))
   const timeline = selected === 'gantt' || selected === 'planning'
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
-  const fields = useMemo(() => {
-    if (!descriptor) return
+  const slots = listSettings.listFields
+  const related = useRelatedFields(descriptor, selected === 'list' && slots ? [...slots.top, ...slots.bottom] : [])
+  const listSchema = related.schema
+  const projection = useMemo(() => {
+    if (!listSchema) return
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
-      [...listProjection(descriptor, listSettings), 'name', 'list', 'assignee', 'status', 'parentTask', 'position']
-    return [...new Set(keys.filter(key => descriptor.fields[key]))]
-  }, [descriptor, timeline, selected, listSettings])
-  const editor = useTaskEditor({ dark, csrfToken, fields })
+      [...listProjection(listSchema, listSettings), 'name', 'list', 'assignee', 'status', 'parentTask', 'position']
+    return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))])
+  }, [listSchema, timeline, selected, listSettings])
+  const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, fields, timeline], initialPageParam: 0,
-    enabled: (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending,
+    ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline], initialPageParam: 0,
+    enabled: (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading,
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
-      const body = { ...selection, ...dates, fields, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
+      const body = { ...selection, ...dates, ...projection, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
       return page
@@ -251,7 +256,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
             { id: 'hierarchy', label: text(hierarchical ? 'flat' : 'hierarchy'), icon: hierarchical ? <IconList /> : <IconListTree />,
               onClick: () => setHierarchical(value => !value) },
             { id: 'layout', label: t(nextLayout), onClick: () => personal.update('list', { layout: nextLayout }) },
-            { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor, onClick: () => showListSettings(true) },
+            { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor || related.loading, onClick: () => showListSettings(true) },
             { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
           ]} />} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} active={selected === id} value={id} name={label} icon={icon}
@@ -270,7 +275,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
     </div>}
-    {listOpen && descriptor && <ListSettings dark={dark} schema={descriptor} settings={listSettings}
+    {listOpen && listSchema && <ListSettings dark={dark} schema={listSchema} settings={listSettings}
       close={() => showListSettings(false)} apply={patch => {
         personal.update('list', patch)
         showListSettings(false)
@@ -307,6 +312,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     </Tabs.Panel>}
     <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
       {plan.feedback}
+      {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {loadState ?? <>
         <RecordList {...listProps} onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')} data={rows} rowId={row => row.id}>
           {(row, branch) => {
@@ -316,7 +322,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
               : rights.some(page => page.isFetching) ? 'checking' : 'denied'
             const menu = text('actions') + ' · ' + title(row)
             return <>
-              <ListLine row={row} schema={descriptor} dark={dark} layout={layout} fields={listSettings.listFields}
+              <ListLine row={row} schema={listSchema} dark={dark} layout={layout} fields={listSettings.listFields}
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
                 title={title(row)} branch={branch} completion={taskLineCompletion(descriptor, row, grant, {
                   dark, text, busy: plan.busy || editor.busy, show: editor.show,

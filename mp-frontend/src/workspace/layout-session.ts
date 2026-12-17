@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { publication, publishable, type WorkingCopy } from './card-layout-model'
 import { quiet } from './runtime'
-import { layoutFields, parseLayout, type Schema } from './schema'
+import { layoutDependencies, parseLayout, type Schema } from './schema'
 
 type Edit = WorkingCopy & {
   queryKey: string[]
@@ -25,7 +25,7 @@ type Options = {
 export async function publishLayout(client: QueryClient, schema: Schema, csrfToken: string, path: string, edit: Edit) {
   const { queryKey, template, revision, version } = edit
   if (revision !== schema.revision) throw new RecordRequestError(409)
-  const fields = layoutFields(edit.layout)
+  const fields = layoutDependencies(edit.layout)
   const content = parseLayout(edit.layout, fields, schema)
   if (!content) throw new Error('Invalid layout')
   await client.cancelQueries({ queryKey })

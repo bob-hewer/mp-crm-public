@@ -185,6 +185,41 @@ it('applies the personal width and hides move affordances from readers while kee
   expect(screen.queryByRole('group', { name: /Move/ })).toBeNull()
 })
 
+const withParent = { ...schema, fields: { ...schema.fields, parent: {
+  ...common, type: 'relation', relation: 'one', targets: ['Deal'], settings: { label: 'Parent' },
+  attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }],
+} } }
+
+it('projects only readable related display fields on board cards without making them local fields', async () => {
+  const options = { groupBy: 'phase', hidden: ['done', null], extra: ['parent.name', 'parent.missing'] }
+  const item = { ...row, relatedValues: { 'parent.name': 'Parent deal' } }
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [item], total: 1 }] }), { schema: withParent, options })
+  expect(await screen.findByText('Parent deal')).toBeVisible()
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query).toMatchObject({
+    fields: ['name', 'phase'], relatedFields: ['parent.name'],
+  })
+})
+
+it('chooses a related board field in the same picker as local fields', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn()
+  mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }), {
+    schema: withParent, options: { groupBy: 'phase', hidden: ['done', null], extra: ['parent'] },
+    settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
+  })
+  await user.click(await screen.findByRole('button', { name: 'Visible fields' }))
+  await user.click(await screen.findByRole('button', { name: 'Parent', pressed: true }))
+  await user.click(screen.getByRole('button', { name: 'Parent', expanded: false }))
+  const related = await screen.findByRole('menu', { name: 'Parent' })
+  await user.click(await within(related).findByRole('button', { name: 'name', pressed: false }))
+  expect(within(related).getByRole('button', { name: 'name', pressed: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: 'Parent.name', pressed: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+  expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ extra: ['parent.name'] }))
+})
+
 it('restores personal lanes by option key, drops inaccessible fields, and retains server order', async () => {
   const order = [{ field: 'name', desc: true }]
   const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }),

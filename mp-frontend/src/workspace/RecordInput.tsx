@@ -1,5 +1,6 @@
 import { Fragment } from 'react'
 import type { RecordProjection, RecordValues } from '../records'
+import type { RelationPreview } from '../relations'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import type { SectionDisclosure, SectionEdit } from '../ui/card/CardSection'
 import { checklist } from '../ui/checklist-value'
@@ -16,6 +17,7 @@ import { RecordRelation } from './RecordRelation'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
 import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
+import { displayValues } from './display-path'
 import { fieldVisible, label, type FieldInfo, type Placement, type RelationTable, type Schema } from './schema'
 
 export type RecordInputProps = {
@@ -40,6 +42,8 @@ export type RecordInputProps = {
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void
   candidateSource?: { object: string; id: string; draftRevision: number }
+  candidatePreview?: { title: string; fields: string[]; attributes: string[] }
+  onDraftPreview?: (attribute: string, preview: RelationPreview) => void
   candidateIds?: ReadonlySet<string>
   onChange?: (values: RecordValues) => void
   onInvalid?: (name: string, issue?: string) => void
@@ -94,13 +98,14 @@ export function RecordInput(props: RecordInputProps) {
   const vertical = !admin && (files || collectionTypes.has(kind) || kind === 'long_text' || kind === 'rich_text' ||
     table || props.relationView === 'rows' && ['many', 'parents'].includes(field.relation ?? ''))
   function readOnly() {
-    const text = display(field, row.values, name)
+    const values = displayValues(row, name)
+    const text = display(field, values, name)
     if (description) return <div data-description-text="" data-scroll-member-y="" className="min-h-(--description-min) max-h-(--description-limit) overflow-y-auto">
       <CrmValue {...shared} value={text} />
     </div>
     if (kind === 'url') return <CrmValue {...shared} value={urlLink(text) ?? text} copyText={text} />
-    const raw = row.values[name]
-    const contact = kind === 'contact' && readContact(field, row.values)
+    const raw = values[name]
+    const contact = kind === 'contact' && readContact(field, values)
     const items = contact ? [contact] : kind === 'multi_contact' ? contactList.safeParse(raw).data
       : kind === 'multi_url' && Array.isArray(raw) ? raw.flatMap(value =>
         typeof value === 'string' && displayUrl(value) ? [{ kind: 'url' as const, label: '', value }] : []) : undefined
@@ -117,6 +122,9 @@ export function RecordInput(props: RecordInputProps) {
     }
     return <CrmValue {...shared} value={text} />
   }
+  // A related projection carries display values only. In particular it
+  // cannot open a file control bound to the source record's identity.
+  if (name.includes('.')) return readOnly()
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
     {files || tags || relation || ((editable || readableControl) && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required} disabled={readableControl && !editable}>

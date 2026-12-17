@@ -1,3 +1,4 @@
+import { displayProjection, displayValues } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -85,7 +86,7 @@ type Source = Screen & Appearance & {
 type Props = Source & { display: ReturnType<typeof useFieldDisplay> }
 
 function value({ schema, display }: Props, row: RecordRow, field: string) {
-  return row.ruleStates?.[field]?.visible === false ? '' : display(schema.fields[field], row.values, field)
+  return row.ruleStates?.[field]?.visible === false ? '' : display(schema.fields[field], displayValues(row, field), field)
 }
 
 function headline(props: Props, row: RecordRow) {
@@ -248,7 +249,7 @@ function Page(props: Props) {
   // Live visibility rules are evaluated only for projected fields. The image
   // receipt itself never appears among the text values of the gallery card.
   const extra = parent ?? preview?.field
-  const query = { ...criteria, fields: extra && !fields.includes(extra) ? [...fields, extra] : fields,
+  const query = { ...criteria, ...displayProjection(extra && !fields.includes(extra) ? [...fields, extra] : fields),
     sort: order, limit: 50, includeAvatar: preview?.mode === 'avatar', includeCover: preview?.mode === 'cover' }
   const { initialPages, onPagesChange } = usePageMemory(props)
   // Keep the list subscription until the gallery's image projection is known.

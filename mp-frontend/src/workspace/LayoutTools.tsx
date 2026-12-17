@@ -17,7 +17,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { MoreButton } from '../ui/MoreButton'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { VisibleFields } from '../ui/VisibleFields'
+import { titleKey } from './board-model'
 import {
   acceptsWidget, blank, eligible, layoutTitle, move, placeField, removePlacement, removeSection,
   sectionFields, sectionGroups, sections, setPlacement, transferWidget, type FieldLocation, type Location,
@@ -27,7 +27,7 @@ import { addRelationSection, appendSection, availableRelations, removeRelationSe
 import type { CardAnalytics } from './dashboard-source'
 import { WidgetSettings } from './DashboardSettings'
 import { Filter } from './Filter'
-import { ColumnSettings, SortDialog, VisibleColumns } from './RecordListDialogs'
+import { RelatedVisibleFields, SortDialog, VisibleColumns } from './RecordListDialogs'
 import { descriptionKey, label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 import { setRelationColumns, useRelationColumns, type RelationPreference } from './useRelationColumns'
@@ -97,8 +97,9 @@ function AnalyticsColumns({ dark, widget, change }: WidgetColumnProps) {
   const source = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), refetchOnMount: false })
   if (source.isError) return <Menu.Item className={row} onClick={() => void source.refetch()} closeOnClick={false}>{t('retry')}</Menu.Item>
   if (!source.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  const title = titleKey(source.data)
   return <VisibleColumns dark={dark} schema={source.data} available={listFields(source.data)}
-    fields={widget.fields ?? []} change={change} />
+    fields={widget.fields?.length ? widget.fields : title ? [title] : []} change={change} />
 }
 
 export function AnalyticsTableMenu(props: WidgetColumnProps) {
@@ -117,21 +118,14 @@ type ColumnOptionsProps = Screen & {
 
 function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, change }: ColumnOptionsProps) {
   const { t } = useLabels(dark)
-  const [editing, configure] = useState<'columns' | 'filter' | 'sort'>()
-  const [include, chooseLink] = useState('')
-  const [initial] = useState(() => expanded ? settings?.expandedColumns ?? settings?.columns : settings?.columns)
-  const columns = useRelationColumns(schema, settings, expanded, include, initial)
+  const [editing, configure] = useState<'filter' | 'sort'>()
+  const columns = useRelationColumns(schema, settings, expanded)
   const close = () => configure(undefined)
   if (!columns || columns.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   const source = { ...schema, fields: columns.fields }
   return <>
     <VisibleColumns dark={dark} schema={source} fields={columns.columns} available={columns.available}
       disabled={!columns.available.length} change={fields => change(setRelationColumns(settings, expanded, columns, fields))} />
-    <Menu.Item className={row} disabled={!columns.available.length} closeOnClick={false}
-      onClick={() => configure('columns')}>{t(columns.available.length ? 'columns' : 'noFields')}</Menu.Item>
-    {!!columns.links.length && <Options title={t('relatedColumnSource')} items={['$local', ...columns.links]}
-      value={columns.links.includes(include) ? include : '$local'}
-      display={key => key === '$local' ? t('localColumns') : label(key, columns.fields[key])} change={chooseLink} />}
     {columns.failed && <>
       <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
       <Menu.Item className={row} closeOnClick={false} onClick={columns.retry}>{t('retry')}</Menu.Item>
@@ -148,14 +142,6 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
         available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
         close={close} apply={sort => { change({ ...settings, sort: sort && [...sort] }); close() }} />}
     </>}
-    {editing === 'columns' && <ColumnSettings dark={dark} csrfToken={csrfToken} schema={source}
-      available={columns.available} fields={columns.columns} relatedTable canEditTotals={!personal}
-      settings={personal ? {} : { totals: settings?.totals }} close={close}
-      styles={Object.fromEntries(Object.entries(columns.widths).map(([key, width]) => [key, { width }]))}
-      apply={(fields, styles, patch) => {
-        change(setRelationColumns(settings, expanded, columns, fields, styles, patch.totals), true)
-        close()
-      }} />}
   </>
 }
 
@@ -435,9 +421,10 @@ export function LayoutTools(props: LayoutToolsProps) {
       <Menu.Portal container={portal}>
         <Menu.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-30">
           <Menu.Popup aria-label={caption} data-layout-tools={kind} className={surface}>
-            {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <VisibleFields inMenu dark={dark} label={t('visibleFields')}
-              searchLabel={t('findField')} emptyLabel={t('noFields')}
-              items={Object.keys(schema.fields).filter(key => eligible(schema, fieldSource, key) &&
+            {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <RelatedVisibleFields dark={dark}
+              schema={schema} exclude={wide ? placed : undefined} localOnly={fieldSource.widget === 'relations'}
+              allowRelated={(source, key) => eligible(source, fieldSource, key)}
+              items={[...new Set([...shown, ...Object.keys(schema.fields)])].filter(key => eligible(schema, fieldSource, key) &&
                 (shown.has(key) || !placed.has(key) || !wide)).map(key => ({
                 key, label: label(key, schema.fields[key]), visible: shown.has(key),
               }))}
@@ -469,7 +456,7 @@ export function LayoutTools(props: LayoutToolsProps) {
             </Submenu>}
             {table && <RelationOptions {...props} name={table} widget={widget} linear={false}
               change={settings => edit((_, __, item) => setPlacement(item, table, settings))} />}
-            {(special === 'analytics' || kind === 'widget') && widget.analytics?.kind === 'table' &&
+            {(special === 'analytics' || kind === 'widget') && (widget.analytics?.kind === 'table' || widget.analytics?.kind === 'list') &&
               <AnalyticsColumns dark={dark} widget={widget.analytics}
                 change={fields => edit((_, __, item) => { item.analytics!.fields = fields })} />}
             {special === 'analytics' && <Menu.Item className={row} onClick={() => configure('edit')}>{t('analyticsEdit')}</Menu.Item>}

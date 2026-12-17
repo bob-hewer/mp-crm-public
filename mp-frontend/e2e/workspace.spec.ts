@@ -466,9 +466,9 @@ test('a dedicated comment column keeps the composer below the thread until the l
   await expect(toggle).toHaveCount(0)
   const heading = thread.getByRole('heading', { name: 'Comments', exact: true })
   await expect(heading).toBeVisible()
-  const surface = await thread.evaluate(element => getComputedStyle(element).backgroundColor)
-  await expect(heading).toHaveCSS('background-color', surface)
-  await expect(thread.locator('[data-thread=column] > [data-open]')).not.toHaveCSS('background-color', surface)
+  const background = await thread.locator('[data-thread=column] > [data-open]').evaluate(element => getComputedStyle(element).backgroundColor)
+  await expect(heading).toHaveCSS('background-color', background)
+  await expect(thread.locator('form')).not.toHaveCSS('background-color', background)
   const empty = thread.getByText('No comments yet')
   const form = thread.locator('form')
   const articles = thread.getByRole('article')
@@ -582,6 +582,59 @@ test('the card snaps across three widths and remembers the chosen columns withou
   await check(3)
   await dragTo(660, 1)
   await check(1)
+})
+
+test('the card field picker publishes a related placement and reads its live value after reopening', async ({ page }) => {
+  const model = { ...schema, fields: { ...fields, buyer: { type: 'relation', relation: 'one', multiple: false,
+    create: true, update: true, targets: ['Buyer'], settings: { label: 'Buyer' },
+    attributes: [{ key: 'buyerId', kind: 'uuid', role: 'id', sortable: false }] } } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Buyer/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Buyer', fields: { name: fields.name, city: { ...fields.name, settings: { label: 'City' },
+      attributes: [{ key: 'cityValue', kind: 'text', role: 'value', sortable: false }] } },
+  } }))
+  let saved: object | undefined
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    if (route.request().method() === 'GET') return saved
+      ? route.fulfill({ json: { layout: saved, schema: model } }) : route.fulfill({ status: 404 })
+    const body = route.request().postDataJSON()
+    expect(body.fields).toEqual(['stage', 'buyer'])
+    expect(body.content[0].groups[0].rows).toContainEqual(['buyer.city'])
+    saved = { ...body, version: 1 }
+    return route.fulfill({ json: saved })
+  })
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      const linked = query.relatedFields?.includes('buyer.city')
+      const row = { id, version: 1, values: { name: 'First', stage: 'new', buyerId: '439d64f1-2432-4453-a3ba-911d5c9ca0cd' },
+        relationAccess: { buyer: { canOpen: true } }, relatedValues: linked ? { 'buyer.cityValue': 'London' } : undefined }
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const city = card.locator('[data-placement="buyer.city"]')
+  await editLayout(page)
+  await card.getByRole('button', { name: 'Main block' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const menu = page.locator('[data-visible-fields]')
+  await menu.getByRole('menuitem', { name: 'Buyer' }).hover()
+  const related = page.getByRole('menu', { name: 'Buyer' })
+  await related.getByRole('button', { name: 'City', pressed: false }).click()
+  await expect(related.getByRole('button', { name: 'City', pressed: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu.getByRole('button', { name: 'Buyer.City', pressed: true })).toBeVisible()
+  await expect(city).toContainText('London')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await finishLayout(page)
+  await page.reload()
+  await expect(city).toContainText('London')
+  await expect(city.getByRole('textbox')).toHaveCount(0)
 })
 
 test('card header keeps the open panel in place when a draft becomes a record', async ({ page }) => {
@@ -989,24 +1042,29 @@ test('imported table defaults and creation form use the current schema', async (
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-  await page.getByRole('menuitem', { name: 'Column settings' }).click()
-  const columns = page.getByRole('dialog', { name: 'Columns' })
-  await columns.getByRole('checkbox', { name: 'Stage' }).click()
-  await columns.getByRole('button', { name: 'Move up · Stage' }).click()
-  await columns.getByRole('button', { name: 'Column settings · Stage' }).click()
-  await columns.getByRole('textbox', { name: 'Width in pixels' }).fill('329')
-  await columns.getByRole('button', { name: 'Apply' }).click()
+  const picker = page.locator('[data-visible-fields]')
+  await picker.getByRole('button', { name: 'Stage', pressed: false }).click()
+  await expect(picker.getByRole('button', { name: 'Stage', pressed: true })).toBeVisible()
+  await expect(picker.getByText('Column settings')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  const stage = page.getByRole('columnheader', { name: /Stage/ })
+  await stage.getByRole('button', { name: 'Stage', exact: true }).press('Alt+ArrowLeft')
   await expect.poll(() => snapshot.personal.revision).toBe(3)
+  const grip = stage.getByRole('separator')
+  const width = Number(await grip.getAttribute('aria-valuenow')) + 10
+  await grip.press('ArrowRight')
+  await expect.poll(() => snapshot.personal.revision).toBe(4)
   expect(snapshot.workspace.values).toEqual({ cardWidth: 720, 'recordViews.Order': { tabs: {
     table: { ...table, visibleFields: ['name', 'stage'] },
   } } })
   expect(snapshot.personal.values).toEqual({ 'recordViews.Order': { tabs: { table: mine },
-    columnLayouts: { table: [{ field: 'stage', width: 329 }, { field: 'name', width: 250 }] },
+    columnLayouts: { table: [{ field: 'stage', width }, { field: 'name', width: 250 }] },
   } })
   await page.reload()
   const headers = page.getByRole('columnheader', { name: /Stage|Subject/ })
   await expect(headers).toHaveText([/Stage/, /Subject/])
-  await expect(headers.first()).toHaveCSS('width', '329px')
+  await expect(headers.first()).toHaveCSS('width', width + 'px')
   await expect(headers.last()).toHaveAttribute('aria-sort', 'descending')
   await page.getByRole('button', { name: 'New record' }).click()
   const card = page.getByRole('region', { name: 'Record' })
@@ -1778,6 +1836,9 @@ test('layout keeps linear fields full width with small editable labels and acces
     const font = (element: Element) => getComputedStyle(element).font
     const before = await field.boundingBox()
     const size = await original.evaluate(font)
+    await original.hover()
+    await expect(field).toHaveCSS('outline-style', 'solid')
+    expect(await field.boundingBox()).toEqual(before)
     await original.click()
     const input = field.getByRole('textbox', { name: 'Field label on this card' })
     await expect(input).toBeFocused()
@@ -1808,6 +1869,8 @@ test('layout keeps linear fields full width with small editable labels and acces
     range.selectNodeContents(button.lastChild!)
     return range.getBoundingClientRect().toJSON()
   })
+  await tile.hover()
+  await expect(tile).toHaveCSS('outline-style', 'none')
   const before = await geometry()
   const summary = await heading()
   await editLayout(page)
@@ -2107,7 +2170,7 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 })
 
-test('table totals use the complete filtered search and refresh outside the live window', async ({ page, iam }) => {
+test('table totals use the complete filtered search and refresh outside the live window', async ({ page }) => {
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   const filter = { field: 'stage', op: 'eq', value: 'new' }
   const amount = { type: 'currency', multiple: false, create: true, update: true,
@@ -2118,6 +2181,10 @@ test('table totals use the complete filtered search and refresh outside the live
     items: [{ id: viewId, name: 'Prices', editable: true, scope: 'personal', version: 1, filter }],
     preferences: { version: 1, defaultId: viewId, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
+  // Existing aggregate preferences keep working after the column dialog is retired.
+  const snapshot = await columnWorkspace(page, {}, {
+    'recordViews.Order': { tabs: { [viewId]: { totals: { amount: 'sum' } } } },
+  })
   let push: WebSocketRoute | undefined
   let cursor = 17
   let current = '9007199254740993.125'
@@ -2145,16 +2212,10 @@ test('table totals use the complete filtered search and refresh outside the live
     } })
   })
   await page.goto('/crm/Order')
-  const dialog = page.getByRole('dialog')
+  await expect.poll(() => requests.length).toBeGreaterThan(0)
+  requests.length = 0
   await filterView(page, 'First')
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-  await page.getByRole('menuitem', { name: 'Column settings' }).click()
-  expect(requests).toEqual([])
-  await dialog.getByRole('button', { name: 'Column settings · Price' }).click()
-  await dialog.getByRole('combobox', { name: 'Column total' }).click()
-  await page.getByRole('option', { name: 'Sum', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => requests.length).toBeGreaterThan(0)
   const totals = page.getByRole('rowgroup', { name: 'Totals for all matching records' })
   await expect(totals).toContainText('Sum · 9,007,199,254,740,993.125 EUR')
   const body = { kind: 'metric', object: 'Order', query: { filter, search: 'First' }, measures: [{ field: 'amountValue', op: 'sum' }] }
@@ -2167,10 +2228,7 @@ test('table totals use the complete filtered search and refresh outside the live
   await expect(totals).toContainText('Sum · 63.8 EUR')
   expect(requests.length).toBeGreaterThan(reads)
   expect(requests.at(-1)).toEqual(body)
-  const preferences = () => iam.requests.find(req => req.method() === 'PUT' && req.url().endsWith('/workspace/preferences'))
-  await expect.poll(() => preferences()?.postDataJSON().values).toEqual({
-    'recordViews.Order': { tabs: { [viewId]: { totals: { amount: 'sum' } } } },
-  })
+  expect(snapshot.personal.revision).toBe(2)
   await page.reload()
   await expect(totals).toContainText('Sum · 63.8 EUR')
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
@@ -2480,6 +2538,83 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
     [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' },
   } } })
 }
+
+test('table and gallery pick related fields from the same menu and preserve independent selections', async ({ page }) => {
+  await page.setViewportSize({ width: 2090, height: 900 })
+  const snapshot = await savedRowViews(page)
+  const buyer = { ...fields.name, type: 'relation', settings: { label: 'Buyer' }, relation: 'one', targets: ['Person'],
+    attributes: [{ key: 'buyerId', role: 'id', kind: 'uuid', sortable: false }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, buyer } } }))
+  let reads = 0
+  await page.route('**/api/web/records/Person/schema', route => {
+    reads++
+    return route.fulfill({ json: { ...schema, object: 'Person', fields: {
+      city: { ...fields.name, settings: { label: 'City' }, attributes: [{ key: 'city', role: 'value', kind: 'text', sortable: true }] },
+      number: { ...fields.name, settings: { label: 'Phone' }, attributes: [{ key: 'number', role: 'value', kind: 'text', sortable: true }] },
+      private: { ...fields.name, settings: { presentation: { list: false } } },
+    } } })
+  })
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      expect(query.fields.every((name: string) => !name.includes('.'))).toBe(true)
+      const relatedValues = query.relatedFields?.includes('buyer.number') ? { 'buyer.number': '555-123' } : undefined
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 1, selection: ++selection,
+        page: { items: [{ id, version: 1, values: { name: 'First', stage: 'new' }, relatedValues }], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const picker = page.locator('[data-visible-fields]')
+  const submenu = page.getByRole('menu', { name: 'Buyer', exact: true })
+  async function pick() {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+    const relation = picker.getByRole('menuitem', { name: 'Buyer' })
+    await expect(relation).toBeVisible()
+    const before = (await picker.boundingBox())!
+    await relation.hover()
+    const phone = submenu.getByRole('button', { name: 'Phone', pressed: false })
+    await expect(phone).toBeVisible()
+    await expect(submenu.getByText('private')).toHaveCount(0)
+    await expect.poll(async () => {
+      const child = (await submenu.boundingBox())!
+      return Math.max(child.x - before.x - before.width, before.x - child.x - child.width)
+    }).toBeGreaterThanOrEqual(0)
+    expect(await picker.boundingBox()).toEqual(before)
+    await phone.click()
+    await expect(submenu.getByRole('button', { name: 'Phone', pressed: true })).toBeVisible()
+    await expect(submenu.getByRole('button')).toHaveText(['Phone', 'City'])
+    await expect(picker.getByRole('button', { name: 'Buyer.Phone', pressed: true })).toBeVisible()
+    await expect(picker.getByRole('button', { name: 'Phone', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(submenu).toBeHidden()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('555-123', { exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('link', { name: 'First', exact: true })).toBeVisible()
+  expect(reads).toBe(0)
+  await pick()
+  await expect(page.getByRole('columnheader', { name: /Buyer.Phone/ })).toBeVisible()
+  expect(snapshot.workspace.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    table: { visibleFields: ['name', 'stage', 'buyer', 'buyer.number'] },
+  } } })
+  await page.getByRole('tab', { name: 'Gallery' }).click()
+  await expect(page.getByText('555-123', { exact: true })).toHaveCount(0)
+  await pick()
+  expect(snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [galleryId]: { mode: 'gallery', visibleFields: ['name', 'stage', 'buyer', 'buyer.number'] },
+  } } })
+  await page.reload()
+  await expect(page.getByText('555-123', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await picker.getByRole('button', { name: 'Buyer.Phone', pressed: true }).click()
+  await picker.getByRole('menuitem', { name: 'Buyer' }).hover()
+  await expect(submenu.getByRole('button', { name: 'Phone', pressed: false })).toBeVisible()
+  await expect(page.getByText('555-123', { exact: true })).toHaveCount(0)
+})
 
 test('adds a named gallery immediately, then renames it from the grouped tab menu', async ({ page }) => {
   const snapshot = await columnWorkspace(page)
@@ -4576,8 +4711,21 @@ test('related table menus save personal columns independently and preview shared
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const customer = { ...schema, object: 'Person', fields: {
     ...fields, hidden: { ...fields.name, settings: { label: 'Private', presentation: { list: false } } },
+    firm: { type: 'relation', settings: { label: 'Employer' }, relation: 'one', targets: ['Firm'],
+      multiple: false, create: false, update: false, attributes: [
+        { key: 'firmId', role: 'id', kind: 'reference', sortable: false },
+      ] },
   } }
-  const workspace = await columnWorkspace(page, {}, { mode: 'dark' })
+  const workspace = await columnWorkspace(page, {}, {
+    mode: 'dark', 'relatedTable.Order.compact.people.Person': { widths: { 'firm.name': 218 } },
+  })
+  let schemaReads = 0
+  await page.route('**/api/web/records/Firm/schema', route => {
+    schemaReads++
+    return route.fulfill({ json: { ...schema, object: 'Firm', fields: {
+      name: { ...fields.name, settings: { label: 'Company' } },
+    } } })
+  })
   const settings = { people: { relationView: 'table', tables: { Person: { columns: ['name', 'stage'] } } } }
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: customer }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -4597,6 +4745,7 @@ test('related table menus save personal columns independently and preview shared
   const close = modal.getByRole('button', { name: 'Close', exact: true })
   const columns = table.getByRole('columnheader').filter({ hasText: /\S/ })
   async function hide(name: string) {
+    await expect(page.getByRole('menuitem', { name: /^(Columns|Include columns from)$/ })).toHaveCount(0)
     await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
     const choices = page.locator('[data-visible-fields]')
     await expect(choices.getByRole('button', { name: 'Private' })).toHaveCount(0)
@@ -4616,21 +4765,28 @@ test('related table menus save personal columns independently and preview shared
   await hide('Subject')
   await expect(columns).toHaveText(['Stage'])
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
-  const advanced = page.getByRole('dialog', { name: 'Columns' })
-  await advanced.getByRole('button', { name: 'Column settings · Stage' }).click()
-  await expect(advanced.getByRole('combobox', { name: 'Column total' })).toHaveCount(0)
-  // A single column stretches to the viewport while it fits inside it.
-  await advanced.getByRole('textbox', { name: 'Width in pixels' }).fill('2180')
-  await advanced.getByRole('button', { name: 'Apply' }).click()
-  await expect(advanced).toHaveCount(0)
-  await expect(columns).toHaveCSS('width', '2180px')
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const choices = page.locator('[data-visible-fields]')
+  const employer = choices.getByRole('menuitem', { name: 'Employer' })
+  await expect(employer).toBeVisible()
+  expect(schemaReads).toBe(0)
+  await employer.hover()
+  const related = page.getByRole('menu', { name: 'Employer' })
+  await related.getByRole('button', { name: 'Company', pressed: false }).click()
+  await expect(related.getByRole('button', { name: 'Company', pressed: true })).toBeVisible()
+  await expect(choices.getByRole('button', { pressed: true })).toHaveText(['Stage', 'Employer.Company'])
+  await expect(choices.getByRole('button', { name: 'Company', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(columns).toHaveText(['Stage', 'Employer.Company'])
+  await expect(columns.last()).toHaveCSS('width', '218px')
   await close.click()
   await expect(columns).toHaveText(['Subject'])
   expect(workspace.personal.values).toMatchObject({
     mode: 'dark',
     'relatedTable.Order.compact.people.Person.embedded': { columns: ['name'] },
-    'relatedTable.Order.compact.people.Person': { columns: ['stage'], widths: { stage: 2180 } },
+    'relatedTable.Order.compact.people.Person': { columns: ['stage', 'firm.name'], widths: { 'firm.name': 218 } },
   })
   await editLayout(page)
   await expect(columns).toHaveText(['Subject', 'Stage'])
@@ -4654,8 +4810,8 @@ test('related table menus save personal columns independently and preview shared
   await page.reload()
   await expect(columns).toHaveText(['Subject'])
   await expand.click()
-  await expect(columns).toHaveText(['Stage'])
-  await expect(columns).toHaveCSS('width', '2180px')
+  await expect(columns).toHaveText(['Stage', 'Employer.Company'])
+  await expect(columns.last()).toHaveCSS('width', '218px')
   expect(workspace.personal.revision).toBe(5)
   expect(workspace.workspace.revision).toBe(3)
 })
@@ -4826,11 +4982,11 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts.slice(5)).toEqual([true, false, false, false])
   expect(metrics).toBe(baseline + 1)
-  await expect(table.getByText('Employer · Subject')).toHaveCount(0)
+  await expect(table.getByText('Employer.Subject')).toHaveCount(0)
   await table.getByRole('button', { name: 'Subject', exact: true }).click()
   await expect(table.locator('tbody tr').first()).toContainText('Anna')
   await page.getByRole('button', { name: 'Expand People' }).click()
-  await expect(table.getByRole('columnheader', { name: 'Employer · Subject' })).toHaveCSS('width', '184px')
+  await expect(table.getByRole('columnheader', { name: 'Employer.Subject' })).toHaveCSS('width', '184px')
   await expect(table.getByText('Anna Inc.')).toBeVisible()
   await expect(table.getByRole('button', { name: /Edit Employer/ })).toHaveCount(0)
   await page.getByRole('dialog', { name: 'People' }).getByRole('button', { name: 'Search records' }).click()
@@ -5060,8 +5216,10 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(section.getByRole('heading', { name: 'People' })).toHaveCount(1)
   await section.locator('[data-layout-menu=section]').click()
   await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toBeVisible()
-  await page.getByRole('menuitem', { name: 'Columns', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Columns' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('menuitem', { name: /^(Columns|Include columns from)$/ })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await expect(page.locator('[data-visible-fields]').getByRole('button', { name: 'Subject', pressed: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
   await section.getByText('People', { exact: true }).click()
   await page.keyboard.press('Escape')
   await finishLayout(page)
@@ -5593,6 +5751,11 @@ test('fixed card description edits on the first click and lets fields cross the 
     { type: 'paragraph', content: [{ text: 'Second block' }] }, { type: 'paragraph', content: [{ text: 'First block' }] },
   ] } })
   await editLayout(page)
+  for (const name of ['checklist', 'description', 'tags']) {
+    const fixed = main.locator(`[data-placement="${name}"]`)
+    await fixed.hover()
+    await expect(fixed).toHaveCSS('outline-style', 'none')
+  }
   const field = main.locator('[data-placement=name]')
   await field.hover()
   const bounds = (await field.locator('[data-layout-position=row]').boundingBox())!

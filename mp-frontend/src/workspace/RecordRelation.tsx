@@ -75,9 +75,10 @@ export function RecordRelation(props: Props) {
 
 function DefaultRelation(props: Props) {
   const { t } = useInputLabels()
-  const { onSearch, items, failed } = useCandidates(props)
+  const preview = props.candidatePreview
+  const { onSearch, items, failed } = useCandidates(props, preview?.fields)
   // Candidate queries without fields project the permitted title only.
-  const records = items.map(item => relationCandidate(item, Object.keys(item.values)[0], t('recordLabel')))
+  const records = items.map(item => relationCandidate(item, preview?.title ?? Object.keys(item.values)[0], t('recordLabel'), preview?.attributes))
   return <Relation {...props} onSearch={onSearch} records={records} failed={failed} />
 }
 
@@ -242,6 +243,10 @@ function Relation(props: Props & {
       if (!binding.id) return
       values = { [binding.id]: selected[0]?.id ?? null }
       if (parent && binding.type) values[binding.type] = selected[0]?.object ?? null
+      if (!parent && mode === 'create') {
+        const target = selected[0]
+        props.onDraftPreview?.(binding.id, { field: name, values: target?.canOpen ? target.preview : undefined })
+      }
     }
     props.onChange?.(values)
   } } : undefined })

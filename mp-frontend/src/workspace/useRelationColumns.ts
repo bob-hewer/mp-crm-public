@@ -68,7 +68,7 @@ export function setRelationColumns(settings: RelationTable = {}, expanded: boole
 
 // Resolve only single, unambiguous hops used in this view. A title-only
 // relation cannot authorize a query for attributes of its target.
-function relatedTargets(schema?: Schema) {
+export function relatedTargets(schema?: Schema) {
   const links = new Map<string, string>()
   if (!schema || schema.maxHops < 1) return links
   for (const [name, field] of Object.entries(schema.fields)) {
@@ -80,52 +80,66 @@ function relatedTargets(schema?: Schema) {
   return links
 }
 
-export function useRelationColumns(schema: Schema | undefined, settings: RelationTable | undefined, expanded: boolean,
-  include?: string, initial: readonly string[] = []) {
+type Resolved<S> = { schema: S; titles: Record<string, string>; loading: boolean; failed: boolean; retry: () => void }
+
+// Only selected paths and the source opened in the picker need a schema.
+// Group by destination so two links to the same object share a single read.
+export function useRelatedFields(schema: Schema, paths: readonly string[], include?: string): Resolved<Schema>
+export function useRelatedFields(schema: Schema | undefined, paths: readonly string[], include?: string): Resolved<Schema | undefined>
+export function useRelatedFields(schema: Schema | undefined, paths: readonly string[], include?: string) {
   const subject = useSubject()
   const { i18n } = useLingui()
+  const selected = new Set(paths.filter(key => key.includes('.')))
+  const roots = new Set([...selected].map(key => key.split('.')[0]))
+  const links = [...relatedTargets(schema)].filter(([name]) => roots.has(name) || name === include)
+  const targets = [...new Set(links.map(([, target]) => target))].filter(object => object !== schema?.object)
+  return useQueries({
+    queries: targets.map(object => ({ ...schemaQuery(subject, object, i18n.locale), refetchOnMount: false })),
+    combine(queries) {
+      const failed = queries.filter(query => query.isError || query.data && query.data.revision !== schema?.revision)
+      const titles: Record<string, string> = {}
+      const status = {
+        titles,
+        loading: queries.some(query => query.isPending), failed: failed.length > 0,
+        retry() { for (const query of failed) void query.refetch() },
+      }
+      if (!schema || !links.length) return { schema, ...status }
+      const sources = new Map([[schema.object, schema]])
+      for (const query of queries) {
+        if (!query.isError && query.data?.revision === schema.revision) sources.set(query.data.object, query.data)
+      }
+      const fields = { ...schema.fields }
+      for (const [name, target] of links) {
+        const source = sources.get(target)
+        if (!source) continue
+        if (source.titleField && Object.hasOwn(source.fields, source.titleField)) titles[name] = source.titleField
+        for (const key of relationColumns(source).available) {
+          const path = name + '.' + key
+          if (key.includes('.') || name !== include && !selected.has(path)) continue
+          const field = source.fields[key]
+          if (field.relation || !field.attributes.length) continue
+          // The server returns prefixed attributes in relatedValues. Never
+          // propagate local sort, filter or write capabilities to these paths.
+          fields[path] = {
+            ...field, create: false, update: false,
+            settings: { ...field.settings, label: label(name, schema.fields[name]) + '.' + label(key, field) },
+            attributes: field.attributes.map(({ key, role, kind }) => ({ key: name + '.' + key, role, kind, sortable: false })),
+          }
+        }
+      }
+      return { schema: { ...schema, fields }, ...status }
+    },
+  })
+}
+
+export function useRelationColumns(schema: Schema | undefined, settings: RelationTable | undefined, expanded: boolean) {
   const active = expanded && settings ? {
     ...settings, columns: settings.expandedColumns ?? settings.columns, widths: settings.expandedWidths ?? settings.widths,
   } : settings
-  const options = relatedTargets(schema)
-  // Keep the original sources discoverable while the same menu is open,
-  // even when its last visible column from that source has been hidden.
-  const paths = new Set([...(active?.columns ?? []), ...initial].flatMap(path => {
-    const [name, leaf, extra] = path.split('.')
-    return leaf && extra === undefined ? [name] : []
-  }))
-  // The dialog can discover another path on demand without eagerly reading
-  // every destination schema just to open a card.
-  const links = [...options].filter(([name]) => paths.has(name) || name === include)
-  const targets = [...new Set(links.map(([, target]) => target))].filter(object => object !== schema?.object)
-  const queries = useQueries({ queries: targets.map(object => schemaQuery(subject, object, i18n.locale)) })
-  if (!schema) return
-  const sources = new Map([[schema.object, schema]])
-  const failed = queries.filter(query => query.isError || query.data && query.data.revision !== schema.revision)
-  for (const query of queries) {
-    if (!query.isError && query.data?.revision === schema.revision) sources.set(query.data.object, query.data)
-  }
-
-  const fields = { ...schema.fields }
-  for (const [name, target] of links) {
-    const source = sources.get(target)
-    if (!source) continue
-    for (const key of relationColumns(source).available) {
-      const field = source.fields[key]
-      if (field.relation || !field.attributes.length) continue
-      // The record endpoint returns prefixed attribute keys in relatedValues.
-      // Local sort, filter, total and write permissions do not extend to them.
-      fields[name + '.' + key] = {
-        ...field, create: false, update: false,
-        settings: { ...field.settings, label: label(name, schema.fields[name]) + ' · ' + label(key, field) },
-        attributes: field.attributes.map(({ key, role, kind }) => ({ key: name + '.' + key, role, kind, sortable: false })),
-      }
-    }
-  }
-  const selection = relationColumns({ ...schema, fields }, active)
+  const { schema: source, ...status } = useRelatedFields(schema, active?.columns ?? [])
+  if (!source) return
+  const selection = relationColumns(source, active)
   return {
-    ...selection, fields, links: [...options.keys()], relatedFields: selection.columns.filter(key => key.includes('.')),
-    loading: queries.some(query => query.isPending), failed: failed.length > 0,
-    retry() { for (const query of failed) void query.refetch() },
+    ...selection, ...status, fields: source.fields, relatedFields: selection.columns.filter(key => key.includes('.')),
   }
 }

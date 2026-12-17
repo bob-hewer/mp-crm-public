@@ -212,6 +212,54 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   expect(views).toBe(0)
 })
 
+test('the task list adds a related display field to a free slot and restores it on reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: true, actions: ['read'] }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/records/TaskList/schema', route => route.fulfill({ json: {
+    ...shared, object: 'TaskList', fields: { name: field('name'), color: field('color') },
+  } }))
+  await page.route('**/api/web/tasks/query', route => {
+    const body = route.request().postDataJSON()
+    const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
+    if (!body.relatedFields) return route.fulfill({ json: { items: [row] } })
+    expect(body.relatedFields).toEqual(['list.name'])
+    expect(body.fields).not.toContain('list.name')
+    return route.fulfill({ json: { items: [{ ...row, relatedValues: { 'list.name': 'Product team' } }] } })
+  })
+  await page.goto('/crm/tasks/all')
+  await expect(page.getByText('Send designs')).toBeVisible()
+  await page.getByRole('tab', { name: 'List' }).hover()
+  await page.getByRole('button', { name: 'List options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const popup = page.locator('[data-visible-fields]')
+  const related = page.getByRole('menu', { name: 'list' })
+  await page.getByRole('group', { name: 'Top row' }).getByRole('button', { name: 'Visible fields' }).hover()
+  await popup.locator('[data-field-group="list"]').hover()
+  await related.getByRole('button', { name: 'name', pressed: false }).hover()
+  await related.getByRole('button', { name: 'name', pressed: false }).click()
+  await expect(related.getByRole('button', { name: 'name', pressed: true })).toBeVisible()
+  await expect(related.getByRole('button', { name: 'color', pressed: false })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(popup.getByRole('button', { name: 'list.name', pressed: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('group', { name: 'Bottom row' }).getByRole('button', { name: 'Visible fields' }).click()
+  await popup.locator('[data-field-group="list"]').click()
+  await expect(related.getByRole('button', { name: 'color', pressed: false })).toBeEnabled()
+  await expect(related.getByRole('button', { name: 'name' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  const saved = page.waitForRequest('**/api/web/workspace/preferences')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  expect((await saved).postDataJSON().values['recordViews.Task'].tabs.list.listFields)
+    .toEqual({ top: ['assignee', 'list.name'], bottom: ['list'] })
+  await expect(page.getByText('Product team')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Product team')).toBeVisible()
+})
+
 test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }

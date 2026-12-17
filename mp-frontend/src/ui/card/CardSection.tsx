@@ -49,7 +49,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
     className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}
     onClick={() => change(title)}>{title}</button>
   const heading = standalone ? (
-    <h3 className={`flex items-center bg-surface px-3 ${textClasses(sectionHeading)}`}
+    <h3 className={`flex items-center bg-elevated px-3 ${textClasses(sectionHeading)}`}
       style={{ minHeight }}>{title}</h3>
   ) : edit ? (
     <div className={width + ' relative'}>

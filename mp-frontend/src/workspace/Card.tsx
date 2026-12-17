@@ -1,10 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
 import { useIsPresent } from 'motion/react'
 import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
+import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
   draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, type RecordRow, type RecordValues,
 } from '../records'
@@ -124,6 +125,7 @@ function CardSession(props: Props & {
   const [departure, confirmLeave] = useState<() => void>()
   const [discard, confirmDiscard] = useState(false)
   const [edits, setEdits] = useState<RecordValues>({})
+  const [previews, setPreviews] = useState<Record<string, RelationPreview>>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [editing, configure] = useState(false)
   const [layoutDirty, setLayoutDirty] = useState(false)
@@ -133,14 +135,19 @@ function CardSession(props: Props & {
   const [retry, remount] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const confirmedLink = useRef<HTMLAnchorElement | null>(null)
+  const [relatedFields, setRelatedFields] = useState('')
   const draftPath = 'records/' + object + '/drafts/' + id
-  const draftKey = ['crm', 'draft', draftPath]
+  // The card session is keyed by record. Retain the mounted draft inputs
+  // when a layout edit changes only the requested display projection.
+  const readPath = relatedFields ? draftPath + '?' + new URLSearchParams({ relatedFields }) : draftPath
+  const draftKey = ['crm', 'draft', readPath]
   const server = useQuery({
     ...quiet, queryKey: draftKey, enabled: draft, refetchOnWindowFocus: false, refetchOnReconnect: false,
-    queryFn: async ({ signal }) => recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, { method: 'GET' }, signal)),
+    placeholderData: keepPreviousData,
+    queryFn: async ({ signal }) => recordDraft.extend({ id: z.literal(id) }).parse(await request(readPath, { method: 'GET' }, signal)),
   })
   const live = useLiveRecords(draft || retry ? null : {
-    object, id, csrfToken, query: { fields: Object.keys(schema.fields) },
+    object, id, csrfToken, query: { fields: Object.keys(schema.fields), relatedFields: relatedFields ? relatedFields.split(',') : undefined },
     onReset(reason) {
       const refreshed = refresh()
       // Publishing an option can retire the subscription before POST returns.
@@ -202,7 +209,7 @@ function CardSession(props: Props & {
       const values = patch?.values ?? edits
       if (Object.keys(values).length) {
         const removeRelated = detachedMembers(schema, server.data, values)
-        const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(draftPath, {
+        const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(readPath, {
           method: 'PATCH', csrfToken, body: { revision, values, related: patch && 'related' in patch ? patch.related : undefined,
             removeRelated: removeRelated.length ? removeRelated : undefined },
         }))
@@ -259,7 +266,12 @@ function CardSession(props: Props & {
   }, [unsaved, blocked, props.covered])
   const current = server.data
   const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
-  const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits } } : snapshot
+  // As soon as PATCH accepts a link its server projection replaces the
+  // candidate preview. Pending choices never enter the draft payload.
+  const pendingLinks = Object.entries(previews).flatMap(([key, preview]) => Object.hasOwn(edits, key) ? [preview] : [])
+  const row = draft && current ? { ...current, values: { ...defaults, ...current.values, ...edits },
+    relatedValues: pendingLinks.length ? previewRelatedValues(current.relatedValues, pendingLinks) : current.relatedValues,
+  } : snapshot
   const error = server.error ?? save.error ?? rights.error ?? failure
   const failed = !draft && !resyncVersion && (['invalid', 'resync', 'revoked'].includes(live.status) || live.status === 'ready' && !row)
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
@@ -283,6 +295,8 @@ function CardSession(props: Props & {
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayout {...props} onLayoutChange={setLayoutDirty}
+    onRelatedFieldsChange={setRelatedFields}
+    onDraftPreview={(key, preview) => setPreviews(previous => ({ ...previous, [key]: preview }))}
     editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
     historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
     stages={snapshot && !draft && <div inert={pending} className="empty:hidden">

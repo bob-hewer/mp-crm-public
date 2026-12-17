@@ -129,7 +129,7 @@ it('keeps the incomplete-history warning on an empty stage chart', async () => {
 })
 
 type Body = { kind: string; query: { cursor?: string }; before?: number }
-function mount(widgets: Widget[], response: (body: Body) => object) {
+function mount(widgets: Widget[], response: (body: Body) => object, source = schema) {
   class Socket {
     constructor() { sockets.push(this) }
     send = vi.fn()
@@ -148,7 +148,7 @@ function mount(widgets: Widget[], response: (body: Body) => object) {
   const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext value={{ ...resolvePreferences(), timeZone: 'America/New_York' }}>
       <FieldSet locale="en"><DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
-        <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={schema} open={open} csrfToken="token" dark />
+        <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={source} open={open} csrfToken="token" dark />
       )}</DatasetSubscriptions></FieldSet>
     </PreferencesContext>
   </QueryClientProvider></I18nProvider>)
@@ -257,6 +257,19 @@ it('keeps negative values readable without representing them as positive donut a
     ({ groups: [{ ...group, values: ['-2.9'] }] }))
   await screen.findByText(/negative values/)
   expect(screen.getByRole('button', { name: /New.*-2.9/ })).toBeVisible()
+})
+
+it.each(['list', 'table'] as const)('displays a %s widget with only a related field and no local projection', async kind => {
+  const source: Schema = { ...schema, fields: { ...schema.fields, parent: {
+    ...common, type: 'relation', relation: 'one', targets: ['Deal'], settings: { label: 'Parent' },
+    attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const item = { id, version: 1, values: {}, relatedValues: { 'parent.name': 'Parent deal' } }
+  const { bodies } = mount([{ ...base, kind, fields: ['parent.name'] }],
+    () => ({ records: { items: [item], total: 1 } }), source)
+  expect(await screen.findByText('Parent deal')).toBeVisible()
+  if (kind === 'table') expect(screen.getByText('Parent.name')).toBeVisible()
+  expect(bodies()[0].query).toMatchObject({ fields: [], relatedFields: ['parent.name'] })
 })
 
 it.each(['list', 'table'] as const)('pages a projected %s and omits the values hidden on a row by field rules', async kind => {

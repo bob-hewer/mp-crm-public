@@ -188,7 +188,7 @@ export type BoardRequest = {
   object: string
   groupBy: string
   manual?: boolean
-  query: Criteria & { fields: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
+  query: Criteria & { fields: string[]; relatedFields?: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
 }
 
 const maxBoardColumns = 32

@@ -27,10 +27,15 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 		return q, records.ErrInvalid
 	}
 	for key, v := range body {
-		if key == "fields" {
-			var err error
-			if q.Fields, err = decodeQueryFields(v); err != nil {
+		if key == "fields" || key == "relatedFields" {
+			fields, err := decodeQueryFields(v)
+			if err != nil {
 				return q, err
+			}
+			if key == "relatedFields" {
+				q.RelatedFields = fields
+			} else {
+				q.Fields = fields
 			}
 			continue
 		}

@@ -17,6 +17,10 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
+	paths := query["properties"].(obj)["relatedFields"].(obj)
+	if paths["$ref"] != "#/components/schemas/RelatedFields" || slices.Contains(query["required"].([]string), "relatedFields") {
+		t.Error("task projections must accept the shared optional related display paths", query)
+	}
 	include := query["properties"].(obj)["includeTotal"].(obj)
 	if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), "includeTotal") {
 		t.Error("task totals must be opt-in", query)

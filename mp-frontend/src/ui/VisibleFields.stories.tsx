@@ -11,10 +11,16 @@ const names = ['stage', 'tags', 'files', 'tasks'] as const
 function FieldMenu({ dark = false, locale = 'ru' }: { dark?: boolean; locale?: InterfaceLocale }) {
   const { style } = usePreviewTheme(dark)
   const t = locale === 'ru' ? ru : en
-  const [shown, change] = useState(['stage', 'tags'])
+  const [shown, change] = useState(['stage', 'tags', 'task.tags'])
+  const [active, expand] = useState<string>()
+  const children = names.map(name => ({
+    key: 'task.' + name, label: t[`crm.${name}`], visible: shown.includes('task.' + name),
+  }))
+  const related = children.filter(item => item.visible).map(item => ({ ...item, label: t['crm.taskOverview'] + '.' + item.label }))
   return <div style={style} className="w-64 rounded-lg bg-surface p-1.5 text-content">
     <VisibleFields dark={dark} label={t['crm.visibleFields']} searchLabel={t['crm.findField']} emptyLabel={t['crm.noFields']}
-      items={names.map(key => ({ key, label: t[`crm.${key}`], visible: shown.includes(key) }))}
+      relations={{ groups: [{ key: 'task', label: t['crm.taskOverview'] }], active, expand, children }}
+      items={[...names.map(key => ({ key, label: t[`crm.${key}`], visible: shown.includes(key) })), ...related]}
       change={(key, visible) => change(prev => visible ? [...prev, key] : prev.filter(name => name !== key))} />
   </div>
 }

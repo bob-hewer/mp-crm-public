@@ -100,12 +100,16 @@ func TestTaskQueryPeriods(t *testing.T) {
 		}
 	}
 	const first, last = "2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"
-	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "from": first, "to": last, "fields": []any{"start", "end"}})
-	if err != nil || q.From != first || q.To != last || len(q.Fields) != 2 || q.Fields[0] != "start" || q.Fields[1] != "end" {
+	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "from": first, "to": last,
+		"fields": []any{"start", "end"}, "relatedFields": []any{"list.name"}})
+	if err != nil || q.From != first || q.To != last || len(q.Fields) != 2 || q.Fields[0] != "start" || q.Fields[1] != "end" ||
+		len(q.RelatedFields) != 1 || q.RelatedFields[0] != "list.name" {
 		t.Fatal(q, err)
 	}
 	for _, body := range []map[string]any{
 		{"scope": "mine", "fields": nil}, {"scope": "mine", "fields": []any{true}},
+		{"scope": "all", "relatedFields": nil}, {"scope": "all", "relatedFields": []any{"name"}},
+		{"scope": "all", "relatedFields": []any{"list.name", "list.name"}},
 		{"scope": "all", "from": first}, {"scope": "all", "from": last, "to": first},
 		{"scope": "board", "id": records.NewID(), "boardId": "none"},
 		{"scope": "today", "timeZone": "Local"}, {"scope": "today", "weekStart": "today"},

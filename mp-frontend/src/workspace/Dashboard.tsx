@@ -18,6 +18,7 @@ import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSett
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import { VisibleColumns } from './RecordListDialogs'
+import { titleKey } from './board-model'
 import {
   dashboard, resolveDashboard, setWidget, updateGeometry,
   type DashboardDocument, type Widget,
@@ -115,10 +116,12 @@ export function Dashboard(props: Props) {
     if (next !== widgets) update({ tabs: tabs.map(item => item === tab ? { ...tab, widgets: next } : item) }, draft)
   }
   const columnOptions = (widget: Widget, schema?: Schema) => {
-    if (widget.kind !== 'table' || !schema) return []
+    if (!schema || (widget.kind !== 'table' && widget.kind !== 'list')) return []
     const available = listFields(schema)
     if (!available.length) return []
-    const content = <VisibleColumns dark={dark} schema={schema} available={available} fields={widget.fields ?? []} disabled={pending}
+    const title = titleKey(schema)
+    const fields = widget.fields?.length ? widget.fields : title ? [title] : []
+    const content = <VisibleColumns dark={dark} schema={schema} available={available} fields={fields} disabled={pending}
       change={fields => {
         // A quick change outside the editor must never change the shared layout.
         const draft: Editor = editor ?? { layer: 'personal', base: data, value, picked: tab.id }

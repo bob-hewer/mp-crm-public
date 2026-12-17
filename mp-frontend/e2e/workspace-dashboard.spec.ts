@@ -5,7 +5,7 @@ const revision = 'a'.repeat(64)
 const object = 'Deal'
 const scope = { revision, cursor: 9, acl: 1, objects: [object] }
 
-async function dashboardDeals(page: Page) {
+async function dashboardDeals(page: Page, withParent = false) {
   await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
@@ -18,6 +18,11 @@ async function dashboardDeals(page: Page) {
         attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
       city: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'City' },
         attributes: [{ key: 'city', role: 'value', kind: 'text', sortable: true, operators: ['eq', 'isNull'] }] },
+      ...withParent && { parent: { type: 'relation', relation: 'one', targets: [object], multiple: false,
+        create: true, update: true, settings: { label: 'Parent' }, attributes: [
+          { key: 'parentId', role: 'id', kind: 'uuid', sortable: false },
+          { key: 'parentName', role: 'name', kind: 'text', sortable: false },
+        ] } },
     },
   } }))
 }
@@ -108,7 +113,7 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
 
 test('table columns in the widget and expanded view edit the same personal dashboard draft', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await dashboardDeals(page)
+  await dashboardDeals(page, true)
   const widget = { id: 'rows', object, title: 'Recent deals', kind: 'table', op: 'count', fields: ['name'],
     search: 'Echo', x: 0, y: 0, w: 6, h: 9 }
   const dashboard = { tabs: [{ id: 'home', title: 'Home', widgets: [widget] }], startTab: 'home' }
@@ -118,17 +123,20 @@ test('table columns in the widget and expanded view edit the same personal dashb
   await page.route('**/api/web/workspace/preferences', route => {
     const { workspaceRevision, revision, values } = route.request().postDataJSON()
     expect({ workspaceRevision, revision }).toEqual({ workspaceRevision: 1, revision: 0 })
-    expect(values.dashboard.tabs[0].widgets).toEqual([{ ...widget, fields: ['city'] }])
+    expect(values.dashboard.tabs[0].widgets).toEqual([{ ...widget, fields: ['city', 'parent.name'] }])
     snapshot.personal = { revision: 1, values }
     return route.fulfill({ json: snapshot })
   })
   await page.route('**/api/web/presentation/analytics', route => {
     const { query } = route.request().postDataJSON()
     expect(query).toMatchObject({ search: 'Echo', includeTotal: true })
+    expect(query.fields).not.toContain('parent.name')
+    if (query.relatedFields) expect(query.relatedFields).toEqual(['parent.name'])
+    const relatedValues = query.relatedFields ? { 'parent.name': 'Echo Group' } : undefined
     const city = query.fields.includes('city') ? 'Paris' : undefined
     const name = query.fields.includes('name') ? 'Echo Studios' : undefined
     return route.fulfill({ json: { scope, records: { total: 1, items: [
-      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name, city } },
+      { id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', version: 1, values: { name, city }, relatedValues },
     ] } } })
   })
   await page.goto('/crm/dashboard')
@@ -137,6 +145,9 @@ test('table columns in the widget and expanded view edit the same personal dashb
   const visible = page.getByRole('menuitem', { name: 'Visible fields' })
   const menu = page.getByRole('menu', { name: 'Visible fields' })
   const city = menu.getByRole('button', { name: 'City' })
+  const parent = menu.getByRole('menuitem', { name: 'Parent' })
+  const related = page.getByRole('menu', { name: 'Parent', exact: true })
+  const parentName = related.getByRole('button', { name: 'Name' })
   const dismiss = async () => {
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
@@ -148,25 +159,39 @@ test('table columns in the widget and expanded view edit the same personal dashb
   await city.click()
   await expect(table.getByRole('cell')).toHaveText(['Echo Studios', 'Paris'])
   await expect(city).toHaveAttribute('aria-pressed', 'true')
+  await parent.hover()
+  await expect(parentName).toHaveAttribute('aria-pressed', 'false')
+  await parentName.click()
+  await expect(parentName).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await expect(menu.getByRole('button', { name: 'Parent.Name', pressed: true })).toBeVisible()
+  await expect(table.getByRole('cell')).toHaveText(['Echo Studios', 'Paris', 'Echo Group'])
   await dismiss()
   await expect(page.getByText('Customize for me', { exact: true })).toBeVisible()
   await more.click()
   await page.getByRole('menuitem', { name: 'Expand' }).click()
   const modal = page.getByRole('dialog')
+  await expect(modal.getByRole('cell')).toHaveText(['Echo Studios', 'Paris', 'Echo Group'])
   await modal.getByRole('button', { name: 'More · Recent deals' }).click()
   await visible.hover()
-  await menu.getByRole('button', { name: 'Name' }).click()
+  await menu.getByRole('button', { name: 'Name', exact: true }).click()
+  await menu.getByRole('button', { name: 'Parent.Name', pressed: true }).click()
   await expect(modal.getByRole('cell')).toHaveText('Paris')
   await expect(city).toBeDisabled()
+  await parent.hover()
+  await parentName.click()
+  await page.keyboard.press('Escape')
+  await expect(modal.getByRole('cell')).toHaveText(['Paris', 'Echo Group'])
   await dismiss()
   await modal.getByRole('button', { name: 'Close' }).click()
-  await expect(table.getByRole('cell')).toHaveText('Paris')
+  await expect(table.getByRole('cell')).toHaveText(['Paris', 'Echo Group'])
   expect(snapshot.personal.revision).toBe(0)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => snapshot.personal.revision).toBe(1)
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await page.reload()
-  await expect(table.getByRole('cell')).toHaveText('Paris')
+  await expect(table.getByRole('columnheader', { name: 'Parent.Name' })).toBeVisible()
+  await expect(table.getByRole('cell')).toHaveText(['Paris', 'Echo Group'])
 })
 
 test('a compact table pages by cursor and starts at the first row after changing size', async ({ iam, page }) => {

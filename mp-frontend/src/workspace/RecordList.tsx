@@ -35,7 +35,8 @@ import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
-import { ColumnSettings, RenameView, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { useRelatedFields } from './useRelationColumns'
+import { RenameView, SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
 import { searchTerm, ViewSearch } from './WorkspaceSearch'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
@@ -66,7 +67,7 @@ const identityOrder = new Map([
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
 type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
-type Dialog = 'rename' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish'
+type Dialog = 'rename' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -218,6 +219,14 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const personalView = selected?.scope === 'personal'
   const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
   const layout = personal.columnLayouts?.[active]
+  const publishing = dialog === 'publish'
+  const slots = rows === 'list' || publishing ? options.listFields : undefined
+  const related = useRelatedFields(schema, [
+    ...(rows === 'table' || rows === 'gallery' || publishing ? visibleFields ?? [] : []),
+    ...slots?.top ?? [], ...slots?.bottom ?? [],
+    ...(publishing ? options.extra ?? [] : []),
+  ])
+  const displaySchema = related.schema
   const { fields, styles } = useMemo(() => {
     const allowed = new Set(available)
     const original: Saved['columns'] = selected ? selected.columns : defaults?.columns
@@ -230,13 +239,13 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     const visible = new Set(visibleFields ?? fallback)
     if (!visibleFields && title) visible.add(title)
     const first = title ? [title] : []
-    const order = new Set([...(layout ?? []).map(item => item.field), ...first, ...base, ...available])
-    const offered = new Set(available)
+    const order = new Set([...(layout ?? []).map(item => item.field), ...first, ...base, ...available, ...visible])
+    const offered = new Set(listFields(displaySchema))
     const fields = [...order].filter(key => offered.has(key) && visible.has(key))
     const styles: ColumnLayout = Object.fromEntries([...columns, ...(layout ?? [])]
       .filter(item => offered.has(item.field)).map(({ field, width, pinned }) => [field, { width, pinned }]))
     return { fields, styles }
-  }, [available, defaults?.columns, layout, schema.titleField, selected, visibleFields])
+  }, [available, defaults?.columns, layout, schema.titleField, selected, visibleFields, displaySchema])
   const initial = useMemo(() => {
     const order = selected ? selected.sort : defaults?.sort?.filter(term =>
       available.some(name => schema.fields[name].attributes.some(attr => attr.sortable && attr.key === term.field)))
@@ -250,7 +259,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   // manual order within each page. A table sort cannot lock the list.
   const order = rows === 'list' ? boardSort(schema, options.sort, selected?.sort)
     : builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
-  const pageFields = rows === 'list' ? listProjection(schema, options) : fields
+  const pageFields = rows === 'list' ? listProjection(displaySchema, options) : fields
   const presets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
   const filter = combineFilter(current.filter, quick)
   const missingPreset = quick.some(item => !presets.some(next => next.id === item.id && next.version === item.version))
@@ -268,11 +277,14 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   delete display.columns
   delete display.visibleFields
   const publication = { ...personal.defaults?.[active], ...display }
-  const publishable = dialog === 'publish' && canPublish && shareableSettings(schema, list.items, publication)
+  const publishable = dialog === 'publish' && canPublish && shareableSettings(displaySchema, list.items, publication)
   const input = { ...props, criteria }
   const explicit = checked?.all ? undefined : checked?.items
   const exclude = checked?.all && checked.excluded.size ? [...checked.excluded] : undefined
-  const exchange = useExchange({ ...input, fields, selected: explicit, hasExclusions: !!exclude, canImport: item.actions.includes('create') })
+  // Exchange and saved view definitions accept local columns only. Related
+  // paths belong to the display preferences for the tab.
+  const localFields = fields.filter(key => !key.includes('.'))
+  const exchange = useExchange({ ...input, fields: localFields, selected: explicit, hasExclusions: !!exclude, canImport: item.actions.includes('create') })
   const bulk = useBulk({ ...input, selected: explicit, criteria: { ...criteria, exclude }, onDone: () => change({ checked: undefined }) })
   const workflows = useListActions({ ...input, checked: rows ? explicit : undefined, matching: !!rows && checked?.all, ready: status === 'ready' })
   const path = 'records/' + item.object + '/views'
@@ -306,7 +318,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       if (quick) return view.parse(await request(path, { method: 'POST', csrfToken, body: { name, scope } }))
       const update = dialog === 'update' && selected
       const columns = update && selected.scope === 'shared' ? selected.columns :
-        savedColumns(selected, fields, available, styles, !!update)
+        savedColumns(selected, localFields, available,
+          Object.fromEntries(Object.entries(styles).filter(([key]) => !key.includes('.'))), !!update)
       const body = filterOnly ? { name, scope, filter } : { name, scope, sort: order, filter, columns }
       return view.parse(await (update
         ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
@@ -321,7 +334,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       const { mode, groupBy, filterOnly, quick } = change
       if (result.id !== active && !filterOnly) {
         const copy = !quick && mode === presentation && groupBy === group && !pipeline
-        personal.update(result.id, { ...copy && options, columns: undefined, visibleFields: undefined, sort: undefined,
+        personal.update(result.id, { ...copy && options, columns: undefined,
+          visibleFields: copy && result.scope === 'personal' && fields.length !== localFields.length ? fields : undefined, sort: undefined,
           mode: mode === 'table' ? undefined : mode, groupBy })
       }
       select(result.id)
@@ -398,7 +412,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     setActive(key)
   }
   function close() { show(undefined) }
-  async function applyColumns(next: string[], sizes: ColumnLayout, patch: ViewSettings = {}) {
+  async function applyColumns(next: string[], sizes: ColumnLayout) {
+    let patch: ViewSettings = {}
     let published: WorkspaceSnapshot | undefined
     const chosen = new Set(next)
     const changed = fields.length !== next.length || fields.some(key => !chosen.has(key))
@@ -406,15 +421,20 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       if (!canChoose) return
       // Share membership only. The administrator's order and widths belong
       // to their personal document just like those of any other user.
-      const visibleFields = available.filter(key => chosen.has(key))
-      if (personalView) patch = { ...patch, visibleFields }
+      const visibleFields = [...available.filter(key => chosen.has(key)), ...next.filter(key => key.includes('.'))]
+      // A missing destination schema must not erase a saved path when
+      // the administrator toggles a different field.
+      for (const key of options.visibleFields ?? []) {
+        if (key.includes('.') && !displaySchema.fields[key] && !chosen.has(key)) visibleFields.push(key)
+      }
+      if (personalView) patch = { visibleFields }
       else {
         published = await personal.publish(active, { ...personal.defaults?.[active], visibleFields })
         if (!published) return close()
       }
     }
     const previous = new Set(fields)
-    const ordered = [...fields.filter(key => chosen.has(key)), ...available.filter(key => chosen.has(key) && !previous.has(key))]
+    const ordered = [...fields.filter(key => chosen.has(key)), ...next.filter(key => !previous.has(key))]
     const moved = ordered.some((key, index) => key !== next[index])
     const resized = Object.keys(sizes).some(key =>
       sizes[key].width !== styles[key]?.width || sizes[key].pinned !== styles[key]?.pinned)
@@ -445,9 +465,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     if (rows) {
       if (rows === 'table' || (rows === 'gallery' && canChoose)) {
         displayCommands.push({
-          id: 'visibleFields', content: <VisibleColumns dark={dark} schema={schema} fields={fields}
-            available={canChoose ? available : fields} disabled={columnsBusy || !canChoose}
-            settings={rows === 'table' ? () => show('columns') : undefined}
+          id: 'visibleFields', content: <VisibleColumns dark={dark} schema={displaySchema} fields={fields}
+            available={canChoose ? available : fields} disabled={columnsBusy || !canChoose} localOnly={!canChoose}
             change={next => void applyColumns(next, styles)} />,
         })
       }
@@ -526,12 +545,17 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
         <ButtonControl label={t('reload')} appearance={action} onClick={reloadRows} /></div>}
       {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
-      {!pageFields.length || pageFields.some(name => !Object.hasOwn(schema.fields, name))
+      {related.failed && <div className="flex items-center gap-2">
+        <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} />
+        <ButtonControl label={t('retry')} appearance={action} onClick={related.retry} />
+      </div>}
+      {related.loading && !pageFields.length ? <ShellLoading>{t('loading')}</ShellLoading> :
+        !pageFields.length || pageFields.some(name => !Object.hasOwn(displaySchema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
           listPane={props.listPane} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} pageKey={!search && !quick.length && current.filter === initial.filter ? key : undefined}
-          {...input} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
+          {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
@@ -604,12 +628,8 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
-      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={schema} settings={options} hierarchy
+      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy
         close={close} apply={patch => { updateSettings(patch); close() }} />}
-      {dialog === 'columns' && <ColumnSettings {...props} available={available} fields={fields} close={close}
-        lines={rows === 'table' ? appearance.lines : undefined} styles={styles} settings={options}
-        canChoose={canChoose}
-        busy={columnsBusy} apply={applyColumns} />}
       {dialog === 'rename' && (builtin || editable) &&
         <RenameView key={key} initial={tabName(active)} dark={dark} pending={save.isPending} error={save.error}
           close={() => { if (!save.isPending) { save.reset(); close() } }} rename={name => {

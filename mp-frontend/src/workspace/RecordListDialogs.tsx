@@ -1,4 +1,4 @@
-import { IconArrowDown, IconArrowUp, IconSettings, IconTrash } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconTrash } from '@tabler/icons-react'
 import { useState } from 'react'
 import type { LiveQuery } from '../record-live'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -6,11 +6,9 @@ import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { VisibleFields } from '../ui/VisibleFields'
-import { CheckboxControl } from '../ui/ValueControls'
-import type { ColumnLayout } from '../ui/records/table-window'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
-import { columnTotal, maxTableMeasures, tableMeasures, type ViewKind, type ViewSettings } from './record-view-settings'
-import type { Appearance } from './RecordListRows'
+import type { ViewKind } from './record-view-settings'
+import { relatedTargets, useRelatedFields } from './useRelationColumns'
 import { useLabels, type Screen } from './runtime'
 import { label, type Schema } from './schema'
 
@@ -163,129 +161,58 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
   </Modal>
 }
 
-export function VisibleColumns({ dark, schema, available, fields, disabled, settings, change }: {
+type FieldMenuProps = {
   dark: boolean
   schema: Schema
-  available: readonly string[]
-  fields: readonly string[]
+  inMenu?: boolean
+  keepOne?: boolean
+  max?: number
+  exclude?: ReadonlySet<string>
+  allowRelated?: (source: Schema, key: string) => boolean
   disabled?: boolean
-  settings?: () => void
-  change: (fields: string[]) => void
-}) {
-  const { t } = useLabels(dark)
-  const permitted = new Set(available)
-  const visible = new Set(fields.filter(key => permitted.has(key)))
-  const order = new Set([...visible, ...permitted])
-  return <VisibleFields inMenu keepOne dark={dark}
-    action={settings && { label: t('tableColumnSettings'), onClick: settings }} disabled={disabled} label={t('visibleFields')}
-    searchLabel={t('findField')} emptyLabel={t('noFields')}
-    items={[...order].map(key => ({ key, label: label(key, schema.fields[key]), visible: visible.has(key) }))}
-    change={(key, show) => change(show ? [...visible, key] : [...visible].filter(field => field !== key))} />
+  localOnly?: boolean
 }
 
-export function ColumnSettings({ dark, schema, available, fields, lines, styles, settings, relatedTable,
-  canChoose = true, canEditTotals = true, busy, apply, close }: Props & Screen & {
-  available: string[]
-  fields: string[]
-  lines?: Appearance['lines']
-  styles: ColumnLayout
-  settings: ViewSettings
-  relatedTable?: boolean
-  canChoose?: boolean
-  canEditTotals?: boolean
-  busy?: boolean
-  apply: (fields: string[], styles: ColumnLayout, patch: ViewSettings) => void
+export function RelatedVisibleFields({ dark, schema, inMenu = true, keepOne, max, disabled, localOnly, exclude, allowRelated, items, change }: FieldMenuProps & {
+  items: readonly { key: string; label: string; visible: boolean }[]
+  change: (key: string, show: boolean) => void
 }) {
-  const { t, input, primary, action } = useLabels(dark)
-  const [draft, choose] = useState(fields)
-  const [query, search] = useState('')
-  const [height, resize] = useState(lines)
-  const [locked, lock] = useState(settings.locked ?? false)
-  const [layout, style] = useState(styles)
-  const [selected, select] = useState('')
-  const [totals, setTotals] = useState<ViewSettings['totals']>()
-  const source = canEditTotals && selected && columnTotal(schema.fields[selected])
-  const saved = totals ?? settings.totals
-  const selectedTotal = saved?.[selected]
-  const overLimit = (!!height || relatedTable) && Object.keys(saved ?? {}).length > maxTableMeasures
-  function setTotal(value: string) {
-    // Drop obsolete column choices on an explicit edit, never on a catalog refresh.
-    const next = Object.fromEntries(tableMeasures(schema, available, saved).map(item => [item.column, item.op]))
-    const operation = source && source.operations.find(op => op === value)
-    if (operation) next[selected] = operation
-    else delete next[selected]
-    setTotals(next)
-  }
-  const [width, setWidth] = useState('')
-  const valid = !width || /^\d+$/.test(width) && Number(width) >= 40 && Number(width) <= 4096
-  const visible = new Set(draft)
-  const order = canChoose ? [...draft, ...available.filter(key => !visible.has(key))] : draft
-  const matches = order.filter(key => (key + ' ' + label(key, schema.fields[key])).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-  function move(index: number, step: number) {
-    const next = [...draft]
-    next.splice(index + step, 0, ...next.splice(index, 1))
-    choose(next)
-  }
-  return <Modal open onClose={close} title={t('columns')}>
-    <FieldSet usage="admin">
-      <div className="grid w-[30rem] max-w-full min-w-0 grid-cols-1 gap-3 p-3">
-        <h2 className="font-semibold">{t('columns')}</h2>
-        {height && <Choice dark={dark} label={t('rowHeight')} value={height} items={['oneLine', 'twoLines', 'fourLines']}
-          display={t} change={value => resize(value === 'twoLines' || value === 'fourLines' ? value : 'oneLine')} />}
-        {height && <Toggle dark={dark} label={t('lockWidths')} checked={locked} change={lock} />}
-        {selected && <div className="grid gap-2 rounded-lg border border-divider p-2">
-          <h3 className="font-semibold">{label(selected, schema.fields[selected])}</h3>
-          <TextEntry dark={dark} label={t('columnWidth')} description={t('widthHint')} required={false} value={width}
-            issue={valid ? undefined : t('widthRange')} disabled={locked} change={value => {
-              setWidth(value)
-              style({ ...layout, [selected]: { ...layout[selected], width: value ? Number(value) : undefined } })
-            }} />
-          {!relatedTable && <Choice dark={dark} label={t('pinColumn')} value={layout[selected]?.pinned ?? 'unpinned'}
-            items={['unpinned', 'left', 'right']} display={key => t(key === 'left' ? 'pinLeft' : key === 'right' ? 'pinRight' : key)}
-            change={side => style({ ...layout, [selected]: { ...layout[selected], pinned: side === 'left' || side === 'right' ? side : undefined } })} />}
-          {source && <Choice dark={dark} label={t('columnTotal')}
-            value={selectedTotal && source.operations.includes(selectedTotal) ? selectedTotal : 'none'}
-            items={['none', ...source.operations]} display={op => t('total.' + op)} change={setTotal} />}
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('resetColumn')} disabled={locked}
-            onClick={() => { style({ ...layout, [selected]: {} }); setWidth(''); if (selectedTotal) setTotal('none') }} />
-        </div>}
-        {overLimit && <Alert dark={dark} tone="warning" title={t('totalLimit')} />}
-        <TextEntry dark={dark} label={t('findField')} required={false} value={query} change={search} />
-        {canChoose && <div className="flex gap-2">
-          <ButtonControl label={t('selectAll')} appearance={dialogSecondary(dark)} onClick={() => choose([...new Set([...draft, ...matches])])} />
-          <ButtonControl label={t('clear')} appearance={dialogSecondary(dark)} onClick={() => choose(draft.filter(key => !matches.includes(key)))} />
-        </div>}
-        <div className="grid max-h-[40dvh] grid-cols-1 gap-1 overflow-auto">
-          {matches.map(key => {
-            const name = label(key, schema.fields[key])
-            const index = draft.indexOf(key)
-            return <div key={key} className="flex min-w-0 items-center gap-1">
-              <div className="min-w-0 flex-1 truncate">
-                <CheckboxControl disabled={!canChoose} appearance={{ ...input, variant: 'none' }} label={name} checked={visible.has(key)}
-                  onCheckedChange={value => choose(value ? [...draft, key] : draft.filter(field => key !== field))} />
-              </div>
-              {(height || relatedTable) && <ButtonControl iconOnly label={t('columnSettings') + ' · ' + name} appearance={{ ...action, size: 'md' }}
-                leading={<IconSettings />} aria-expanded={key === selected} disabled={!valid} onClick={() => {
-                  select(key === selected ? '' : key)
-                  setWidth(String(layout[key]?.width ?? ''))
-                }} />}
-              {index !== -1 && !query.trim() && <>
-                <ButtonControl iconOnly label={t('up') + ' · ' + name} appearance={{ ...action, size: 'md' }} leading={<IconArrowUp />}
-                  disabled={!index} onClick={() => move(index, -1)} />
-                <ButtonControl iconOnly label={t('down') + ' · ' + name} appearance={{ ...action, size: 'md' }} leading={<IconArrowDown />}
-                  disabled={index === draft.length - 1} onClick={() => move(index, 1)} />
-              </>}
-            </div>
-          })}
-        </div>
-        <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={busy || !valid || overLimit || !draft.length || draft.length > 1000}
-          onClick={() => apply(draft, layout, {
-            ...(totals && { totals }),
-            ...(height && height !== lines && { lines: height }),
-            ...(height && locked !== !!settings.locked && { locked }),
-          })} />
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-      </div>
-    </FieldSet>
-  </Modal>
+  const { t } = useLabels(dark)
+  const [active, expand] = useState<string>()
+  const groups = localOnly ? [] : [...relatedTargets(schema).keys()].map(key => ({ key, label: label(key, schema.fields[key]) }))
+  const group = groups.find(item => item.key === active)
+  const visible = new Set(items.filter(item => item.visible).map(item => item.key))
+  const source = useRelatedFields(schema, [...visible].filter(key => !schema.fields[key]), group?.key)
+  const fields = source.schema.fields
+  const children = group ? Object.keys(fields).filter(key => key.startsWith(group.key + '.') &&
+    (visible.has(key) || !exclude?.has(key) && (!allowRelated || allowRelated(source.schema, key)))).map(key => ({
+    key, label: label(key, fields[key]).slice(group.label.length + 1), visible: visible.has(key),
+  })) : []
+  return <VisibleFields inMenu={inMenu} keepOne={keepOne} max={max} dark={dark} disabled={disabled}
+    label={t('visibleFields')} searchLabel={t('findField')} emptyLabel={t('noFields')}
+    items={items.flatMap(item => {
+      if (!item.key.includes('.')) return [item]
+      if (!item.visible || !fields[item.key]) return []
+      return [{ ...item, label: label(item.key, fields[item.key]) }]
+    })}
+    relations={!groups.length ? undefined : {
+      groups, active, expand, children,
+      status: source.loading ? t('loading') : source.failed ? t('relationColumnsUnavailable') : undefined,
+      retry: source.failed ? { label: t('retry'), run: source.retry } : undefined,
+    }} change={change} />
+}
+
+export function VisibleColumns({ available, fields, change, ...props }: FieldMenuProps & {
+  available: readonly string[]
+  fields: readonly string[]
+  change: (fields: string[]) => void
+}) {
+  const permitted = new Set(available)
+  const visible = new Set(fields.filter(key => permitted.has(key) || key.includes('.')))
+  const order = new Set([...visible, ...permitted])
+  return <RelatedVisibleFields keepOne max={1000} {...props}
+    items={[...order].map(key => ({
+      key, label: props.schema.fields[key] ? label(key, props.schema.fields[key]) : key, visible: visible.has(key),
+    }))}
+    change={(key, show) => change(show ? [...visible, key] : [...visible].filter(field => field !== key))} />
 }

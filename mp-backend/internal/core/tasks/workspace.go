@@ -11,22 +11,24 @@ import (
 )
 
 type Query struct {
-	Fields       []string `json:"fields,omitempty"`
-	Scope        string   `json:"scope"`
-	Object       string   `json:"object,omitempty"`
-	ID           string   `json:"id,omitempty"`
-	BoardID      string   `json:"boardId,omitempty"`
-	TimeZone     string   `json:"timeZone,omitempty"`
-	WeekStart    string   `json:"weekStart,omitempty"`
-	From         string   `json:"from,omitempty"`
-	To           string   `json:"to,omitempty"`
-	Limit        int      `json:"limit,omitempty"`
-	Offset       int      `json:"offset,omitempty"`
-	IncludeTotal bool     `json:"includeTotal,omitempty"`
+	Fields        []string `json:"fields,omitempty"`
+	RelatedFields []string `json:"relatedFields,omitempty"`
+	Scope         string   `json:"scope"`
+	Object        string   `json:"object,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	BoardID       string   `json:"boardId,omitempty"`
+	TimeZone      string   `json:"timeZone,omitempty"`
+	WeekStart     string   `json:"weekStart,omitempty"`
+	From          string   `json:"from,omitempty"`
+	To            string   `json:"to,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
+	Offset        int      `json:"offset,omitempty"`
+	IncludeTotal  bool     `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {
-	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords || len(q.Fields) > 1000 {
+	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
+		len(q.Fields) > 1000 || !records.ValidRelatedFields(q.RelatedFields) {
 		return false
 	}
 	if q.BoardID != "" && (q.Scope == "board" || q.BoardID != "none" && !records.ValidID(q.BoardID)) {

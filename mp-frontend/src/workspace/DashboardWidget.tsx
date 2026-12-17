@@ -17,6 +17,8 @@ import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { isChart, metricPipeline, qualifyPipeline, summaryRequest, validSummary, type Summary } from './dashboard-model'
 import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
+import { displayValues } from './display-path'
+import { useRelatedFields } from './useRelationColumns'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
 import { fieldVisible, label } from './schema'
@@ -48,8 +50,7 @@ export function DashboardWidget(props: Props) {
   // A removed source must never silently become an unfiltered count.
   if (object !== schema.object || (!rows && kind !== 'activity' && (widget.pipelineMetric
     ? !metricPipeline(schema, widget.pipelineMetric)
-    : !summary || !validSummary(schema, summary, chart))) ||
-    rows && fields?.some(name => !Object.hasOwn(schema.fields, name) || !fieldVisible(schema.fields[name], 'list'))) {
+    : !summary || !validSummary(schema, summary, chart)))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
   return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria, widget.pipelineMetric, props.recordId])}>
@@ -153,6 +154,18 @@ function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
 }
 
 function Rows(props: Props) {
+  const { dark, widget, schema } = props
+  const { b, t } = useBoardLabels(dark)
+  const related = useRelatedFields(schema, widget.fields ?? [])
+  if (related.loading) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (related.failed) return <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} onClick={related.retry} />
+  if (widget.fields?.some(key => !Object.hasOwn(related.schema.fields, key) || !fieldVisible(related.schema.fields[key], 'list'))) {
+    return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
+  }
+  return <RecordRows {...props} schema={related.schema} />
+}
+
+function RecordRows(props: Props) {
   const { dark, widget, criteria, csrfToken, schema, open } = props
   const { t, b, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
@@ -168,7 +181,7 @@ function Rows(props: Props) {
   if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const rows = pages.flatMap(page => page.records.items)
   const value = (row: RecordRow, field: string) => row.ruleStates?.[field]?.visible === false ? '' :
-    display(schema.fields[field], row.values, field)
+    display(schema.fields[field], displayValues(row, field), field)
   if (table) {
     if (!result.isPlaceholderData && size !== requestedSize) setPage({ size: requestedSize, start: 0 })
     // The analytics API issues cursors, so only cached pages and the next

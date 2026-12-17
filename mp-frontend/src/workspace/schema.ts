@@ -9,6 +9,7 @@ import enTasks from '../../resources/i18n/en/tasks.json'
 import ruTasks from '../../resources/i18n/ru/tasks.json'
 import type { RecordValues } from '../records'
 import { cardAnalytics, totalOperation } from './dashboard-source'
+import { displayPath } from './display-path'
 import { defaultPipelineLabel } from './pipeline'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
@@ -235,13 +236,20 @@ function tileRecordInfo(layout: Layout): Layout {
 export function layoutFields(layout: Layout) {
   return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
 }
+
+// The layout API authorizes local dependencies. Keep a linked placement's
+// full path in the document and declare the local link only once.
+export function layoutDependencies(layout: Layout) {
+  return [...new Set(layoutFields(layout).map(key => key.split('.', 1)[0]))]
+}
+
 export function parseLayout(content: unknown, fields: string[], schema: Schema, mode: 'read' | 'publish' = 'publish') {
   const { data } = document.safeParse(content)
   if (!data) return
   if (data.filter(tab => tab.start).length > 1) return
   const positions = data.map((page, index) => page.tabOrder ?? index)
   if (new Set(positions).size !== data.length || positions.some(position => position >= data.length)) return
-  const actual = layoutFields(data)
+  const actual = layoutDependencies(data)
   const declared = new Set(fields)
   if (declared.size !== actual.length || fields.length !== actual.length ||
     actual.some(key => !declared.has(key) || !Object.hasOwn(schema.fields, key))) return
@@ -268,6 +276,10 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
       }
       const local = new Set<string>()
       for (const row of item.rows) for (const name of row) {
+        if (name.includes('.')) {
+          const link = schema.fields[name.split('.', 1)[0]]
+          if (!displayPath.safeParse(name).success || link.relation !== 'one' || link.multiple) return
+        }
         if (section.has(name)) return
         section.add(name)
         local.add(name)

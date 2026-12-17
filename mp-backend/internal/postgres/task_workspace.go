@@ -25,7 +25,11 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		if err := t.allow("Task", "read"); err != nil {
 			return err
 		}
-		plan, err := t.querySelection("Task", &records.Query{Fields: q.Fields})
+		query := records.Query{
+			Fields: q.Fields, RelatedFields: q.RelatedFields,
+			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,
+		}
+		plan, err := t.querySelection("Task", &query)
 		if err != nil {
 			return err
 		}
@@ -102,32 +106,22 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				plan.from += " AND " + guard
 			}
 		}
-		// Count the authorized selection even if the offset is past the last row.
-		if q.IncludeTotal {
-			var total int64
-			if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&total); err != nil {
-				return err
-			}
-			page.Total = &total
-		}
+		// Keep the workspace's offset contract while sharing the record
+		// reader's related field permissions and page byte budget.
 		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
-			plan.from += " ORDER BY o." + attr("position") + " NULLS LAST,o.id"
-		} else {
-			plan.from += " ORDER BY o.id"
+			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
-		plan.from += " LIMIT " + addArg(&plan.args, q.Limit+1) + " OFFSET " + addArg(&plan.args, q.Offset)
-		rows, err := t.loadSelection("Task", &plan, false)
+		result, err := t.pageFromSelection("Task", query, plan)
 		if err != nil {
 			return err
 		}
-		if len(rows) > q.Limit {
-			next := q.Offset + q.Limit
+		if result.NextCursor != "" {
+			next := q.Offset + len(result.Items)
 			page.NextOffset = &next
-			rows = rows[:q.Limit]
 		}
-		page.Items = rows
+		page.Items, page.Total = result.Items, result.Total
 		var assigned []string
-		for _, row := range rows {
+		for _, row := range page.Items {
 			if row.Values["assigneeId"] == p.SubjectID {
 				assigned = append(assigned, row.ID)
 			}
