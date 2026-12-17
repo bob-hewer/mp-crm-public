@@ -4638,6 +4638,21 @@ const peopleField = {
   ],
 }
 
+async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
+  const icon = button.locator('svg')
+  await expect(icon).toHaveCSS('color', await toggle.evaluate(element => getComputedStyle(element).color))
+  await expect(icon).toHaveCSS('opacity', '0.75')
+  const bounds = (await button.boundingBox())!
+  const glyph = (await icon.boundingBox())!
+  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
+  await expect(button).toHaveCSS('--opacity-action-normal-fill', '10%')
+  await expect(button).toHaveCSS('--opacity-action-hover-fill', '15%')
+  const background = await button.evaluate(element => getComputedStyle(element).backgroundColor)
+  await button.hover()
+  await expect(button).not.toHaveCSS('background-color', background)
+  expect(await button.boundingBox()).toEqual(bounds)
+}
+
 test('imported to-many table shows allowed columns, expands and changes only the chosen links', async ({ page }) => {
   const anna = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const bob = '27bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
@@ -4666,7 +4681,7 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
   await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
     schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
-      title: 'Details', sections: [{ title: 'Contacts', columns: 1 }], groups: [{
+      title: 'Details', sections: [{ title: 'Contacts', columns: 1, color: 'yellow' }], groups: [{
         title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']], settings,
       }],
     }] },
@@ -4701,8 +4716,7 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await page.mouse.move(0, 0)
   await expect(expand).toBeVisible()
   await expect(expand).toHaveCSS('opacity', '1')
-  await expect(expand).toHaveCSS('--opacity-action-normal-fill', '0%')
-  await expect(expand.locator('svg')).toHaveCSS('color', await toggle.evaluate(element => getComputedStyle(element).color))
+  await expectRelationExpandStyle(expand, toggle)
   const count = (await header.getByText(String(members.length), { exact: true }).boundingBox())!
   const button = (await expand.boundingBox())!
   const gap = button.x - count.x - count.width
@@ -5259,7 +5273,8 @@ test('adds a to-many table and creates a linked record with the version of the o
   expect(await corners()).toEqual(edited)
   const toggle = heading.getByRole('button', { name: 'People', exact: true })
   const expandButton = heading.getByRole('button', { name: 'Expand People' })
-  await expect(expandButton.locator('svg')).toHaveCSS('color', await toggle.evaluate(element => getComputedStyle(element).color))
+  await page.mouse.move(0, 0)
+  await expectRelationExpandStyle(expandButton, toggle)
   const area = (await heading.boundingBox())!
   const count = (await heading.getByText('0', { exact: true }).boundingBox())!
   expect(count.x - area.x).toBeLessThan(area.width / 4)
