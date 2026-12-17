@@ -99,6 +99,23 @@ it('keeps the available tab order when an older selection refers to an unsupport
   expect(tabs.map(tab => tab.kind)).toEqual(['list', 'table', 'list', 'kanban'])
 })
 
+it('selects the previous view after deletion, falls forward at the start and remembers the selection', () => {
+  const { result, unmount } = renderHook(() => useShellViews('contacts', administrator))
+  const [table, list, board] = result.current.tabs
+  const custom = newView('contacts', administrator, 'list', 'custom')
+  act(() => result.current.save(custom))
+  act(() => result.current.remove!())
+  expect(result.current.view.id).toBe(board.id)
+  act(() => result.current.save(custom))
+  act(() => result.current.reorderTabs([custom.id, board.id, table.id, list.id]))
+  act(() => result.current.remove!())
+  expect(result.current.view.id).toBe(board.id)
+  unmount()
+  const restored = renderHook(() => useShellViews('contacts', administrator))
+  expect(restored.result.current.view.id).toBe(board.id)
+  expect(restored.result.current.tabs.map(tab => tab.id)).toEqual([board.id, table.id, list.id])
+})
+
 it('rejects publishing a personal tab as a shared view for a regular viewer', () => {
   const { result } = renderHook(() => useShellViews('deals', 'contact2'))
   const view = newView('deals', 'contact2', 'table', 'personal')

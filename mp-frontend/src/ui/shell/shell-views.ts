@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { lineLayouts } from '../records/RecordLine'
+import { viewAfterRemoval } from '../ViewTabs'
 import type { ObjectKey } from './search-data'
 import { hasSchedule, sectionOf } from './shell-labels'
 
@@ -162,7 +163,7 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
   const custom = canEdit && !viewKinds.some(kind => active.id === viewer + '-' + kind)
   const canPublish = custom && viewer === administrator
   const remove = custom
-    ? () => select(tabs[0].id === active.id ? tabs[1].id : tabs[0].id,
+    ? () => select(viewAfterRemoval(tabs.map(tab => tab.id), active.id),
       library.views.filter(item => item.id !== active.id || item.object !== object))
     : undefined
   return { tabs, view, select, reorderTabs, save, rename, remove, onSort, canEdit, canPublish, order, onReorder }

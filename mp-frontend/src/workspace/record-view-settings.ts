@@ -386,19 +386,17 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     }
     setDraft(next)
   }
-  async function publish(id: string, options?: ViewSettings) {
+  async function publish(id: string, options: ViewSettings) {
     if (!save || !snapshot?.canManage || busy || writing.current || failure) return
     if (!baseline.success) {
       setFailure(new RecordRequestError(409))
       return
     }
-    const tabs = { ...baseline.data.tabs }
-    if (options) tabs[id] = tab.parse(options)
-    else delete tabs[id]
+    const tabs = { ...baseline.data.tabs, [id]: tab.parse(options) }
     writing.current = true
     let result: WorkspaceSnapshot | undefined
     try {
-      const value = Object.keys(tabs).length ? z.json().parse({ tabs }) : undefined
+      const value = z.json().parse({ tabs })
       result = await save.mutateAsync({ base: snapshot, layer: 'workspace', patch: { [key]: value } })
       return result
     } catch (error) {

@@ -11,7 +11,7 @@ import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
-import { CalendarToolbarContext, nextViewName, ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, nextViewName, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
@@ -66,7 +66,7 @@ const identityOrder = new Map([
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
 type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
-type Dialog = 'rename' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'clearDefaults'
+type Dialog = 'rename' | 'columns' | 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -276,7 +276,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const workflows = useListActions({ ...input, checked: rows ? explicit : undefined, matching: !!rows && checked?.all, ready: status === 'ready' })
   const path = 'records/' + item.object + '/views'
   const adjust = useMutation({
-    mutationFn: async (change: { remove: Saved } | { preferences: Views['preferences'] }) => {
+    mutationFn: async (change: { remove: Saved; next: string } | { preferences: Views['preferences'] }) => {
       if ('remove' in change) {
         const { id, version } = change.remove
         await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
@@ -288,7 +288,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       confirmRemove(undefined)
       if (!error && 'remove' in change) {
         personal.remove(change.remove.id)
-        select('table')
+        if (active === change.remove.id) select(change.next)
       }
       await reload()
     },
@@ -478,8 +478,6 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       if (canPublish && personal.own?.[active]) defaultsCommands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
         onClick: () => show('publish') })
     }
-    if (canPublish && personal.defaults?.[active]) defaultsCommands.push({ id: 'clearDefaults', label: t('clearDisplay'),
-      disabled: busy || personal.busy || !!personal.failure, onClick: () => show('clearDefaults') })
   }
   if (canCreate) tabCommands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
   if (selected) {
@@ -559,7 +557,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {remove && editable && selected?.id === remove.id && remove.version === selected.version && <MessageDialog open dark={dark}
       tone="warning" size="md" title={t('deleteView')} description={remove.name}
       onClose={() => { if (!adjust.isPending) confirmRemove(undefined) }} cancelLabel={t('cancel')}
-      confirm={{ label: t('deleteView'), onClick: () => { if (!adjust.isPending) adjust.mutate({ remove }) } }} />}
+      confirm={{ label: t('deleteView'), onClick: () => {
+        if (!adjust.isPending) adjust.mutate({ remove, next: viewAfterRemoval(tabKeys, remove.id) })
+      } }} />}
     {adjust.isError && <Alert dark={dark} tone="error" title={problem(adjust.error)} />}
     {!!personal.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
@@ -575,16 +575,15 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
-      {canPublish && (dialog === 'publish' || dialog === 'clearDefaults') && <MessageDialog open dark={dark}
-        size="md" tone="warning" onClose={close} title={t(dialog === 'publish' ? 'publishDisplay' : 'clearDisplay')}
-        description={t(dialog === 'clearDefaults' ? 'clearDisplayHint' : publishable ? 'publishDisplayHint' : 'privateDisplay')}
-        cancelLabel={publishable || dialog === 'clearDefaults' ? t('cancel') : undefined}
-        confirm={dialog === 'publish' && !publishable ? { label: t('close'), onClick: close } :
-          { label: t(dialog === 'publish' ? 'publishDisplay' : 'clearDisplay'), onClick: () => {
-            if (busy || personal.busy) return
-            close()
-            void personal.publish(active, publishable ? publication : undefined)
-          } }} />}
+      {canPublish && dialog === 'publish' && <MessageDialog open dark={dark}
+        size="md" tone="warning" onClose={close} title={t('publishDisplay')}
+        description={t(publishable ? 'publishDisplayHint' : 'privateDisplay')}
+        cancelLabel={publishable ? t('cancel') : undefined}
+        confirm={publishable ? { label: t('publishDisplay'), onClick: () => {
+          if (busy || personal.busy) return
+          close()
+          void personal.publish(active, publication)
+        } } : { label: t('close'), onClick: close }} />}
       {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         <BoardWip {...props} {...limit} pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
       </Suspense>}

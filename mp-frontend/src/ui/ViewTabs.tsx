@@ -21,6 +21,13 @@ export function nextViewName(label: string, names: string[]) {
   return name
 }
 
+// Choose from the full order before deletion. A hidden tab may currently
+// occupy the fifth slot, and its actual neighbour can be hidden too.
+export function viewAfterRemoval(order: readonly string[], active: string) {
+  const index = order.indexOf(active)
+  return order[index - 1] ?? order[index + 1]
+}
+
 type Variant = 'underline' | 'pill' | 'subtle-pill'
 const TabVariant = createContext<Variant>('underline')
 export const SortingTabsContext = createContext(false)

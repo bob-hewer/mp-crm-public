@@ -531,7 +531,7 @@ it('keeps personal names separate from published appearance and supports restori
   expect(result.current.names).toEqual({})
 })
 
-it.each([false, true])('drains rapid resizes alongside section preferences after leaving (clearing defaults: %s)', async clear => {
+it.each([false, true])('drains rapid resizes alongside section preferences after leaving (setting defaults: %s)', async sharedWrite => {
   const { people, write, resume } = columnPreferences(true)
   const client = new QueryClient()
   const { result, unmount } = renderHook(() => {
@@ -541,7 +541,7 @@ it.each([false, true])('drains rapid resizes alongside section preferences after
   await waitFor(() => expect(result.current.views.own?.table).toBeDefined())
   const sections = { Order: { version: 1, open: { notes: true } } }
   act(() => {
-    if (clear) void result.current.views.publish('table')
+    if (sharedWrite) void result.current.views.publish('table', { ...result.current.views.defaults?.table, lines: 'twoLines' })
     result.current.views.update('table', {}, [{ field: 'name', width: 300 }])
     result.current.sections.setDraft(sections)
     result.current.views.update('table', {}, [{ field: 'name', width: 310 }])
@@ -550,11 +550,11 @@ it.each([false, true])('drains rapid resizes alongside section preferences after
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   unmount()
   resume()
-  await waitFor(() => expect(people.admin.revision).toBe(clear ? 11 : 12))
+  await waitFor(() => expect(people.admin.revision).toBe(sharedWrite ? 11 : 12))
   expect(people.admin.values).toMatchObject({ cardSections: sections, taskDayStart: '09:00',
     'recordViews.Order': { columnLayouts: { table: [{ field: 'name', width: 320 }] } } })
   expect(write.mock.calls.map(([url]) => url)).toEqual([
-    clear ? '/api/web/admin/workspace' : '/api/web/workspace/preferences',
+    sharedWrite ? '/api/web/admin/workspace' : '/api/web/workspace/preferences',
     '/api/web/workspace/preferences', '/api/web/workspace/preferences',
   ])
 })
@@ -607,7 +607,7 @@ it('keeps shared tab visibility separate from its definition when resetting pers
   await columnSettings()
   expect(screen.getByRole('button', { name: 'Move up · name' })).toBeDisabled()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  await option('Reset my display settings')
+  await option('Reset')
   await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
   expect(people.admin.values['recordViews.Order']).toEqual(other)
   await columnSettings()
@@ -670,7 +670,7 @@ it('allows a shared filter delegate to publish only the predicate of a view with
   const write = await delegatedFilter({ filter, columns: [{ field: 'name' }], sort: [{ field: 'name' }] })
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   await screen.findByRole('menuitem', { name: 'Save view' })
-  for (const name of ['Update view', 'Delete view', 'Publish display settings']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
+  for (const name of ['Update view', 'Delete view', 'Set for everyone']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
   await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
   const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
   await userEvent.type(form.getByRole('textbox'), 'New filter')
@@ -692,6 +692,24 @@ it('allows a shared filter delegate to publish only the predicate of a view with
   expect(url).toBe('/api/web/records/Order/views')
   expect(init.method).toBe('POST')
   expect(JSON.parse(String(init.body))).toEqual({ name: 'New filter', scope: 'shared', filter })
+})
+
+it('selects the preceding favorite only after a successful deletion of the active view', async () => {
+  const { calls, tabs } = await open()
+  const remove = async () => {
+    await option('Delete view')
+    await userEvent.click(screen.getByRole('button', { name: 'Delete view' }))
+  }
+  calls.mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }))
+  await remove()
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName('Mine')
+  calls.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(Response.json({
+    ...data, items: [shared], preferences: { version: 3, favorites: [second] },
+  }))
+  await remove()
+  expect(await tabs.findByRole('tab', { selected: true, name: 'Team' })).toBeVisible()
+  await waitFor(() => expect(tabs.queryByRole('tab', { name: 'Mine' })).toBeNull())
 })
 
 it('lets a delegate update or delete an editable shared filter at the displayed version', async () => {
@@ -778,9 +796,13 @@ function adminView(manage = true, privateRule = false) {
 it('publishes just the active shared tab after confirmation without copying private order, criteria or tab IDs', async () => {
   const { write, key, rule, common } = adminView()
   await screen.findByRole('tab', { selected: true, name: 'Team' })
-  await option('Publish display settings')
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  const publish = await screen.findByRole('menuitem', { name: 'Set for everyone' })
+  expect(screen.getByRole('menuitem', { name: 'Reset' })).toBeVisible()
+  expect(screen.queryByRole('menuitem', { name: 'Remove shared display settings' })).toBeNull()
+  await userEvent.click(publish)
   expect(write).not.toHaveBeenCalled()
-  await userEvent.click(screen.getByRole('button', { name: 'Publish display settings' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Set for everyone' }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   const [url, init] = write.mock.calls[0]
   expect(url).toBe('/api/web/admin/workspace')
@@ -793,9 +815,9 @@ it('resets just one personal tab to its workspace defaults while retaining the o
   const { write, key } = adminView(false)
   await screen.findByRole('tab', { selected: true, name: 'Team' })
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  await screen.findByRole('menuitem', { name: 'Reset my display settings' })
-  expect(screen.queryByRole('menuitem', { name: 'Publish display settings' })).toBeNull()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Reset my display settings' }))
+  await screen.findByRole('menuitem', { name: 'Reset' })
+  expect(screen.queryByRole('menuitem', { name: 'Set for everyone' })).toBeNull()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   const [url, init] = write.mock.calls[0]
   expect(url).toBe('/api/web/workspace/preferences')
@@ -806,8 +828,8 @@ it('resets just one personal tab to its workspace defaults while retaining the o
 it('keeps color rules tied to personal filters out of the public document', async () => {
   const { write } = adminView(true, true)
   await screen.findByRole('tab', { selected: true, name: 'Team' })
-  await option('Publish display settings')
-  expect(screen.queryByRole('button', { name: 'Publish display settings' })).toBeNull()
+  await option('Set for everyone')
+  expect(screen.queryByRole('button', { name: 'Set for everyone' })).toBeNull()
   expect(await screen.findByText(/only shared filters/)).toBeVisible()
   expect(write).not.toHaveBeenCalled()
 })

@@ -2201,6 +2201,49 @@ test('other views restore the selected fifth tab and persist the full order only
   await expect(page.getByRole('menuitem')).toHaveText(['South', 'West'])
 })
 
+test('deleting a view follows the full order across favorite and hidden tabs', async ({ page }) => {
+  let items = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'].map((name, index) => ({
+    id: '439d64f1-2432-4453-a3ba-911d5c9ca0c' + index, name, scope: 'personal', version: 1, editable: true,
+  }))
+  const ids = items.map(view => view.id)
+  let favorites = [ids[1], ids[0], ids[4], ids[3]]
+  const order = [ids[0], ids[1], 'table', ...ids.slice(2)]
+  const snapshot = await columnWorkspace(page, {}, { 'recordViews.Order': { order } })
+  await page.route('**/api/web/records/Order/views**', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      items, preferences: { version: 1, favorites }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(request.method()).toBe('DELETE')
+    const id = new URL(request.url()).pathname.split('/').at(-1)
+    items = items.filter(view => view.id !== id)
+    favorites = favorites.filter(value => value !== id)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  const tabs = bar.getByRole('tab')
+  const remove = async (target: string, next: string, revision: number) => {
+    await expect(bar.getByRole('tab', { name: target, selected: true })).toBeVisible()
+    await bar.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Delete view' }).click()
+    await page.getByRole('button', { name: 'Delete view' }).click()
+    const selected = bar.getByRole('tab', { name: next, selected: true })
+    await expect(selected).toBeVisible()
+    await expect.poll(() => snapshot.personal.revision).toBe(revision)
+    await page.reload()
+    await expect(selected).toBeVisible()
+  }
+  await expect(tabs).toHaveText(['Second', 'First', 'Table', 'Third', 'Fifth'])
+  await bar.getByRole('button', { name: 'Other views' }).click()
+  await expect(page.getByRole('menuitem')).toHaveText(['Fourth', 'Sixth'])
+  await page.getByRole('menuitem', { name: 'Sixth' }).click()
+  await remove('Sixth', 'Fourth', 3)
+  await tabs.first().click()
+  await remove('Second', 'First', 4)
+  await expect(tabs).toHaveText(['First', 'Table', 'Third', 'Fifth', 'Fourth'])
+})
+
 test('one Shell view bar navigates saved table presets with the keyboard and respects read-only access', async ({ page }) => {
   const shared = '13f096b2-d09c-4e31-84b4-9ac9d575a3cc'
   await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {

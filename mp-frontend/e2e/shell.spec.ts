@@ -693,6 +693,10 @@ test('personal views retain distinct filters, sorting and selection per object a
   await page.getByRole('menuitem', { name: 'Удалить представление' }).click()
   await button(dialog, 'Подтвердить удаление').click()
   await expect(viewTab(page, 'Студии')).toHaveCount(0)
+  await expect(viewTab(page, 'Календарь')).toHaveAttribute('aria-selected', 'true')
+  await page.reload()
+  await expect(viewTab(page, 'Календарь')).toHaveAttribute('aria-selected', 'true')
+  await viewTab(page, 'Таблица').click()
   await expect(rows).toHaveCount(8)
 })
 
