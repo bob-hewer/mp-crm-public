@@ -6,7 +6,7 @@ The read-only fields `completedAt` and `isCrmRoot` show the completion time and 
 
 ## Task description
 
-The factory supplies the [record description](GO_METADATA.md#record-description) on every task. Send a versioned rich text document or a null value in record writes. Task repetition copies the document.
+The factory supplies the [record description](GO_METADATA.md#record-description) on every task. On upgrade, replace plain strings in record writes with a [versioned rich text document](FIELD_VALUES_GO.md#versioned-documents) or a null value. Task repetition copies the document.
 
 The [schema planner](../../mp-backend/internal/core/schema/task_description.go) recognizes the previous protected factory `long_text` binding on Task. It checks all other changes against the ordinary transition rules. Finish any active schema stage before this upgrade. During installation the [migration](../../mp-backend/internal/migrations/factory.go) locks the task table, converts the column to JSONB and validates the documents in batches in the publication transaction. This can delay concurrent task access on large installations. SQL nulls remain null. Each line becomes a literal paragraph, including empty lines, without interpreting formatting or mentions. The conversion includes tasks in trash. An invalid or oversized document aborts the transaction and identifies the task for correction. The old column and publication remain intact.
 
@@ -28,7 +28,7 @@ A list may belong to a folder. `TaskFolder.lists` is the inverse of `TaskList.fo
 
 A [task board](../../mp-backend/resources/metadata/definition/objects/TaskBoard.json) supplies constraints such as required resources and a work-in-progress limit. The board relation identifies membership. The shared `Task.status` field identifies the column. A task may have no board and still have a status. [Column order](RECORD_VIEWS.md#connected-workspace) is a display preference and does not change the stored status or the board’s constraints.
 
-Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurring tasks use the ordered keys in `tags`. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
+Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other records. The quick editor and recurrence worker use ordered keys in `tags`. Integrations reading or writing Task records through `/api/v1` use tag names. The [v1 importer](GO_LEGACY_IMPORT.md#archive-checks) skips previous tag links.
 
 Tasks use the [shared priority catalog](GO_METADATA.md#object-priority) and an `allDay` flag. Both follow the ordinary field access rules. Existing low and urgent keys remain readable as retired options. Repeated tasks keep active priorities and fall back to Normal for a retired choice. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
 
@@ -146,7 +146,7 @@ The schedule anchor is `start`, falling back to `deadline` and then `end`. A rem
 
 The [timer worker](../../mp-backend/internal/postgres/task_jobs.go) records the series, ordinal, revision, anchor and next due instant alongside the task. Queue admission commits with the record. A stale ticket is a no-op. The successor, its next ticket and the previous job's completion commit together. The successor starts open and retains the scheduling template, tags and active CRM contexts. The worker rechecks the scheduling actor’s current permissions. A hidden value or an inaccessible context must never silently disappear from the successor. A failed check rolls back creation. Previous outcomes and predecessor links do not carry over.
 
-The worker copies the system tag keys in their selected order. Legacy tag links are ignored. If the actor loses read access, the worker verifies only that the stored collection is empty before omitting it. Normal creation checks still apply to the successor, including write permissions and availability of every selected tag in the current catalog.
+The worker copies only active system tags in their selected order. It skips deleted and inactive options because the successor is a new assignment. The original task retains its stored keys. If the actor loses read access, the worker verifies that the stored collection is empty before omitting it. Normal creation checks still apply to the successor, including write permissions.
 
 For a positive interval on a board with [required resources](GO_RESOURCES.md#task-consistency), the worker checks the whole shifted interval and books every required resource in the same transaction. It retains the required quantities, the booking name and a performer if that person is a required resource. Optional allocations do not repeat. If a completed task has released its booking, each required resource gets one unit and the readable board name labels the booking. This keeps private task titles out of shared calendars.
 

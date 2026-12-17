@@ -91,7 +91,7 @@ The strip checks the record version and schema revision before using the offered
 
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.
 
-* `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, stage `field`, current `stage` and `kind`, `transitions` and `history`. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and any `required` fields. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.
+* `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, graph key `pipeline`, stage `field`, current `stage` and `kind`, `transitions` and `history`. The [reader](../../mp-backend/internal/postgres/pipelines.go) returns the graph key even for a single pipeline. Match it to the record schema and use the schema’s `selector` to determine whether the user can choose a graph at creation. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and any `required` fields. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.
 * `POST /transition-preview` returns the proposed row with its prospective version and rolls back the transaction. This reserves no capacity. Omit the idempotency header.
 * `POST /transition` repeats the checks and returns the saved row. For safe retries include an `Idempotency-Key` and reuse that key with the identical command after a lost response.
 
@@ -117,7 +117,7 @@ Opening the command verifies the current model revision, the configuration manag
 
 Activation starts visits for existing live cards. A transition closes the current visit and starts another. Archiving closes a visit, restoration starts a fresh one and permanent deletion removes the visits. Deactivating the pipeline or changing its field closes open visits. The pipeline response includes visits for the current field under the same permissions as [record history](GO_HISTORY.md). Each visit has `stage`, `enteredAt`, optional `exitedAt` and whole `durationSeconds` through exit or the current read. The newest 50 come first. Use `?before=<nextBefore>` for earlier visits.
 
-For multiple pipelines the response includes `pipeline`, the selector key. History is scoped to the current graph and field. The reader needs access to the selector and stage in both the current record and its history. Work limits apply independently to each graph, even if the same stage key occurs in both.
+History is scoped to the current graph and field. The reader needs access to the stage and, when present, the selector in both the current record and its history. Work limits apply independently to each graph, even if the same stage key occurs in both.
 
 An edge can list unique process keys in `hooks`. Publish each for the same object with the pipeline trigger enabled. A transition enqueues the pinned workflow run and first step with the record ID, source and destination stages inside the same transaction. An unavailable binding or a failed enqueue rolls back the transition. Workers execute the steps after commit, keeping network operations outside the write transaction.
 
