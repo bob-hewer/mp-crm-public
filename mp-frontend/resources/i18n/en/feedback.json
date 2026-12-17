@@ -16,6 +16,7 @@
   "dialogs": "Dialogs and hints",
   "validation": "Field validation",
   "close": "Close",
+  "dismissMessage": "Dismiss message",
   "restore": "Restore all",
   "dismissed": "All alerts dismissed",
   "persist": "Keep until dismissed",

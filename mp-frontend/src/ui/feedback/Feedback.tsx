@@ -30,11 +30,13 @@ function MessageIcon({ tone, dark }: ToneProps) {
   return <Icon aria-hidden className={`mt-0.5 size-icon-md shrink-0 ${dark ? theme.dark : theme.color}`} />
 }
 
-export function Alert({ tone, dark, title, description, dismiss, onClick }: ToneProps & Message<string | ReactElement> & {
+export function Alert({ tone, dark, title, description, dismiss, onClick, inline }: ToneProps & Message<string | ReactElement> & {
+  inline?: boolean
   dismiss?: { label: string; onClick: () => void }
   onClick?: () => void
 }) {
-  const layer = useContext(FeedbackContext)
+  const host = useContext(FeedbackContext)
+  const layer = inline ? undefined : host
   const [hidden, hide] = useState<string>()
   const message = tone + title + (typeof description === 'string' ? description : '')
   if (hidden === message || layer && !layer.host) return null

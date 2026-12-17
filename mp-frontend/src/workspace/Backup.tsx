@@ -311,7 +311,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
           </>}
         </>}
         {result && <div ref={summary}>
-          <Alert dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
+          <Alert inline dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
             description={<span className="grid gap-1">
               {!receipt && <span>{b('previewHint')}</span>}
               {!complete && <span>{result.selected.map(sectionName).join(', ')}</span>}

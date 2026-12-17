@@ -8,7 +8,7 @@ export const FeedbackContext = createContext<{ host: HTMLDivElement | null; clos
 export function FeedbackLayer({ children, locale }: { children: ReactNode; locale?: string }) {
   const outer = useContext(FeedbackContext)
   const [host, setHost] = useState<HTMLDivElement | null>(null)
-  const close = outer?.close ?? feedbackLabels(locale === 'ru' ? 'ru' : 'en')('close')
+  const close = outer?.close ?? feedbackLabels(locale === 'ru' ? 'ru' : 'en')('dismissMessage')
   return <FeedbackContext.Provider value={{ host, close }}>
     {children}
     <div ref={setHost} data-feedback-layer=""
