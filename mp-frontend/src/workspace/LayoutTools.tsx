@@ -148,7 +148,8 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
 export function RelationTableMenu(props: ColumnOptionsProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('relatedTableOptions')
-  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label} />}
+  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label}
+    className={props.expanded ? undefined : 'h-control-sm rounded-md relation-heading-action'} />}
     items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} />
 }
 
@@ -417,7 +418,8 @@ export function LayoutTools(props: LayoutToolsProps) {
 
   return <>
     <Menu.Root modal={false} open={open} onOpenChange={show}>
-      <Menu.Trigger render={<MoreButton aria-label={caption} data-layout-menu={kind} className="h-control-sm me-1" />} />
+      <Menu.Trigger render={<MoreButton aria-label={caption} data-layout-menu={kind}
+        className={'h-control-sm me-1' + (table ? ' rounded-md relation-heading-action' : '')} />} />
       <Menu.Portal container={portal}>
         <Menu.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-30">
           <Menu.Popup aria-label={caption} data-layout-tools={kind} className={surface}>

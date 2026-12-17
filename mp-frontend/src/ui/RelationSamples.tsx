@@ -193,7 +193,7 @@ function TableSample({ t, dark, disabled, records, onCreate }: SampleProps & {
     <CrmField fieldType="relation_many" label={title} hideLabel widthUnits="full" dark={dark} disabled={disabled}>
       {control => <RelationCollection {...control} {...options} presentation="rows" values={values} onValuesChange={change}
         removeLabel={t('remove')} renderTable={({ pick, remove }) => {
-          const actions = pick && <RelationTableActions appearance={action} pick={pick} attachLabel={t('attachRelation')}
+          const actions = pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick} attachLabel={t('attachRelation')}
             createLabel={t('create')} moreLabel={t('relationActions')}
             create={{ open: () => create(true), pending: false }} />
           const table = <RecordTable data={values} rowId={record => record.id ?? record.label} label={title} emptyLabel={t('empty')}

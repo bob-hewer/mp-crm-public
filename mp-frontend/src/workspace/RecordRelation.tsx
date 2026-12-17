@@ -392,7 +392,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {!edit.active && view.commands}
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
-    {!edit.active && pick && <RelationTableActions appearance={action} pick={pick} create={schema && createMember?.(schema)}
+    {!edit.active && pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick} create={schema && createMember?.(schema)}
       attachLabel={t('attachRelation')} createLabel={t('create')} moreLabel={t('relationActions')} />}
     {!edit.active && schema && showTable && expanded && props.onTableChange &&
       <RelationTableMenu dark={dark} csrfToken={csrfToken} schema={schema} expanded settings={table}

@@ -192,6 +192,34 @@
   }
 }
 
+/* The menu is portaled out of the section. Keep its triggers visible as the
+   pointer crosses into the popup, without changing the heading's geometry. */
+@utility relation-heading-action {
+  --heading-ink: var(--section-ink, var(--color-content));
+  @apply relative bg-transparent! inset-ring-0! motion-safe:transition-[color,opacity] motion-safe:duration-150;
+  color: color-mix(in srgb, var(--heading-ink) 85%, transparent) !important;
+  & svg {
+    @apply opacity-65! motion-safe:transition-opacity motion-safe:duration-150;
+    color: var(--heading-ink);
+  }
+  /* Fade the fixed stroke separately so a shadow transition cannot clear it. */
+  &::after {
+    @apply pointer-events-none absolute inset-0 rounded-[inherit] border opacity-0 motion-safe:transition-opacity;
+    content: '';
+    border-color: var(--heading-ink);
+  }
+  &:not([data-disabled]):is(:hover, :focus-visible, [aria-expanded="true"]) {
+    color: var(--heading-ink) !important;
+    & svg { @apply opacity-80!; }
+    &::after { @apply opacity-30; }
+  }
+  @media (hover: hover) {
+    .group\/card-section:not(:hover, :has(.relation-heading-action:is(:focus-visible, [aria-expanded="true"]))) & {
+      opacity: 0 !important;
+    }
+  }
+}
+
 /* A compound field has one action area. Each collection row has its own.
    Keep the controls discoverable on devices without hover and in open popups. */
 @custom-variant field-idle {

@@ -4661,23 +4661,16 @@ async function expectTintedHeading(title: Locator) {
   expect(ratio).toBeGreaterThanOrEqual(4.5)
 }
 
-async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
+async function expectRelationActionStyle(button: Locator, toggle: Locator) {
   const icon = button.locator('svg')
-  await expect(button).toHaveCSS('opacity', '0')
   const bounds = (await button.boundingBox())!
-  await toggle.hover()
+  const color = await toggle.evaluate(element => getComputedStyle(element).color)
+  const border = () => button.evaluate(element => getComputedStyle(element, '::after').opacity)
   await expect(button).toHaveCSS('opacity', '1')
   await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-  expect([bounds.width, bounds.height]).toEqual([24, 24])
-  const border = () => button.evaluate(element => getComputedStyle(element, '::after').opacity)
-  await expect.poll(border).toBe('0')
-  await expect(icon).toHaveCSS('opacity', '0.65')
-  const glyph = (await icon.boundingBox())!
-  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
-  expect([glyph.width, glyph.height]).toEqual([14, 14])
-  await expectTintedHeading(toggle)
-  const color = await toggle.evaluate(element => getComputedStyle(element).color)
   await expect(icon).toHaveCSS('color', color)
+  await expect(icon).toHaveCSS('opacity', '0.65')
+  await expect.poll(border).toBe('0')
 
   await button.hover()
   const frames = await button.evaluate(async element => {
@@ -4689,12 +4682,26 @@ async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
     return samples
   })
   expect(frames.at(-1)).toBe(0.3)
+  await expect(button).toHaveCSS('color', color)
   expect(frames).toEqual([...frames].sort((a, b) => a - b))
   await expect(icon).toHaveCSS('opacity', '0.8')
   await expect(icon).toHaveCSS('color', color)
   await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await toggle.hover()
   await expect.poll(border).toBe('0')
+  expect(await button.boundingBox()).toEqual(bounds)
+}
+
+async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
+  await expect(button).toHaveCSS('opacity', '0')
+  const bounds = (await button.boundingBox())!
+  await toggle.hover()
+  await expectTintedHeading(toggle)
+  await expectRelationActionStyle(button, toggle)
+  expect([bounds.width, bounds.height]).toEqual([24, 24])
+  const glyph = (await button.locator('svg').boundingBox())!
+  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
+  expect([glyph.width, glyph.height]).toEqual([14, 14])
   expect(await button.boundingBox()).toEqual(bounds)
 }
 
@@ -4773,13 +4780,29 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await page.keyboard.press('Tab')
   await expect(expand).toBeFocused()
   await expect(expand).toHaveCSS('opacity', '1')
-  await expand.blur()
+  await page.keyboard.press('Tab')
+  const link = header.getByRole('button', { name: 'Attach', exact: true })
+  await expect(link).toBeFocused()
+  await expect(link).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Tab')
+  const options = header.getByRole('button', { name: 'Related table options' })
+  await expect(options).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toBeVisible()
+  await expect(options).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Escape')
+  await expect(options).toBeFocused()
+  await options.blur()
   await expect(expand).toHaveCSS('opacity', '0')
   await table.getByText('Anna-42').hover()
   await expect(expand).toHaveCSS('opacity', '1')
+  await expectRelationActionStyle(link, toggle)
+  await expectRelationActionStyle(options, toggle)
   await expand.click()
   const modal = page.getByRole('dialog', { name: 'People' })
   await expect(modal.getByText('Anna-42')).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expect(modal.getByRole('button', { name: 'Attach', exact: true })).toHaveCSS('opacity', '1')
   await modal.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(table.getByText('Anna-42')).toBeVisible()
@@ -5352,14 +5375,20 @@ test('adds a to-many table and creates a linked record with the version of the o
   await page.mouse.move(0, 0)
   await expect.poll(() => split.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
   const create = split.getByRole('button', { name: 'Create', exact: true })
-  await expect(create).toHaveCSS('opacity', '1')
-  await expect(more).toHaveCSS('opacity', '1')
+  const options = header.getByRole('button', { name: 'Related table options' })
+  for (const action of [create, more, options]) await expect(action).toHaveCSS('opacity', '0')
+  await table.hover()
+  await expectRelationActionStyle(create, toggle)
+  await expectRelationActionStyle(more, toggle)
+  await expectRelationActionStyle(options, toggle)
   const createRect = (await create.boundingBox())!
   const moreRect = (await more.boundingBox())!
   expect(createRect.height).toBe(moreRect.height)
   expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
   await more.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.mouse.move(0, 0)
+  for (const action of [create, more, options]) await expect(action).toHaveCSS('opacity', '1')
   await page.getByRole('menuitem', { name: 'Attach' }).click()
   const attach = page.getByRole('dialog', { name: 'People' })
   await expect(attach).toBeVisible()
@@ -5368,6 +5397,8 @@ test('adds a to-many table and creates a linked record with the version of the o
   const before = await table.boundingBox()
   await editLayout(page)
   await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
+  await table.hover()
+  await expectRelationActionStyle(header.locator('[data-layout-menu=section]'), heading)
   expect(await table.boundingBox()).toEqual(before)
   await finishLayout(page, 'Cancel')
   await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
