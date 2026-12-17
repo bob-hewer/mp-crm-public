@@ -54,18 +54,19 @@ export function CardSection({ title, children, height, color, dark, expanded, th
                 if (event.key === 'Enter') event.currentTarget.blur()
                 else change(undefined)
               }}
-              className="w-full rounded bg-transparent outline-none focus-visible:inset-ring focus-visible:inset-ring-accent" />}
+              className="field-sizing-content me-control-sm min-w-[1ch] max-w-full rounded bg-transparent outline-none
+                focus-visible:inset-ring focus-visible:inset-ring-accent" />}
           {name === undefined && counter}
         </h3>
       </div>
       <div className="absolute end-0 top-1/2 z-10 flex -translate-y-1/2 items-center rounded">{edit.menu}</div>
     </div>
   ) : (
-    <h3 className={width + (counter ? ' flex items-center gap-1' : '')}>
+    <h3 className={width + (counter ? ' relative flex items-center gap-1' : '')}>
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0!' : ''} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
+          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
           style={{ minHeight }}
           leading={<IconChevronRight stroke={2.5} className="text-content group-aria-expanded/section:rotate-90" />} />
       } />

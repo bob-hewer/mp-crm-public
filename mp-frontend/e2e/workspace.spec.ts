@@ -1297,6 +1297,17 @@ test('dragging a whole section retains the fields, disclosure and color on its h
   await caption.press('Enter')
   const rename = card.getByRole('textbox', { name: 'Section name' })
   await expect(rename).toHaveValue('Summary')
+  // Equal-length captions can occupy very different widths.
+  await rename.fill('iiiiiiii')
+  const narrow = (await rename.boundingBox())!.width
+  await rename.fill('WWWWWWWW')
+  expect((await rename.boundingBox())!.width).toBeGreaterThan(narrow)
+  await rename.fill('WW'.repeat(100))
+  const long = (await rename.boundingBox())!
+  const menu = (await sections.first().locator('[data-layout-menu=section]').boundingBox())!
+  expect(long.x + long.width).toBeLessThanOrEqual(menu.x)
+  await rename.fill('iiiiiiii')
+  expect((await rename.boundingBox())!.width).toBe(narrow)
   await rename.press('Escape')
   await caption.click()
   await expect(rename).toBeFocused()
@@ -4473,6 +4484,14 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(header).toHaveCSS('background-color', refreshed)
   expect(await corners()).toEqual(edited)
   const toggle = heading.getByRole('button', { name: 'People', exact: true })
+  const area = (await heading.boundingBox())!
+  const count = (await heading.getByText('0', { exact: true }).boundingBox())!
+  expect(count.x - area.x).toBeLessThan(area.width / 4)
+  const blank = { position: { x: area.width - 12, y: area.height / 2 } }
+  await heading.click(blank)
+  await expect(table).toBeHidden()
+  await heading.click(blank)
+  await expect(table).toBeVisible()
   await toggle.click()
   await expect(table).toBeHidden()
   await expect(heading.getByText('0', { exact: true })).toBeVisible()
@@ -4491,6 +4510,7 @@ test('adds a to-many table and creates a linked record with the version of the o
   expect(createRect.height).toBe(moreRect.height)
   expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
   await more.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await page.getByRole('menuitem', { name: 'Attach' }).click()
   const attach = page.getByRole('dialog', { name: 'People' })
   await expect(attach).toBeVisible()
@@ -4504,6 +4524,7 @@ test('adds a to-many table and creates a linked record with the version of the o
   await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New person')
   await modal.getByRole('button', { name: 'Create record' }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(card.getByRole('table', { name: 'People' }).getByText('New person')).toBeVisible()
   await card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
   await expect(modal.getByRole('button', { name: 'Create record' })).toBeEnabled()
