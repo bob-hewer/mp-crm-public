@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 7,
+  "RevisionVersion": 8,
   "settings": {
     "titleField": "name"
   },
@@ -12,7 +12,7 @@
       }
     },
     "description": {
-      "type": "long_text"
+      "type": "rich_text"
     },
     "status": {
       "type": "enum",

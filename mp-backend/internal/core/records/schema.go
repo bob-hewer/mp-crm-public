@@ -14,17 +14,18 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
-	Pipelines     []PipelineDescription       `json:"pipelines,omitempty"`
-	Views         *ViewDefaults               `json:"views,omitempty"`
-	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
-	Validation    *ValidationProfile          `json:"validation,omitempty"`
-	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
-	Object        string                      `json:"object"`
-	Revision      string                      `json:"revision"`
-	TitleField    string                      `json:"titleField,omitempty"`
-	TagField      string                      `json:"tagField,omitempty"`
-	Fields        map[string]FieldDescription `json:"fields"`
-	MaxHops       int                         `json:"maxHops"`
+	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`
+	Views            *ViewDefaults               `json:"views,omitempty"`
+	RelatedFields    map[string]FieldDescription `json:"relatedFields,omitempty"`
+	Validation       *ValidationProfile          `json:"validation,omitempty"`
+	Indexes          *metadata.ObjectIndexes     `json:"indexes,omitempty"`
+	Object           string                      `json:"object"`
+	Revision         string                      `json:"revision"`
+	TitleField       string                      `json:"titleField,omitempty"`
+	TagField         string                      `json:"tagField,omitempty"`
+	DescriptionField string                      `json:"descriptionField,omitempty"`
+	Fields           map[string]FieldDescription `json:"fields"`
+	MaxHops          int                         `json:"maxHops"`
 }
 
 // ViewDefaults contains browser presentation settings for the readable fields

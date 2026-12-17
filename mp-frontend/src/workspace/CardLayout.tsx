@@ -20,7 +20,7 @@ import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import {
-  describeLayout, disabledPriorityKey, fieldVisible, label, priorityKey, taskRequests, type Layout,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, label, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -352,11 +352,13 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     } else openDialog(kind)
   }
   const tagField = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
+  const description = descriptionKey(schema)
+  const showDescription = !!description && visible(description) && (!!version || schema.fields[description].create)
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
   function outsideBody(name: string) {
-    return name === tagField || name === priority
+    return name === tagField || name === priority || name === description
   }
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
@@ -396,6 +398,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
         {asLine => <CardFieldSlot layout={!cell && !slot ? 'title' : asLine ? 'linear' : 'tile'}>
           <FieldSet copy={copyLabels}>
             <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
+              cardDescription={slot === 'editor' && name === description}
               hideLabel={slot === 'tags' || slot === 'editor' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
               relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
               tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
@@ -434,20 +437,24 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
     </div>
   }
   const fields: ReactNode[] = []
-  let editor: ReactNode
+  const afterEditor: ReactNode[] = []
+  const editor = showDescription && renderField(description, undefined, 'editor')
+  let legacyEditor: ReactNode
   const tags = tagField && row.ruleStates?.[tagField]?.visible !== false &&
     renderField(tagField, undefined, 'tags')
   if (main) {
+    let rows = fields
     for (const [r, keys] of first.rows.entries()) {
+      if (showDescription && keys.includes(description)) rows = afterEditor
       const rowFields: string[] = []
       for (const key of keys) {
         if (!visibleBodyField(key) || !current.data.version && props.timingFields?.has(key)) continue
         const field = schema.fields[key]
-        if (key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
-          editor = renderField(key, { tab: 0, group: 0, row: r }, 'editor')
+        if (!description && key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
+          legacyEditor = renderField(key, { tab: 0, group: 0, row: r }, 'editor')
         } else rowFields.push(key)
       }
-      if (rowFields.length) fields.push(fieldRow(0, 0, r, rowFields))
+      if (rowFields.length) rows.push(fieldRow(0, 0, r, rowFields))
     }
   }
   function widgetOrder(page: number, g: number) {
@@ -486,15 +493,22 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
       </>}</LayoutGrid>
     </div>
   }
-  function nextRow(page: number, group: number, block: boolean) {
-    const target = { tab: page, group, row: layout[page].groups[group]?.rows.length ?? 0 }
+  function nextRow(page: number, group: number, block: boolean, descriptionSide?: Location['descriptionSide']) {
+    const target = { tab: page, group, row: layout[page].groups[group]?.rows.length ?? 0, descriptionSide }
     if (!dragging || !canAppend(layout, dragging, target, schema)) return
-    const zone = (block ? 'block:' : 'section:') + page + ':' + group
+    const zone = descriptionSide ? 'block:description:' + descriptionSide : (block ? 'block:' : 'section:') + page + ':' + group
     return <LayoutSpace location={target} free={capacity} append={block ? 'block' : 'section'}
       zone={zone} visible={hover.zone === zone}
       accepts={source => canAppend(layout, source, target, schema)}>
       {t('dropField')}
     </LayoutSpace>
+  }
+  function mainRows(content: ReactNode[], side?: Location['descriptionSide']) {
+    const target = nextRow(0, main ? 0 : -1, true, side)
+    if (!content.length) return target
+    return <FieldSet layout="linear" usage="card">
+      <FieldLayoutGroup labelWidth={first.labelWidth}>{content}{target}</FieldLayoutGroup>
+    </FieldSet>
   }
   function visibleWidget(group: Layout[number]['groups'][number]) {
     if (activityWidget(group.widget) || main && group === first) return false
@@ -642,7 +656,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
           {schema.fields[chosenPipeline.field] && fieldVisible(schema.fields[chosenPipeline.field], 'create') &&
             row.ruleStates?.[chosenPipeline.field]?.visible !== false &&
             <DraftPipelineStrip dark={dark} schema={schema} graph={chosenPipeline} />}
-        </div> : props.stages} tags={tags} editor={editor}
+        </div> : props.stages} tags={tags} editor={editor} afterEditor={showDescription && mainRows(afterEditor, 'after')}
         active={activeId} select={switchTab} commentsLabel={card('comments')}
         commentsDisclosure={disclosure('comments', true, !!props.focusComments)}
         comments={showThread && <>
@@ -689,9 +703,8 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>;
             })}
           </>,
         })}>
-        {fields.length > 0 ? <FieldSet layout="linear" usage="card">
-          <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}{nextRow(0, main ? 0 : -1, true)}</FieldLayoutGroup>
-        </FieldSet> : nextRow(0, main ? 0 : -1, true)}
+        {mainRows(fields, showDescription ? 'before' : undefined)}
+        {legacyEditor && <div style={{ paddingInline: metrics.padding }}>{legacyEditor}</div>}
       </CardBody>
       <LayoutFieldDrag layout={layout} capacity={capacity} />
     </DragDropProvider>

@@ -406,7 +406,8 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     </div>
   }
   const relations = tab === 'relations'
-  const pendingFields = fields.map((field, index) => ({ field, index })).filter(({ field }) => relationType(field.type) === relations)
+  const pendingFields = fields.map((field, index) => ({ field, index }))
+    .filter(({ field }) => field.automaticName !== 'description' && relationType(field.type) === relations)
   function definitionWithPipeline() {
     const doc = compileFields(draft, name, drafts)
     if (drafts.some(field => field.pipeline)) {

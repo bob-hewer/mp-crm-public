@@ -76,6 +76,30 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
   const start = definition.fields[text('scheduleStartField')]?.type
   const canCreate = !item || item.addFields
+  const pendingDescription = fields.find(field => field.automaticName === 'description')
+  const publishedDescription = item?.fields?.find(field => field.key === 'description')
+  const description = draft.fields?.description
+  const options = description?.settings
+  const presentation = objectValue(options?.presentation)
+  const richDescription = description?.type === 'rich_text' && !options?.archived && !options?.deleted && !options?.hidden
+  const hasDescription = !!pendingDescription || richDescription &&
+    (presentation.create !== false || presentation.compact !== false || presentation.detail !== false)
+  const canAddDescription = canCreate && allowed.has('rich_text') && !publishedDescription &&
+    !definition.fields.description && (!!item || firstTitle.key !== 'description')
+  const canChangeDescription = richDescription && publishedDescription?.open && setting(publishedDescription, 'presentation')?.editable
+
+  function toggleDescription(enabled: boolean) {
+    // Cancel an unsubmitted addition. Once published, keep the same column,
+    // rules and permissions so re-enabling it restores the stored documents.
+    if (pendingDescription) return addFields(fields.filter(field => field !== pendingDescription))
+    if (canAddDescription && enabled) {
+      return addFields([...fields, { ...newField(), type: 'rich_text', key: 'description',
+        label: b('description'), automaticName: 'description', settings: { presentation: { layoutEditor: false } } }])
+    }
+    if (!description || !canChangeDescription) return
+    const settings = { ...options, presentation: { ...presentation, create: enabled, compact: enabled, detail: enabled } }
+    update({ ...draft, fields: { ...draft.fields, description: { ...description, settings } } })
+  }
   function toggleSchedule(task: boolean, enabled: boolean) {
     const patch: Settings = task ? { tasksEnabled: enabled } : { calendarEnabled: enabled }
     if (task) patch.calendarEnabled = true
@@ -136,7 +160,7 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
         }} />
     </div>
     <div className={`grid min-w-0 gap-2.5 ${item ? '@min-[34rem]:grid-cols-[3fr_1fr_2fr]' : '@min-[34rem]:grid-cols-[3fr_1fr]'}`}>
-      {can('description') && <Description dark={dark} label={b('description')} value={text('description')}
+      {can('description') && <Description dark={dark} label={b('objectDescription')} value={text('description')}
         change={description => set({ description })} />}
       {(can('color') || can('icon')) && <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('colorIcon')}>
         {control => <div className="flex w-fit">
@@ -158,6 +182,9 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
     <div className={columns}>
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
+      {(pendingDescription || richDescription || canCreate && allowed.has('rich_text')) && <Toggle dark={dark}
+        label={b('description')} checked={hasDescription} change={toggleDescription}
+        disabled={!pendingDescription && !canAddDescription && !canChangeDescription} />}
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={value => toggleSchedule(false, value)} />}

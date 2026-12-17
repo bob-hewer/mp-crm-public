@@ -91,6 +91,43 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 	return f
 }
 
+func TestManagerReservesNewDescriptionForRichText(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	user := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, _ string, _ access.Principal, _ ...metadata.RetypeConfirmation) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	legacy := json.RawMessage(`{"fields":{"description":{"type":"long_text"}}}`)
+	for _, object := range []string{"Lead", "NewObject"} {
+		docs := map[string]json.RawMessage{object: legacy}
+		_, err := f.service.SubmitAs(ctx, user, f.base, docs)
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if !errors.Is(err, metadata.ErrInvalidChange) || !ok || issue.Object != object || issue.Code != "reserved_name" || issue.Path != "/fields/description/type" || f.accepted != f.base {
+			t.Fatalf("%s: expected a rejected new description, got %+v (%v)", object, issue, err)
+		}
+		if _, err := f.service.PreviewObjects(ctx, f.base, docs); !errors.Is(err, metadata.ErrInvalidChange) {
+			t.Errorf("%s: preview accepted a reserved key: %v", object, err)
+		}
+	}
+	// Install a pre-existing text field outside browser authoring.
+	f.db.Apply = func(_ context.Context, next *metadata.Catalog, _ bool, _ string) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	base, err := f.service.Submit(ctx, f.base, map[string]json.RawMessage{"Lead": legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.SubmitAs(ctx, user, base, map[string]json.RawMessage{
+		"Lead":      json.RawMessage(`{"fields":{"description":{"type":"long_text","settings":{"label":"Notes"}}}}`),
+		"NewObject": json.RawMessage(`{"fields":{"description":{"type":"rich_text"}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSubmitCatalogAsUsesIndependentVersionedSource(t *testing.T) {
 	f := newSubmitRecoveryFixture(t)
 	ctx := t.Context()

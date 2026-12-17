@@ -22,11 +22,14 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
     {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
+    {object && item.key === 'Task' && item.fields?.some(field => field.key === 'description') &&
+      <CrmValue fieldType="text" widthUnits="full" label={b('description')} value={b('enabled')} framed />}
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)
       if (key === 'implicitName' || separateTabs.has(key) || !object && ['label', 'api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
+        object && key === 'description' ? b('objectDescription') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
       if (key === 'optionSource') {
         const { catalogId } = objectValue(value)

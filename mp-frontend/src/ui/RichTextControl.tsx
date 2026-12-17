@@ -29,7 +29,7 @@ const tools = [
   ['blockquote', IconBlockquote, (e: Editor) => e.chain().focus().toggleBlockquote().run()],
 ] as const
 
-type Labels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undoEdit' | 'redoEdit' | 'formatting') => string
+type Labels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undoEdit' | 'redoEdit' | 'formatting' | 'descriptionPlaceholder') => string
 
 type LinkAction = { label: string; prompt: string }
 
@@ -92,15 +92,17 @@ export const documentClasses = '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,o
 
 // Keep the document as structured data. This editing surface is for the
 // StarterKit subset used by the preview, never a lossy import of arbitrary HTML.
-export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight }: FieldControl & {
+export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription }: FieldControl & {
   fillHeight?: boolean
+  cardDescription?: boolean
   t: Labels
   value: RichTextValue
   onValueChange: (value: RichTextValue) => void
 }) {
   const session = useFieldSession()
-  const frame = controlProps(appearance, 'input', 'normal')
+  const frame = cardDescription ? undefined : controlProps(appearance, 'input', 'normal')
   const editing = !disabled && session?.editing
+  const placeholder = cardDescription && !disabled ? t('descriptionPlaceholder') : undefined
   const handleVisible = useRef(false)
   const local = useRef(value)
   const blocks = useBlockMenu(t)
@@ -122,9 +124,12 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
     editorProps: { attributes: {
       ...blocks.attributes,
       role: 'textbox', 'aria-label': label, 'aria-multiline': 'true', 'data-field-enter': '',
+      ...(disabled && { 'aria-readonly': 'true' }),
+      ...(placeholder && { 'aria-placeholder': placeholder }),
       ...(editing && { 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown' }),
       class: (fillHeight ? 'h-full min-h-0 pe-2 [&>*+*]:mt-2 [&_li+li]:mt-1 ' : 'min-h-24 max-h-80 ') +
-        'overflow-auto py-1 ps-5 wrap-anywhere whitespace-pre-wrap outline-none ' +
+        (cardDescription ? 'pt-6 pb-1 select-text ' : 'py-1 ') +
+        'overflow-auto ps-5 wrap-anywhere whitespace-pre-wrap outline-none ' +
         documentClasses,
     } },
     onUpdate: ({ editor }) => {
@@ -132,8 +137,16 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       onValueChange(local.current)
     },
   })
-  const filled = useEditorState({ editor, selector: ({ editor }) => !!editor && !editor.isEmpty })
-  useFieldContent({ filled: !!filled })
+  // With deferred creation the subscription still holds null until the first
+  // transaction. Use the mounted editor for the initial empty paragraph too.
+  const content = useEditorState({ editor, selector: () => {
+    const doc = editor?.state.doc
+    return {
+      filled: !!editor && !editor.isEmpty,
+      blank: doc?.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && !doc.firstChild.content.size,
+    }
+  } })
+  useFieldContent({ filled: !!content?.filled })
   // Tiptap positions the handle beside the scrollable document. A scroll can
   // put another block under the pointer without firing a new mousemove.
   function hideHandle() {
@@ -150,12 +163,15 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
     editor.commands.setContent(value.doc, { emitUpdate: false })
   }, [editor, value])
   return (
-    <div className={`${frame.className} ${fillHeight ? 'h-full! min-h-0!' : 'h-auto!'} w-full min-w-0 flex-col items-stretch! gap-0!`}
-      data-disabled={disabled ? '' : undefined} style={frame.style}>
+    <div className={`${frame?.className ?? 'flex text-content'} ${fillHeight ? 'h-full! min-h-0!' : 'h-auto!'} w-full min-w-0 flex-col items-stretch! gap-0!`}
+      data-disabled={disabled ? '' : undefined} style={frame?.style}>
       {/* TaskItem renders native checkboxes inside the editable document. */}
       <fieldset disabled={disabled} onScrollCapture={hideHandle} onMouseLeave={hideHandle}
-        className={`flex min-w-0 items-start ${fillHeight ? 'min-h-0 flex-1' : ''}`}>
+        className={`flex min-w-0 items-start ${fillHeight ? 'min-h-0 flex-1' : ''} ${cardDescription ? 'relative' : ''}`}>
         <EditorContent editor={editor} className={`relative min-w-0 flex-1 overflow-hidden ${fillHeight ? 'h-full' : ''}`} />
+        {placeholder && content?.blank && <span aria-hidden className="pointer-events-none absolute start-5 top-6 text-muted/70">
+          {placeholder}
+        </span>}
         {editor && editing && <DragHandle editor={editor} onNodeChange={({ node }) => { handleVisible.current = !!node }}>
           <span tabIndex={-1} role="img" aria-label={t('moveBlock')}
             className="flex size-5 cursor-grab items-center justify-center rounded text-muted hover:bg-elevated hover:text-content active:cursor-grabbing">

@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -330,6 +331,38 @@ it('opens an inline quick task without a server draft, cancels outside and submi
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(entry()).toHaveValue(''))
   expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
+})
+
+it('sends the rich description as a document from quick task creation', async () => {
+  const schema = { ...descriptor, descriptionField: 'description', fields: { ...descriptor.fields,
+    description: { ...field('description', 'rich_text'), attributes: [
+      { key: 'description', role: 'value', kind: 'json', sortable: false },
+    ] },
+  } }
+  const written: unknown[] = []
+  loadTasks((path, body) => {
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema)
+  await click('Add task', 'textbox')
+  const entry = screen.getByRole('textbox', { name: 'Add task' })
+  fireEvent.change(entry, { target: { value: 'Plan' } })
+  await click('More task settings')
+  const input = await screen.findByLabelText('Description', { selector: '[role="textbox"]' })
+  const editor = 'editor' in input && input.editor
+  if (!(editor instanceof Editor)) throw Error('Document editor missing')
+  act(() => { editor.commands.insertContent('First step') })
+  await userEvent.click(entry)
+  await click('Add')
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  expect(written).toEqual([{ name: 'Plan', description: { schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'First step' }] },
+  ] } } }])
 })
 
 it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task', async mode => {

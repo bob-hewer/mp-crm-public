@@ -204,6 +204,10 @@ The pipeline field appears below the tags. A creation draft shows the starting s
 
 The rich text field keeps its background on hover. Formatting commands and the six-dot block handle appear only while editing. Users can move blocks with the pointer or keyboard.
 
+The **Description** switch in object settings adds a [record description](architecture/GO_METADATA.md#record-description). It must create a stored `rich_text` field under the reserved key `description`. Users cannot add this key in the field manager. Turning the switch off must preserve existing values. Tasks include the field by default.
+
+The main card block must show the description above the tag row as an untitled writing area between two horizontal dividers. Its default height is 200 pixels. An authorized user can type on the first click. The editor stays in place while administrators move other fields above or below it.
+
 A card with computed fields must preview calculated values while the user edits a supported input, including before blur and before saving a creation draft. Previewing a change must leave stored values and versions untouched. A response for older input must never replace a newer result.
 
 When field validation rejects a record save, its editor must stay open with

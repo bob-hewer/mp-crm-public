@@ -227,6 +227,43 @@ test('saved date and rich text defaults use the administrative calendar and docu
   expect(fields.notes.settings.defaultValue).toEqual(paragraph('Draft content'))
 })
 
+test('creates the record description only through object settings', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes: [{ key: 'rich_text', instanceOpen: true,
+      composition: { attributes: [{ kind: 'json', role: 'value', suffix: '', storage: 'column' }] } }],
+  } }))
+  await page.goto('/crm/settings')
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  await input('Singular name').fill('Deal')
+  await input('Object key').fill('Deal')
+  await input('Object description').fill('Help for administrators')
+  const description = page.getByRole('switch', { name: 'Description', exact: true })
+  await expect(description).not.toBeChecked()
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('button', { name: 'Add field' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add field' })
+  await input('Field name').fill('Notes')
+  await input('Field key').fill('description')
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  await apply.click()
+  await expect(dialog.getByText(/Enable Description in object settings/)).toBeVisible()
+  await input('Field key').fill('notes')
+  await apply.click()
+  await expect(page.getByRole('button', { name: 'Notes · notes' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await description.click()
+  await expect(description).toBeChecked()
+  const { fields, settings } = await saveDeal(page)
+  expect(settings.description).toBe('Help for administrators')
+  expect(fields.notes.type).toBe('rich_text')
+  expect(fields.description).toEqual({ type: 'rich_text', settings: {
+    label: 'Description', presentation: { layoutEditor: false },
+  } })
+  await expect(description).toBeChecked()
+  await description.click()
+  await expect(description).not.toBeChecked()
+})
+
 test('finds a field type by its description and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],

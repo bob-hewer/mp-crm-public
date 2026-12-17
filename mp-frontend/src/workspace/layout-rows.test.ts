@@ -1,10 +1,42 @@
 import { expect, it } from 'vitest'
-import { blank, canDropInRow, dropInRow, hasMainBlock, normalizeLinearBlocks, rowWidths, swapFields } from './card-layout-model'
+import { blank, canDropInRow, dropInRow, eligible, hasMainBlock, normalizeLinearBlocks, rowWidths, swapFields } from './card-layout-model'
 import { appendField, cleanRows, maximumWidth, prepareLayout, resizeRow, tiles } from './layout-rows'
 import { layoutFields, parseLayout, type Layout, type Schema } from './schema'
 
 const field = { type: 'short_text', create: true, update: true, multiple: false, attributes: [] }
 const schema: Schema = { object: 'Album', revision: 'r1', maxHops: 2, fields: { artist: field, title: field, label: field } }
+const described: Schema = { ...schema, descriptionField: 'description', fields: {
+  ...schema.fields, description: { ...field, type: 'rich_text' },
+} }
+
+it('keeps the fixed description out of field pickers and materializes its position only on a drop below it', () => {
+  const layout: Layout = [{ title: 'Details', groups: [{ ...tiles(0), rows: [['artist', 'label']] }] }]
+  const from = { tab: 0, group: 0, field: 'artist' }
+  const to = { tab: 0, group: -1 }
+  expect(eligible(described, blank(0), 'description')).toBe(false)
+  expect(eligible(described, tiles(0), 'description')).toBe(false)
+  const above = appendField(layout, from, { ...to, descriptionSide: 'before' }, described, false, true)!
+  expect(above[0].groups[0].rows).toEqual([['artist']])
+  const below = appendField(layout, from, { ...to, descriptionSide: 'after' }, described, false, true)!
+  expect(below[0].groups[0].rows).toEqual([['description'], ['artist']])
+  expect(parseLayout(below, layoutFields(below), described)).toEqual(below)
+  expect(layout[0].groups[0].rows).toEqual([['artist', 'label']])
+})
+
+it('moves linear fields in both directions across a fixed editor without displacing it', () => {
+  const layout: Layout = [{ title: '', groups: [{ ...blank(0), rows: [['artist'], ['title'], ['label']] }] }]
+  const main = { tab: 0, group: 0 }
+  const source = { ...main, field: 'artist' }
+  const split = appendField(layout, source, { ...main, descriptionSide: 'after' }, described, true, true)!
+  expect(split[0].groups[0].rows).toEqual([['title'], ['label'], ['description'], ['artist']])
+  const insert = appendField(split, { ...main, field: 'title' }, { ...source, row: 3 }, described, true, true)!
+  expect(insert[0].groups[0].rows).toEqual([['label'], ['description'], ['title'], ['artist']])
+  const back = appendField(insert, source, { ...main, descriptionSide: 'before' }, described, true, true)!
+  expect(back[0].groups[0].rows).toEqual([['label'], ['artist'], ['description'], ['title']])
+  const top = appendField(back, { ...main, field: 'label' }, { ...main, descriptionSide: 'before' }, described, true, true)!
+  expect(top[0].groups[0].rows).toEqual([['artist'], ['label'], ['description'], ['title']])
+  expect(appendField(top, { ...main, field: 'description' }, source, described, true, true)).toBeUndefined()
+})
 
 it('distributes automatic and oversized tiles over the same compact and expanded grids', () => {
   const group = { ...tiles(0), settings: { artist: { units: 2 }, label: { units: 7 } } }

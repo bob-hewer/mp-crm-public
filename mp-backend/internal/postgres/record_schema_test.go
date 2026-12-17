@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -9,6 +10,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/utils/jsonutil"
 	"mpcrm/resources"
 )
 
@@ -43,6 +45,51 @@ func TestObjectCatalogServiceOnly(t *testing.T) {
 	}
 	if _, err := catalog.CalculationPath("Task", "list.name"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDescriptionFieldFollowsEditorProjection(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"settings":{"description":"Object help"},"fields":{
+			"description":{"type":"rich_text","settings":{"label":"Description","presentation":{"layoutEditor":false}}},
+			"notes":{"type":"rich_text"}}}`)},
+		"definition/objects/Legacy.json": {Data: []byte(`{"fields":{"description":{"type":"long_text"}}}`)},
+		"definition/objects/Hidden.json": {Data: []byte(`{"fields":{"description":{"type":"rich_text","settings":{"hidden":true}}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), decisions: map[string]metadata.RecordAccess{
+		"Deal": {Admin: true}, "Legacy": {Admin: true}, "Hidden": {Admin: true}, "Task": {Admin: true},
+	}}
+	project := func(object, key string) records.RecordSchema {
+		t.Helper()
+		view, err := tx.projectSchema(object, false, []string{key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	view := project("Deal", "description")
+	if view.DescriptionField != "description" || view.Fields["description"].Document == nil || view.Fields["description"].Update {
+		t.Fatal("expected a readable, read-only rich description")
+	}
+	if task := project("Task", "description"); task.DescriptionField != "description" || task.Fields["description"].Document == nil {
+		t.Error("the factory Task must expose its rich description by default")
+	}
+	for _, v := range []records.RecordSchema{project("Deal", "notes"), project("Legacy", "description"), project("Hidden", "description")} {
+		if v.DescriptionField != "" {
+			t.Errorf("unexpected description marker on %s", v.Object)
+		}
+	}
+	tx.actor.KeyID = "api"
+	if v := project("Deal", "description"); v.DescriptionField != "" || v.Fields["description"].Type != "rich_text" {
+		t.Error("public schema must retain the ordinary field descriptor without the browser marker")
+	}
+	tx.actor.KeyID = ""
+	delete(tx.decisions, "Deal")
+	if v := project("Deal", "description"); v.DescriptionField != "" || len(v.Fields) != 0 {
+		t.Error("description escaped the field read policy")
 	}
 }
 
@@ -143,11 +190,19 @@ func TestTaskRepeatPriority(t *testing.T) {
 			row.Values[field.Key] = "present"
 		}
 	}
+	description, err := jsonutil.ParseObject([]byte(`{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Each week"}]}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Values["description"] = description
 	for _, key := range []string{"normal", "medium", "high", "urgent", "low"} {
 		row.Values["priority"] = key
 		template, err := tx.repeatTemplate(row)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(template["description"], description) {
+			t.Fatal("repeat lost the task description document")
 		}
 		if key == "urgent" || key == "low" {
 			if _, assigned := template["priority"]; assigned {

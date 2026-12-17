@@ -2,7 +2,7 @@ import {
   blank, eligible, hasMainBlock, keepRowWidths, removePlacement, rowWidths, sectionFields, sectionGroups, setPlacement, withMainBlock,
   type FieldLocation, type Location,
 } from './card-layout-model'
-import type { Layout, LayoutGroup, Schema } from './schema'
+import { descriptionKey, type Layout, type LayoutGroup, type Schema } from './schema'
 
 export function tiles(section: number): LayoutGroup {
   return { ...blank(section), style: 'tile' }
@@ -134,6 +134,10 @@ export function canAppend(layout: Layout, from: FieldLocation, to: Location, sch
   const page = layout[to.tab]
   const src = layout[from.tab]?.groups[from.group]
   if (!src?.rows.some(row => row.includes(from.field)) || relationBlock(src)) return false
+  if (to.descriptionSide) {
+    const main = to.tab === 0 && (to.group === -1 || to.group === 0 && hasMainBlock(layout))
+    if (!main || !descriptionKey(schema)) return false
+  }
   if (to.tab === 0 && to.group === -1) return eligible(schema, blank(0), from.field)
   const dest = page?.groups[to.group]
   if (!dest) return false
@@ -154,10 +158,25 @@ export function appendField(layout: Layout, from: FieldLocation, to: Location, s
   keepRowWidths(src, from.field, capacity)
   const options = src.settings?.[from.field]
   const dest = block ? anchor : tiles(anchor.section ?? 0)
+  const description = block && (createMain || main && to.tab === 0 && to.group === 0) ? descriptionKey(schema) : undefined
+  const boundary = description ? dest.rows.findIndex(row => row.includes(description)) : -1
+  // Only moves within the same visible run of fields rotate occupied slots.
+  // A move across the editor inserts before its target, like a different block.
+  const sourceRow = src === dest ? src.rows.findIndex(row => row.includes(from.field)) : -1
+  let index = block ? to.row ?? dest.rows.length : 0
+  if (sourceRow >= 0 && sourceRow < boundary && index > boundary) index--
   removePlacement(src, from.field)
-  // Moving downward in one block inserts after the displaced neighbour.
-  // Across blocks the original target row moves down to make room.
-  dest.rows.splice(block ? to.row ?? dest.rows.length : 0, 0, [from.field])
+  if (description && to.descriptionSide) {
+    // Older layouts have no explicit marker. Only a drop below the editor
+    // needs to persist one. The source removal may have shifted its index.
+    if (to.descriptionSide === 'after' && boundary < 0) {
+      for (const i of sectionGroups(page, 0)) removePlacement(page.groups[i], description)
+      dest.rows.push([description])
+    }
+    index = to.descriptionSide === 'before' && boundary >= 0
+      ? dest.rows.findIndex(row => row.includes(description)) : dest.rows.length
+  }
+  dest.rows.splice(index, 0, [from.field])
   setPlacement(dest, from.field, block ? { ...options, units: undefined, style: undefined } :
     { ...options, units: options?.units ?? 2 })
   if (!block) page.groups.push(dest)

@@ -148,6 +148,59 @@ func checkSQL(t *testing.T, pool *pgxpool.Pool, query string, args ...any) {
 	}
 }
 
+func TestUpgradeTaskDescription(t *testing.T) {
+	ctx := t.Context()
+	pool := fixture.Database(t)
+	executor := Executor{Pool: pool}
+	catalog := upgradedCatalog(t, `{}`)
+	prior := catalog.Definitions()
+	if prior.Objects["Task"].Fields["description"].Type != "rich_text" {
+		t.Fatal("expected a document in the factory catalog")
+	}
+	prior.Objects["Task"].Fields["description"] = metadata.Field{Type: "long_text"}
+	old, err := metadata.Compile(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Publish(ctx, old, "", executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise more than a batch, including a tombstone, NULL and empty text.
+	execSQL(t, pool, `INSERT INTO mpcrm_data.record_identity(id,object_key) VALUES(gen_random_uuid(),'User');
+ INSERT INTO mpcrm_data.obj_user(id,a_name,a_user_type,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT id,'example','user',now(),now(),id,id FROM mpcrm_data.record_identity WHERE object_key='User';
+ INSERT INTO mpcrm_data.record_identity(id,object_key) SELECT gen_random_uuid(),'Task' FROM generate_series(1,36);
+ INSERT INTO mpcrm_data.obj_task(id,a_description,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT i.id,E'**literal**\r\n\nПример',now(),now(),u.id,u.id FROM mpcrm_data.record_identity i,mpcrm_data.obj_user u WHERE i.object_key='Task';
+ UPDATE mpcrm_data.obj_task SET a_description=NULL WHERE id IN (SELECT id FROM mpcrm_data.obj_task ORDER BY id LIMIT 1);
+ UPDATE mpcrm_data.obj_task SET a_description='', in_trash=true WHERE id IN (SELECT id FROM mpcrm_data.obj_task ORDER BY id OFFSET 1 LIMIT 1);
+ UPDATE mpcrm_data.obj_task SET a_description=repeat(E'\n',10000) WHERE id IN (SELECT id FROM mpcrm_data.obj_task ORDER BY id DESC LIMIT 1)`)
+	verify := func(ctx context.Context, p schema.Publication) (string, error) {
+		return Verify(ctx, pool, p, nil)
+	}
+	if err := schema.Publish(ctx, catalog, old.Digest(), verify); !errors.Is(err, ErrMigrationRequired) {
+		t.Fatal("expected a supported upgrade", err)
+	}
+	if err := schema.Publish(ctx, catalog, old.Digest(), executor.Apply); !errors.Is(err, ErrInvalidModel) {
+		t.Fatal("a document beyond the node limit must stop publication", err)
+	}
+	checkSQL(t, pool, `SELECT count(*)=33 FROM mpcrm_data.obj_task WHERE a_description=E'**literal**\r\n\nПример'`)
+	execSQL(t, pool, `UPDATE mpcrm_data.obj_task SET a_description='short' WHERE length(a_description)=10000`)
+	if err := schema.Publish(ctx, catalog, old.Digest(), executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Publish(ctx, catalog, catalog.Digest(), verify); err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Publish(ctx, catalog, catalog.Digest(), executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	checkSQL(t, pool, `SELECT count(*)=36 AND count(a_description)=35 AND
+ count(*) FILTER (WHERE a_description->>'schemaVersion'='1' AND a_description#>>'{doc,content,0,content,0,text}'='**literal**'
+ AND a_description#>>'{doc,content,2,content,0,text}'='Пример')=33 AND
+ count(*) FILTER (WHERE in_trash AND a_description#>'{doc,content}'='[{"type":"paragraph"}]'::jsonb)=1 FROM mpcrm_data.obj_task`)
+}
+
 func TestUpgradeManagedTags(t *testing.T) {
 	ctx := t.Context()
 	pool := fixture.Database(t)

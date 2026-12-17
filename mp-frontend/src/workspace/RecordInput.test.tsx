@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { RecordValues } from '../records'
@@ -34,6 +35,85 @@ const office: FieldInfo = { type: 'contact', create: true, update: true, multipl
 }
 const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
 const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
+
+const description: FieldInfo = { type: 'rich_text', create: true, update: true, multiple: false,
+  settings: { label: 'Description' },
+  attributes: [{ key: 'body', role: 'value', kind: 'json', sortable: false }],
+}
+
+function documentValue(text: string) {
+  return { schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text }] },
+  ] } }
+}
+
+it('keeps the description editable without a caption or frame, commits on blur and isolates record changes', async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ id, version: 5, values: { body: documentValue('Saved') } }))
+  vi.stubGlobal('fetch', fetch)
+  const view = (body: RecordValues[string], version = 4, record = id) => {
+    const snapshot = { ...row, version, id: record, values: { body } }
+    return <FieldSet locale="en" copy={copy}>
+      <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict">
+        <RecordInput {...props} name="description" field={description} row={snapshot} mode="saved" cardDescription />
+      </RecordFields>
+    </FieldSet>
+  }
+  const { rerender } = render(view(null))
+  const input = await screen.findByRole('textbox', { name: 'Description' })
+  expect(input).toHaveAttribute('contenteditable', 'true')
+  expect(input.closest('.control-frame')).toBeNull()
+  expect(screen.queryByText('Description')).toBeNull()
+  expect(screen.getByText('Write something…')).toBeVisible()
+  expect(screen.queryByRole('group', { name: 'Formatting' })).toBeNull()
+  expect(screen.queryByLabelText('Move block')).toBeNull()
+  const editor = 'editor' in input && input.editor
+  if (!(editor instanceof Editor)) throw Error('Document editor missing')
+  act(() => { input.focus() })
+  expect(input.closest('.control-frame')).toBeNull()
+  expect(screen.getByRole('group', { name: 'Formatting' })).toBeVisible()
+  expect(screen.getByLabelText('Move block')).toBeInTheDocument()
+  act(() => { editor.commands.insertContent('Cancelled') })
+  expect(screen.queryByText('Write something…')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(await screen.findByText('Write something…')).toBeVisible()
+  expect(fetch).not.toHaveBeenCalled()
+  act(() => {
+    input.focus()
+    editor.commands.insertContent('Saved')
+    input.blur()
+  })
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ version: 4, values: { body: documentValue('Saved') } })
+  act(() => {
+    input.focus()
+    editor.commands.insertContent(' again')
+  })
+  rerender(view(documentValue('Saved'), 5))
+  expect(screen.getByRole('textbox')).toBe(input)
+  expect(input).toHaveTextContent('Saved again')
+  fireEvent.keyDown(input, { key: 'Escape' })
+  rerender(view(documentValue('Other'), 1, '439d64f1-2432-4453-a3ba-911d5c9ca0cd'))
+  expect(await screen.findByRole('textbox')).toHaveTextContent('Other')
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('preserves readable formatting without exposing edits when description is locked or unsupported', async () => {
+  const marked = (type: string) => ({ schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'Locked', marks: [{ type }] }] },
+  ] } })
+  const { rerender } = render(<RecordInput {...props} name="description" field={{ ...description, update: false }}
+    row={{ ...row, values: { body: marked('bold') } }} mode="saved" cardDescription />)
+  const input = await screen.findByRole('textbox', { name: 'Description' })
+  expect(input).toHaveAttribute('contenteditable', 'false')
+  expect(input).toHaveAttribute('aria-readonly', 'true')
+  expect(input.querySelector('strong')).toHaveTextContent('Locked')
+  expect(screen.queryByRole('button')).toBeNull()
+  rerender(<RecordInput {...props} name="description" field={description}
+    row={{ ...row, values: { body: marked('link') } }} mode="saved" cardDescription />)
+  expect(screen.getByText('Locked')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
 
 it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
   const user = userEvent.setup()

@@ -39,6 +39,7 @@ export function collectionLimit({ settings }: FieldInfo) {
 }
 export const recordSchema = z.object({
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
+  descriptionField: z.string().optional(),
   views: z.object({
     priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),
     historyEnabled: z.boolean().optional(), calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),
@@ -283,10 +284,17 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
 }
 export const taskRequests = ['requestedPerformers', 'requestedResources']
 
+export function descriptionKey(schema: Schema) {
+  const key = schema.descriptionField
+  const field = key && schema.fields[key]
+  if (field && !field.multiple && (field.component ?? field.type) === 'rich_text') return key
+}
+
 export function describeLayout(schema: Schema): Layout {
   const resources = schema.object === 'Task' && taskRequests.some(name => schema.fields[name])
+  const description = descriptionKey(schema)
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
-    !(resources && taskRequests.includes(name)))
+    name !== description && !(resources && taskRequests.includes(name)))
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   const info = fields.filter(isAuditField)
   const primary: Layout[number] = { title: '', groups: [
@@ -357,12 +365,14 @@ export function factoryFieldCaption(object: string, key: string, locale: string)
 
 // The manager and record schema receive installation translations in different
 // places. Resolve them before applying any built-in caption or authored label.
-export function localizedFieldCaption(object: string, key: string, locale: string, label: unknown, translated: unknown, tags = false) {
+export function localizedFieldCaption(object: string, key: string, locale: string, label: unknown, translated: unknown,
+  tags = false, description = false) {
   if (typeof translated === 'string' && translated) return translated
   const tasks = locale === 'ru' ? ruTasks : enTasks
   if (tags) return tasks['tasks.field.tags']
   const builtin = (language: string) => factoryFieldCaption(object, key, language) ??
-    (key === 'name' || key === 'status' ? (language === 'ru' ? ruTasks : enTasks)[`tasks.field.${key}`] : undefined)
+    (key === 'name' || key === 'status' || description && key === 'description'
+      ? (language === 'ru' ? ruTasks : enTasks)[`tasks.field.${key}`] : undefined)
   if (!label || label === key || label === builtin('en') || label === builtin('ru')) return builtin(locale)
 }
 
@@ -394,10 +404,12 @@ const statusColors: Record<string, string> = { open: 'blue', in_progress: 'amber
 
 export function translateSchema(data: Schema, locale: string): Schema {
   const fields: Record<string, FieldInfo> = { ...data.fields }
+  const description = descriptionKey(data)
   for (const [key, field] of Object.entries(fields)) {
     const labels = field.settings?.translations
     const translated = labels && typeof labels === 'object' && !Array.isArray(labels) ? labels[locale] : undefined
-    const label = localizedFieldCaption(data.object, key, locale, field.settings?.label, translated, key === data.tagField)
+    const label = localizedFieldCaption(data.object, key, locale, field.settings?.label, translated,
+      key === data.tagField, key === description)
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
     if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
       const text = locale === 'ru' ? ruPlanning : enPlanning

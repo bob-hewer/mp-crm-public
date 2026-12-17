@@ -162,6 +162,8 @@ The [card adapter](../../mp-backend/internal/core/transfer/layouts.go) produces 
 
 On a task, `completed`, `stageId` and `taskOutcome` share one status placement per section. The first completion or stage control takes priority over the read-only outcome. An actual repeated key still produces a warning. Supported list templates and field scopes become [task variants](GO_TASKS.md#crm-links-and-task-templates). The description remains shared. Task links to CRM records and requests for resources use their native card widgets. Unsupported template scopes and shapes remain visible in the report.
 
+The restore converts text from `Task.descriptionMarkdown` or `Task.description` into a versioned rich text document. The same conversion applies to both sides of a history entry. Each line becomes a paragraph, including blank lines. Markdown punctuation stays literal so importing text cannot create links or mentions. A non-null `descriptionMarkdown` takes precedence when a row contains both columns.
+
 The adapter restores the implicit [resource section](GO_RESOURCES.md#task-consistency) on compact and full Task cards in layout formats 2–4. Format 5 uses the explicit tab services and can omit this section.
 
 A to-many relation widget defaults to a table even when the archive omits `miniTable.display`. Explicit list and tag displays remain available. The placement retains the restriction on adding records. For each target the [table adapter](../../mp-backend/internal/core/transfer/layout_tables.go) copies the selected mini-table preset, falling back to the target default for the layout variant and then to the widget's own view. Each placement keeps an independent copy.

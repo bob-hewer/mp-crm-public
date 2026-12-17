@@ -28,7 +28,7 @@ import type { CardAnalytics } from './dashboard-source'
 import { WidgetSettings } from './DashboardSettings'
 import { Filter } from './Filter'
 import { ColumnSettings, SortDialog, VisibleColumns } from './RecordListDialogs'
-import { label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
+import { descriptionKey, label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 import { setRelationColumns, useRelationColumns, type RelationPreference } from './useRelationColumns'
 import { usePersonalDocument } from './record-view-settings'
@@ -450,6 +450,14 @@ export function LayoutTools(props: LayoutToolsProps) {
                 else for (const i of containers) {
                   const owner = page.groups[i]
                   if (owner.rows.some(row => row.includes(key))) removePlacement(owner, key)
+                }
+                // New main fields join the default run above the description.
+                // Fields placed below it explicitly retain their relative order.
+                const description = show && kind === 'main' && descriptionKey(schema)
+                if (description) {
+                  const rows = page.groups[g].rows
+                  const boundary = rows.findIndex(row => row.includes(description))
+                  if (boundary >= 0) move(rows, rows.length - 1, boundary)
                 }
                 cleanRows(page, pinned)
               })} />}

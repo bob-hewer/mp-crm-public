@@ -3,12 +3,12 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import type { usePersonalDocument } from './record-view-settings'
 import {
-  describeLayout, disabledPriorityKey, fieldVisible, layoutFields, parseLayout, priorityKey, recordSchema,
+  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, layoutFields, parseLayout, priorityKey, recordSchema,
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
 
 export type Variant = 'compact' | 'detail' | 'create'
-export type Location = { tab: number; group: number; row?: number; field?: string }
+export type Location = { tab: number; group: number; row?: number; field?: string; descriptionSide?: 'before' | 'after' }
 export type FieldLocation = Location & { field: string }
 export type WorkingCopy = { layout: Layout; version: number }
 export const cardSections = z.record(z.string(), z.object({
@@ -295,7 +295,7 @@ export function transferWidget(layout: Layout, from: Location, tab: number, sect
 export function eligible(schema: Schema, widget: LayoutGroup, name: string) {
   const field = schema.fields[name]
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
-  return name !== priority && name !== schema.titleField && name !== schema.tagField &&
+  return name !== priority && name !== schema.titleField && name !== schema.tagField && name !== descriptionKey(schema) &&
     name !== schema.pipelines?.[0]?.field && !!field && fieldVisible(field, 'layoutEditor') &&
     (widget.widget === 'fields' || widget.widget === 'relations' && !!field.relation)
 }

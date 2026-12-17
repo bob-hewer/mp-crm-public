@@ -17,6 +17,12 @@ function zoneAt(canvas: HTMLElement, point: Point) {
     widget?.dataset.widget === 'analytics') return
   const block = main ? canvas.querySelector('[data-card-block="main"]') :
     section?.dataset.sectionKind === 'linear' ? section : widget
+  const editor = main && block?.querySelector('[data-card-description]')?.getBoundingClientRect()
+  if (editor) {
+    const side = point.y < editor.top + editor.height / 2 ? 'before' : 'after'
+    const anchor = block?.querySelector<HTMLElement>('[data-layout-anchor="block:description:' + side + '"]')
+    if (anchor) return anchor.dataset.layoutAnchor
+  }
   const anchor = block?.querySelector<HTMLElement>('[data-layout-anchor^="block:"]') ??
     section?.querySelector<HTMLElement>('[data-layout-anchor^="section:"]')
   return anchor?.dataset.layoutAnchor
@@ -124,7 +130,7 @@ function displace(from: HTMLElement, to: HTMLElement, origin: FieldLocation, des
   const options = src?.settings?.[origin.field]
   const row = to.closest<HTMLElement>('[data-layout-row]')
   const group = row?.parentElement
-  const reorder = insert && src && src === dest && group
+  const reorder = insert && src && src === dest && group && group.contains(from)
   const fields = reorder ? [...group.querySelectorAll<HTMLElement>(':scope > [data-layout-row] > [data-placement]')] : [from, to]
   const before = new Map(fields.map(slot => [slot, slot.getBoundingClientRect()]))
   const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches

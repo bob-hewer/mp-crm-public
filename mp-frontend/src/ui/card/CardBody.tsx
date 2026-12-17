@@ -32,6 +32,7 @@ type Props = CardTabControls & {
   stages?: ReactNode
   tags?: ReactNode
   editor?: ReactNode
+  afterEditor?: ReactNode
   children?: ReactNode
   tabs: Tab[]
   commentsLabel: string
@@ -39,7 +40,7 @@ type Props = CardTabControls & {
   comments?: ReactNode
 }
 
-export function CardBody({ layout, dark, locale, label, stages, tags, editor, children, tabs, active, select, tabMenu, reorderTabs,
+export function CardBody({ layout, dark, locale, label, stages, tags, editor, afterEditor, children, tabs, active, select, tabMenu, reorderTabs,
   commentsLabel, commentsDisclosure, comments }: Props) {
   const { gap, padding } = layout
   const docked = comments && layout.commentsBottom
@@ -53,7 +54,8 @@ export function CardBody({ layout, dark, locale, label, stages, tags, editor, ch
       <div data-card-scroll="" className={`flex flex-col ${scroll}`} style={{ gap }}>
         <CardMain layout={layout}>
           {children}
-          {editor && <div style={{ paddingInline: padding }}>{editor}</div>}
+          {editor && <div data-card-description="" className="min-w-0 border-y-rule border-divider" style={{ marginInline: padding }}>{editor}</div>}
+          {afterEditor}
           {tags && <div data-card-tags="" className="grid min-w-0 items-center px-inset-md" style={{
             '--spacing-control-md': layout.rowHeight + 'px', '--spacing-control-xs': layout.tagHeight + 'px',
             minHeight: layout.rowHeight, marginInline: padding,

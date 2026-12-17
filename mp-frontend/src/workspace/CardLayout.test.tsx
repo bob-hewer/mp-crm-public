@@ -118,6 +118,75 @@ function reader(layout: Layout, discussion = () => Response.json({ items: [] }),
   return { writes, readComments, show: (display: Display) => view.rerender(show(display)) }
 }
 
+const described: Schema = { ...schema, descriptionField: 'description', tagField: 'tags', fields: {
+  ...schema.fields, description: { ...field('description'), type: 'rich_text' }, publisher: field('publisher'),
+  tags: { ...field('tags'), type: 'multi_enum', multiple: true },
+} }
+const album = { ...row, values: { ...row.values, description: null, publisher: 'Records', tags: [] } }
+
+it('adds the schema description to older compact, expanded and creation layouts before tags', async () => {
+  const layout = describeLayout(schema)
+  const { show } = reader(layout, undefined, described, album)
+  const fields = () => [...document.querySelectorAll<HTMLElement>('[data-card-block="main"] [data-placement]')]
+    .map(item => item.dataset.placement)
+  for (const display of [{}, { expanded: true }, { draft: true }]) {
+    show(display)
+    const editor = await screen.findByRole('textbox', { name: 'description' })
+    expect(editor.closest('[data-card-description]')).toBeTruthy()
+    expect(fields()).toEqual(['author', 'description', 'tags'])
+    if ('draft' in display) expect(editor).toHaveAttribute('contenteditable', 'true')
+    else expect(editor).toHaveAttribute('aria-readonly', 'true')
+  }
+  expect(layoutFields(layout)).not.toContain('description')
+})
+
+it('honours the saved editor boundary and ignores obsolete placements outside the main block', async () => {
+  const layout: Layout = [{ title: '', sections: [{ title: '', columns: 1 }, { title: 'Details', columns: 1 }], groups: [
+    { ...blank(0), rows: [['author'], ['description'], ['publisher']] },
+    { ...blank(1), rows: [['description']] },
+  ] }]
+  mount(() => response(layout, 5, described), true, album, described, vi.fn())
+  const editor = await screen.findByRole('textbox', { name: 'description' })
+  expect(editor).toHaveAttribute('contenteditable', 'true')
+  expect(document.querySelectorAll('[data-placement="description"]')).toHaveLength(1)
+  const main = editor.closest<HTMLElement>('[data-card-block="main"]')!
+  expect([...main.querySelectorAll<HTMLElement>('[data-placement]')].map(item => item.dataset.placement))
+    .toEqual(['author', 'description', 'publisher', 'tags'])
+  await click('Layout settings')
+  expect(main.querySelector('[data-placement="description"] [data-placement-handle]')).toBeNull()
+  expect(main.querySelector('[data-placement="publisher"] [data-placement-handle]')).toBeTruthy()
+  await click('Main block')
+  await command('Visible fields')
+  const menu = within(await screen.findByRole('menu', { name: 'Visible fields' }))
+  expect(menu.queryByRole('button', { name: 'description' })).toBeNull()
+  await userEvent.click(menu.getByRole('button', { name: 'author', pressed: true }))
+  await userEvent.click(await menu.findByRole('button', { name: 'author', pressed: false }))
+  expect([...main.querySelectorAll<HTMLElement>('[data-placement]')].map(item => item.dataset.placement))
+    .toEqual(['author', 'description', 'publisher', 'tags'])
+})
+
+it('does not reintroduce a hidden description from an imported placement', async () => {
+  const layout: Layout = [{ title: 'Other', groups: [{ ...blank(0), rows: [['author'], ['description']] }] }]
+  reader(layout, undefined, described, { ...album, ruleStates: { description: { visible: false } } })
+  expect(await screen.findByText('K.')).toBeVisible()
+  expect(document.querySelector('[data-card-description], [data-placement="description"]')).toBeNull()
+})
+
+it('respects per-variant visibility when a layout has no pinned group', async () => {
+  const layout: Layout = [{ title: 'Details', groups: [{ ...blank(0), rows: [['author']] }] }]
+  const model = { ...described, fields: { ...described.fields, description: {
+    ...described.fields.description, settings: { presentation: { compact: false, detail: true, create: false } },
+  } } }
+  const { show } = reader(layout, undefined, model, album)
+  expect(await screen.findByText('K.')).toBeVisible()
+  expect(document.querySelector('[data-card-description]')).toBeNull()
+  show({ expanded: true })
+  expect((await screen.findByRole('textbox', { name: 'description' })).closest('[data-card-block="main"]')).toBeTruthy()
+  show({ draft: true })
+  expect(await screen.findByDisplayValue('K.')).toBeVisible()
+  expect(document.querySelector('[data-card-description]')).toBeNull()
+})
+
 it('keeps the imported primary block and managed tags above every tab without an empty Data section', async () => {
   const model: Schema = { ...schema, tagField: 'tags', fields: { ...schema.fields,
     tags: { type: 'multi_enum', multiple: true, create: true, update: true,

@@ -50,7 +50,7 @@ func reconcileLayouts(ctx context.Context, tx pgx.Tx) error {
 // The digest includes the live grants as well as the publication. Never
 // acknowledge a browser cache hit on the basis of the catalog revision alone.
 func (t *recordTx) editorTag(object, key string, fields, relatedFields []string) string {
-	raw, _ := json.Marshal([]any{"editor-v2", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
+	raw, _ := json.Marshal([]any{"editor-v3", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
 	return fmt.Sprintf(`"%x-`, sha256.Sum256(raw))
 }
 

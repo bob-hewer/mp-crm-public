@@ -5014,3 +5014,90 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   await expect(choose).toContainText('Support')
   await expect(strip.locator('[aria-current=step]')).toHaveText('work')
 })
+
+test('fixed card description edits on the first click and lets fields cross the editor', async ({ page }) => {
+  const base = await useHeadline(page)
+  const model = { ...base, descriptionField: 'description', tagField: 'tags', fields: { ...base.fields,
+    description: { type: 'rich_text', create: true, update: true, multiple: false,
+      settings: { label: 'Description', presentation: { layoutEditor: false } },
+      attributes: [{ key: 'description', role: 'value', kind: 'json', sortable: false }] },
+    tags: { type: 'multi_enum', multiple: true, create: true, update: true,
+      attributes: [{ key: 'tags', role: 'value', kind: 'json', sortable: false }] },
+  } }
+  const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', description: null, tags: [] } }
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    socket.onMessage(message => {
+      if ('field' in JSON.parse(String(message))) return
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  let layout: object | undefined
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [] } }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return layout ? route.fulfill({ json: { schema: model, layout } }) : route.fulfill({ status: 404 })
+    layout = { ...req.postDataJSON(), version: 1 }
+    return route.fulfill({ json: layout })
+  })
+  await page.route('**/api/web/records/Order/capabilities', route =>
+    route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions }] } }))
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const req = route.request()
+    if (req.method() === 'PATCH') {
+      Object.assign(row.values, req.postDataJSON().values)
+      row.version++
+    }
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const main = card.locator('[data-card-block=main]')
+  const area = main.locator('[data-card-description]')
+  const editor = area.getByRole('textbox')
+  const paragraphs = editor.locator(':scope > p')
+  const order = () => main.locator('[data-placement]').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-placement')))
+  await expect(editor).toHaveAttribute('contenteditable', 'true')
+  await expect(editor).toHaveAttribute('aria-placeholder', 'Write something…')
+  await expect(area.getByRole('group', { name: 'Formatting' })).toHaveCount(0)
+  await expect(area.getByText('Description', { exact: true })).toHaveCount(0)
+  await expect(area).toHaveCSS('border-top-width', '1px')
+  await expect(area).toHaveCSS('border-bottom-width', '1px')
+  expect((await area.boundingBox())!.height).toBe(202)
+  expect(await order()).toEqual(['name', 'stage', 'description', 'tags'])
+  await editor.click()
+  await expect(area.getByRole('group', { name: 'Formatting' })).toBeVisible()
+  await page.keyboard.insertText('First block')
+  await editor.press('Enter')
+  await page.keyboard.insertText('Second block')
+  await paragraphs.last().hover()
+  await area.locator('[draggable=true]').dragTo(paragraphs.first(), { targetPosition: { x: 1, y: 1 } })
+  await expect(paragraphs).toHaveText(['Second block', 'First block'])
+  await card.getByRole('tab', { name: 'Main', exact: true }).click()
+  await expect.poll(() => row.values.description).toMatchObject({ schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ text: 'Second block' }] }, { type: 'paragraph', content: [{ text: 'First block' }] },
+  ] } })
+  await editLayout(page)
+  const field = main.locator('[data-placement=name]')
+  await field.hover()
+  const bounds = (await field.locator('[data-layout-position=row]').boundingBox())!
+  await page.mouse.move(bounds.x + 5, bounds.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + 42, bounds.y + 13, { steps: 4 })
+  const b = (await area.boundingBox())!
+  await page.mouse.move(b.x + 36, b.y + b.height * 0.8, { steps: 8 })
+  const slot = main.locator('[data-layout-anchor="block:description:after"][data-new-row=block]')
+  await expect(slot).toBeVisible()
+  const s = (await slot.boundingBox())!
+  await page.mouse.move(s.x + 36, s.y + 12, { steps: 8 })
+  await expect(slot).toHaveAttribute('data-drop-slot', 'true')
+  await page.mouse.up()
+  await expect(page.locator('[data-field-preview],[data-dnd-dropping],[data-new-row]')).toHaveCount(0)
+  expect(await order()).toEqual(['stage', 'description', 'name', 'tags'])
+  await finishLayout(page)
+  await page.reload()
+  await expect(paragraphs).toHaveText(['Second block', 'First block'])
+  expect(await order()).toEqual(['stage', 'description', 'name', 'tags'])
+})

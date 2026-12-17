@@ -8,10 +8,46 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/document"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/utils/jsonutil"
+	"mpcrm/resources"
 )
+
+func TestTransferTaskDescriptionHistory(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog)}
+	plan := &transfer.RestorePlan{}
+	for field, typ := range map[string]string{"descriptionMarkdown": "short_text", "description": "long_text"} {
+		change := map[string]any{"fieldType": typ, "before": "old\ntext", "after": "# new"}
+		if !adaptArchivedField(plan, "Task", field, "rich_text", change) {
+			t.Fatalf("rejected %s", field)
+		}
+		for side, want := range map[string]string{"before": "old\ntext", "after": "# new"} {
+			var values historyValues
+			if !tx.archivedHistoryValue(plan, "Task", "description", change[side], &values) {
+				t.Fatalf("invalid history for %s %s", field, side)
+			}
+			value, err := jsonutil.ParseObject(values.Columns["description"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := document.Parse(value)
+			if err != nil || doc.Text() != want {
+				t.Fatalf("%s %s: %v, %q", field, side, err, doc.Text())
+			}
+		}
+		if adaptArchivedField(plan, "Task", field, "rich_text", map[string]any{"fieldType": typ, "after": false}) {
+			t.Fatalf("accepted non-text %s", field)
+		}
+	}
+}
 
 func TestTransferCollaboration(t *testing.T) {
 	ctx := t.Context()
@@ -124,6 +160,7 @@ func TestTransferCollaborationTasksAndFileOnlyComments(t *testing.T) {
 		"mp_record_feed/1":{"sequence":1,"event_type":"record.update","record_id":"%[2]s","author_id":"%[3]s","object_id":"Task",
 		 "created_at":"2026-01-04T00:00:00Z","changes":{
 		   "completed":{"fieldId":"Task.completed","fieldType":"boolean","before":false,"after":true},
+		   "descriptionMarkdown":{"fieldId":"Task.descriptionMarkdown","fieldType":"short_text","before":null,"after":"# Call\nToday"},
 		   "dueAt":{"fieldId":"Task.dueAt","fieldType":"datetime","before":null,"after":"2026-01-05T00:00:00Z"}}}
 	}`, note.ID, task.ID, p.SubjectID, root, reply, file))}}
 	// Task.contexts can describe the same edge as mp_crm_task_root.
@@ -150,6 +187,10 @@ func TestTransferCollaborationTasksAndFileOnlyComments(t *testing.T) {
 	if err != nil || len(h.Items) != 1 || h.Items[0].After["deadline"] != "2026-01-05T00:00:00Z" ||
 		h.Items[0].Before["status"] != "open" || h.Items[0].After["status"] != "completed" {
 		t.Fatal(h, err)
+	}
+	doc, err := document.Parse(h.Items[0].After["description"])
+	if err != nil || doc.Text() != "# Call\nToday" || h.Items[0].Before["description"] != nil {
+		t.Fatal(doc, err)
 	}
 }
 

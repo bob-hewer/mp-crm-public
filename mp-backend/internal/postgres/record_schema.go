@@ -84,6 +84,11 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		if key == t.cat.TagField(object) {
 			view.TagField = key
 		}
+		// The browser pins the rich document outside ordinary field rows. A
+		// legacy text field with the same key retains its own presentation.
+		if t.actor.KeyID == "" && key == "description" && field.Type == "rich_text" {
+			view.DescriptionField = key
+		}
 		view.Fields[key] = field
 		if partial {
 			if field.Program != nil {

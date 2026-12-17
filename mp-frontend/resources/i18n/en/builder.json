@@ -145,6 +145,8 @@
   "builder.scheduleHelp": "To link a root task automatically, choose start and deadline fields and configure a pipeline. Dates and completion sync in both directions.",
   "builder.titleField": "Title field",
   "builder.description": "Description",
+  "builder.objectDescription": "Object description",
+  "builder.descriptionReserved": "Enable Description in object settings to add the description field.",
   "builder.archiveObject": "Archive object",
   "builder.deleteObject": "Delete object",
   "builder.deleteObjectHint": "The object and its records will become inaccessible. You cannot restore the object. Stored data will be retained and the technical key will remain reserved. To create another object with the same name, use a different key.",

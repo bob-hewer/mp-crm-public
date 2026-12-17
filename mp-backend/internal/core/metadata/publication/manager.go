@@ -166,7 +166,8 @@ func (s *Service) submitObjects(ctx context.Context, expected string, objects ma
 func (s *Service) submitDefinitions(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {
 	s.publishLock.Lock()
 	defer s.publishLock.Unlock()
-	src, changes, err := s.prepareDefinitions(ctx, expected, objects, catalogs)
+	// Submit without an authorized publisher is the private operator path.
+	src, changes, err := s.prepareObjectChanges(ctx, expected, objects, catalogs, publish != nil)
 	if err != nil {
 		return "", err
 	}
@@ -179,12 +180,17 @@ func (s *Service) submitDefinitions(ctx context.Context, expected string, object
 }
 
 func (s *Service) prepareObjects(ctx context.Context, expected string, objects map[string]json.RawMessage) (sources, Changes, error) {
-	return s.prepareDefinitions(ctx, expected, objects, nil)
+	return s.prepareObjectChanges(ctx, expected, objects, nil, true)
+}
+
+// Configuration transfer and restore may carry pre-existing text descriptions.
+func (s *Service) prepareDefinitions(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage) (sources, Changes, error) {
+	return s.prepareObjectChanges(ctx, expected, objects, catalogs, false)
 }
 
 // The caller holds publishLock. Resolve object references against the full
 // proposed catalog set, including files that are not on disk yet.
-func (s *Service) prepareDefinitions(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage) (sources, Changes, error) {
+func (s *Service) prepareObjectChanges(ctx context.Context, expected string, objects, catalogs map[string]json.RawMessage, authoring bool) (sources, Changes, error) {
 	if err := s.recoverPending(ctx); err != nil {
 		return sources{}, Changes{}, err
 	}
@@ -236,8 +242,17 @@ func (s *Service) prepareDefinitions(ctx context.Context, expected string, objec
 		return sources{}, Changes{}, invalidChange(err)
 	}
 	newObjects := map[string]bool{}
+	active := s.Snapshot()
 	for name := range objects {
-		if _, exists := s.Snapshot().ObjectACL(name); !exists {
+		if authoring {
+			_, _, existed := active.RecordField(name, "description")
+			field, _, exists := candidate.RecordField(name, "description")
+			if !existed && exists && field.Type != "rich_text" {
+				err := metadata.InvalidSetting("reserved_name", nil, metadata.ErrInvalidChange)
+				return sources{}, Changes{}, metadata.AtObjectSource(name, metadata.AtSourcePath("/fields/description/type", err))
+			}
+		}
+		if _, exists := active.ObjectACL(name); !exists {
 			newObjects[name] = true
 		}
 	}

@@ -170,6 +170,7 @@ function generatedCaptions(locale: string) {
   const b = locale === 'ru' ? ruBuilder : enBuilder
   const pipeline = locale === 'ru' ? ruPipelines : enPipelines
   return {
+    description: b['builder.description'],
     scheduleStart: b['builder.scheduleStartField'], scheduleEnd: b['builder.scheduleEndField'],
     scheduleDuration: b['builder.scheduleDurationField'], scheduleAllDay: b['builder.scheduleAllDayField'],
     scheduleDeadline: b['builder.taskDeadlineField'], priority: b['builder.priorityEnabled'], stage: pipeline.stage, pipeline: pipeline.title,
@@ -399,6 +400,7 @@ export function invalidFileLimits(type: string, { minItems, maxItems }: Settings
 
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
+  if (field.key === 'description' && field.automaticName !== 'description') return 'descriptionReserved'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
   if (invalidFileLimits(field.type, field.settings)) return 'fileLimits'

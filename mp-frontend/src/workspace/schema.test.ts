@@ -224,6 +224,15 @@ it('localizes factory task and audit fields even on custom objects without overw
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'ru').fields.tags.settings?.label).toBe('Теги')
   expect(translateSchema({ ...tagged, tagField: 'tags' }, 'en').fields.tags.settings?.label).toBe('Tags')
   expect(translateSchema(tagged, 'ru').fields.tags.settings).toBeUndefined()
+  const described = recordSchema.parse({ ...tagged, descriptionField: 'description', fields: {
+    description: { ...field, type: 'rich_text', settings: { label: 'Description' } },
+  } })
+  expect(translateSchema(described, 'ru').fields.description.settings?.label).toBe('Описание')
+  expect(translateSchema(described, 'en').fields.description.settings?.label).toBe('Description')
+  expect(describeLayout(described)[0].groups[0].rows).toEqual([])
+  const legacy = { ...described, fields: { description: { ...field, type: 'long_text' } } }
+  expect(translateSchema(legacy, 'ru').fields.description.settings).toBeUndefined()
+  expect(describeLayout(legacy)[0].groups[0].rows).toEqual([['description']])
   const generated = { ...tagged, fields: {
     name: { ...field, settings: { label: 'Name' } },
     status: { ...field, settings: { label: 'Status', translations: { ru: 'Состояние' } } },

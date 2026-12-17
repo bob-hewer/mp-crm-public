@@ -14,7 +14,7 @@ import { creationTypes, fieldProblem, newField, type Definition, type DraftField
 
 const stage = '93150104-6193-4f82-9161-211792306466'
 const systemPriority = '32560892-a992-4ae3-96d2-5e7745fa0788'
-const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum', 'multi_enum', 'boolean', 'datetime', 'duration'].map(key => ({
+const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'enum', 'multi_enum', 'boolean', 'datetime', 'duration', 'rich_text'].map(key => ({
   key, instanceOpen: true,
   properties: ['description', 'required', 'protected', 'hidden', 'showInFeed', 'editability',
     ...(['enum', 'multi_enum'].includes(key) ? ['allowCustomOptions', 'defaultValue'] : [])]

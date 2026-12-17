@@ -4,6 +4,12 @@
 
 The read-only fields `completedAt` and `isCrmRoot` show the completion time and whether a task represents a CRM record. A native write entering `completed` records the transaction time. Sending the same status again preserves the original instant. Leaving `completed` clears it. These changes participate in ordinary task history.
 
+## Task description
+
+The factory supplies the [record description](GO_METADATA.md#record-description) on every task. Send a versioned rich text document or a null value in record writes. Task repetition copies the document.
+
+The [schema planner](../../mp-backend/internal/core/schema/task_description.go) recognizes the previous protected factory `long_text` binding on Task. It checks all other changes against the ordinary transition rules. Finish any active schema stage before this upgrade. During installation the [migration](../../mp-backend/internal/migrations/factory.go) locks the task table, converts the column to JSONB and validates the documents in batches in the publication transaction. This can delay concurrent task access on large installations. SQL nulls remain null. Each line becomes a literal paragraph, including empty lines, without interpreting formatting or mentions. The conversion includes tasks in trash. An invalid or oversized document aborts the transaction and identifies the task for correction. The old column and publication remain intact.
+
 ## Imported task fields
 
 [Whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) restores the original completion time and CRM root flag in the native fields. The [factory policy](GO_METADATA.md#factory-protection) also lists six read-only fields for source values. Record and field permissions apply to their values. Reading their history also requires feed access.

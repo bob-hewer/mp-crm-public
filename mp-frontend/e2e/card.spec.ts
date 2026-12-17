@@ -191,11 +191,24 @@ test('shows enum pills, multi-select tags, editor tools and stage controls', asy
   await expect(tools).toBeVisible()
   await page.getByRole('tab', { name: 'Блоки' }).click()
   await expect(tools).toHaveCount(0)
+  const height = page.getByRole('slider', { name: 'Высота редактора, px' })
+  await height.press('Home')
+  const description = main.locator('[data-card-description]')
+  const editor = description.getByRole('textbox')
+  await editor.click()
+  await editor.press('Control+a')
+  await editor.press('Backspace')
+  await expect(tools).toBeVisible()
+  const placeholder = description.getByText('Напишите что-нибудь…')
+  await expect(placeholder).toBeVisible()
+  const box = (await placeholder.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual((await tools.boundingBox())!.y)
   await page.getByRole('switch', { name: 'Полоса стадий' }).click()
   await expect(main.locator('[data-card-tags] + [data-card-stages]:last-child')).toBeVisible()
   const stage = page.getByRole('button', { name: 'Согласование' })
   await stage.click()
-  await expect(stage).toHaveAttribute('aria-pressed', 'true')
+  await expect(stage).toHaveAttribute('aria-current', 'step')
+  await expect(stage).toBeDisabled()
   await expect(priority).toHaveText('Средний')
 })
 
@@ -337,6 +350,7 @@ test('opening the tag editor in place preserves the chip and field positions wit
     // Wait for the header to finish its compact layout after the viewport change.
     await expect(page.locator('[data-card-schedule]')).toHaveText(width < 500 ? '' : 'Даты и напоминания')
     await expect(add).toBeVisible()
+    await add.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest' }))
     const before = await geometry()
     const origin = (await add.boundingBox())!
     await add.click()

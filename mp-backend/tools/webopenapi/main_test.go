@@ -536,6 +536,10 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing editor contract")
 	}
 	delete(editor["properties"].(obj), "validation")
+	if field, ok := editor["properties"].(obj)["descriptionField"].(obj); !ok || field["const"] != "description" {
+		t.Fatal("missing browser description field")
+	}
+	delete(editor["properties"].(obj), "descriptionField")
 	views, ok := editor["properties"].(obj)["views"].(obj)
 	if !ok {
 		t.Fatal("missing browser view defaults")

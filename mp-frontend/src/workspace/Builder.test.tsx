@@ -690,7 +690,7 @@ it('omits a field archived in this draft from the available titles', async () =>
 
 it('changes an existing field and title while keeping unrelated settings and hidden properties intact', async () => {
   const { calls } = manage()
-  await input('Description', 'Revised')
+  await input('Object description', 'Revised')
   expect(screen.queryByRole('button', { name: /Archive object|Restore object/ })).toBeNull()
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox', { name: 'Title field' }))
@@ -705,6 +705,91 @@ it('changes an existing field and title while keeping unrelated settings and hid
     settings: { label: 'Orders', description: 'Revised', titleField: 'code' },
     fields: { code: { type: 'short_text', settings: { label: 'Order code', maxLength: 42, hidden: true } } },
   })
+})
+
+it('adds the rich description from object settings while keeping object help independent', async () => {
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({ ...metadata,
+    fieldTypes: [...metadata.fieldTypes, { key: 'rich_text', instanceOpen: true }] }) : Response.json({ revision: candidate }))
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  await input('Object description', 'Help for admins')
+  const toggle = screen.getByRole('switch', { name: 'Description' })
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  fireEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  await openFields()
+  expect(screen.queryByRole('button', { name: /Description · description/ })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  const order = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order
+  expect(order.settings.description).toBe('Help for admins')
+  expect(order.settings.translations.ru.fields.description).toBe('Описание')
+  expect(order.fields.description).toEqual({ type: 'rich_text', settings: {
+    label: 'Description', presentation: { layoutEditor: false },
+  } })
+})
+
+it('reserves the description key in the field manager and still allows other rich documents', async () => {
+  mount(() => Response.json({ ...metadata, fieldTypes: [{ key: 'rich_text', instanceOpen: true }] }))
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Notes')
+  await input('Field key', 'description')
+  await click('Apply changes')
+  expect(await screen.findByText(/Enable Description in object settings/)).toBeVisible()
+  await input('Field key', 'notes')
+  await click('Apply changes')
+  expect(await screen.findByRole('button', { name: 'Notes · notes' })).toBeVisible()
+})
+
+it.each([true, false])('sets description visibility without replacing an existing field (currently enabled: %s)', async enabled => {
+  const description = { type: 'rich_text', settings: {
+    label: 'Notes', protected: true, presentation: { create: enabled, compact: enabled, detail: enabled, copyable: false },
+  } }
+  const item = { ...custom, addFields: false, fields: [...custom.fields, { key: 'description', open: true,
+    properties: [{ path: '/type', editable: false, value: 'rich_text' }, archiveFlag, deleteFlag,
+      { path: '/settings/presentation', editable: true, value: description.settings.presentation }] }] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings, fields: { description } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  const toggle = await screen.findByRole('switch', { name: 'Description' })
+  expect(toggle).toHaveAttribute('aria-checked', String(enabled))
+  fireEvent.click(toggle)
+  await openFields()
+  expect(screen.queryByRole('button', { name: /Archive field · Description|Delete field · Description/ })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
+    settings: authored.settings,
+    fields: { description: { ...description, settings: { ...description.settings,
+      presentation: { create: !enabled, compact: !enabled, detail: !enabled, copyable: false } } } },
+  })
+})
+
+it.each(['long_text', 'rich_text'])('leaves a conflicting or protected %s description untouched', async type => {
+  const item = { ...custom, fields: [...custom.fields, { key: 'description', open: true,
+    properties: [{ path: '/settings/presentation', editable: false }] }] }
+  mount((url) => url === path ? Response.json({ ...metadata, objects: [item],
+    fieldTypes: [...metadata.fieldTypes, { key: 'rich_text', instanceOpen: true }] }) : Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings,
+        fields: { description: { type } } } }, records: [],
+    }), 'Order')
+  const toggle = await screen.findByRole('switch', { name: 'Description' })
+  expect(toggle).toHaveAttribute('aria-checked', String(type === 'rich_text'))
+  expect(toggle).toBeDisabled()
+})
+
+it('shows the fixed Task description as enabled in the read-only overview', async () => {
+  const task = { key: 'Task', open: false, addFields: false, addRelations: false,
+    fields: [{ key: 'description', open: false }] }
+  mount(() => Response.json({ ...metadata, objects: [task] }), 'Task')
+  expect(await screen.findByText('Description')).toBeVisible()
+  expect(screen.getByText('Enabled')).toBeVisible()
+  expect(screen.queryByRole('switch', { name: 'Description' })).toBeNull()
 })
 
 it('binds the shared priority once, keeps a conflicting column intact and preserves the binding while off', async () => {
@@ -1142,7 +1227,7 @@ it('saves the pipeline and the object from a single draft, including edits made 
     })
     return Response.json({ revision: candidate })
   }, 'Order')
-  await input('Description', 'Updated')
+  await input('Object description', 'Updated')
   fireEvent.click(await screen.findByRole('tab', { name: 'Pipelines' }))
   await click('Add pipeline')
   await click('Add just the field')
@@ -1154,7 +1239,7 @@ it('saves the pipeline and the object from a single draft, including edits made 
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
   expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
   expect(screen.queryByRole('combobox', { name: 'Kanban field' })).toBeNull()
-  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Updated')
+  expect(screen.getByRole('textbox', { name: 'Object description' })).toHaveValue('Updated')
   await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   const body = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body
   const order = JSON.parse(String(body)).objects.Order
@@ -1832,13 +1917,13 @@ it('preserves long decimal bounds while editing another field and stops before r
 
 it('keeps unsaved object edits while switching its tabs and confirms before leaving the draft', async () => {
   const { calls } = manage()
-  await input('Description', 'Draft')
+  await input('Object description', 'Draft')
   fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }))
-  expect(await screen.findByRole('textbox', { name: 'Description' })).toHaveValue('Draft')
+  expect(await screen.findByRole('textbox', { name: 'Object description' })).toHaveValue('Draft')
   fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
   await click('Cancel')
-  expect(await screen.findByRole('textbox', { name: 'Description' })).toHaveValue('Draft')
+  expect(await screen.findByRole('textbox', { name: 'Object description' })).toHaveValue('Draft')
   expect(calls.mock.calls.some(([url]) => url.includes('/acl/'))).toBe(false)
   await click('Object manager')
   await click('Discard changes')

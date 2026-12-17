@@ -53,7 +53,7 @@ function TextEditor({ control, value, onChange, t, layout }: ValueProps<RichText
   const change = useCardEdit(value, onChange)
   return (
     <div style={{ height: layout.editorHeight }}>
-      <RichTextControl {...control} t={t} value={value} onValueChange={change} fillHeight />
+      <RichTextControl {...control} t={t} value={value} onValueChange={change} fillHeight cardDescription />
     </div>
   )
 }

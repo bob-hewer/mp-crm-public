@@ -26,6 +26,7 @@ export type RecordInputProps = {
   mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
   cardTitle?: boolean
   cardTags?: boolean | 'compact'
+  cardDescription?: boolean
   publishing?: (busy: boolean) => void
   hideLabel?: boolean
   relationView?: Placement['relationView']
@@ -63,8 +64,10 @@ export function RecordInput(props: RecordInputProps) {
     object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
   }, feedback, 'warning').warning)
   const table = props.relationView === 'table'
-  const shared = { copy: fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
-    hideLabel: table || props.cardTitle || props.hideLabel, widthUnits: table || props.cardTitle || props.hideLabel ? 'full' as const : undefined }
+  const description = props.cardDescription && kind === 'rich_text'
+  const hideLabel = table || props.cardTitle || description || props.hideLabel
+  const shared = { copy: !description && fieldVisible(field, 'copyable') ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
+    hideLabel, widthUnits: hideLabel ? 'full' as const : undefined }
   const roles = kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']
   const complete = roles.length === field.attributes.length && roles.every(role =>
@@ -104,8 +107,8 @@ export function RecordInput(props: RecordInputProps) {
     return <CrmValue {...shared} value={text} />
   }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
-    {files || tags || relation || (editable && complete && validItems && Editor)
-      ? <CrmField {...shared} dark={props.dark} required={required}>
+    {files || tags || relation || ((editable || description) && complete && validItems && Editor)
+      ? <CrmField {...shared} dark={props.dark} required={required} disabled={description && !editable}>
           {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
             : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />

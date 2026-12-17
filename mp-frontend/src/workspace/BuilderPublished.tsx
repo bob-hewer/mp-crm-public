@@ -69,6 +69,8 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
   const pipeline = objectValue(draft.settings?.pipeline)
   const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
     pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
+  const description = draft.fields?.description
+  if (description?.type === 'rich_text' && !description.settings?.archived) locked.add('description')
   function allowed(field: FieldSummary, property: 'archived' | 'deleted') {
     const link = related(field, draft)
     return props.update && field.open && !!draft.fields?.[field.key] && !locked.has(field.key) &&
