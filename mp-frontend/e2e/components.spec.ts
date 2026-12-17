@@ -266,8 +266,8 @@ test('the primitive matrix keeps its geometry while toggling adornments and indi
   await expect(input).toHaveValue('121')
 })
 
-test('a contact can switch its nested frames without moving rows', async ({ page }) => {
-  await page.goto('/e2e/components.html?fields')
+for (const admin of [false, true]) test(`a ${admin ? 'form' : 'card'} contact keeps its rows in place when segment borders change`, async ({ page }) => {
+  await page.goto('/e2e/components.html?fields' + (admin ? '&admin' : ''))
   const contact = page.locator('[data-field-type=contact]')
   const address = contact.getByRole('textbox').first()
   const borders = page.getByRole('switch', { name: 'Отдельные рамки сегментов' })
@@ -282,7 +282,13 @@ test('a contact can switch its nested frames without moving rows', async ({ page
   const corner = contact.getByRole('combobox')
   await expect(corner).toHaveCSS('border-bottom-right-radius', '0px')
   await expect(corner).toHaveCSS('border-top-left-radius', '0px')
-  await expect(corner).toHaveCSS('border-top-right-radius', '6px')
+  if (admin) {
+    await expect(corner).toHaveCSS('border-top-right-radius', '6px')
+  } else {
+    await expect(contact.locator('[data-field-parts=vertical]')).toHaveCSS('row-gap', '4px')
+    await expect(contact.getByRole('group', { name: 'Контакт', exact: true })).toHaveCSS('column-gap', '4px')
+    await expect(corner).toHaveCSS('border-top-right-radius', '0px')
+  }
   await borders.click()
   await address.focus()
   expect(await dimensions()).toEqual(initial)

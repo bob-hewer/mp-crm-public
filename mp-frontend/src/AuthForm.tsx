@@ -273,12 +273,12 @@ export function AuthForm(props: Props) {
               label={i18n._('auth.rememberMe')} checked={rememberMe} onCheckedChange={setRememberMe} disabled={busy} />
           )}
         </div>
-        {retry ? <Alert tone="error" dark={dark} title={i18n._('auth.unavailable')} />
-          : blocked ? <Alert tone="error" dark={dark} title={i18n._('auth.loginBlocked')} description={<>
+        {retry ? <Alert inline tone="error" dark={dark} title={i18n._('auth.unavailable')} />
+          : blocked ? <Alert inline tone="error" dark={dark} title={i18n._('auth.loginBlocked')} description={<>
             {i18n._('auth.loginLimitReason')}
             {unlockAt && <LoginCountdown until={unlockAt} onExpire={() => setError(undefined)} />}
           </>} />
-          : message && <Alert tone="error" dark={dark} title={i18n._(message)}
+          : message && <Alert inline tone="error" dark={dark} title={i18n._(message)}
             description={attempts ? i18n._('auth.remainingAttempts', { count: attempts }) : undefined} />}
         {retry}
         <ButtonControl type="submit" label={i18n._(resetting ? 'auth.savePassword' : signingIn ? 'auth.signIn' : 'auth.create')} loading={busy ? 'left' : undefined} disabled={!!retry || blocked}

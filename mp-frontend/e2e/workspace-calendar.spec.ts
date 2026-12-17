@@ -54,7 +54,7 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await expect(bar.getByRole('heading', { level: 2 })).not.toBeEmpty()
   await expect(bar.getByRole('combobox', { name: 'Calendar range' })).toHaveText('Month', { useInnerText: true })
   await expect(bar.getByRole('combobox', { name: 'Calendar view' })).toHaveText('By day', { useInnerText: true })
-  await expect(page.getByRole('button', { name: 'Today', exact: true })).toHaveCount(1)
+  await expect(bar.getByRole('button', { name: 'Today', exact: true })).toHaveCount(1)
   await page.getByRole('button', { name: 'Load more events' }).click()
   await expect(page.getByText('Continuation', { exact: true })).toBeVisible()
   await bar.getByRole('button', { name: 'Next month' }).click()
@@ -239,7 +239,7 @@ test('global source visibility, field choices, layout and selected week survive 
   await page.getByRole('button', { name: 'Calendar settings' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
   await form.getByRole('combobox', { name: 'Start field' }).click()
-  await page.getByRole('option', { name: 'End', exact: true }).click()
+  await page.getByRole('option', { name: 'end', exact: true }).click()
   const applied = page.waitForResponse('**/api/web/workspace/preferences')
   await form.getByRole('button', { name: 'Apply' }).click()
   await applied

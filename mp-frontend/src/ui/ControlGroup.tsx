@@ -25,6 +25,7 @@ export function useControlDisabled(disabled = false) {
 
 type GroupProps = {
   appearance: ControlAppearance
+  className?: string
   label?: string
   sharePopupAnchor?: boolean
   segmentBorders?: boolean
@@ -66,7 +67,7 @@ export function FieldGroup(props: GroupProps) {
 }
 
 export function ControlGroup({
-  appearance, label, children, orientation = 'horizontal', growIndex, segmentBorders, segmentClasses, sharePopupAnchor, disabled: disabledProp, detached,
+  appearance, className = '', label, children, orientation = 'horizontal', growIndex, segmentBorders, segmentClasses, sharePopupAnchor, disabled: disabledProp, detached,
 }: GroupProps & { detached?: boolean }) {
   const container = useContext(GroupSegment)
   // A joined prefix inside a detached row owns its own stroke.
@@ -92,8 +93,8 @@ export function ControlGroup({
     <div ref={frameRef} data-control-group={detached ? undefined : ''} data-field-parts={detached ? orientation : undefined}
       role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={detached ? undefined : frame.style}
-      className={detached ? `flex gap-1 ${width} ${vertical ? 'flex-col' : 'items-center'}`
-        : `${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${outline} ${vertical ? 'flex-col' : ''}`}>
+      className={detached ? `flex gap-1 ${width} ${vertical ? 'flex-col' : 'items-center'} ${className}`
+        : `${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${outline} ${vertical ? 'flex-col' : ''} ${className}`}>
       <ControlDisabledContext.Provider value={disabled}>
         {Children.map(children, (child, index) => {
           if (!child) return null

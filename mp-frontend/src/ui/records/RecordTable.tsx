@@ -14,7 +14,7 @@ import { useFieldPresentation } from '../field-presentation'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
-import { isRowClick } from './record-row'
+import { useRowClick } from './record-row'
 import { useColumnResize } from './table-resize'
 import { useTableWindow, type VirtualTable } from './table-window'
 
@@ -110,6 +110,7 @@ type TableProps<T extends object> = {
 export function RecordTable<T extends object>({
   label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
+  const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
   const [size, setSize] = useState<number>(pagination?.compact ? compactPageSize : tablePageSize)
   const local = !!pagination && !pagination.page
@@ -302,9 +303,7 @@ export function RecordTable<T extends object>({
                 onKeyDown={onRowOpen && (event => {
                   if (event.key === 'Enter' && event.target === event.currentTarget) onRowOpen(row.original)
                 })}
-                onClick={onRowOpen && (event => {
-                  if (isRowClick(event)) onRowOpen(row.original)
-                })}
+                {...rowClick(onRowOpen && (() => onRowOpen(row.original)))}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
                 className={`group/record ${separator} bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
                 {selectRow && <td aria-colindex={1} className="sticky left-0 z-3 cursor-default"

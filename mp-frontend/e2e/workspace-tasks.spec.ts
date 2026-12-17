@@ -156,7 +156,13 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
     return route.fulfill({ status: 404 })
   })
   await page.route('**/api/web/tasks/query', route => {
-    expect(route.request().postDataJSON().scope).toBe('all')
+    const query = route.request().postDataJSON()
+    if (query.scope === 'children' || query.scope === 'context') {
+      const target = query.scope === 'children' ? { id: task } : { object: 'Deal', id: deal.id }
+      expect(query).toEqual({ scope: query.scope, ...target, offset: 0, includeTotal: true })
+      return route.fulfill({ json: { items: [], total: 0 } })
+    }
+    expect(query.scope).toBe('all')
     return route.fulfill({ json: { items: [row], total: 1 } })
   })
   await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
@@ -236,13 +242,15 @@ test('the task list adds a related display field to a free slot and restores it 
   await page.getByRole('menuitem', { name: 'View settings' }).click()
   const popup = page.locator('[data-visible-fields]')
   const related = page.getByRole('menu', { name: 'list' })
-  await page.getByRole('group', { name: 'Top row' }).getByRole('button', { name: 'Visible fields' }).hover()
+  // Pin the parent while focus returns from the submenu under the pointer.
+  await page.getByRole('group', { name: 'Top row' }).getByRole('button', { name: 'Visible fields' }).click()
   await popup.locator('[data-field-group="list"]').hover()
   await related.getByRole('button', { name: 'name', pressed: false }).hover()
   await related.getByRole('button', { name: 'name', pressed: false }).click()
   await expect(related.getByRole('button', { name: 'name', pressed: true })).toBeVisible()
   await expect(related.getByRole('button', { name: 'color', pressed: false })).toBeDisabled()
-  await page.keyboard.press('Escape')
+  await related.getByRole('button', { name: 'name', pressed: true }).press('ArrowLeft')
+  await expect(related).toBeHidden()
   await expect(popup.getByRole('button', { name: 'list.name', pressed: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByRole('group', { name: 'Bottom row' }).getByRole('button', { name: 'Visible fields' }).click()
@@ -323,9 +331,20 @@ test('the task calendar uses the imported date and priority fields without remov
     allDayField: 'allDay', durationField: 'duration' }
   const display = { period: 'day', startHour: 7, endHour: 21, allDayHeight: 55 }
   const values = { 'recordViews.Task': { tabs: { calendar: { calendar: mapping, display } } } }
-  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+  const state = {
     workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 0, values: {} }, canManage: false,
-  } }))
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const update = request.postDataJSON()
+    expect(update).toMatchObject({ workspaceRevision: state.workspace.revision, revision: state.personal.revision,
+      values: { taskViews: { all: ['calendar'] } } })
+    state.personal = { revision: state.personal.revision + 1, values: update.values }
+    return route.fulfill({ json: state })
+  })
   const scalar = (key: string, type: string) => ({
     ...field(key, type), attributes: [{ key, role: 'value', kind: type, sortable: true, operators: ['lt', 'gte', 'gt', 'isNull', 'eq'] }],
   })
@@ -344,7 +363,7 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.getByRole('menuitem', { name: 'Calendar' }).click()
   expect((await request).postDataJSON().sources[0]).toMatchObject({ object: 'Task', ...mapping })
   await page.getByRole('button', { name: 'Add tab' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Planning', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Gantt and resources', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'Next day' })).toBeVisible()
   await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')

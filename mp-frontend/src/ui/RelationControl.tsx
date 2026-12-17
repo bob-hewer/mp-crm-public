@@ -234,19 +234,31 @@ export function RelationCollection(props: Multiple) {
   return <RelationEditor {...props} values={shown} />
 }
 
+// Detached actions still count towards the quarter-width limit of the type
+// selector. Avoid inline-size containment on content-sized linear fields.
+function useTypeSegment() {
+  const { linear, stretch } = useFieldPresentation()
+  const card = useCardField()
+  const compact = linear && !stretch
+  return card && !compact
+    ? { linear, compact, className: '@container', segmentClasses: ['min-w-0 max-w-[25cqi]'] }
+    : { linear, compact, className: undefined, segmentClasses: ['min-w-0 max-w-1/4'] }
+}
+
 // The object selector identifies the value. Only actions detach from it on cards.
-function RelationRow({ appearance, label, disabled, prefix, segmentClasses, content, children }: {
+function RelationRow({ appearance, label, disabled, prefix, className, segmentClasses, content, children }: {
   appearance: FieldControl['appearance']
   label: string
   disabled?: boolean
   prefix?: ReactNode
+  className?: string
   segmentClasses?: string[]
   content: ReactNode
   children: ReactNode
 }) {
   const card = useCardField()
   return (
-    <FieldGroup appearance={appearance} label={label} disabled={disabled} growIndex={1}
+    <FieldGroup appearance={appearance} label={label} disabled={disabled} growIndex={1} className={className}
       segmentClasses={card ? undefined : segmentClasses} sharePopupAnchor={card}>
       {!card && prefix}
       {card && prefix ? (
@@ -265,6 +277,7 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
   const field = useFieldSession()
   const card = useCardField()
+  const type = useTypeSegment()
   const recordKey = identityFor(polymorphic)
   const group = readOnly ? readOnlyAppearance(appearance) : appearance
   return (
@@ -278,7 +291,8 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
           <Field.Root key={recordKey(member) || index} data-field-controls="">
             <RelationRow appearance={row} label={label + ' ' + (index + 1)}
               prefix={typeKey && <RelationObjectSelect config={polymorphic} appearance={row} value={typeKey} locked />}
-              segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}
+              className={typeKey ? type.className : undefined}
+              segmentClasses={typeKey ? type.segmentClasses : undefined}
               content={
                 <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
                   <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
@@ -312,7 +326,7 @@ function RelationEditor(props: Single | Multiple) {
   const tag = props.presentation === 'tag' && !!value
   const recordKey = identityFor(polymorphic)
   const selected = multiple ? props.values : value ? [value] : []
-  const { linear, stretch } = useFieldPresentation()
+  const type = useTypeSegment()
   const card = useCardField()
   useFieldContent({ filled: selected.length > 0 })
   const editable = selected.filter(item => hasTarget(item, polymorphic))
@@ -416,7 +430,7 @@ function RelationEditor(props: Single | Multiple) {
   }
 
   const removable = value && !staticValue && !required
-  const chipLayout = linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
+  const chipLayout = type.linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
   const name = value && !tag && (
     <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />
   )
@@ -555,9 +569,9 @@ function RelationEditor(props: Single | Multiple) {
   )
   // A quarter of an empty compact line clips even the All label. Once
   // selected, let both segments shrink in proportion to their contents.
-  const typeSegments = linear && !stretch
+  const typeSegments = type.compact
     ? ['min-w-control-md shrink! max-w-[min(var(--spacing-choice-limit),50%)]', value ? 'basis-auto' : '']
-    : ['min-w-0 max-w-1/4']
+    : type.segmentClasses
   const segmentClasses = typeSelector ? typeSegments : undefined
   const searchButton = !tag && (
     <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
@@ -580,7 +594,7 @@ function RelationEditor(props: Single | Multiple) {
     const rows = (
       <RelationRows options={props}>
         {card ? (
-          <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor>
+          <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor className={typeSelector ? type.className : undefined}>
             {entry}
             {searchButton}
           </FieldGroup>
@@ -600,7 +614,7 @@ function RelationEditor(props: Single | Multiple) {
   return (
     <>
       <RelationRow appearance={appearance} label={label} disabled={disabled} prefix={typeSelector}
-        segmentClasses={segmentClasses} content={display || editor}>
+        className={typeSelector ? type.className : undefined} segmentClasses={segmentClasses} content={display || editor}>
         {!card && removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
           appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
         {searchButton}

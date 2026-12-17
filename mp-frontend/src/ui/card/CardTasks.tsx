@@ -3,7 +3,7 @@ import { RecordLabel, type RelationRecord } from '../RelationPicker'
 import { Tag } from '../Tag'
 import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
-import { isRowClick } from '../records/record-row'
+import { useRowClick } from '../records/record-row'
 import { RecordLine } from '../records/RecordLine'
 import { textClasses } from '../typography'
 import type { FrameLabels } from './card-frame-labels'
@@ -20,12 +20,13 @@ export type RelatedTask = {
 }
 
 export function CardTasks({ tasks, t, dark }: { tasks: readonly RelatedTask[]; t: FrameLabels; dark: boolean }) {
+  const rowClick = useRowClick()
   const text = textClasses('body', 'sm')
   if (!tasks.length) return <p role="status" className={`py-6 text-center text-muted ${text}`}>{t('noTasks')}</p>
   return (
     <ol aria-label={t('tasks')} className={`divide-y divide-divider overflow-clip rounded-lg ${text}`}>
       {tasks.map(task => (
-        <li key={task.id} onClick={event => { if (isRowClick(event)) task.onOpen() }}
+        <li key={task.id} {...rowClick(task.onOpen)}
           className={`cursor-pointer px-2 py-1.5 hover:bg-record-hover focus-within:bg-record-hover
           ${task.complete ? '[&_[data-record-title]]:line-through' : ''}`}>
           <RecordLine layout="twoLines" title={task.title} onOpen={task.onOpen}

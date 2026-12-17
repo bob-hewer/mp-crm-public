@@ -43,7 +43,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const standalone = thread === 'column'
   const open = standalone || disclosure?.open
   const animate = !standalone && (disclosure || thread)
-  const arrow = 'group-aria-expanded/section:rotate-90' +
+  const arrow = `${ink} group-aria-expanded/section:rotate-90` +
     (animate ? ' motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out' : '')
   const counter = count != null && <span className={`shrink-0 text-sm font-normal tabular-nums ${accent ? ink : 'text-muted'}`}>
     {count}
