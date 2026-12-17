@@ -1178,7 +1178,7 @@ it('edits tags in a list with the current row grant and sends only the tag keys 
   await user.click(await screen.findByRole('button', { name: 'Add tag' }))
   await user.keyboard('Red{Enter}')
   await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ version: 3, values: { tags: ['red'] } }))
-  await user.click(screen.getByRole('button', { name: 'Add tag' }))
+  expect(screen.getByRole('combobox')).toHaveFocus()
   await user.keyboard('Blue{Enter}')
   await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ version: 4, values: { tags: ['red', 'blue'] } }))
   await user.click(screen.getByRole('button', { name: 'Remove tag Red' }))

@@ -763,6 +763,8 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   const items = [option('design', 'Design'), option('old', 'Retired', false)]
   let release!: () => void
   const publishing = new Promise<void>(resolve => { release = resolve })
+  let acceptFirst!: () => void
+  const firstSelection = new Promise<void>(resolve => { acceptFirst = resolve })
   const posts: object[] = []
   const patches: object[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -778,6 +780,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
     expect(url).toBe('/api/web/records/Order/' + id)
     expect(init.method).toBe('PATCH')
     patches.push(body)
+    if (patches.length === 3) await firstSelection
     return Response.json({ id, version: row.version + patches.length, values: body.values })
   })
   const client = new QueryClient()
@@ -795,7 +798,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await user.keyboard('dESIGN{Enter}')
   expect(change).toHaveBeenLastCalledWith({ tags: ['design'] })
   expect(posts).toHaveLength(0)
-  await open()
+  expect(screen.getByRole('combobox')).toHaveFocus()
   await user.keyboard('  Печать  {Enter}')
   await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
   expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать', locale: 'en' }])
@@ -820,5 +823,17 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await user.click(screen.getByRole('button', { name: 'Remove tag Печать' }))
   await waitFor(() => expect(patches[1]).toEqual({ version: 5, values: { tags: ['old', 'ofis'] } }))
   expect(screen.getByText('Retired')).toBeVisible()
+
+  await open()
+  await user.click(await screen.findByRole('option', { name: 'Design' }))
+  await waitFor(() => expect(patches[2]).toEqual({ version: 6, values: { tags: ['old', 'ofis', 'design'] } }))
+  expect(screen.queryByRole('option', { name: 'Design' })).toBeNull()
+  await user.click(screen.getByRole('option', { name: 'Печать' }))
+  expect(screen.getByRole('button', { name: 'Remove tag Печать' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(patches).toHaveLength(3)
+  acceptFirst()
+  await waitFor(() => expect(patches[3]).toEqual({ version: 7, values: { tags: ['old', 'ofis', 'design', 'pechat'] } }))
   expect(posts).toHaveLength(2)
 })

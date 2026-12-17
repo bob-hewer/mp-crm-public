@@ -223,6 +223,13 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/search", `{"search":"term","fields":[]}`, 400},
 		{"/search", `{"search":"term","relatedFields":["a.b"]}`, 400},
 		{"/search", `{"search":"term","search":"again"}`, 400},
+		{"/search", `{"search":"term","cursor":"x"}`, 400},
+		{"/search", `{"search":"term","tag":"green"}`, 400},
+		{"/search", `{"tag":null}`, 400},
+		{"/search", `{"tag":"invalid label"}`, 400},
+		{"/search", `{"tag":"green","cursor":""}`, 400},
+		{"/search", `{"tag":"green","fields":[]}`, 400},
+		{"/records/Invoice/query", `{"tag":"green"}`, 400},
 	} {
 		store := new(queryStore)
 		h := Handler{Repository: store}
@@ -240,6 +247,29 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 	}
 	if problem := Failure(records.ErrQueryTooLarge); problem.Status != 413 || problem.Code != "QUERY_ROW_TOO_LARGE" {
 		t.Fatal(problem)
+	}
+}
+
+func TestSearchTagRequiresBrowser(t *testing.T) {
+	store := new(queryStore)
+	h := Handler{Repository: store}
+	route, _ := Match("/search")
+	search := func(p iam.Principal) error {
+		body := `{"tag":"blue-green","limit":200,"cursor":"continue","includeAvatar":false,"includeCover":false}`
+		r := httptest.NewRequest("POST", "/search", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, p, route)
+		return err
+	}
+	if err := search(iam.Principal{KeyID: "integration"}); !errors.Is(err, records.ErrInvalid) || store.calls != 0 {
+		t.Fatal("tag search reached the integration API", err)
+	}
+	if err := search(iam.Principal{SubjectID: "reader"}); err != nil {
+		t.Fatal(err)
+	}
+	q := store.search
+	if q.Tag != "blue-green" || q.Cursor != "continue" || q.Search != "" || q.Limit != 200 || q.IncludeAvatar == nil || *q.IncludeAvatar || q.IncludeCover {
+		t.Fatal(q)
 	}
 }
 

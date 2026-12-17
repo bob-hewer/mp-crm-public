@@ -11,6 +11,7 @@ import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice, Toggle } from './BuilderFields'
 import type { Lane } from './board-model'
+import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
 import { manager, objectValue, saveOptionCatalog, type Manager } from './builder-model'
@@ -71,7 +72,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
   })
   const list = id ? source.data?.[id] : undefined
   const save = useMutation({
-    ...quiet, scope: id ? { id } : undefined,
+    ...quiet, mutationKey: catalogWrite('options'), scope: id ? { id } : undefined,
     mutationFn: async ({ key, color }: { key: string; color: CatalogColor }) => {
       if (!id || !list) throw new RecordRequestError(403)
       return saveOptionCatalog(csrfToken, { id, revision, ...withOptionColor(list, key, color) })

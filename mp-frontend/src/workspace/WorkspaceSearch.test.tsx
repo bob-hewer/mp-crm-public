@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { WorkspaceSearch } from './WorkspaceSearch'
+import { SearchProvider, useTagSearch, ViewSearch } from './WorkspaceSearch'
 
 function match(object: string, index: number) {
   const id = '439d64f1-2432-4453-a3ba-' + String(index).padStart(12, '0')
@@ -18,7 +18,12 @@ function Location() {
 
 const trigger = () => screen.getByRole('button', { name: 'Search' })
 
-async function mount(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
+function TagTrigger() {
+  const search = useTagSearch()
+  return <button disabled={!search} onClick={() => search?.('design', 'Product Design')}>Product Design</button>
+}
+
+function workspace(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/search')
     expect(init.method).toBe('POST')
@@ -29,11 +34,19 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
   const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
-      <WorkspaceSearch dark={false} csrfToken="csrf" items={items} current="Album" requestLeave={requestLeave} />
+      <SearchProvider dark={false} csrfToken="csrf" items={items} requestLeave={requestLeave}>
+        <ViewSearch dark={false} csrfToken="csrf" current="Album" />
+        <TagTrigger />
+      </SearchProvider>
       <button>Outside</button>
       <Location />
     </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
+  return mock
+}
+
+async function mount(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
+  const mock = workspace(response, requestLeave)
   expect(screen.queryByRole('combobox')).toBeNull()
   const outside = screen.getByRole('button', { name: 'Outside' })
   await userEvent.click(trigger())
@@ -44,6 +57,48 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
   return { mock, box, outside, change: (value: string) => fireEvent.input(box, { target: { value } }) }
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('pages exact tag matches across objects and keeps earlier results when a continuation fails', async () => {
+  let retry = false
+  const mock = workspace(init => {
+    const request = JSON.parse(String(init.body))
+    if (!request.cursor) return Response.json({ items: [match('Album', 1)], nextCursor: 'next' })
+    if (!retry) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ items: [match('Album', 2), match('Artist', 3)] })
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Product Design' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Records tagged · Product Design' }))
+  await userEvent.click(await dialog.findByRole('button', { name: 'Load more' }))
+  const again = await dialog.findByRole('button', { name: 'Retry' })
+  expect(dialog.getByRole('link', { name: 'Album 1' })).toBeVisible()
+  retry = true
+  await userEvent.click(again)
+  const artist = await dialog.findByRole('link', { name: 'Artist 3' })
+  expect(within(dialog.getByRole('table', { name: 'Albums' })).getAllByRole('link')).toHaveLength(2)
+  expect(dialog.queryByRole('button', { name: 'Load more' })).toBeNull()
+  const body = { tag: 'design', limit: 200, includeAvatar: false, includeCover: false }
+  expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    body, { ...body, cursor: 'next' }, { ...body, cursor: 'next' },
+  ])
+  await userEvent.click(artist)
+  expect(await screen.findByText('/crm/Artist/record/' + match('Artist', 3).row.id)).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('cancels the tag lookup when dismissed and opens an empty result without changing the route', async () => {
+  let pending = true
+  const mock = workspace(() => pending ? new Promise<Response>(() => {}) : Response.json({ items: [] }))
+  const tag = screen.getByRole('button', { name: 'Product Design' })
+  await userEvent.click(tag)
+  expect(await screen.findByText('Loading…')).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(mock.mock.calls[0][1].signal?.aborted).toBe(true))
+  pending = false
+  await userEvent.click(tag)
+  expect(await screen.findByText('No matching records.')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.getByText('/')).toBeVisible()
+})
 
 it.each(['Albums', 'Other objects'])('previews only other objects and includes %s in all results without another search', async scope => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))

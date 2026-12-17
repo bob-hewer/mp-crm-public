@@ -86,12 +86,15 @@ type QueryPage struct {
 type Search struct {
 	IncludeAvatar *bool  `json:"includeAvatar,omitempty"`
 	IncludeCover  bool   `json:"includeCover,omitempty"`
-	Search        string `json:"search"`
+	Search        string `json:"search,omitempty"`
+	Tag           string `json:"tag,omitempty"`
+	Cursor        string `json:"cursor,omitempty"`
 	Limit         int    `json:"limit,omitempty"`
 }
 
 type SearchPage struct {
-	Items []SearchItem `json:"items"`
+	Items      []SearchItem `json:"items"`
+	NextCursor string       `json:"nextCursor,omitempty"`
 }
 type SearchItem struct {
 	Object string `json:"object"`

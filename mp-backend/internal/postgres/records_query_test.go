@@ -11,7 +11,9 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
 )
 
 func TestRecordQuery(t *testing.T) {
@@ -67,6 +69,92 @@ func TestRecordQuery(t *testing.T) {
 	s, err = query.Search(ctx, p, records.Search{Search: "Private sprint"})
 	if err != nil || len(s.Items) != 0 {
 		t.Fatal("global search must skip service objects", err)
+	}
+}
+
+func TestTagSearch(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Proposal.json": {Data: []byte(`{}`)},
+		"definition/objects/Request.json":  {Data: []byte(`{}`)},
+	})
+	reader := discussionMember(t, repo, admin, "tag.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"key": "read_tags", "name": "Tag reader", "users": []any{map[string]any{"id": reader.SubjectID}},
+	})
+	if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{
+		OwnerField: "createdBy", Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "create", Scope: "all"},
+			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
+				"tags": metadata.AccessOwn, "name": metadata.AccessNone,
+			}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SaveTagCatalog(ctx, admin, records.TagCatalog{Items: []records.TagOption{
+		{Key: "client", Label: "Customer", Active: true}, {Key: "client_new", Label: "New", Active: true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(actor iam.Principal, object, name string, tags ...any) records.Row {
+		t.Helper()
+		return fCreate(t, repo, actor, object, map[string]any{"name": name, "tags": tags})
+	}
+	own := add(reader, "Proposal", "Own", "client_new", "client")
+	add(admin, "Proposal", "Other", "client")
+	add(admin, "Proposal", "client", "client_new")
+	add(admin, "Request", "Another object", "client")
+	removed := add(admin, "Request", "Deleted", "client")
+	if err := repo.Delete(ctx, admin, "Request", removed.ID, removed.Version); err != nil {
+		t.Fatal(err)
+	}
+	q := records.Search{Tag: "client", Limit: 1}
+	for i, object := range []string{"Proposal", "Proposal", "Request"} {
+		page, err := repo.Search(ctx, admin, q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].Object != object ||
+			len(page.Items[0].Row.Values) != 1 || page.Items[0].Row.Values["name"] == "client" ||
+			(page.NextCursor == "") != (i == 2) {
+			t.Fatal("tag page", i, page, err)
+		}
+		if i == 0 {
+			for _, invalid := range []records.Search{
+				{Tag: "client_new", Cursor: page.NextCursor}, {Tag: "client", Cursor: "bad"},
+				{Search: "client", Cursor: page.NextCursor}, {Search: "client", Tag: "client"},
+			} {
+				if _, err := repo.Search(ctx, admin, invalid); !errors.Is(err, records.ErrInvalid) {
+					t.Fatal("accepted invalid search", invalid, err)
+				}
+			}
+			if _, err := repo.Search(ctx, reader, records.Search{Tag: q.Tag, Cursor: page.NextCursor}); !errors.Is(err, records.ErrInvalid) {
+				t.Fatal("accepted a different user's cursor", err)
+			}
+		}
+		q.Cursor = page.NextCursor
+	}
+	page, err := repo.Search(ctx, reader, q)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != own.ID ||
+		len(page.Items[0].Row.Values) != 0 || page.NextCursor != "" {
+		t.Fatal("tag and title permissions are independent", page, err)
+	}
+
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	list := fCreate(t, repo, admin, "TaskList", map[string]any{"name": "Private", "private": true})
+	fCreate(t, repo, admin, "Task", map[string]any{"name": "Private task", "listId": list.ID, "tags": []any{"client"}})
+	visible := add(admin, "Task", "Visible task", "client")
+	q.Limit = 200
+	page, err = repo.Search(ctx, reader, q)
+	if err != nil || len(page.Items) != 2 || page.Items[1].Object != "Task" || page.Items[1].Row.ID != visible.ID {
+		t.Fatal("tag search must respect private task lists", page, err)
+	}
+	repo.publishAdminPolicy(t, "tasks", `{"read_tags":{"read":null}}`)
+	page, err = repo.Search(ctx, reader, q)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != own.ID {
+		t.Fatal("tag search must respect module access", page, err)
 	}
 }
 

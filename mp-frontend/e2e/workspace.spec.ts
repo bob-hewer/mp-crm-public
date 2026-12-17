@@ -63,6 +63,10 @@ async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
 test.beforeEach(async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
+  await workspaceRoutes(page)
+})
+
+async function workspaceRoutes(page: Page) {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   let preview: unknown
   const sockets = new Map<WebSocketRoute, number>()
@@ -155,7 +159,7 @@ test.beforeEach(async ({ page, iam }) => {
       default: return route.fallback()
     }
   })
-})
+}
 
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
@@ -1225,6 +1229,148 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
   await expect(page.getByRole('tab', { name: 'Delivery' })).toBeVisible()
+})
+
+test('editing a shared choice catalog refreshes the open card in another tab', async ({ page, context, iam }) => {
+  const settings = await context.newPage()
+  await iam.attach(settings)
+  await workspaceRoutes(settings)
+  const catalogId = 'eeb11b42-42e5-4db4-b254-c9faf388e537'
+  let revision = 'a'.repeat(64)
+  let options = [{ key: 'standard', label: 'Standard' }]
+  await settings.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes: [],
+    optionCatalogs: { [catalogId]: { name: 'Plans', options } },
+  } }))
+  await settings.route('**/api/web/tags', route => route.fulfill({ json: { version: 0, items: [] } }))
+  await settings.route('**/api/web/admin/metadata/catalogs', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ id: catalogId, revision })
+    options = body.options
+    revision = 'b'.repeat(64)
+    return route.fulfill({ json: { revision } })
+  })
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, revision, fields: { ...fields, plan: { ...fields.stage, update: true,
+      attributes: [{ key: 'plan', role: 'value', kind: 'text', sortable: true }],
+      settings: { label: 'Plan', optionSource: { kind: 'catalog', catalogId }, options },
+    } },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', plan: 'standard' } }))
+  await page.goto('/crm/Order/record/' + id)
+  const plan = page.locator('[data-record-panel] [data-placement=plan]')
+  await expect(plan).toContainText('Standard')
+  await settings.goto('/crm/settings/catalogs')
+  await settings.getByRole('row', { name: /Plans/ }).click()
+  const item = settings.getByRole('listitem', { name: 'Move option · standard' })
+  await item.getByRole('textbox', { name: 'Value' }).fill('Premium')
+  await settings.getByRole('button', { name: 'Save list' }).click()
+  await expect(plan).toContainText('Premium')
+  await settings.close()
+})
+
+test('tag choices stay open and catalog changes reach a second card without losing the search', async ({ page, context, iam }) => {
+  const other = await context.newPage()
+  await iam.attach(other)
+  await workspaceRoutes(other)
+  const model = { ...schema, tagField: 'tags', fields: { ...fields,
+    tags: { type: 'multi_enum', multiple: true, create: true, update: true,
+      attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] },
+  } }
+  let version = 1
+  let items = ['Design', 'Work', 'Events', 'Office'].map(label =>
+    ({ key: label.toLowerCase(), label, color: 'blue', active: true }))
+  const row = { id, version: 1, values: { name: 'First', stage: 'new', tags: ['design', 'work'] } }
+  const writes: string[][] = []
+  for (const tab of [page, other]) {
+    const publish = await liveCard(tab, () => row)
+    await tab.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+    await tab.route('**/api/web/records/Order/' + id, route => {
+      const body = route.request().postDataJSON()
+      expect(body.version).toBe(row.version)
+      writes.push(body.values.tags)
+      row.values.tags = body.values.tags
+      row.version++
+      publish()
+      return route.fulfill({ json: row })
+    })
+    await tab.route('**/api/web/tags', route => {
+      const request = route.request()
+      if (request.method() === 'PUT') {
+        const input = request.postDataJSON()
+        expect(input.version).toBe(version)
+        expect(input.items.map((item: { key: string }) => item.key)).toEqual(items.map(item => item.key))
+        items = input.items
+        version++
+      }
+      if (request.method() === 'POST') {
+        const key = 'delivery'
+        items.push({ key, label: request.postDataJSON().label, color: 'green', active: true })
+        return route.fulfill({ json: { key, version: ++version, items } })
+      }
+      return route.fulfill({ json: { version, items } })
+    })
+    await tab.goto('/crm/Order/record/' + id)
+    await expect(tab.locator('[data-card-tags]').getByRole('button', { name: 'Design', exact: true })).toBeVisible()
+  }
+  const tags = page.locator('[data-card-tags]')
+  const peer = other.locator('[data-card-tags]')
+  const first = tags.getByRole('button', { name: 'Design', exact: true })
+  const neighbor = tags.getByRole('button', { name: 'Work', exact: true })
+  await expect(first).toHaveCSS('cursor', 'pointer')
+  const text = (element: Locator) => element.evaluate(el => {
+    const { color, fontSize, fontWeight, lineHeight } = getComputedStyle(el)
+    return { color, fontSize, fontWeight, lineHeight }
+  })
+  const initial = await text(first)
+  const start = (await neighbor.boundingBox())!.x
+  await first.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  const editor = tags.getByRole('textbox', { name: 'Tag name' })
+  await expect(editor).toBeFocused()
+  expect(await text(editor)).toEqual(initial)
+  await editor.fill('Design department')
+  expect((await neighbor.boundingBox())!.x).toBeGreaterThan(start + 20)
+  await editor.press('Enter')
+  const renamed = tags.getByRole('button', { name: 'Design department', exact: true })
+  await expect(peer.getByRole('button', { name: 'Design department', exact: true })).toBeVisible()
+  await renamed.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Color' }).hover()
+  await page.getByRole('menuitemradio', { name: /^red$/i }).click()
+  await expect.poll(() => items[0]).toMatchObject({ label: 'Design department', key: 'design', color: 'red' })
+  await expect.poll(() => text(peer.getByRole('button', { name: 'Design department', exact: true }))).not.toEqual(initial)
+  expect(writes).toEqual([])
+
+  await page.route('**/api/web/search', route => {
+    expect(route.request().postDataJSON()).toEqual({ tag: 'design', limit: 200, includeAvatar: false, includeCover: false })
+    return route.fulfill({ json: { items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
+  })
+  await renamed.click()
+  const matches = page.getByRole('dialog', { name: /Design department/ })
+  await expect(matches.getByRole('link', { name: 'First' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(matches).toHaveCount(0)
+
+  await peer.getByRole('button', { name: 'Add tag' }).click()
+  const input = peer.getByRole('combobox')
+  await input.fill('Del')
+  await tags.getByRole('button', { name: 'Add tag' }).click()
+  await tags.getByRole('combobox').fill('Delivery')
+  await tags.getByRole('combobox').press('Enter')
+  await expect(tags.getByRole('button', { name: 'Delivery', exact: true })).toBeVisible()
+  await expect(input).toHaveValue('Del')
+  await expect(other.getByRole('option', { name: 'Delivery', exact: true })).toBeVisible()
+  await tags.getByRole('button', { name: 'Add tag' }).click()
+  const entry = tags.getByRole('combobox')
+  await page.getByRole('option', { name: 'Events' }).click()
+  await expect(entry).toBeFocused()
+  await expect(page.getByRole('option', { name: 'Events' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Office' }).click()
+  await expect(entry).toBeFocused()
+  await expect.poll(() => writes.at(-1)).toEqual(['design', 'work', 'delivery', 'events', 'office'])
+  await entry.press('Escape')
+  await expect(tags.getByRole('button', { name: 'Add tag' })).toBeFocused()
+  await other.close()
 })
 
 for (const source of ['table', 'pager']) test('paging waits for the new record and grants from the ' + source, async ({ page }) => {

@@ -42,6 +42,7 @@ import type { CatalogOption } from '../ui/catalog-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
+import { catalogWrite } from './catalog-updates'
 
 type Props = {
   dark: boolean
@@ -110,6 +111,9 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
   const reload = () => leave(() => reset(value => value + 1))
   const result = useQuery({
     ...editing, queryKey: ['crm', 'builder', subject, admin, canManage, generation],
+    // A changed revision remounts the object editor. Let it finish first.
+    // Catalog dialogs keep their source snapshot and can show a conflict.
+    enabled: !dirty || selected === 'catalogs',
     queryFn: async ({ signal }) => manager.parse(await request(path, { method: 'GET' }, signal)),
     select: (data: Manager) => managerCaptions(data, i18n.locale),
   })
@@ -196,7 +200,7 @@ function useObjectSource(key: string, revision: string, csrfToken: string, enabl
 
 function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void) {
   return useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (body: Publication) => {
       // Deletion must actually retire the object. A protection policy can
       // ignore this flag, so check the candidate before writing anything.

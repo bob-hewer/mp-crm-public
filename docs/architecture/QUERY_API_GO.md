@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects, excluding service objects |
+| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and browser-only [tag lookup](#system-tag-lookup) |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -446,7 +446,7 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. The required `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+Send `{"search":"invoice","limit":5}` to either search route. The title substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
 Results are ordered by object key and then ID. Search skips objects marked `serviceOnly` in the [catalog](#object-catalog-and-row-actions) and objects without a searchable, permitted title. A [query for one object](#query-one-object) can still match a service object's title. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
 
@@ -466,7 +466,17 @@ Results are ordered by object key and then ID. Search skips objects marked `serv
 }
 ```
 
-Search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+Title search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+
+### System tag lookup
+
+Only `POST /api/web/search` accepts a [system tag](FIELD_VALUES_GO.md#system-tags) key. The key must match a whole member of the tag collection, including case. The title and the displayed tag label do not participate in this comparison. Both `search` and `tag` in one request are invalid.
+
+```json
+{"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}
+```
+
+Results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
 
 ## Errors before streaming
 

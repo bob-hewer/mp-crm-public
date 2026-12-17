@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -19,13 +20,24 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	if err != nil {
 		return Result{}, err
 	}
+	var tag string
+	if value, tagged := m["tag"]; route.search && tagged {
+		tag, _ = value.(string)
+		if _, text := m["search"]; p.KeyID != "" || text || !fieldtypes.ValidOption(tag) {
+			return Result{}, records.ErrInvalid
+		}
+		delete(m, "tag")
+	}
 	q, err := decodeQuery(m, route.search)
 	if err != nil {
 		return Result{}, err
 	}
 	if route.search {
+		if tag == "" && (q.Search == "" || q.Cursor != "") {
+			return Result{}, records.ErrInvalid
+		}
 		page, err := repo.Search(r.Context(), p, records.Search{
-			Search: q.Search, Limit: q.Limit,
+			Search: q.Search, Tag: tag, Cursor: q.Cursor, Limit: q.Limit,
 			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 		})
 		return Result{http.StatusOK, page}, err
@@ -104,7 +116,7 @@ func decodeQuerySource(value any) (*records.QuerySource, error) {
 func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 	var q records.Query
 	for name, value := range m {
-		if global && name != "search" && name != "limit" && name != "includeAvatar" && name != "includeCover" {
+		if global && name != "search" && name != "cursor" && name != "limit" && name != "includeAvatar" && name != "includeCover" {
 			return q, records.ErrInvalid
 		}
 		var ok bool
@@ -203,7 +215,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			return q, records.ErrInvalid
 		}
 	}
-	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil || q.CountOnly && len(q.RelatedFields) > 0 {
+	if q.CandidateField != "" && q.Source == nil || q.CountOnly && len(q.RelatedFields) > 0 {
 		return q, records.ErrInvalid
 	}
 	return q, nil

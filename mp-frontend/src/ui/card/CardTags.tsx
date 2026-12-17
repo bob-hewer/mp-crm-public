@@ -1,25 +1,90 @@
 import { Combobox } from '@base-ui/react/combobox'
-import { IconPlus } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { ContextMenu } from '@base-ui/react/context-menu'
+import { IconCheck, IconPalette, IconPencil, IconPlus } from '@tabler/icons-react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
-import { ComboboxEntry, ComboboxPopup, itemClasses } from '../ChoiceControls'
+import { ActionSubmenu } from '../ActionMenu'
+import { ComboboxEntry, ComboboxPopup, itemClasses, popup } from '../ChoiceControls'
+import { colorIconLabels } from '../ColorIconField'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { RelationCollection, type RelationRecord } from '../RelationControl'
 import { CatalogIcon } from '../CatalogIcon'
 import { Tag } from '../Tag'
+import { catalogColors, colorAccent } from '../catalog-colors'
 import { defaultAppearance } from '../control-appearance'
+import { ControlPortalContext } from '../control-portal'
 import { useCardChoiceLabels } from './card-choice-messages'
 
 export type CardTag = { id: string; name: string; color?: string; icon?: string; active?: boolean }
 type Choice = RelationRecord | { id: null; label: string }
+type TagActions = {
+  onTagClick?: (id: string) => void
+  onTagEdit?: (id: string, patch: { name: string } | { color: string }) => void
+}
+
+function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, t }: TagActions & {
+  id: string; label: string; color?: string; dark: boolean; locale: InterfaceLocale; t: ReturnType<typeof useCardChoiceLabels>
+}) {
+  const [original, rename] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  const portal = useContext(ControlPortalContext)
+  const trigger = <button type="button" data-field-view="" className="truncate cursor-pointer before:absolute before:inset-0 before:rounded-full"
+    onClick={() => onTagClick?.(id)}>{label}</button>
+  if (!onTagEdit) return trigger
+  const row = itemClasses({ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }) + ' outline-none'
+  return <ContextMenu.Root>
+    {original !== undefined ? <input ref={input} autoFocus data-field-view="" data-field-enter="" aria-label={t('tagName')} defaultValue={original}
+      className="field-sizing-content min-w-[1ch] max-w-full cursor-text bg-transparent p-0 text-inherit outline-none"
+      onFocus={event => event.currentTarget.select()}
+      onBlur={event => {
+        const name = event.currentTarget.value.trim()
+        rename(undefined)
+        // A catalog update in another tab must not turn an untouched name into a write.
+        if (name && name !== original && name !== label) onTagEdit(id, { name })
+      }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Escape') rename(undefined)
+        else event.currentTarget.blur()
+      }} /> : <ContextMenu.Trigger render={trigger} />}
+    <ContextMenu.Portal container={portal}>
+      <ContextMenu.Positioner className="z-30" collisionPadding={8}>
+        <ContextMenu.Popup data-field-view="" data-field-enter="" className={popup + ' outline-none'} finalFocus={() => input.current ?? true}>
+          <ContextMenu.Item className={row} onClick={() => rename(label)}>
+            <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
+          </ContextMenu.Item>
+          <ActionSubmenu dark={dark} label={t('tagColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}
+            items={[{ id: 'colors', content: <TagColors locale={locale} row={row} value={color}
+              select={next => onTagEdit(id, { color: next })} /> }]} />
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
+    </ContextMenu.Portal>
+  </ContextMenu.Root>
+}
+
+function TagColors({ locale, row, value, select }: {
+  locale: InterfaceLocale; row: string; value?: string; select: (color: string) => void
+}) {
+  const colors = colorIconLabels(locale)
+  return <ContextMenu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
+    className="max-h-80 overflow-y-auto">
+    {catalogColors.map(key => <ContextMenu.RadioItem key={key} value={key} closeOnClick className={row}>
+      <span className="size-3 rounded-sm border border-divider" style={{ backgroundColor: colorAccent(key) }} />
+      <span className="flex-1">{colors(key)}</span>
+      <ContextMenu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></ContextMenu.RadioItemIndicator>
+    </ContextMenu.RadioItem>)}
+  </ContextMenu.RadioGroup>
+}
 
 function record({ id, name }: CardTag): RelationRecord {
   return { id, label: name, canOpen: true }
 }
 
-export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false }: {
+export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false, onTagClick, onTagEdit }: TagActions & {
   value: string[]
   onChange: (ids: string[]) => void
   options: CardTag[]
@@ -77,14 +142,20 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     if (name && !exact && !unavailable && onCreate) choices.unshift({ id: null, label: name })
     if (exact && !linked) choices.unshift(exact)
 
-    function choose(choice: Choice | null) {
+    function choose(choice: Choice | null, details: Combobox.Root.ChangeEventDetails) {
       if (!choice) return
-      if (choice.id === null) {
-        // The preview owns local options. The workspace selects the key only
-        // after the shared catalog has accepted the name.
-        const created = onCreate?.(choice.label)
-        if (created) add(record(created))
-      } else add(choice)
+      if (choice.id !== null) {
+        // The collection owns the selection. Skip the combobox's single-value
+        // fill and close so the next tag can be picked in the same input.
+        details.cancel()
+        add(choice)
+        setInput('')
+        return
+      }
+      // The preview owns local options. The workspace selects the key only
+      // after the shared catalog has accepted the name.
+      const created = onCreate?.(choice.label)
+      if (created) add(record(created))
       close(true)
     }
 
@@ -125,6 +196,8 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
 
   const pills = {
     label: t('tags'), appearance, presentation: 'pills' as const, compact,
+    renderMemberLabel: onTagClick || onTagEdit ? (id: string, label: string) =>
+      <TagLabel id={id} label={label} color={accent(id)} t={t} locale={locale} dark={dark} onTagClick={onTagClick} onTagEdit={onTagEdit} /> : undefined,
     removeLabel: (name: string) => t('removeTag', { name }),
     renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => (
       // The card reserves the editor slot across wraps. On one line the

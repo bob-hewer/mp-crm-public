@@ -100,6 +100,7 @@ export const page = z.object({
 })
 const results = z.object({
   items: z.array(z.object({ object: record.shape.object, row: recordRow })),
+  nextCursor: z.string().optional(),
 })
 
 type RequestOptions =
@@ -227,11 +228,20 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery, signa
   return taskPage.parse(response)
 }
 
+type SearchQuery = ImageOptions & { limit?: number } & (
+  | { search: string; tag?: never; cursor?: never }
+  | { tag: string; cursor?: string; search?: never }
+)
+
+export async function searchRecordPage(query: SearchQuery, csrfToken: string, signal?: AbortSignal) {
+  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
+  return { ...result, items: result.items.map(({ object, row }) => ({ ...row, object })) }
+}
+
 export async function searchRecords(
   query: ImageOptions & { search: string; limit?: number }, csrfToken: string, signal?: AbortSignal,
 ) {
-  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
-  return result.items.map(({ object, row }) => ({ ...row, object }))
+  return (await searchRecordPage(query, csrfToken, signal)).items
 }
 
 const memberChange = z.object({ object: record.shape.object, id: record.shape.id, add: z.boolean() })

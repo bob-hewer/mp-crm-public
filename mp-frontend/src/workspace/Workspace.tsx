@@ -50,7 +50,9 @@ import { taskObjects as taskCatalogs } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
-import { SearchContext } from './WorkspaceSearch'
+import { SearchProvider } from './WorkspaceSearch'
+import { useCatalogUpdates } from './catalog-updates'
+import { TagCatalogAdmin } from './tag-catalog'
 
 const Dashboard = lazy(async () => ({ default: (await import('./Dashboard')).Dashboard }))
 const WorkspaceCalendar = lazy(async () => ({ default: (await import('./Calendar')).WorkspaceCalendar }))
@@ -125,6 +127,7 @@ function CardSectionsProvider({ preferences, children }: {
 function WorkspaceContent({ session, appearance }: Props) {
   const { dark, locale } = appearance
   const { csrfToken, subjectId } = session
+  useCatalogUpdates(subjectId)
   const route = useParams<'object' | 'section' | 'key'>()
   const location = useLocation()
   const { pathname, search, hash, state } = location
@@ -462,7 +465,8 @@ function WorkspaceContent({ session, appearance }: Props) {
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <LayoutCommandsProvider avatar={accountAvatar} suspended={switching}>
     <CardSectionsProvider preferences={preferences}>
-    <SearchContext value={{ items, requestLeave: leaveCard }}>
+    <SearchProvider dark={dark} csrfToken={csrfToken} items={items} requestLeave={leaveCard}>
+    <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
@@ -578,7 +582,8 @@ function WorkspaceContent({ session, appearance }: Props) {
         })}</AnimatePresence>}
       </div>
     </ShellLayout>
-    </SearchContext>
+    </TagCatalogAdmin>
+    </SearchProvider>
     </CardSectionsProvider>
     </LayoutCommandsProvider>
   </FieldSet></PreferencesContext.Provider>

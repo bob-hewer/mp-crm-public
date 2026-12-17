@@ -116,7 +116,9 @@ Object settings must separate general properties, fields, relations, indexes, pi
 
 Creating and editing a field must present shared settings in the same order before type-specific controls. Field lists must expose separate archive and delete actions where permitted. Administrators create links on the Relations tab.
 
-Shared [choice catalogs](architecture/FIELD_VALUES_GO.md#contacts-and-shared-choices) have their own identity, name and ordered options. Administrators must be able to create a catalog without any objects and edit it independently of the fields that reference it. Settings list the system tag catalog alongside ordinary catalogs. A tag rename or color change must preserve existing selections. Legacy imports skip tag objects and memberships.
+Shared [choice catalogs](architecture/FIELD_VALUES_GO.md#contacts-and-shared-choices) have their own identity, name and ordered options. Administrators must be able to create a catalog without any objects and edit it independently of the fields that reference it. Settings list the system tag catalog alongside ordinary catalogs. Open tabs for the same account must pick up published choice and tag changes without a manual reload. A tag rename or color change must preserve existing selections.
+
+Choosing an existing tag in the card or list adds it to the record and keeps the picker open for the next selection. Only unselected, available tags appear in suggestions. Clicking an assigned tag opens the accessible records carrying that tag across objects. Administrators can use its context menu to rename the tag in place or select a color from a submenu. Inline editing preserves the text style and moves adjacent tags as the name grows. Both changes apply to the shared catalog. Legacy imports skip tag objects and memberships.
 
 Every single-choice or multiple-choice field, including pipeline stages and selectors, references a catalog. Publishing a new field without a selected catalog creates one with a lower camel case key and the localized singular object and field names separated by ` · `.
 

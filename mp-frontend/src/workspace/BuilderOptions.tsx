@@ -1,7 +1,7 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { RecordRequestError, request } from '../records'
+import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
 import { legacyPriority, optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
@@ -10,7 +10,8 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { catalogLabels, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
-import { storeTagCatalog, tagCatalog, type TagCatalog } from './tag-catalog'
+import { saveTagCatalog, storeTagCatalog, type TagCatalog } from './tag-catalog'
+import { catalogWrite } from './catalog-updates'
 
 type Value = Settings[string]
 
@@ -113,7 +114,7 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
   })
   const { list } = source
   const save = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (value: CatalogValue) => {
       const renamed = value.name !== source.value.name
       const options = serializeOptions(list?.options ?? [], value.options)
@@ -137,10 +138,10 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
   const subject = useSubject()
   const [source] = useState(data)
   const save = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('tags'),
     mutationFn: async (value: CatalogValue) => {
       const items = value.options.map(option => ({ ...option, color: option.color || 'neutral', active: option.active !== false }))
-      return tagCatalog.parse(await request('tags', { method: 'PUT', csrfToken, body: { version: source.version, items } }))
+      return saveTagCatalog(csrfToken, source.version, items)
     },
     onSuccess: async next => {
       await storeTagCatalog(client, subject, next)

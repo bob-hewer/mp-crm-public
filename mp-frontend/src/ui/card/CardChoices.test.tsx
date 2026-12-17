@@ -14,7 +14,7 @@ function Tags({ create, change, control }: {
   change: (ids: string[]) => void
   control?: FieldControl
 }) {
-  const [options, setOptions] = useState([{ id: 'a', name: 'Design' }, { id: 'b', name: 'Delivery' }])
+  const [options, setOptions] = useState([{ id: 'a', name: 'Design' }, { id: 'b', name: 'Delivery' }, { id: 'c', name: 'Review' }])
   const [value, setValue] = useState(['a'])
   return (
     <CardTags control={control} locale="en" dark={false} options={options} value={value}
@@ -42,9 +42,19 @@ it('links the exact existing tag on Enter, excludes duplicates and unlinks by id
   await user.keyboard('delivery{Enter}')
   expect(change).toHaveBeenLastCalledWith(['a', 'b'])
   expect(create).not.toHaveBeenCalled()
+  const input = screen.getByRole('combobox')
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('')
+  expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual(['Review'])
+  await user.click(screen.getByRole('option', { name: 'Review' }))
+  expect(change).toHaveBeenLastCalledWith(['a', 'b', 'c'])
+  expect(input).toHaveFocus()
+  expect(input).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.queryAllByRole('option')).toHaveLength(0)
+  await user.keyboard('{Escape}')
   expect(screen.getByRole('button', { name: 'Add tag' })).toHaveFocus()
   await user.click(screen.getByRole('button', { name: 'Remove tag Design' }))
-  expect(change).toHaveBeenLastCalledWith(['b'])
+  expect(change).toHaveBeenLastCalledWith(['b', 'c'])
 })
 
 it('creates a new tag from a trimmed partial match and lets the user choose a suggestion instead', async () => {
@@ -63,6 +73,10 @@ it('creates a new tag from a trimmed partial match and lets the user choose a su
   await user.click(await screen.findByRole('option', { name: 'Delivery' }))
   expect(change).toHaveBeenLastCalledWith(['a', 'new', 'b'])
   expect(create).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('combobox')).toHaveValue('')
+  expect(await screen.findByRole('option', { name: 'Review' })).toBeVisible()
+  await user.click(document.body)
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
 })
 
 it('supports arrows, Enter and Escape without submitting the card', async () => {
@@ -148,6 +162,76 @@ it('accepts a tag inside a card field and lets Escape dismiss only the next entr
   expect(add()).toHaveFocus()
   expect(field).toHaveAttribute('data-field-mode', 'view')
   expect(change).toHaveBeenCalledTimes(1)
+})
+
+it.each([false, true])('filters, renames and recolors selected tags without changing membership (compact %s)', async compact => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const filter = vi.fn()
+  const edit = vi.fn()
+  const close = vi.fn()
+  const options = [{ id: 'a', name: 'Design', color: 'green' }, { id: 'b', name: 'Delivery', color: 'orange' }]
+  render(<div onKeyDown={event => { if (event.key === 'Escape') close() }}>
+    <CrmField label="Tags" fieldType="multi_enum" dark={false}>
+      {control => <CardTags control={control} locale="en" dark={false} options={options} value={['a', 'b']}
+        compact={compact} onTagClick={filter} onTagEdit={edit} onChange={change} />}
+    </CrmField>
+  </div>)
+  const tag = () => screen.getByRole('button', { name: 'Delivery' })
+  expect(tag()).toHaveClass('cursor-pointer')
+  await user.click(tag())
+  expect(filter).toHaveBeenCalledExactlyOnceWith('b')
+
+  async function rename() {
+    await user.pointer({ target: tag(), keys: '[MouseRight]' })
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByRole('textbox', { name: 'Tag name' })
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Delivery')
+    expect(input).toHaveClass('field-sizing-content', 'text-inherit')
+    expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-11px' : 'text-xs')
+  }
+  await rename()
+  await user.keyboard('Discard{Escape}')
+  expect(tag()).toBeVisible()
+  expect(close).not.toHaveBeenCalled()
+  expect(edit).not.toHaveBeenCalled()
+  await rename()
+  await user.keyboard('  Production  {Enter}')
+  expect(edit).toHaveBeenCalledExactlyOnceWith('b', { name: 'Production' })
+  await user.pointer({ target: tag(), keys: '[MouseRight]' })
+  await user.hover(await screen.findByRole('menuitem', { name: 'Color' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'orange' })).toHaveAttribute('aria-checked', 'true')
+  screen.getByRole('menuitemradio', { name: 'red' }).focus()
+  await user.keyboard('{Enter}')
+  expect(edit).toHaveBeenLastCalledWith('b', { color: 'red' })
+  expect(change).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Remove tag Design' }))
+  expect(filter).toHaveBeenCalledTimes(1)
+  expect(change).toHaveBeenCalledExactlyOnceWith(['b'])
+})
+
+it('keeps tag filtering independent of catalog permissions and preserves an external rename on blur', async () => {
+  const user = userEvent.setup()
+  const edit = vi.fn()
+  const filter = vi.fn()
+  const row = (name: string, editable = false) => <CardTags readOnly locale="en" dark value={['a']}
+    options={[{ id: 'a', name }]} onTagClick={filter} onTagEdit={editable ? edit : undefined} onChange={vi.fn()} />
+  const { rerender } = render(row('Design'))
+  const tag = () => screen.getByRole('button', { name: 'Design' })
+  await user.click(tag())
+  expect(filter).toHaveBeenCalledExactlyOnceWith('a')
+  await user.pointer({ target: tag(), keys: '[MouseRight]' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Remove tag/ })).toBeNull()
+  rerender(row('Design', true))
+  await user.pointer({ target: tag(), keys: '[MouseRight]' })
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+  rerender(row('Review', true))
+  expect(screen.getByRole('textbox', { name: 'Tag name' })).toHaveValue('Design')
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Review' })).toBeVisible()
+  expect(edit).not.toHaveBeenCalled()
 })
 
 it('preserves closed members in the pill presentation and respects required and read-only relations', async () => {

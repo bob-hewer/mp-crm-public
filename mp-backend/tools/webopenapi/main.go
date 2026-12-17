@@ -170,6 +170,11 @@ func generate(origin string, raw []byte) (obj, error) {
 			if body, ok := op["requestBody"]; ok {
 				out["requestBody"] = body
 			}
+			if path == "/api/v1/search" && method == "post" {
+				out["summary"] = "Search accessible records by title or system tag"
+				out["description"] = "Use search for a title substring or tag for an exact system tag key. Only tag results support continuation and include readable records from dedicated workspaces such as Tasks."
+				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch")}})}
+			}
 			if path == "/api/v1/records/{object}/bulk" && method == "post" {
 				out["requestBody"] = obj{"required": true, "content": jsonContent(ref("BrowserBatchCommand"))}
 			}

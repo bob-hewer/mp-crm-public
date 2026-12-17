@@ -6,6 +6,7 @@ import type { FieldControl } from '../ui/CrmField'
 import { optionKey, optionLabel } from '../ui/catalog-model'
 import { Alert } from '../ui/feedback/Feedback'
 import { useInputLabels } from './input-labels'
+import { catalogWrite } from './catalog-updates'
 import type { RecordInputProps } from './RecordInput'
 import { RecordScalar } from './RecordScalar'
 import { quiet, useSubject } from './runtime'
@@ -37,7 +38,7 @@ export function RecordInputOptions(props: RecordInputProps & { control: FieldCon
   const [accepted, setAccepted] = useState<{ previous: unknown; result: z.infer<typeof created> }>()
   const schemas = { queryKey: ['crm', 'schema', subject] }
   const create = useMutation({
-    ...quiet, scope: { id: catalogId },
+    ...quiet, mutationKey: catalogWrite('options'), scope: { id: catalogId },
     onMutate: () => publishing?.(true),
     onSettled: () => publishing?.(false),
     mutationFn: async ({ label }: { label: string; select: (key: string) => void }) => {
