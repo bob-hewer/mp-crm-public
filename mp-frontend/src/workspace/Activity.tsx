@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -25,7 +25,6 @@ import { localDateTime, useFieldDisplay } from './field-display'
 type Props = Screen & {
   id: string; focusComments?: string; onOpen?: (object: string, id: string) => void
   onDiscussionDenied?: (denied: boolean) => void
-  onFilesDenied?: (id: string) => void
 }
 type Widget = 'comments' | 'tasks' | 'history' | 'files'
 
@@ -37,6 +36,61 @@ const history = z.object({
     before: recordRow.shape.values, after: recordRow.shape.values, at: z.iso.datetime({ offset: true }),
   })), nextBefore: z.int().positive().optional(),
 })
+
+function useHistory(object: string, id: string, enabled: boolean, field = '$all', actorId?: string, event = '$all') {
+  const path = 'records/' + object + '/' + id + '/history'
+  return useInfiniteQuery({
+    ...quiet, enabled, refetchOnMount: false, queryKey: ['crm', 'activity', path, field, actorId, event], initialPageParam: 0,
+    queryFn: async ({ signal, pageParam }) => {
+      const params = new URLSearchParams()
+      if (field !== '$all') params.set('field', field)
+      if (actorId) params.set('actorId', actorId)
+      if (event !== '$all') params.set('action', event)
+      if (pageParam) params.set('before', String(pageParam))
+      return history.parse(await request(path + (params.size ? '?' + params : ''), { method: 'GET' }, signal))
+    },
+    getNextPageParam: page => page.nextBefore,
+  })
+}
+
+function useTasks(object: string, id: string, csrfToken: string, enabled: boolean) {
+  return useInfiniteQuery({
+    ...quiet, enabled, refetchOnMount: false, queryKey: ['crm', 'tasks', object, id], initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => queryCardTasks({ object, id, csrfToken },
+      { offset: pageParam, includeTotal: pageParam === 0 || undefined }, signal),
+    getNextPageParam: page => page.nextOffset,
+  })
+}
+
+function useFiles(object: string, id: string, csrfToken: string, enabled: boolean, path: Folder[] = [], field?: string) {
+  return useInfiniteQuery({
+    ...quiet, enabled, refetchOnMount: false, queryKey: ['crm', 'files', object, id, path, field], initialPageParam: 0,
+    queryFn: ({ signal, pageParam }) => queryAttachmentTree({ object, id, csrfToken },
+      !path.length && !field && !pageParam ? { offset: 0, includeTotal: true } :
+        { field, path: path.length ? path : undefined, offset: pageParam }, signal),
+    getNextPageParam: page => page.nextOffset,
+  })
+}
+
+// Share the first page with the panel, including across card size changes.
+// Only the unfiltered feed contributes to History. Its cursor signals that
+// more visible entries exist, without requiring an unbounded page walk.
+export function useActivityCounts({ schema: { object }, row: { id }, csrfToken, version, tasksEnabled, historyEnabled }: {
+  schema: { object: string }; row: { id: string }; csrfToken: string; version?: number
+  tasksEnabled?: boolean; historyEnabled?: boolean
+}) {
+  const tasks = useTasks(object, id, csrfToken, !!version && !!tasksEnabled)
+  const files = useFiles(object, id, csrfToken, !!version)
+  const feed = useHistory(object, id, !!version && historyEnabled !== false)
+  const entries = feed.data?.pages.reduce((n, page) => n + page.items.length, 0) ?? 0
+  return {
+    tasks: tasks.isPending ? null : tasks.isSuccess ? tasks.data.pages[0].total : undefined,
+    files: files.isPending ? null : files.isSuccess ? files.data.pages[0].total : undefined,
+    history: feed.isPending ? null : feed.isSuccess ? (feed.hasNextPage ? String(entries) + '+' : entries) : undefined,
+    // A linked folder can be denied independently of the root.
+    filesDenied: files.error instanceof RecordRequestError && files.error.status === 403,
+  }
+}
 
 export function Activity(props: Props & { widget: Widget }) {
   // Administrative inputs in an embedded action must not stage a record edit.
@@ -54,19 +108,7 @@ function History({ schema, id, dark, csrfToken }: Props) {
   const [actor, setActor] = useState<RelationRecord | null>(null)
   const [field, setField] = useState('$all')
   const [event, setEvent] = useState('$all')
-  const path = 'records/' + schema.object + '/' + id + '/history'
-  const list = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'activity', path, field, actor?.id, event], initialPageParam: 0,
-    queryFn: async ({ signal, pageParam }) => {
-      const params = new URLSearchParams()
-      if (field !== '$all') params.set('field', field)
-      if (actor) params.set('actorId', actor.id)
-      if (event !== '$all') params.set('action', event)
-      if (pageParam) params.set('before', String(pageParam))
-      return history.parse(await request(path + (params.size ? '?' + params : ''), { method: 'GET' }, signal))
-    },
-    getNextPageParam: page => page.nextBefore,
-  })
+  const list = useHistory(schema.object, id, true, field, actor?.id, event)
   const button = { ...action, size: 'md' } as const
   const items = list.isSuccess ? list.data.pages.flatMap(page => page.items) : []
   return <div className="grid gap-2 text-sm">
@@ -104,11 +146,7 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const { timeZone } = useContext(PreferencesContext)
-  const tasks = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'tasks', schema.object, id], initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) => queryCardTasks({ object: schema.object, id, csrfToken }, { offset: pageParam }, signal),
-    getNextPageParam: page => page.nextOffset,
-  })
+  const tasks = useTasks(schema.object, id, csrfToken, true)
   if (tasks.isError) return <>
     <Alert dark={dark} tone="error" title={problem(tasks.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={tasks.isFetching} onClick={() => void tasks.refetch()} />
@@ -139,7 +177,7 @@ function Tasks({ schema, id, csrfToken, dark, onOpen }: Props) {
 
 type Folder = { object: string; id: string; field: string }
 type FileBranch = { path: Folder[]; field?: string; prefix: string; render: RenderFile }
-function Files({ schema, id, csrfToken, dark, branch, onFilesDenied }: Props & { branch?: FileBranch }) {
+function Files({ schema, id, csrfToken, dark, branch }: Props & { branch?: FileBranch }) {
   const { t, action, problem, i18n } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = frameLabels[locale]
@@ -159,17 +197,7 @@ function Files({ schema, id, csrfToken, dark, branch, onFilesDenied }: Props & {
     const related = target && catalog.data?.items.find(entry => entry.object === target)
     return related && (related.pluralLabel || related.label) || key
   }
-  const files = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'files', schema.object, id, path, field], initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) => queryAttachmentTree({ object: schema.object, id, csrfToken },
-      { field, path: path.length ? path : undefined, offset: pageParam }, signal),
-    getNextPageParam: page => page.nextOffset,
-  })
-  // Only a denial at the root applies to the whole tab. A linked record may
-  // be inaccessible without affecting the other folders in the graph.
-  useEffect(() => {
-    if (!branch && files.error instanceof RecordRequestError && files.error.status === 403) onFilesDenied?.(id)
-  }, [branch, files.error, id, onFilesDenied])
+  const files = useFiles(schema.object, id, csrfToken, true, path, field)
   function entries(render: RenderFile) {
     const feedback = (name: string, content: React.ReactNode) =>
       render({ kind: 'feedback', id: prefix + '/$feedback', name, content })

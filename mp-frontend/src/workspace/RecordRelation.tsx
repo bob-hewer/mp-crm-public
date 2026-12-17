@@ -159,6 +159,10 @@ function Relation(props: Props & {
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
+  // The workspace already owns the authorized catalog. Observe its colors
+  // without starting another request for every mounted collection.
+  const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
+  const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
   const binding = relationBinding(name, { ...field, relation: parent ? 'parent' : 'one', update: editable })
   const read = (source: RecordProjection) => {
     if (multiple) {
@@ -188,6 +192,7 @@ function Relation(props: Props & {
       !values.some(item => !item.canOpen && item.id === record.id && (!parent || item.object === record.object))) : records,
     labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
       close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
+    recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
     recordHref: (record: RelationRecord) => {
       const object = record.object ?? target
       if (props.relatedDrafts?.some(child => child.id === record.id && child.object === object)) return
@@ -195,7 +200,7 @@ function Relation(props: Props & {
     },
     polymorphic: parent ? {
       locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
-      objects: (field.targets ?? []).map(key => ({ key, label: key, palette: 'sky' as const })),
+      objects: (field.targets ?? []).map(key => ({ key, label: objectInfo(key)?.label || key, palette: 'sky' as const })),
     } : undefined,
   }
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
@@ -363,9 +368,10 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
   }
   const section = !expanded && props.relationSection?.title ? props.relationSection : undefined
-  const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
+  const count = view.pending ? '…' : view.count
+  const heading = <div className="flex min-w-0 flex-wrap items-center gap-1 pe-1.25">
     {!section && (expanded || !props.hideLabel) && <strong data-field-caption="" className="relative truncate">{control.label}</strong>}
-    <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
+    {!section && <span className="me-auto text-sm text-muted">{showTable && count}</span>}
     {!expanded && !section && props.relationSection?.edit?.menu}
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
@@ -373,9 +379,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
     {!edit.active && pick && <RelationTableActions appearance={action} pick={pick} create={schema && createMember?.(schema)}
-      addLabel={t('addRelationHint')} createLabel={t('create')} />}
-    <ButtonControl appearance={action} iconOnly leading={expanded ? <IconX /> : <IconArrowsMaximize />}
-      disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={expanded ? close : () => expand(true)} />
+      attachLabel={t('attachRelation')} createLabel={t('create')} moreLabel={t('relationActions')} />}
+    {expanded && <ButtonControl appearance={action} iconOnly leading={<IconX />}
+      disabled={edit.active} label={t('close')} onClick={close} />}
   </div>
   const content = <>
     {!section && heading}
@@ -395,36 +401,44 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>{expandedView()}</Suspense>
     </div>}
-    {showTable && <RecordTable label={control.label} emptyLabel={view.pending ? <ShellLoading>{t('loading')}</ShellLoading> : t('empty')} data={data} columns={columns}
-      sort={view.sort} onSortChange={view.orderBy}
-      footer={summary.footer}
-      renderCell={({ member }, column, value) => {
-        const key = member.object ?? object
-        const id = member.id
-        const link = column === schema?.titleField && !edit.active && onOpen && key && id && member.canOpen &&
-          !drafts.has(id) && records.get(id)?.data?.ruleStates?.[column]?.visible !== false
-        return edit.cell(member, column, link
-          ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
-          : value)
-      }}
-      rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
-      virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
-        columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
-      onRowOpen={!edit.active && (onOpen || onEditMember) ? ({ member }) => {
-        const key = member.object ?? object
-        if (!member.id || !member.canOpen || !key) return
-        if (relatedDrafts?.some(item => item.id === member.id && item.object === key)) {
-          if (schema?.object === key) onEditMember?.(schema, member.id)
-          else choose(key)
-        } else onOpen?.(key, member.id)
-      } : undefined}
-      rowActions={!edit.active && remove ? { label: t('unlink'), render: ({ member }) => member.id && member.canOpen &&
-        <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
-          onClick={() => remove(member)} /> } : undefined} />}
+    {showTable && <div data-related-table="" className="group/related min-w-0 overflow-clip rounded-b-lg">
+      <RecordTable label={control.label} emptyLabel={view.pending ? <ShellLoading>{t('loading')}</ShellLoading> : t('empty')} data={data} columns={columns}
+        sort={view.sort} onSortChange={view.orderBy}
+        footer={summary.footer}
+        renderCell={({ member }, column, value) => {
+          const key = member.object ?? object
+          const id = member.id
+          const link = column === schema?.titleField && !edit.active && onOpen && key && id && member.canOpen &&
+            !drafts.has(id) && records.get(id)?.data?.ruleStates?.[column]?.visible !== false
+          return edit.cell(member, column, link
+            ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
+            : value)
+        }}
+        rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
+        virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
+          columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
+        onRowOpen={!edit.active && (onOpen || onEditMember) ? ({ member }) => {
+          const key = member.object ?? object
+          if (!member.id || !member.canOpen || !key) return
+          if (relatedDrafts?.some(item => item.id === member.id && item.object === key)) {
+            if (schema?.object === key) onEditMember?.(schema, member.id)
+            else choose(key)
+          } else onOpen?.(key, member.id)
+        } : undefined}
+        rowActions={!expanded || !edit.active && remove ? {
+          label: t('relationActions'),
+          header: !expanded && <ButtonControl appearance={action} iconOnly leading={<IconArrowsMaximize />}
+            className="absolute start-0 top-1/2 -translate-y-1/2 [@media(hover:hover)]:opacity-0 group-hover/related:opacity-100 focus-visible:opacity-100"
+            disabled={edit.active} label={t('expandRelation') + ' ' + control.label} onClick={() => expand(true)} />,
+          render: ({ member }) => !edit.active && remove && member.id && member.canOpen &&
+            <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
+              onClick={() => remove(member)} />,
+        } : undefined} />
+    </div>}
   </>
   if (expanded) return <Modal open onClose={close} title={control.label}>
     <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
   </Modal>
   const panel = <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
-  return section ? <CardSection {...section} dark={dark} actions={heading}>{panel}</CardSection> : panel
+  return section ? <CardSection {...section} dark={dark} count={count} actions={heading}>{panel}</CardSection> : panel
 }

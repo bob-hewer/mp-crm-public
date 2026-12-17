@@ -1,11 +1,12 @@
-import { KeyboardSensor, PointerSensor, type DragDropManager, type DragEndEvent } from '@dnd-kit/react'
+import { KeyboardSensor, PointerSensor, type DragDropEventHandlers, type DragDropManager, type DragEndEvent } from '@dnd-kit/react'
 import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { cloneElement, useCallback, type ReactElement, type ReactNode, type Ref } from 'react'
-import { move, type Location, type RowLocation } from './card-layout-model'
+import { pointerCollisions } from '../ui/records/SortableRecords'
+import { move, moveSection, sections, type Location, type RowLocation } from './card-layout-model'
 import { isTileRow } from './layout-rows'
 import type { Layout } from './schema'
 
-type Position = { tab: number; index: number } & ({ kind: 'widget' } | { kind: 'row'; group: number })
+type Position = { tab: number; index: number } & ({ kind: 'widget' | 'section' } | { kind: 'row'; group: number })
 type Trigger = ReactElement<{
   children?: ReactNode; className?: string; ref?: Ref<HTMLElement>; 'data-layout-position'?: Position['kind']; 'data-drop-slot'?: boolean
 }>
@@ -20,6 +21,10 @@ function compatible(layout: Layout, from: Position | undefined, to: Position | u
     return to.kind === 'row' && from.group === to.group && !!rows?.[from.index] && !!rows[to.index]
   }
   if (main && from.tab === 0 && (from.index === 0 || to.index === 0)) return false
+  if (from.kind === 'section') {
+    const parts = sections(page)
+    return !!parts[from.index] && !!parts[to.index]
+  }
   const a = page.groups[from.index]
   const b = page.groups[to.index]
   return !!a && !!b && (a.section ?? 0) === (b.section ?? 0)
@@ -30,6 +35,7 @@ export function moveLayoutPosition(layout: Layout, from: Position, to: Position 
   const next = structuredClone(layout)
   const page = next[from.tab]
   if (from.kind === 'row') move(page.groups[from.group].rows, from.index, to.index)
+  else if (from.kind === 'section') moveSection(page, from.index, to.index)
   else move(page.groups, from.index, to.index)
   return next
 }
@@ -55,27 +61,44 @@ export function positionTarget({ source }: DragEndEvent['operation'], manager: D
   return peers.sort((a, b) => a.data.position.index - b.data.position.index)[offset]?.data.position
 }
 
+// When a short section crosses a tall one, swapping on first contact
+// leaves the pointer inside the same neighbour and immediately swaps back.
+// Cross its midpoint before allowing dnd-kit to move the placeholder.
+export const layoutCollisions: DragDropEventHandlers['onCollision'] = (event, manager) => {
+  pointerCollisions(event, manager)
+  const { source, position } = manager.dragOperation
+  if (source?.data.position?.kind !== 'section' || !isSortable(source)) return
+  const hit = event.collisions[0]
+  const slot = hit && manager.registry.droppables.get(hit.id)
+  if (!slot || !isSortable(slot) || !slot.shape || slot.index === source.index) return
+  const y = position.current.y
+  if (slot.index > source.index ? y < slot.shape.center.y : y > slot.shape.center.y) event.preventDefault()
+}
+
 const sensors = [PointerSensor, KeyboardSensor]
 
 // Plain rows drag by the grip. A full widget participates as a drop target
 // only, so a row can pass a linear block or a table without a second grip.
 export function LayoutPosition({ kind, location, layout, main, order, children }: {
   layout: Layout; main: boolean; order: number; children: Trigger
-} & ({ kind: 'row'; location: RowLocation } | { kind: 'widget'; location: Location })) {
+} & ({ kind: 'row'; location: RowLocation } | { kind: 'widget' | 'section'; location: Location })) {
   const { tab, group } = location
   const page = layout[tab]
-  const position: Position = kind === 'row' ? { kind, tab, group, index: location.row } : { kind, tab, index: group }
-  const parent = kind === 'row' ? group : page.groups[group].section ?? 0
+  const section = page.groups[group].section ?? 0
+  const position: Position = kind === 'row' ? { kind, tab, group, index: location.row } :
+    { kind, tab, index: kind === 'section' ? section : group }
+  const parent = kind === 'row' ? group : kind === 'section' ? 'page' : section
   const scope = kind + ':' + tab + ':' + parent
-  const key = kind === 'row' ? page.groups[group].rows[location.row][0] : widgetKey(page, group)
-  const draggable = location.row !== undefined
+  // Section moves remap section numbers, keeping the anchor group's index.
+  const key = kind === 'section' ? group : kind === 'row' ? page.groups[group].rows[location.row][0] : widgetKey(page, group)
+  const draggable = kind === 'section' || location.row !== undefined
   const { ref, handleRef, isDragSource, isDropTarget } = useSortable({
     id: 'position:' + scope + ':' + key, group: scope, index: order, data: { position },
     sensors, disabled: { draggable: !draggable }, transition: { duration: 150 },
     accept: item => compatible(layout, item.data.position, position, main),
   })
   const mount = useCallback((button: HTMLElement | null) => {
-    ref(button?.closest(kind === 'row' ? '[data-layout-row]' : '[data-widget]') ?? null)
+    ref(button?.closest(kind === 'row' ? '[data-layout-row]' : kind === 'section' ? '[data-layout-section]' : '[data-widget]') ?? null)
     handleRef(button)
   }, [ref, handleRef, kind])
   // The sortable preview needs the widget element for reordering. Keep

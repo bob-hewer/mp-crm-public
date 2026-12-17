@@ -131,6 +131,8 @@
   "unlink": "Отвязать",
   "relationLoadFailed": "Не удалось загрузить связанные записи.",
   "retryRelation": "Повторить",
+  "attachRelation": "Прикрепить",
+  "relationActions": "Другие действия со связью",
   "addRelationHint": "Добавить связь",
   "attachments": "Файлы",
   "largeDropArea": "Большая зона загрузки",

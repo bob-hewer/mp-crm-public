@@ -195,6 +195,7 @@ export const group = z.strictObject({
   section: z.int().nonnegative().optional(), collapsed: z.boolean().optional(), hideTitle: z.boolean().optional(),
 })
 const section = z.strictObject({
+  color: z.enum(catalogColors).optional(),
   title: z.string(), titleKey, hideTitle: z.literal(true).optional(), columns: z.int().min(1).max(4), collapsed: z.boolean().optional(),
 })
 const document = z.array(z.strictObject({

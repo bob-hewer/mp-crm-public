@@ -60,6 +60,7 @@ it('keeps the assigned record and restores a cleared relation on Escape', async 
 it('opens linked folders and keeps the editor mounted when collapsing comments', async () => {
   const user = userEvent.setup()
   render(<Card />)
+  expect(screen.getByRole('tab', { name: /История/ })).toHaveAccessibleDescription('2')
   await user.click(screen.getByRole('tab', { name: 'Файлы' }))
   const tree = within(screen.getByRole('treegrid'))
   for (const name of ['Клиент', 'Кофейня «Маяк»']) await user.click(tree.getByText(name))

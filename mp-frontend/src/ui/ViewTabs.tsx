@@ -54,7 +54,8 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   const sorting = useContext(SortingTabsContext)
   const mode = !pill ? underline : sorting ? '' : colorTransition
   const moving = pill && sorting && active ? 'rounded-md bg-action-normal-fill shadow-sm'
-    : dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''
+    : dragging && pill ? 'rounded-md bg-(--pill-fill) shadow-sm'
+      : dragging ? 'bg-(--shell-tab-bg) shadow-sm' : ''
   const selected = pill ? 'text-action-normal-ink' : 'text-(color:--shell-tab-selected) after:bg-(--shell-tab-active)'
   const idle = pill ? 'hover:text-content' : hover
   return (
@@ -138,7 +139,9 @@ export function ViewTabList({ ref, barRef, calendarRef, label, add, reserveAdd, 
       <Tabs.List ref={strip} activateOnFocus aria-label={label} style={colors ? colors.style : undefined}
         className={`flex h-full min-w-0 items-center overflow-x-auto ${narrowTabs}
           ${calendarRef ? '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max' : ''} ${tools ? '@max-2xl:h-(--shell-tab-height) @max-2xl:flex-1' : ''} ${pill
-          ? `relative isolate gap-1 rounded-lg p-1 ${dark ? 'bg-white/10' : 'bg-black/6'}`
+          ? `relative isolate gap-1 rounded-lg bg-(--pill-fill) p-1 ${dark
+            ? '[--pill-fill:color-mix(in_srgb,var(--color-page),white_10%)]'
+            : '[--pill-fill:color-mix(in_srgb,var(--color-page),black_6%)]'}`
           : 'gap-(--shell-tab-gap)'}`}>
         {/* During a drag dnd-kit positions the tab outside its layout slot. Let
             the tab carry its fill, then measure the indicator in its new slot. */}

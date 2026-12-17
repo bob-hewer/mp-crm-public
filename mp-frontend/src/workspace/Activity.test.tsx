@@ -1,12 +1,13 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { createRef, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Activity } from './Activity'
+import { Activity, useActivityCounts } from './Activity'
+import { useCardRelations } from './useCardRelations'
 import { Presence } from './Presence'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -174,6 +175,37 @@ it('counts UTF-8 bytes and requires a successful reload after a conflicting comm
   expect(new Set(attempts).size).toBe(2)
 })
 
+it('refreshes service counts on a new record version and never carries a count into another record or draft', async () => {
+  const client = new QueryClient()
+  const draft: { record: string; version?: number } = { record: id }
+  let originals = 9
+  const calls = vi.fn(async (url: string) => {
+    if (url.includes(parent)) return new Response(null, { status: 403 })
+    if (url.endsWith('tasks/query')) return Response.json({ items: [], total: 0 })
+    if (url.endsWith('history')) return Response.json({ items: [] })
+    return Response.json({ items: [], maxDepth: 3, total: originals })
+  })
+  vi.stubGlobal('fetch', calls)
+  const { result, rerender } = renderHook(({ record, version }: typeof draft) => {
+    const row = { id: record, version: version ?? 0, values: {} }
+    useCardRelations(schema, { status: 'ready', rows: version ? [row] : [] })
+    return useActivityCounts({ ...props, row, version, tasksEnabled: record === id, historyEnabled: record === id })
+  }, { initialProps: draft, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  expect(calls).not.toHaveBeenCalled()
+  rerender({ record: id, version: 1 })
+  await waitFor(() => expect(result.current).toMatchObject({ files: 9, tasks: 0, history: 0 }))
+  expect(calls).toHaveBeenCalledTimes(3)
+  originals = 8
+  rerender({ record: id, version: 2 })
+  await waitFor(() => expect(result.current.files).toBe(8))
+  expect(calls).toHaveBeenCalledTimes(6)
+  rerender({ record: parent, version: 1 })
+  expect(result.current.files).toBeNull()
+  await waitFor(() => expect(result.current.filesDenied).toBe(true))
+  expect(result.current.files).toBeUndefined()
+  expect(calls).toHaveBeenCalledTimes(7)
+})
+
 it('preserves the field filter when paging the projected history', async () => {
   const paths: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
@@ -245,7 +277,7 @@ it('pages a related folder on demand and drops its whole projection on a denied 
   const fields = { artists: { ...name, settings: { label: 'Artists' } }, docs: { ...name, settings: { label: 'Wrong folder' } } }
   mount(<Activity {...props} schema={{ ...schema, fields }} widget="files" />)
   const folder = await screen.findByRole('row', { name: 'Artists' })
-  expect(requests).toEqual([{ offset: 0 }])
+  expect(requests).toEqual([{ offset: 0, includeTotal: true }])
   await userEvent.click(folder)
   await userEvent.click(await screen.findByRole('row', { name: 'Band' }))
   await userEvent.click(await screen.findByRole('row', { name: 'Documents' }))
@@ -253,7 +285,7 @@ it('pages a related folder on demand and drops its whole projection on a denied 
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
   expect(screen.queryByLabelText('Download invoice.csv')).toBeNull()
-  expect(requests).toEqual([{ offset: 0 }, { field: 'artists', offset: 0 }, { path, offset: 0 },
+  expect(requests).toEqual([{ offset: 0, includeTotal: true }, { field: 'artists', offset: 0 }, { path, offset: 0 },
     { path, field: 'docs', offset: 0 }, { path, field: 'docs', offset: 1 }])
 })
 
@@ -263,6 +295,7 @@ it('renders only projected task details, pages in context and opens a task witho
     expect(url).toBe('/api/web/tasks/query')
     const body = JSON.parse(String(init.body))
     expect(body).toMatchObject({ scope: 'context', object: schema.object, id })
+    expect(body.includeTotal).toBe(body.offset ? undefined : true)
     if (body.offset === 1) return Response.json({ items: [{ id: fileId, version: 1, values: { name: 'Mix' } }] })
     return Response.json({ items: [{
       id: parent, version: 1, values: { name: 'Record', status: 'in_progress', deadline: createdAt, assigneeName: 'Hidden' },

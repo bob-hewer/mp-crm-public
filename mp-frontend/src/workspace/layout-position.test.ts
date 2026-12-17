@@ -31,6 +31,23 @@ it('moves all widgets with a section and leaves the original document unchanged'
   expect(sectionGroups(layout[0], 1)).toEqual([1, 3])
 })
 
+it('sorts whole sections, including collapsed contents, without crossing the pinned block or tabs', () => {
+  const section = (index: number, tab = 0) => ({ kind: 'section' as const, tab, index })
+  const draft = structuredClone(layout)
+  draft[0].sections![1].collapsed = true
+  const next = moveLayoutPosition(draft, section(1), section(2), true)!
+  expect(next[0].sections!.map(item => item.title)).toEqual(['', 'B', 'A'])
+  expect(next[0].sections![2].collapsed).toBe(true)
+  expect(sectionGroups(next[0], 2)).toEqual([1, 3])
+  expect(next[0].groups[1].settings).toEqual(draft[0].groups[1].settings)
+  expect(sectionGroups(draft[0], 1)).toEqual([1, 3])
+  for (const invalid of [section(0), section(1, 1), section(3), row(2), widget(2)]) {
+    expect(moveLayoutPosition(draft, section(1), invalid, true)).toBeUndefined()
+    expect(moveLayoutPosition(draft, invalid, section(1), true)).toBeUndefined()
+  }
+  expect(moveLayoutPosition(draft, section(1), section(0), false)?.[0].sections![0].title).toBe('A')
+})
+
 it('moves a complete widget within its own section, including on an implicit section', () => {
   const next = moveLayoutPosition(layout, widget(1), widget(3), true)!
   expect(widgetKey(next[0], 3)).toEqual(widgetKey(layout[0], 1))

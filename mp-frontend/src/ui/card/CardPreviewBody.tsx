@@ -128,16 +128,17 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
   const section = { dark, height: sectionHeight }
   const dimensions = { '--spacing-control-md': rowHeight + 'px' } as CSSProperties
   const columns = task && layout.fieldColumns === 2 ? '@min-[34rem]:grid-cols-2' : ''
-  const history = <Activity date={date} items={[
+  const history = [
     { eventId: 2, at: updatedAt, author: <RecordLabel record={anna} dark={dark} size="xs" />,
       text: t('attached') + ' · ' + t(task ? 'measurements' : 'contract') },
     { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
-  ]} />
+  ]
   const views = {
     tasks: layout.tasksTab && { name: t('tasks'), count: tasks.length, content: <CardTasks tasks={tasks} t={t} dark={dark} /> },
     files: { name: t('attachments'), count: graph.count, keepMounted: true,
       content: <CardFiles entries={graph.entries} t={t} dark={dark} locale={locale} /> },
-    history: layout.historyTab && { name: t('history'), content: <div className="pt-3">{history}</div> },
+    history: layout.historyTab && { name: t('history'), count: history.length,
+      content: <div className="pt-3"><Activity date={date} items={history} /></div> },
   }
   const services = activityTabs.flatMap(id => {
     const view = views[id]

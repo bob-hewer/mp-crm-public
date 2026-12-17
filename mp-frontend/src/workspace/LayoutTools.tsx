@@ -1,11 +1,13 @@
 import { Menu } from '@base-ui/react/menu'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconArrowDown, IconArrowUp, IconCheck, IconChevronRight, IconLayoutGridAdd, IconEyeOff, IconPencil, IconTrash,
+  IconArrowDown, IconArrowUp, IconPalette, IconCheck, IconChevronRight, IconLayoutGridAdd, IconEyeOff, IconPencil, IconTrash,
 } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
+import { colorIconLabels } from '../ui/ColorIconField'
+import { catalogColors, colorAccent } from '../ui/catalog-colors'
 import { ButtonControl } from '../ui/ActionControls'
 import { itemClasses, popup } from '../ui/ChoiceControls'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -16,7 +18,7 @@ import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { VisibleFields } from '../ui/VisibleFields'
 import {
-  acceptsWidget, blank, eligible, layoutTitle, move, moveSection, placeField, removePlacement, removeSection,
+  acceptsWidget, blank, eligible, layoutTitle, move, placeField, removePlacement, removeSection,
   sectionFields, sectionGroups, sections, setPlacement, transferWidget, type FieldLocation, type Location,
 } from './card-layout-model'
 import { cleanRows, relationBlock, sectionRows, showField, tiles } from './layout-rows'
@@ -31,6 +33,7 @@ import { useRelationColumns } from './useRelationColumns'
 export type LayoutToolsProps = Screen & {
   layout: Layout; location: Location; capacity: number; main: boolean; kind: 'main' | 'section' | 'widget'
   caption: string
+  order?: { position: number; length: number; move: (position: number) => void }
   onApply: (layout: Layout, tab: number) => void
 }
 
@@ -357,6 +360,7 @@ export function LayoutTools(props: LayoutToolsProps) {
     (target === index && section === s || main && !target && !section || sectionKind(page, section) !== 'ordinary' || !acceptsWidget(page, section, widget)) ? [] : [{
       tab: target, section, caption: title + ' · ' + (layoutTitle(part, t) || t('section') + ' ' + (section + 1)),
     }]))
+  const colors = open && kind === 'section' ? colorIconLabels(i18n.locale) : undefined
   const wide = kind === 'section' && special === 'ordinary'
   const containers = wide ? sectionRows(tab, s, pinned) : [g]
   const shown = new Set(containers.flatMap(i => tab.groups[i].rows.flat()))
@@ -417,8 +421,23 @@ export function LayoutTools(props: LayoutToolsProps) {
                 })} />}
               {!section.hideTitle && <Check title={t('expandedOnOpen')} checked={!section.collapsed}
                 change={value => edit((_, page) => { (page.sections ??= sections(page))[s].collapsed = !value })} />}
-              {order(t, s - Number(pinned), sections(tab).length - Number(pinned),
-                to => edit((_, page) => moveSection(page, s, to + Number(pinned))))}
+              {colors && !section.hideTitle &&
+                <Submenu title={t('sectionColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}>
+                  <Menu.RadioGroup value={section.color ?? 'neutral'} className="max-h-80 overflow-y-auto">
+                    {['neutral' as const, ...catalogColors.filter(key => key !== 'neutral')].map(key =>
+                      <Menu.RadioItem key={key} value={key} className={row} onClick={() => edit((_, page) => {
+                        const part = (page.sections ??= sections(page))[s]
+                        if (key === 'neutral') delete part.color
+                        else part.color = key
+                      })}>
+                        <span className="size-3 rounded-sm border border-divider"
+                          style={{ backgroundColor: key === 'neutral' ? undefined : colorAccent(key) }} />
+                        <span className="flex-1">{key === 'neutral' ? t('color.none') : colors(key)}</span>
+                        <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>
+                      </Menu.RadioItem>)}
+                  </Menu.RadioGroup>
+                </Submenu>}
+              {props.order && order(t, props.order.position, props.order.length, props.order.move)}
               {pages.length > 1 && <Submenu title={t('moveSection')}>
                 {pages.filter(page => page.index !== index).map(({ index: target, title }) =>
                   <Menu.Item key={target} className={row} onClick={() => edit((next, page) => {

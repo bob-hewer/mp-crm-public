@@ -42,17 +42,22 @@ function response(content: Layout, version = 5, model = schema) {
   return Response.json({ schema: model, layout: { content, version, revision: model.revision, fields: layoutFields(content) } })
 }
 function mount(respond: (url: string, init: RequestInit) => Response, admin = true, record: RecordProjection = row,
-  model = schema, onOpen?: (object: string, id: string) => void, expanded = false) {
+  model = schema, onOpen?: (object: string, id: string) => void, expanded = false,
+  fileTree = () => Response.json({ maxDepth: 3, items: [], total: 0 }), client = new QueryClient()) {
   function Host() {
     const [editing, configure] = useState(false)
     return <CardLayout dark={false} schema={model} expanded={expanded} admin={admin} csrfToken="csrf"
       version={2} row={record} editing={editing} configure={configure} writable={!!onOpen} onOpen={onOpen} issues={[]} />
   }
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
-  vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
-    url === '/api/web/records/' + model.object + '/' + record.id + '/comments' && init.method === 'GET'
-      ? Promise.resolve(Response.json({ items: [] })) : fetch(url, init))
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  const path = '/api/web/records/' + model.object + '/' + record.id
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === path + '/comments' && init.method === 'GET') return Response.json({ items: [] })
+    if (url === path + '/history' && init.method === 'GET') return Response.json({ items: [] })
+    if (url === path + '/attachment-tree' && init.method === 'POST') return fileTree()
+    return fetch(url, init)
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <FieldSet locale="en" usage="card">
       <LayoutCommandsProvider><LayoutSettings /><LayoutActions dark={false} /><Host /></LayoutCommandsProvider>
     </FieldSet>
@@ -250,17 +255,15 @@ it('keeps named discussions in the dock across deep links and reveals field erro
   expect(writes).toEqual([])
 })
 
-it('adds lazy service tabs to a field-only layout and hides a forbidden file tree without changing the editor', async () => {
+it('adds service counts to a field-only layout and hides a forbidden file tree without changing the editor', async () => {
   const layout: Layout = [{ title: 'Intro', groups: [{ ...blank(0), rows: [['author']] }] }]
-  const fetch = mount(url => {
-    if (url.endsWith('/attachment-tree')) return new Response(null, { status: 403 })
-    return response(layout)
-  })
+  const fileTree = vi.fn(() => new Response(null, { status: 403 }))
+  const fetch = mount(() => response(layout), true, row, schema, undefined, false, fileTree)
   const editor = await screen.findByRole('textbox', { name: 'Record comment' })
   expect(fetch).toHaveBeenCalledTimes(1)
-  expect(screen.getByRole('tab', { name: 'History' })).toBeVisible()
-  await userEvent.click(screen.getByRole('tab', { name: 'Files' }))
-  await waitFor(() => expect(screen.queryByRole('tab', { name: 'Files' })).toBeNull())
+  expect(fileTree).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'History' })).toHaveAccessibleDescription('0'))
+  expect(screen.queryByRole('tab', { name: 'Files' })).toBeNull()
   expect(screen.getByRole('tab', { name: 'Intro' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('textbox', { name: 'Record comment' })).toBe(editor)
   await click('Layout settings')
@@ -882,6 +885,32 @@ it('keeps the task schedule editor through unrelated saves and resets it for new
   expect(result.current?.recordKey).not.toBe(key)
 })
 
+it('gives a legacy single collection one visible-fields menu and the target object accent', async () => {
+  const model = { ...schema, fields: { ...schema.fields, tracks: {
+    ...field('tracks'), type: 'relation_many', multiple: true, relation: 'many', targets: ['Track'], settings: { label: 'Artists' },
+    attributes: [{ key: 'id', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const content: Layout = [{ title: 'Details', sections: [{ title: 'Artists', columns: 1 }],
+    groups: [{ ...blank(0, 'relations'), rows: [['tracks']], settings: { tracks: { relationView: 'tags', units: 3 } } }] }]
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'catalog', undefined], { revision: 'r1', items: [
+    { object: 'Track', actions: ['read'], navigation: true, color: '#16a34a' },
+  ] })
+  mount(url => url === compact ? response(content, 1, model) : Response.json({ items: [] }), true,
+    { ...row, values: { ...row.values, tracks: [{ id: nextID, name: 'Anna', canOpen: true }] } }, model, undefined, false, undefined, client)
+  const link = await screen.findByRole('link', { name: 'Anna' })
+  await click('Layout settings')
+  const section = link.closest('[data-layout-section]')!
+  expect(section.querySelectorAll('[data-layout-menu=section]')).toHaveLength(1)
+  expect(section.querySelectorAll('[data-layout-menu=widget]')).toHaveLength(0)
+  expect(section.querySelectorAll('[data-layout-menu=field]')).toHaveLength(1)
+  expect(link.closest<HTMLElement>('.tag-frame')!.style.getPropertyValue('--color-control-accent')).toBe('#16a34a')
+  expect(link).not.toHaveClass('crm-link')
+  await click('Section menu · Artists')
+  await userEvent.hover(screen.getByRole('menuitem', { name: 'Visible fields' }))
+  expect(await screen.findByRole('button', { name: 'Artists', pressed: true })).toBeVisible()
+})
+
 it('keeps a single multi-relation field in its section without a nested disclosure', async () => {
   const model = { ...schema, fields: { ...schema.fields, tracks: {
     ...field('tracks'), type: 'relation_many', multiple: true, relation: 'many', targets: ['Track'], settings: { label: 'Artists' },
@@ -960,11 +989,13 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
   try {
     const create = await screen.findByRole('button', { name: 'Create' })
     if (dedicated) {
-      const heading = screen.getByRole('heading', { name: 'Tracks' })
+      const heading = await screen.findByRole('heading', { name: 'Tracks 1' })
       const toolbar = within(heading.parentElement!)
       expect(toolbar.getByRole('button', { name: 'Create' })).toBe(create)
-      expect(toolbar.getByRole('button', { name: 'Add a relation' })).toBeVisible()
-      expect(toolbar.getByRole('button', { name: 'Expand tracks' })).toBeVisible()
+      expect(within(heading).getByText('1')).toBeVisible()
+      expect(toolbar.getByRole('button', { name: 'More relation actions' })).toBeVisible()
+      expect(toolbar.queryByRole('button', { name: 'Expand tracks' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Expand tracks' }).closest('th')).not.toBeNull()
       expect(screen.queryByText('tracks')).toBeNull()
     } else {
       expect(screen.getByText('tracks')).toBeVisible()

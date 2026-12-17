@@ -290,6 +290,8 @@
   "crm.moveSection": "Move section to tab",
   "crm.sectionMenu": "Section menu",
   "crm.widgetMenu": "Widget menu",
+  "crm.moveCardSection": "Move section",
+  "crm.sectionColor": "Color",
   "crm.sectionName": "Section name",
   "crm.expandedOnOpen": "Expanded on open",
   "crm.addSection": "Add section",

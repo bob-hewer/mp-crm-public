@@ -136,6 +136,25 @@ export const test = base.extend<{ iam: BrowserIAM }>({
             await route.fulfill({ json: { items: [] } })
             break
           }
+          if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/history$/.test(key) && !new URL(req.url()).search) {
+            expect(iam.state).toBe('authenticated')
+            await route.fulfill({ json: { items: [] } })
+            break
+          }
+          if (/^POST \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/attachment-tree$/.test(key)) {
+            expect(iam.state).toBe('authenticated')
+            expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+            expect(req.postDataJSON()).toEqual({ offset: 0, includeTotal: true })
+            await route.fulfill({ json: { maxDepth: 3, items: [], total: 0 } })
+            break
+          }
+          if (key === 'POST /api/web/tasks/query' && ['context', 'children'].includes(req.postDataJSON().scope)) {
+            expect(iam.state).toBe('authenticated')
+            expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+            expect(req.postDataJSON()).toMatchObject({ offset: 0, includeTotal: true })
+            await route.fulfill({ json: { items: [], total: 0 } })
+            break
+          }
           unexpected.push(key)
           await route.fulfill({ status: 404, json: { error: 'unexpected_request' } })
       }

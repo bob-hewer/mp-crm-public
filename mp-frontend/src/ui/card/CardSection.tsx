@@ -1,5 +1,6 @@
 import { Collapsible } from '@base-ui/react/collapsible'
 import { IconChevronRight } from '@tabler/icons-react'
+import { colorAccent } from '../catalog-colors'
 import { ButtonControl } from '../ActionControls'
 import { textClasses, textStyles } from '../typography'
 import { controlProps, defaultAppearance, iconClass } from '../control-appearance'
@@ -9,12 +10,14 @@ import { sectionHeading } from './card-layout'
 export type SectionEdit = { label: string; rename: (name: string) => void; menu: ReactNode }
 export type SectionDisclosure = { open: boolean; change: (open: boolean) => void }
 
-export function CardSection({ title, children, height, dark, expanded, thread, disclosure, actions, edit }: {
-  title: string; children: ReactNode; height?: number; dark: boolean; expanded?: boolean; thread?: boolean
+export function CardSection({ title, children, height, color, dark, expanded, thread, disclosure, actions, count, edit }: {
+  title: string; children: ReactNode; height?: number; color?: string; dark: boolean; expanded?: boolean; thread?: boolean
   disclosure?: SectionDisclosure
   actions?: ReactNode
+  count?: ReactNode
   edit?: SectionEdit
 }) {
+  const accent = color !== 'neutral' && colorAccent(color)
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: textStyles[sectionHeading].size,
     variant: 'ghost', tone: 'content' } as const
   const [name, change] = useState<string>()
@@ -23,13 +26,14 @@ export function CardSection({ title, children, height, dark, expanded, thread, d
   const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
     ${textClasses(sectionHeading)} font-bold! leading-normal! text-content!`
   const minHeight = height ?? 'var(--spacing-control-sm)'
+  const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
   const heading = edit ? (
     <div className={width + ' relative'}>
       <div className={frame.className + ' ' + classes} style={{ ...frame.style, minHeight }}>
         <Collapsible.Trigger aria-label={title} className={'group/section flex cursor-pointer ' + iconClass('xs')}>
           <IconChevronRight aria-hidden stroke={2.5} className="size-full group-aria-expanded/section:rotate-90" />
         </Collapsible.Trigger>
-        <h3 className="min-w-0 flex-1">
+        <h3 className="flex min-w-0 flex-1 items-center gap-1">
           {name === undefined ? <button type="button" className="block max-w-full cursor-text text-start"
             onClick={() => change(title)}>{title}</button> :
             <input autoFocus aria-label={edit.label} value={name} onChange={event => change(event.target.value)}
@@ -46,29 +50,33 @@ export function CardSection({ title, children, height, dark, expanded, thread, d
                 else change(undefined)
               }}
               className="w-full rounded bg-transparent outline-none focus-visible:inset-ring focus-visible:inset-ring-accent" />}
+          {name === undefined && counter}
         </h3>
       </div>
-      <div className="absolute end-0 top-1/2 z-10 -translate-y-1/2 rounded bg-surface">{edit.menu}</div>
+      <div className="absolute end-0 top-1/2 z-10 flex -translate-y-1/2 items-center rounded">{edit.menu}</div>
     </div>
   ) : (
-    <h3 className={width}>
+    <h3 className={width + (counter ? ' flex items-center gap-1' : '')}>
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section ${classes} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
+          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0!' : ''} ${dark ? 'hover:text-white!' : 'hover:text-content/85!'}`}
           style={{ minHeight }}
           leading={<IconChevronRight stroke={2.5} className="text-content group-aria-expanded/section:rotate-90" />} />
       } />
+      {counter}
     </h3>
   )
   return (
     <Collapsible.Root render={<section />} defaultOpen={disclosure ? undefined : expanded}
       open={disclosure?.open} onOpenChange={disclosure?.change}
       className={thread ? 'flex max-h-full min-h-0 flex-col' : undefined}>
-      {actions ? <div className="flex min-w-0 flex-wrap items-center gap-1">
+      <div data-section-heading="" className={(actions ? 'flex min-w-0 flex-wrap items-center gap-1 ' : '') +
+        (disclosure?.open === false ? 'rounded-lg' : 'rounded-t-lg')}
+        style={accent ? { backgroundColor: 'color-mix(in srgb, ' + accent + ' 18%, var(--color-surface))' } : undefined}>
         {heading}
         {disclosure?.open !== false && actions}
-      </div> : heading}
+      </div>
       <Collapsible.Panel keepMounted className={thread ? 'flex min-h-0 flex-col' : undefined}>{children}</Collapsible.Panel>
     </Collapsible.Root>
   )

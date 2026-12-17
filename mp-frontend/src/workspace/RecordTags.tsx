@@ -78,11 +78,11 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
   const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
     (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
   return <>
-    <div className="contents" inert={create.isPending}>
+    <div className="contents" inert={create.isPending || editable && catalog.isPending}>
       <CardTags compact={compact} control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
         options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
           active: item.active && (!allowed || allowed.includes(item.key)) }))}
-        readOnly={!editable || !catalog.isSuccess} onCreate={canCreate ? add : undefined}
+        readOnly={!editable || catalog.isError} onCreate={canCreate ? add : undefined}
         onChange={next => {
           create.reset()
           change(next)

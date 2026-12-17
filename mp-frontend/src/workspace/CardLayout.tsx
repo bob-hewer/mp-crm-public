@@ -28,13 +28,13 @@ import {
   swapFields, type FieldLocation, type Location, type WorkingCopy,
   hasMainBlock, normalizeLinearBlocks, withMainBlock,
 } from './card-layout-model'
-import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
+import { SlotKeyboard } from '../ui/records/SortableRecords'
 import { useMemberCreation, type MemberPatch } from './useMemberCreation'
 import { Choice } from './BuilderFields'
 import { usePipelineLabels } from './pipeline-labels'
 import { DraftPipelineStrip } from './PipelineStrip'
 import { appendField, canAppend, cleanRows, isTileRow, prepareLayout, relationBlock, tiles } from './layout-rows'
-import { LayoutPosition, moveLayoutPosition, positionTarget, widgetKey } from './LayoutPosition'
+import { layoutCollisions, LayoutPosition, moveLayoutPosition, positionTarget, widgetKey } from './LayoutPosition'
 import { SectionDialog, LayoutFieldActions, LayoutTools, type LayoutToolsProps } from './LayoutTools'
 import { appendSection, availableRelations, sectionKind } from './layout-relations'
 import { LayoutTabMenu, tabAddMenu, type AddSectionKind } from './LayoutTabMenu'
@@ -42,7 +42,7 @@ import { useLayoutCommands } from './layout-commands'
 import { useLayoutSession } from './layout-session'
 import { LayoutGrid, LayoutLayer, LayoutSpace, type TileDimensions } from './LayoutLayer'
 import { LayoutFieldContent, LayoutFieldDrag, useFieldHover } from './LayoutFieldDrag'
-import { Activity } from './Activity'
+import { Activity, useActivityCounts } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
@@ -68,12 +68,13 @@ function activityWidget(widget: string) {
 }
 export function CardLayout(props: Props) {
   const session = useLayoutSession(props)
+  const counts = useActivityCounts(props)
   // Reading state and open popups belong to one size. The working layouts
   // belong to this card and must survive the size switch.
-  return <CardSize key={props.expanded ? 'detail' : 'compact'} {...props} session={session} />
+  return <CardSize key={props.expanded ? 'detail' : 'compact'} {...props} session={session} counts={counts} />
 }
 
-function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> }) {
+function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession>; counts: ReturnType<typeof useActivityCounts> }) {
   const { expanded, dark, schema, csrfToken, admin, editing: mode, configure, session, row, version, writable, issues } = props
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
@@ -93,7 +94,6 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
   const [dismissed, dismiss] = useState<Set<string>>()
   const [revealedFields, revealFields] = useState('')
   const [discussionDenied, denyDiscussion] = useState<string>()
-  const [filesDenied, denyFiles] = useState<string>()
   const [dialog, openDialog] = useState<'relation' | 'analytics'>()
   const [dragging, setDragging] = useState<FieldLocation>()
   const { publish, valid } = session
@@ -120,7 +120,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
   const sourceLayout = useMemo(() => {
     const source = current.data?.layout ?? describeLayout(schema)
     const main = hasMainBlock(source)
-    return normalizeLinearBlocks(prepareLayout(source, main), main, schema)
+    return normalizeLinearBlocks(prepareLayout(source, main, schema), main, schema)
   }, [current.data?.layout, schema])
   const draft = session.draft(path)
   const copy = useMemo(() => {
@@ -195,7 +195,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
   const showThread = !!version && (discussionDenied !== row.id || !!props.focusComments)
   const pages = layoutTabs(layout, activityTabs, {
     tasks: !!version && !!props.tasksEnabled,
-    files: !!version && filesDenied !== row.id,
+    files: !!version && !props.counts.filesDenied,
     history: !!version && props.historyEnabled !== false,
   }, t)
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
@@ -266,19 +266,51 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
     change({ ...copy, layout: next })
     previewPage(id)
   }
+  function reorderSections(from: number, to: number) {
+    const next = moveLayoutPosition(layout, { kind: 'section', tab: index, index: from },
+      { kind: 'section', tab: index, index: to }, main)
+    if (!next) return
+    // Preview disclosure keys are positional. Follow the section's groups
+    // across a move, without writing the reader's saved preferences.
+    setPreview(current => {
+      const updated = { ...current }
+      for (const { s, groups } of bodySections) {
+        const previous = index + '.section.' + s
+        const destination = index + '.section.' + (next[index].groups[groups[0]].section ?? 0)
+        if (previous in current) updated[destination] = current[previous]
+        else delete updated[destination]
+      }
+      return updated
+    })
+    apply(next, index)
+  }
   function tools(kind: LayoutToolsProps['kind'], location: Location, caption: string) {
     if (!editing) return
     const source = kind === 'main' && !main ? withMainBlock(layout) : layout
+    const s = layout[location.tab].groups[location.group].section ?? 0
     return <LayoutTools dark={dark} csrfToken={csrfToken} schema={schema}
       key={kind + ':' + location.tab} caption={caption} kind={kind}
       location={location} layout={source} main={main || kind === 'main'} capacity={capacity}
+      order={kind === 'section' ? { position: sortable.findIndex(item => item.s === s), length: sortable.length,
+        move: position => reorderSections(s, sortable[position].s) } : undefined}
       onApply={(next, page) => apply(next, kind === 'main' ? index : page, kind === 'main')} />
   }
   function editHeading(kind: 'section' | 'widget', g: number, title: string) {
     const s = tab.groups[g].section ?? 0
     return {
       label: t(kind === 'section' ? 'sectionName' : 'widgetName'),
-      menu: tools(kind, { tab: index, group: g }, t(kind === 'section' ? 'sectionMenu' : 'widgetMenu') + ' · ' + title),
+      menu: <>
+        {kind === 'section' && sortable.length > 1 &&
+          <LayoutPosition kind="section" location={{ tab: index, group: g }} main={main} layout={layout}
+            order={sortable.findIndex(item => item.s === s)}>
+            <button type="button" aria-label={t('moveCardSection') + ' · ' + title}
+              className="flex h-control-sm w-5 shrink-0 items-center justify-center rounded text-muted opacity-0
+                group-hover/layout-section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 hover:bg-elevated">
+              <IconGripVertical aria-hidden className="size-icon-sm" />
+            </button>
+          </LayoutPosition>}
+        {tools(kind, { tab: index, group: g }, t(kind === 'section' ? 'sectionMenu' : 'widgetMenu') + ' · ' + title)}
+      </>,
       rename(name: string) {
         const next = structuredClone(layout)
         const page = next[index]
@@ -321,6 +353,11 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
   }
+  const bodySections = sections(tab).flatMap((section, s) => {
+    const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
+    return groups.length ? [{ section, s, groups }] : []
+  })
+  const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
   function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
@@ -524,7 +561,7 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
     </div>}
     {mode && (publish.isError || !valid) && <Alert dark={dark} tone="error"
       title={publish.isError ? problem(publish.error) : t('layoutInvalid')} />}
-    <DragDropProvider sensors={sensors} onCollision={pointerCollisions} onDragMove={hover.onDragMove} onDragOver={hover.onDragOver}
+    <DragDropProvider sensors={sensors} onCollision={layoutCollisions} onDragMove={hover.onDragMove} onDragOver={hover.onDragOver}
       onDragStart={({ operation }) => setDragging(operation.source?.data.location)}
       onDragEnd={({ canceled, operation }, manager) => {
         setDragging(undefined)
@@ -532,7 +569,12 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
         const { source, target, activatorEvent } = operation
         if (!copy || canceled || !source) return
         if (source.data.position) {
-          const next = moveLayoutPosition(copy.layout, source.data.position, positionTarget(operation, manager), main)
+          const at = positionTarget(operation, manager)
+          if (at?.kind === 'section' && source.data.position.kind === 'section') {
+            reorderSections(source.data.position.index, at.index)
+            return
+          }
+          const next = moveLayoutPosition(copy.layout, source.data.position, at, main)
           if (next) apply(next, index)
           return
         }
@@ -584,19 +626,15 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
         commands={editing && copy && !selected?.service &&
           <LayoutTabMenu {...tabOptions} dark={dark} pinned={main} initial={selected?.index === firstTab} />}
         tabs={pages.map(({ id, name, service }) => service ? {
-          id, name, surface: true,
+          id, name, count: props.counts[service], surface: true,
           content: id === activeId && <div data-widget={id} className="min-w-0 p-1.25">
-            <Activity {...props} id={row.id} widget={service} onFilesDenied={denyFiles} />
+            <Activity {...props} id={row.id} widget={service} />
           </div>,
         } : {
           id, name,
           content: id === activeId && <>
-            {sections(tab).map((section, s) => {
-              const members = sectionGroups(tab, s)
-              const groups = members.filter(g => visibleWidget(tab.groups[g]))
-              const editSection = editing && !(main && index === 0 && s === 0) &&
-                members.some(g => !activityWidget(tab.groups[g].widget))
-              if (!groups.length) return null
+            {bodySections.map(({ section, s, groups }) => {
+              const editSection = editing && !(main && index === 0 && s === 0)
               const anchor = groups[0]
               // Only a table that owns the whole section can put its commands
               // beside the section disclosure. Shared sections keep local toolbars.
@@ -609,14 +647,14 @@ function CardSize(props: Props & { session: ReturnType<typeof useLayoutSession> 
               const title = section.hideTitle ? '' : layoutTitle(section, t) ||
                 (table && relation ? label(relation, schema.fields[relation]) : section.collapsed || empty ? fallback : '')
               const edit = editSection ? editHeading('section', anchor, title || fallback) : undefined
-              const heading = title || table ? { title, height: metrics.sectionHeight, edit,
+              const heading = title || table ? { title, color: section.color, height: metrics.sectionHeight, edit,
                 disclosure: disclosure(index + '.section.' + s, !section.collapsed, groups.some(g => revealWidget(tab.groups[g]))) } : undefined
               const content = <div className="grid min-w-0 grid-cols-1 items-start gap-1.25">
                 {groups.map(g => renderWidget(g, relation ? heading : undefined))}
                 {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
-              return <div key={s} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
-                {!heading && edit && <div className="absolute end-7 top-0 z-10 rounded bg-surface">{edit.menu}</div>}
+              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="group/layout-section relative min-w-0">
+                {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center rounded bg-surface">{edit.menu}</div>}
                 {heading && !table ? <CardSection {...heading} dark={dark}>{content}</CardSection> : content}
               </div>
             })}

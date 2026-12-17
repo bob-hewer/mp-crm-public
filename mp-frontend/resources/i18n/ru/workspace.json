@@ -290,6 +290,8 @@
   "crm.moveSection": "Переместить секцию на вкладку",
   "crm.sectionMenu": "Меню секции",
   "crm.widgetMenu": "Меню виджета",
+  "crm.moveCardSection": "Переместить секцию",
+  "crm.sectionColor": "Цвет",
   "crm.sectionName": "Название секции",
   "crm.expandedOnOpen": "Развернуто при открытии",
   "crm.addSection": "Добавить секцию",

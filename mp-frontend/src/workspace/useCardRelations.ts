@@ -33,7 +33,7 @@ export function useCardRelations(schema: Schema, live: LiveRecords) {
     last.current = live
     const reconnect = disconnected.current
     disconnected.current = false
-    if (!previous) return
+    if (!previous || previous.rows[0]?.id !== row.id) return
     const old = previous.rows[0]
     if (!reconnect && old === row && previous.relationCursors === live.relationCursors) return
 
@@ -42,6 +42,14 @@ export function useCardRelations(schema: Schema, live: LiveRecords) {
       // reuse that pending request, whose snapshot may predate the change.
       void client.cancelQueries({ ...filters, fetchStatus: 'fetching' })
       void client.invalidateQueries(filters)
+    }
+
+    // Counts and open activity panels share unversioned page keys. Refresh
+    // them on a new snapshot without dropping the previous display in flight.
+    if (reconnect || old.version !== row.version) {
+      refresh({ queryKey: ['crm', 'activity', 'records/' + schema.object + '/' + row.id + '/history'] })
+      refresh({ queryKey: ['crm', 'files', schema.object, row.id] })
+      refresh({ queryKey: ['crm', 'tasks', schema.object, row.id] })
     }
 
     const ids = new Set<string>()

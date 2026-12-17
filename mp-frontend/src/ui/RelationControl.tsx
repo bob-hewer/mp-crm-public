@@ -1,9 +1,10 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
-import { IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
+import { IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MemberChange } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
+import { ActionMenu } from './ActionMenu'
 import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar } from './ControlAvatar'
@@ -29,6 +30,7 @@ export type { RelationRecord, RelationValue } from './RelationPicker'
 type Options = FieldControl & Selection & {
   recordHref: (record: RelationRecord) => string | undefined
   palette?: RelationObject['palette']
+  recordAccent?: (record: RelationValue) => string | undefined
   readOnly?: boolean
 } & (
   | { allowCreate: boolean; renderCreate: CreateForm }
@@ -48,20 +50,22 @@ export type RelationTableSlot = (props: {
   remove?: (record: RelationRecord) => void
 }) => ReactNode
 
-export function RelationTableActions({ appearance, pick, create, addLabel, createLabel }: {
+export function RelationTableActions({ appearance, pick, create, attachLabel, createLabel, moreLabel }: {
   appearance: FieldControl['appearance']
   pick: () => void
   create?: { pending: boolean; open: () => void }
-  addLabel: string
+  attachLabel: string
   createLabel: string
+  moreLabel: string
 }) {
-  return <>
-    <Hint content={addLabel} trigger={
-      <ButtonControl appearance={appearance} iconOnly leading={<IconPlus />} label={addLabel} onClick={pick} />
-    } />
-    {create && <ButtonControl appearance={appearance} label={createLabel} onClick={create.open}
-      disabled={create.pending} className="data-disabled:opacity-100!" />}
-  </>
+  if (!create) return <ButtonControl appearance={appearance} leading={<IconLink />} label={attachLabel} onClick={pick} />
+  const segment = { ...appearance, variant: 'subtle' } as const
+  return <ControlGroup appearance={segment}>
+    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={create.open}
+      disabled={create.pending} className="data-disabled:opacity-100!" />
+    <ActionMenu appearance={segment} label={moreLabel}
+      items={[{ id: 'attach', label: attachLabel, icon: <IconLink />, onClick: pick }]} />
+  </ControlGroup>
 }
 
 type PickerCollection = Options & {
@@ -138,11 +142,13 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
 }) {
   const { appearance: { dark }, recordHref, disabled, polymorphic } = options
   const palette = polymorphic ? polymorphic.objects.find(item => item.key === value.object)?.palette : options.palette
-  const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
+  const accent = 'recordAccent' in options ? options.recordAccent?.(value) :
+    'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined
+  const tone = accent ? 'accent' : palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
   return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
-    accent={'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined}
+    accent={accent}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
       size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />

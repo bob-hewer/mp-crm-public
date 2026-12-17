@@ -26,7 +26,8 @@ export const activityTabs = ['tasks', 'files', 'history'] as const
 type Tab = {
   id: string
   name: string
-  count?: number
+  // Null reserves a digit while loading. An unavailable count has no badge.
+  count?: number | string | null
   content: ReactNode
   keepMounted?: boolean
   surface?: boolean
@@ -71,8 +72,8 @@ export function CardBody({ layout, dark, label, stages, tags, editor, children, 
     reveal={active} add={add} reserveAdd={reserveAdd}>
     {tabs.map(({ id, name, count }, index) => {
       const props = { value: id, name, active: active === id, actions: commands,
-        description: count === undefined ? undefined : String(count),
-        badge: count === undefined ? undefined : <span aria-hidden className="tabular-nums">{count}</span> }
+        description: count == null ? undefined : String(count),
+        badge: count === undefined ? undefined : <span aria-hidden className="min-w-[1ch] tabular-nums">{count}</span> }
       return moveTab ?
         <SortableViewTab key={id} {...props} index={index} moveTab={moveTab} /> :
         <ViewTab key={id} {...props} />

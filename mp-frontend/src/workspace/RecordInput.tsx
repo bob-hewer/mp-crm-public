@@ -29,7 +29,7 @@ export type RecordInputProps = {
   publishing?: (busy: boolean) => void
   hideLabel?: boolean
   relationView?: Placement['relationView']
-  relationSection?: { title: string; height: number; disclosure: SectionDisclosure; edit?: SectionEdit }
+  relationSection?: { title: string; color?: string; height: number; disclosure: SectionDisclosure; edit?: SectionEdit }
   tables?: Placement['tables']
   allowAdd?: boolean
   createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined

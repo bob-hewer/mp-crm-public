@@ -131,6 +131,8 @@
   "unlink": "Unlink",
   "relationLoadFailed": "Could not load the linked records.",
   "retryRelation": "Retry",
+  "attachRelation": "Attach",
+  "relationActions": "More relation actions",
   "addRelationHint": "Add a relation",
   "attachments": "Files",
   "largeDropArea": "Large drop area",

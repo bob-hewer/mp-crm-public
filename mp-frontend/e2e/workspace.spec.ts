@@ -822,6 +822,113 @@ test('publish tabs with admin controls and show the result on a card', async ({ 
   await expect(page.getByRole('tab', { name: 'Delivery' })).toBeVisible()
 })
 
+for (const source of ['table', 'pager']) test('paging waits for the new record and grants from the ' + source, async ({ page }) => {
+  const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const third = '28bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
+  const rows = [id, second, third].map((id, i) => ({ id, version: 1,
+    values: { name: ['First', 'Second', 'Third'][i], stage: 'new', tags: ['design'] } }))
+  const model = { ...schema, tagField: 'tags', fields: { ...fields,
+    stage: { ...fields.stage, update: true, settings: { ...fields.stage.settings, required: true } },
+    tags: { type: 'multi_enum', multiple: true, create: true, update: true, settings: { presentation: { list: false } },
+      attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] },
+  } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ label: 'Design', key: 'design', color: '#3100ef', active: true }],
+  } }))
+  let sendSnapshot!: () => void
+  let sendGrants!: () => void
+  let sendComments!: () => void
+  const comments = new Promise<void>(resolve => { sendComments = resolve })
+  const grants = new Promise<void>(resolve => { sendGrants = resolve })
+  await page.route('**/api/web/records/Order/' + second + '/comments', async route => {
+    await comments
+    await route.fulfill({ json: { items: [] } })
+  })
+  await page.route('**/api/web/records/Order/capabilities', async route => {
+    const ids: string[] = route.request().postDataJSON().ids
+    if (ids.length === 1 && ids[0] === second) await grants
+    await route.fulfill({ json: { revision: 'r', items: rows.filter(row => ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions: id === third ? ['read'] : actions })) } })
+  })
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      const items = rows.filter(row => !body.id || row.id === body.id)
+      const send = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+      if (body.id === second) sendSnapshot = send
+      else send()
+    })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.locator('[data-record-panel]')
+  const title = card.locator('[data-card-title] input, [data-card-title] textarea')
+  const discussion = card.locator('[data-card-block=comments]')
+  const more = card.locator('header button[aria-label="Record actions"]')
+  const required = card.locator('[data-placement=stage] [aria-hidden=true]').filter({ hasText: '*' })
+  const tags = card.locator('[data-card-tags]')
+  await expect(title).toHaveValue('First')
+  await expect(required).toBeVisible()
+  await expect(tags.getByText('Design')).toBeVisible()
+  await expect(more).toBeVisible()
+  await expect(discussion.getByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  const height = (await discussion.boundingBox())!.height
+  const next = card.getByRole('button', { name: 'Next record' })
+  // Assertions after a network response can miss a single intermediate
+  // paint. Observe the actual fields while the two sessions change over.
+  const monitor = await page.evaluateHandle(() => {
+    const missing = new Set<string>()
+    const watch = { done: false, missing }
+    function sample() {
+      const panel = document.querySelector('[data-record-panel]')
+      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[data-more-button]',
+        '[data-card-block=comments] form']) {
+        if (!panel?.querySelector(selector)?.getClientRects().length) missing.add(selector)
+      }
+      if (!panel?.querySelector('[data-placement=stage]')?.textContent?.includes('*')) missing.add('required')
+      if (!watch.done) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+    return watch
+  })
+  if (source === 'table') await page.getByRole('row', { name: /Second/ }).click()
+  else await next.click()
+  await expect.poll(() => !!sendSnapshot).toBe(true)
+  await expect(title).toHaveValue('First')
+  expect(await title.evaluate(node => !!node.closest('[inert]'))).toBe(true)
+  const pending = page.waitForRequest(request => request.url().endsWith('/capabilities') &&
+    request.postDataJSON().ids.join() === second)
+  sendSnapshot()
+  await pending
+  await expect(more).toBeVisible()
+  expect(await more.evaluate(node => !!node.closest('[inert]'))).toBe(true)
+  await expect(title).toHaveValue('First')
+  await expect(required).toBeVisible()
+  await expect(tags.getByText('Design')).toBeVisible()
+  sendGrants()
+  await expect(title).toHaveValue('Second')
+  await expect(required).toBeVisible()
+  await expect(tags.getByText('Design')).toBeVisible()
+  await expect(more).toBeVisible()
+  expect((await discussion.boundingBox())!.height).toEqual(height)
+  await expect(discussion.getByRole('textbox', { name: 'Record comment' })).toHaveCount(0)
+  sendComments()
+  await expect(discussion.getByRole('textbox', { name: 'Record comment' })).toBeVisible()
+  expect((await discussion.boundingBox())!.height).toEqual(height)
+  expect(await monitor.evaluate(watch => {
+    watch.done = true
+    return [...watch.missing]
+  })).toEqual([])
+  await next.click()
+  await expect(card.locator('[data-card-title]')).toContainText('Third')
+  await expect(more).toHaveCount(0)
+  await expect(title).toHaveCount(0)
+})
+
 test('edits an authorized field and sees the new version in the list', async ({ page }) => {
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -889,13 +996,64 @@ test('layout mode swaps two live fields and can discard the preview without a wr
   await expect(placements.first()).toHaveAttribute('data-placement', 'name')
 })
 
-test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page }) => {
+test('card tabs share visible task and file totals and show a lower bound while history has more pages', async ({ page }) => {
+  await useHeadline(page)
+  const calls = { tasks: 0, files: 0, history: 0 }
+  // StrictMode cancels the probe mount before its responses reach the card.
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname
+    if (path.endsWith('/tasks/query')) calls.tasks++
+    if (path.endsWith('/attachment-tree')) calls.files++
+    if (path.endsWith('/history')) calls.history++
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
+    { object: 'Task', navigation: true, label: 'Tasks', actions },
+  ] } }))
+  await page.route('**/api/web/tasks/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ scope: 'context', object: 'Order', id, includeTotal: true })
+    return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Call back' } }], total: 14, nextOffset: 1 } })
+  })
+  await page.route('**/api/web/records/Order/' + id + '/attachment-tree', route => {
+    expect(route.request().postDataJSON()).toEqual({ offset: 0, includeTotal: true })
+    return route.fulfill({ json: { maxDepth: 3, items: [{ kind: 'comments', field: '$comment' }], total: 0 } })
+  })
+  await page.route('**/api/web/records/Order/' + id + '/history*', route => {
+    const event = { at: '2026-03-20T08:30:00Z', action: 'update', before: { name: 'Old' }, after: { name: 'First' } }
+    return route.fulfill({ json: route.request().url().endsWith('?before=9') ?
+      { items: [{ ...event, eventId: 7 }] } : { items: [{ ...event, eventId: 9 }], nextBefore: 9 } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const tab = (name: string) => card.getByRole('tab', { name, exact: true })
+  await expect(tab('Tasks')).toHaveText('Tasks14')
+  await expect(tab('Files')).toHaveText('Files0')
+  await expect(tab('History')).toHaveText('History1+')
+  await expect(tab('History')).toHaveAccessibleDescription('1+')
+  await card.getByRole('button', { name: 'Expand', exact: true }).click()
+  await tab('Tasks').click()
+  await expect(card.getByRole('tabpanel', { name: 'Tasks' })).toContainText('Call back')
+  await tab('Files').click()
+  await expect(card.getByRole('treegrid', { name: 'Files' })).toBeVisible()
+  await tab('History').click()
+  const history = card.getByRole('tabpanel', { name: 'History' })
+  await history.getByRole('button', { name: 'More', exact: true }).click()
+  await expect(tab('History')).toHaveText('History2')
+  await tab('Main').click()
+  await expect(tab('History')).toHaveAccessibleDescription('2')
+  expect(calls).toEqual({ tasks: 1, files: 1, history: 2 })
+})
+
+test('dragging a card pill keeps its indicator on the selected tab after reordering', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark' }
   await useHeadline(page)
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', tasksEnabled: true, actions },
     { object: 'Task', navigation: true, label: 'Tasks', actions },
   ] } }))
-  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Order/' + id + '/attachment-tree', route =>
+    route.fulfill({ json: { maxDepth: 3, items: [], total: 0 } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
   await page.route('**/api/web/records/Order/' + id + '/history*', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
@@ -928,30 +1086,47 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
     await page.mouse.up()
     await checkActive(name)
   }
-  await expect(pills).toHaveText(['Main', 'Files', 'Tasks', 'History'])
+  await expect(pills).toHaveText(['Main', 'Files0', 'Tasks0', 'History0'])
   const width = (await page.getByTestId('work-area').boundingBox())!.width
   await expect.poll(async () => (await card.boundingBox())!.width).toBe(width)
   const before = await geometry()
   await editLayout(page)
   expect(await geometry()).toEqual(before)
+  const inactive = (await tab('Files').boundingBox())!
+  const other = (await tab('Tasks').boundingBox())!
+  await page.mouse.move(inactive.x + inactive.width / 2, inactive.y + inactive.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(other.x + other.width - 6, other.y + other.height / 2, { steps: 12 })
+  const moving = tabs.locator('[data-dnd-dragging]')
+  const fill = await tabs.evaluate(node => getComputedStyle(node).backgroundColor)
+  expect(fill).not.toBe('rgba(0, 0, 0, 0)')
+  expect(fill).not.toBe(await tabs.evaluate(node => getComputedStyle(node.parentElement!).backgroundColor))
+  await expect(moving).toHaveCSS('background-color', fill)
+  const radius = await tab('Files').evaluate(node => getComputedStyle(node).borderRadius)
+  expect(parseFloat(radius)).toBeGreaterThan(0)
+  await expect(moving).toHaveCSS('border-radius', radius)
+  await expect(tab('Main')).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await checkActive('Main')
   await card.getByRole('button', { name: 'Add tab or section' }).click()
   await page.getByRole('menuitem', { name: 'Add tab' }).click()
   await drag('New tab', 'Files')
-  await expect(pills).toHaveText(['Main', 'New tab', 'Files', 'Tasks', 'History'])
+  await expect(pills).toHaveText(['Main', 'New tab', 'Files0', 'Tasks0', 'History0'])
   await tab('Tasks').click()
   await drag('Tasks', 'New tab')
-  await expect(pills).toHaveText(['Main', 'Tasks', 'New tab', 'Files', 'History'])
+  await expect(pills).toHaveText(['Main', 'Tasks0', 'New tab', 'Files0', 'History0'])
   await tab('History').click()
   await checkActive('History')
   await tab('History').press('Shift+ArrowLeft')
-  await expect(pills).toHaveText(['Main', 'Tasks', 'New tab', 'History', 'Files'])
+  await expect(pills).toHaveText(['Main', 'Tasks0', 'New tab', 'History0', 'Files0'])
   await checkActive('History')
   const primary = card.locator('[data-card-block=main] [data-placement=name]')
   await expect(primary).toBeVisible()
   const position = await primary.boundingBox()
   await tab('Main').click()
   await drag('Main', 'New tab')
-  await expect(pills).toHaveText(['Tasks', 'New tab', 'Main', 'History', 'Files'])
+  await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'Files0'])
   expect(await primary.boundingBox()).toEqual(position)
   await tab('Main').hover()
   await tabs.getByRole('button', { name: 'Tab options' }).click()
@@ -964,7 +1139,7 @@ test('dragging a card pill keeps its indicator on the selected tab after reorder
   await finishLayout(page)
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(pills).toHaveText(['Tasks', 'New tab', 'Main', 'History', 'Files', 'New tab 2'])
+  await expect(pills).toHaveText(['Tasks0', 'New tab', 'Main', 'History0', 'Files0', 'New tab 2'])
   await checkActive('Tasks')
   await expect(primary).toBeVisible()
   await page.setViewportSize({ width: 360, height: 760 })
@@ -1027,9 +1202,9 @@ test('layout orders new sections and tabs while keeping the main block pinned', 
   const mainTab = tabs.getByRole('tab', { name: 'Main', exact: true })
   await mainTab.press('Shift+ArrowRight')
   await expect(mainTab).toBeFocused()
-  await expect(order).toHaveText(['History', 'Files', 'Main', 'New tab'])
+  await expect(order).toHaveText(['History0', 'Files0', 'Main', 'New tab'])
   const savedOrder = await order.allTextContents()
-  expect(savedOrder).toContain('Files')
+  expect(savedOrder).toContain('Files0')
   await finishLayout(page)
   await expect(order).toHaveText(savedOrder)
   await expect(add).toHaveCount(0)
@@ -1069,17 +1244,86 @@ test('a designated opening tab survives moving Main and removing a different cus
   await add()
   const extra = tabs.getByRole('tab', { name: 'New tab 2' })
   await extra.press('Shift+ArrowLeft')
-  await expect(order).toHaveText(['Files', 'History', 'New tab', 'New tab 2', 'Main'])
+  await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'New tab 2', 'Main'])
   await extra.hover()
   await options.click()
   await page.getByRole('menuitem', { name: 'Remove tab' }).click()
-  await expect(order).toHaveText(['Files', 'History', 'New tab', 'Main'])
+  await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'Main'])
   await finishLayout(page)
   await page.reload()
   await card.getByRole('button', { name: 'Expand' }).click()
-  await expect(order).toHaveText(['Files', 'History', 'New tab', 'Main'])
+  await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'Main'])
   await expect(opening).toHaveAttribute('aria-selected', 'true')
   await expect(card.locator('[data-card-block=main] [data-placement=name]')).toBeVisible()
+})
+
+test('dragging a whole section retains the fields, disclosure and color on its heading only', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark' }
+  const model = await useHeadline(page)
+  const base = { widget: 'fields', title: '', width: 'full', labelWidth: 160 }
+  let layout = { revision: 'r', version: 3, fields: ['name', 'stage'], content: [{
+    title: 'Details', sections: [{ title: 'Summary', columns: 1 }, { title: 'Lines', columns: 1 }],
+    groups: [{ ...base, style: 'tile', rows: [['stage']] },
+      { ...base, section: 1, style: 'linear', linearBlock: true, hideTitle: true, rows: [['name']] }],
+  }] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { schema: model, layout } })
+    layout = { ...route.request().postDataJSON(), version: 4 }
+    return route.fulfill({ json: layout })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  await editLayout(page)
+  const sections = card.locator('[data-layout-section]')
+  const first = sections.filter({ hasText: 'Summary' })
+  const lines = sections.filter({ hasText: 'Lines' })
+  const heading = first.locator('[data-section-heading]')
+  const shade = (node: Element) => getComputedStyle(node).backgroundColor
+  const initial = await heading.evaluate(shade)
+  const body = await first.locator('[data-widget]').evaluate(shade)
+  async function palette() {
+    await first.locator('[data-layout-menu=section]').click()
+    await page.getByRole('menuitem', { name: 'Color', exact: true }).hover()
+  }
+  await palette()
+  await expect(page.getByRole('menuitemradio', { name: 'No color' })).toBeChecked()
+  await page.getByRole('menuitemradio', { name: 'emerald' }).click()
+  const color = await heading.evaluate(shade)
+  expect(color).not.toBe(initial)
+  expect(await first.locator('[data-widget]').evaluate(shade)).toBe(body)
+  const grip = first.locator('[data-layout-position=section]')
+  await grip.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect(sections.first()).toContainText('Lines')
+  await page.keyboard.press('Escape')
+  await expect(sections.first()).toContainText('Summary')
+  await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
+  await first.locator('[aria-expanded=true]').first().click()
+  await expect(first.locator('[data-placement=stage]')).not.toBeVisible()
+  expect(await heading.evaluate(shade)).toBe(color)
+  const source = (await grip.boundingBox())!
+  const target = (await lines.boundingBox())!
+  await page.mouse.move(source.x + 8, source.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(source.x + 8, target.y + target.height - 4, { steps: 15 })
+  await expect(sections.first()).toContainText('Lines')
+  await expect(lines.locator('[data-placement=name]')).toBeVisible()
+  await page.mouse.up()
+  await expect(page.locator('[data-dnd-dropping], [data-dnd-placeholder]')).toHaveCount(0)
+  await expect(first).toHaveAttribute('data-layout-section', '1')
+  await expect(first.locator('[data-placement=stage]')).not.toBeVisible()
+  await expect(lines.locator('[data-placement=name]')).toBeVisible()
+  await finishLayout(page)
+  await page.reload()
+  await expect(card.locator('[data-layout-section]').first()).toContainText('Lines')
+  await expect(heading).toHaveCSS('background-color', color)
+  await expect(first.locator('[data-placement=stage]')).toBeVisible()
+  await editLayout(page)
+  await palette()
+  await page.getByRole('menuitemradio', { name: 'No color' }).click()
+  await expect(heading).toHaveCSS('background-color', initial)
+  await finishLayout(page, 'Cancel')
+  await expect(heading).toHaveCSS('background-color', color)
 })
 
 test('layout keeps linear fields full width with small editable labels and accessible hidden widget titles', async ({ page }) => {
@@ -3017,6 +3261,10 @@ test('layout fields travel through tiles, a linear widget and an empty main bloc
 test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page }) => {
   const model = await useHeadline(page)
   const owner = { ...model, fields: { ...model.fields, people: peopleField } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions },
+    { object: 'Person', navigation: false, color: '#16a34a', actions },
+  ] } }))
   const base = { widget: 'fields', title: '', width: 'full', labelWidth: 160 }
   let layout = { revision: 'r', version: 3, fields: ['name', 'people'], content: [{
     title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Contacts', columns: 1 }],
@@ -3055,6 +3303,9 @@ test('layout moves a multi-relation as tags and adds a main field without replac
   await page.keyboard.press('Enter')
   const tags = main.locator('[data-placement=people] .tag-frame')
   await expect(tags).toHaveText(['Anna', 'Restricted'])
+  await expect(tags.first()).toHaveCSS('--color-control-accent', '#16a34a')
+  const ink = await tags.first().evaluate(tag => getComputedStyle(tag).color)
+  await expect(tags.first().getByRole('link')).toHaveCSS('color', ink)
   await expect(source).toHaveCount(0)
   await expect(main.locator('[data-placement=people] [data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await main.locator('[data-placement=people]').hover()
@@ -3603,11 +3854,24 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await expect(card.getByRole('button', { name: 'Related records' })).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
   await expect(table.getByRole('button', { name: /Restricted/ })).toHaveCount(0)
-  await card.getByRole('button', { name: 'Expand People' }).click()
+  const expand = table.getByRole('button', { name: 'Expand People' })
+  await page.mouse.move(0, 0)
+  await expect(expand).toHaveCSS('opacity', '0')
+  await expand.focus()
+  await expect(expand).toHaveCSS('opacity', '1')
+  await expand.blur()
+  await table.getByText('Anna-42').hover()
+  await expect(expand).toHaveCSS('opacity', '1')
+  const corner = (await table.getByRole('columnheader').first().boundingBox())!
+  const button = (await expand.boundingBox())!
+  expect(button.x).toBeCloseTo(corner.x)
+  expect(button.y).toBeGreaterThanOrEqual(corner.y)
+  expect(button.y + button.height).toBeLessThanOrEqual(corner.y + corner.height)
+  await expand.click()
   const modal = page.getByRole('dialog', { name: 'People' })
   await expect(modal.getByText('Anna-42')).toBeVisible()
   await modal.getByRole('button', { name: 'Close', exact: true }).click()
-  await card.getByRole('button', { name: 'Add a relation' }).click()
+  await card.getByRole('button', { name: 'Attach', exact: true }).click()
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
@@ -3647,9 +3911,13 @@ test('expanded related views keep the saved membership and filter in Kanban and 
       }],
     }] },
   } }))
-  await liveCard(page, () => ({ id, version: 2, values: { name: 'First', stage: 'new', people: members } }))
-  const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
+  // The shared pipeline fixture describes v1. This membership belongs to v2.
   const membersOf = { object: 'Order', id, version: 2, field: 'people' }
+  await liveCard(page, () => ({ id, version: membersOf.version, values: { name: 'First', stage: 'new', people: members } }))
+  await page.route('**/api/web/records/Order/' + id + '/pipeline', route => route.fulfill({ json: {
+    field: 'stage', stage: 'new', kind: 'normal', version: membersOf.version, modelRevision: 'r', transitions: [], history: [],
+  } }))
+  const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
   const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
   await page.route('**/api/web/presentation/analytics', route => {
@@ -3915,11 +4183,13 @@ test('a to-many table respects the field restriction on creation independently o
   await page.goto('/crm/Order/record/' + id)
   const widget = page.locator('[data-widget=relations]')
   await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'Add a relation' })).toBeVisible()
+  await expect(widget.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
+  await expect(widget.getByRole('button', { name: 'More relation actions' })).toHaveCount(0)
   await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
 })
 
-test('adds a to-many table and creates a linked record with the version of the open card', async ({ page }) => {
+test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark' }
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
@@ -3928,6 +4198,10 @@ test('adds a to-many table and creates a linked record with the version of the o
     ...schema, object: 'Person', fields: { name: { ...fields.name, update: false } },
   } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Person/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ source: { object: 'Order', id }, candidateField: 'people' })
+    return route.fulfill({ json: { items: [] } })
+  })
   const row = { id, version: 1, values: { name: 'First', stage: 'new', people: [] as object[] } }
   const publish = await liveCard(page, () => row)
   await page.route('**/api/web/records/Order/' + id, route => {
@@ -3950,8 +4224,20 @@ test('adds a to-many table and creates a linked record with the version of the o
   const modal = page.getByRole('dialog')
   await expect(modal).toHaveAccessibleName('Add relation')
   await modal.getByRole('button', { name: 'People' }).click()
-  await expect(section.getByRole('table', { name: 'People' })).toBeVisible()
-  await expect(section.locator('[data-placement-handle], [data-layout-position]')).toHaveCount(0)
+  const embedded = section.getByRole('table', { name: 'People' })
+  await expect(embedded).toBeVisible()
+  const heading = section.getByRole('heading', { name: 'People' })
+  await expect(heading.getByText('0', { exact: true })).toBeVisible()
+  const corners = () => embedded.evaluate(element => {
+    const wrapper = element.closest('[data-related-table]')!
+    const style = getComputedStyle(wrapper)
+    return [style.borderBottomLeftRadius, style.borderBottomRightRadius, style.overflow]
+  })
+  const edited = await corners()
+  expect(edited[0]).not.toBe('0px')
+  expect(edited[0]).toBe(edited[1])
+  expect(edited[2]).toBe('clip')
+  await expect(section.locator('[data-placement-handle], [data-layout-position]:not([data-layout-position=section])')).toHaveCount(0)
   await expect(section.locator('[data-layout-menu=section]')).toHaveCount(1)
   await expect(section.locator('.tabler-icon-settings')).toHaveCount(0)
   await section.locator('[data-placement=people]').hover()
@@ -3974,6 +4260,31 @@ test('adds a to-many table and creates a linked record with the version of the o
   await finishLayout(page)
   const table = card.getByRole('table', { name: 'People' })
   await expect(table).toBeVisible()
+  expect(await corners()).toEqual(edited)
+  const toggle = heading.getByRole('button', { name: 'People', exact: true })
+  await toggle.click()
+  await expect(table).toBeHidden()
+  await expect(heading.getByText('0', { exact: true })).toBeVisible()
+  await toggle.click()
+  await expect(table).toBeVisible()
+  const split = section.locator('[data-control-group]').filter({ has: page.getByRole('button', { name: 'Create', exact: true }) })
+  const more = split.getByRole('button', { name: 'More relation actions' })
+  await toggle.blur()
+  await page.mouse.move(0, 0)
+  await expect.poll(() => split.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+  const create = split.getByRole('button', { name: 'Create', exact: true })
+  await expect(create).toHaveCSS('opacity', '1')
+  await expect(more).toHaveCSS('opacity', '1')
+  const createRect = (await create.boundingBox())!
+  const moreRect = (await more.boundingBox())!
+  expect(createRect.height).toBe(moreRect.height)
+  expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Attach' }).click()
+  const attach = page.getByRole('dialog', { name: 'People' })
+  await expect(attach).toBeVisible()
+  await attach.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(attach).toHaveCount(0)
   const before = await table.boundingBox()
   await editLayout(page)
   await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()

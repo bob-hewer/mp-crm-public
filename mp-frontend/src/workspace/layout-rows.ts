@@ -21,21 +21,31 @@ export function isTileRow(group: LayoutGroup) {
     !Object.values(group.settings ?? {}).some(option => option.relationView === 'table')
 }
 
-export function prepareLayout(layout: Layout, main: boolean) {
+export function prepareLayout(layout: Layout, main: boolean, schema?: Schema) {
   const draft = structuredClone(layout)
   draft.forEach((page, tab) => {
     page.groups = page.groups.flatMap((group, i) => {
-      // Earlier relation tables could be switched back to a list or tags.
-      // In either case the resulting field is now an ordinary movable tile.
-      if (group.widget === 'relations' && group.hideTitle && !group.title && !group.titleKey &&
-        group.rows.length === 1 && group.rows[0].length === 1) {
-        const name = group.rows[0][0]
-        const view = group.settings?.[name]?.relationView
-        if (view === 'tags' || view === 'rows') {
-          group.widget = 'fields'
-          group.style = 'tile'
-          delete group.hideTitle
-        }
+      // A single collection under its own section title has no inner
+      // disclosure. Give it ordinary tile ownership as well, so the section
+      // picker and field menu address the same placement.
+      const name = group.rows[0]?.[0]
+      const relation = schema?.fields[name]?.relation
+      const view = group.settings?.[name]?.relationView
+      const single = group.rows.length === 1 && group.rows[0].length === 1
+      const section = page.sections?.[group.section ?? 0]
+      const collection = relation === 'many' || relation === 'parents' || view === 'tags' || view === 'rows'
+      if (single && collection && view !== 'table' && !group.linearBlock && !(main && !tab && !i) &&
+        (group.widget === 'relations' || group.widget === 'fields') &&
+        (group.hideTitle && !group.title && !group.titleKey ||
+          section && (section.title || section.titleKey) && !section.hideTitle && sectionGroups(page, group.section ?? 0).length === 1)) {
+        if (group.widget === 'relations' && !view) setPlacement(group, name, { ...group.settings?.[name], relationView: 'rows' })
+        group.widget = 'fields'
+        group.style = 'tile'
+        group.width = 'full'
+        group.title = ''
+        delete group.titleKey
+        delete group.collapsed
+        delete group.hideTitle
       }
       group.rows = group.rows.filter(row => row.length)
       if (main && tab === 0 && i === 0 || !isTileRow(group) || group.rows.length < 2) return [group]

@@ -29,7 +29,7 @@ const features = tableFeatures({
 export type RecordColumns<T extends object> = TableOptions<typeof features, T>['columns']
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
-export type RowActions<T> = { label: string; render: (row: T, page: T[]) => ReactNode }
+export type RowActions<T> = { label: string; header?: ReactNode; render: (row: T, page: T[]) => ReactNode }
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
   return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
@@ -241,7 +241,9 @@ export function RecordTable<T extends object>({
                 <div className={pickClass}>{selectAll?.(data, virtual?.total ?? view.total)}</div>
               </th>}
               {!depth && rowActions && <th scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
-                className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }} />}
+                className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }}>
+                {rowActions.header}
+              </th>}
               {(view.columns ?? group.headers.map((_, i) => i)).map((slot, position) => {
                 if (typeof slot !== 'number') return <th key={'gap-' + position} aria-hidden style={{ width: slot.gap }} />
                 const header = group.headers[slot]
