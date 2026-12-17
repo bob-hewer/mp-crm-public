@@ -77,7 +77,12 @@ it('keeps row removal and the picker beside separate card controls and groups th
 it('keeps link and create distinct in the single heading of a related table', async () => {
   const user = userEvent.setup()
   render(<RelationSamples table locale="en" dark={false} showTypes={false} disabled={false} t={key => key} />)
-  const heading = screen.getByRole('heading', { name: 'relation_many 2' })
+  await user.click(screen.getByRole('button', { name: 'expandRelation relation_many' }))
+  const expanded = within(await screen.findByRole('dialog', { name: 'relation_many' }))
+  expect(expanded.getByRole('table', { name: 'relation_many' })).toBeVisible()
+  expect(expanded.queryByRole('button', { name: 'expandRelation relation_many' })).toBeNull()
+  await user.click(expanded.getByRole('button', { name: 'close' }))
+  const heading = await screen.findByRole('heading', { name: 'relation_many 2' })
   const toolbar = within(heading.parentElement!)
   const table = within(screen.getByRole('table', { name: 'relation_many' }))
   expect(within(heading).getByText('2')).toBeVisible()

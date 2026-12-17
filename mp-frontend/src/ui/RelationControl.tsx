@@ -1,6 +1,6 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
-import { IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MemberChange } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
@@ -49,6 +49,19 @@ export type RelationTableSlot = (props: {
   pick?: () => void
   remove?: (record: RelationRecord) => void
 }) => ReactNode
+
+// Only the button sits above the section's stretched disclosure target.
+// The count and unused space in the heading still toggle the section.
+export function RelationTableCount({ count, dark, expandLabel, disabled, onExpand }: {
+  count: ReactNode; dark: boolean; expandLabel: string; disabled?: boolean; onExpand: () => void
+}) {
+  return <span className="flex items-center gap-1">
+    <span>{count}</span>
+    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm', tone: 'content' }}
+      iconOnly leading={<IconArrowsMaximize className="text-content" />} className="relative shrink-0"
+      label={expandLabel} disabled={disabled} onClick={onExpand} />
+  </span>
+}
 
 export function RelationTableActions({ appearance, pick, create, attachLabel, createLabel, moreLabel }: {
   appearance: FieldControl['appearance']

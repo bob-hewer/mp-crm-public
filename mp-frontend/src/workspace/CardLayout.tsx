@@ -731,7 +731,7 @@ export function CardLayout(props: Props) {
                 {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
               return <div key={anchor} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
-                {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center rounded bg-surface">{edit.menu}</div>}
+                {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center">{edit.menu}</div>}
                 {!heading && menu && <div className="flex justify-end">{menu}</div>}
                 {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
               </div>

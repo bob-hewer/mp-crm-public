@@ -2,7 +2,7 @@ import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
-import { IconArrowsMaximize, IconUnlink, IconX } from '@tabler/icons-react'
+import { IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
@@ -12,7 +12,7 @@ import { RelationObjectSelect } from '../ui/RelationObjects'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import {
-  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions,
+  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions, RelationTableCount,
   type RelationRecord, type RelationTableSlot, type RelationValue,
 } from '../ui/RelationControl'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -381,9 +381,11 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   }
   const section = !expanded && props.relationSection?.title ? props.relationSection : undefined
   const count = view.pending ? '…' : view.count
+  const counter = expanded ? count : <RelationTableCount count={count} dark={dark}
+    expandLabel={t('expandRelation') + ' ' + control.label} disabled={edit.active} onExpand={() => expand(true)} />
   const heading = <div className="flex min-w-0 flex-wrap items-center gap-1 pe-1.25">
     {!section && (expanded || !props.hideLabel) && <strong data-field-caption="" className="relative truncate">{control.label}</strong>}
-    {!section && <span className="me-auto text-sm text-muted">{showTable && count}</span>}
+    {!section && <span className="me-auto text-sm text-muted">{showTable && counter}</span>}
     {!expanded && !section && props.relationSection?.edit?.menu}
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
@@ -419,7 +421,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>{expandedView()}</Suspense>
     </div>}
-    {showTable && <div data-related-table="" className="group/related min-w-0 overflow-clip rounded-b-lg">
+    {showTable && <div data-related-table="" className="min-w-0 overflow-clip rounded-b-lg">
       <RecordTable label={control.label} emptyLabel={view.pending ? <ShellLoading>{t('loading')}</ShellLoading> : t('empty')} data={data} columns={columns}
         sort={view.sort} onSortChange={view.orderBy}
         footer={summary.footer}
@@ -443,12 +445,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
             else choose(key)
           } else onOpen?.(key, member.id)
         } : undefined}
-        rowActions={!expanded || !edit.active && remove ? {
+        rowActions={remove ? {
           label: t('relationActions'),
-          header: !expanded && <ButtonControl appearance={action} iconOnly leading={<IconArrowsMaximize />}
-            className="absolute start-0 top-1/2 -translate-y-1/2 [@media(hover:hover)]:opacity-0 group-hover/related:opacity-100 focus-visible:opacity-100"
-            disabled={edit.active} label={t('expandRelation') + ' ' + control.label} onClick={() => expand(true)} />,
-          render: ({ member }) => !edit.active && remove && member.id && member.canOpen &&
+          render: ({ member }) => !edit.active && member.id && member.canOpen &&
             <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
               onClick={() => remove(member)} />,
         } : undefined} />
@@ -459,5 +458,5 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   </Modal>
   const panel = <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
   return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}
-    dark={dark} count={count} actions={heading}>{panel}</CardSection> : panel
+    dark={dark} count={counter} actions={heading}>{panel}</CardSection> : panel
 }

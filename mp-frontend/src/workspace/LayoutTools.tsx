@@ -287,7 +287,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
   }, [])
 
   return <>
-    <div ref={anchor} className={'absolute end-2 z-10 rounded bg-surface opacity-0 pointer-events-none ' +
+    <div ref={anchor} className={'absolute end-2 z-10 opacity-0 pointer-events-none ' +
       'group-hover/placement:pointer-events-auto group-hover/placement:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 ' +
       'has-[[data-popup-open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 ' +
       (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>

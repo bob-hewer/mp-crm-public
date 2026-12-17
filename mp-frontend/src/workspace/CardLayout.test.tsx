@@ -1268,8 +1268,9 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
       expect(toolbar.getByRole('button', { name: 'Create' })).toBe(create)
       expect(within(heading).getByText('1')).toBeVisible()
       expect(toolbar.getByRole('button', { name: 'More relation actions' })).toBeVisible()
-      expect(toolbar.queryByRole('button', { name: 'Expand tracks' })).toBeNull()
-      expect(screen.getByRole('button', { name: 'Expand tracks' }).closest('th')).not.toBeNull()
+      const expand = within(heading).getByRole('button', { name: 'Expand tracks' })
+      expect(expand.previousElementSibling).toBe(within(heading).getByText('1'))
+      expect(screen.getAllByRole('button', { name: 'Expand tracks' })).toEqual([expand])
       expect(screen.queryByText('tracks')).toBeNull()
     } else {
       expect(screen.getByText('tracks')).toBeVisible()
