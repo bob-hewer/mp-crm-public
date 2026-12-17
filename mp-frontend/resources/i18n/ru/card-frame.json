@@ -17,6 +17,7 @@
   "cancelRecord": "Отменить изменения",
   "info": "Сведения о записи",
   "comments": "Комментарии",
+  "emptyComments": "Комментариев пока нет",
   "newComment": "Комментарий к записи",
   "commentHint": "+ Комментарий",
   "commentLink": "Ссылка",

@@ -24,7 +24,7 @@ const panelMotion = `h-(--collapsible-panel-height) data-starting-style:h-0 data
 const threadPanel = 'flex min-h-0 grow flex-col *:grow data-starting-style:*:shrink-0'
 
 export function CardSection({ title, children, height, color, dark, expanded, thread, disclosure, actions, count, edit }: {
-  title: string; children: ReactNode; height?: number; color?: string; dark: boolean; expanded?: boolean; thread?: boolean
+  title: string; children: ReactNode; height?: number; color?: string; dark: boolean; expanded?: boolean; thread?: 'column' | 'dock'
   disclosure?: SectionDisclosure
   actions?: ReactNode
   count?: ReactNode
@@ -39,14 +39,19 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
     ${textClasses(sectionHeading)} font-bold! leading-normal! text-content!`
   const minHeight = height ?? 'var(--spacing-control-sm)'
-  const animate = disclosure || thread
+  const standalone = thread === 'column'
+  const open = standalone || disclosure?.open
+  const animate = !standalone && (disclosure || thread)
   const arrow = 'group-aria-expanded/section:rotate-90' +
     (animate ? ' motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out' : '')
   const counter = count != null && <span className="shrink-0 text-sm font-normal text-muted tabular-nums">{count}</span>
   const caption = <button type="button" aria-description={edit?.move?.label}
     className={'block max-w-full text-start ' + (edit?.move ? 'before:absolute before:inset-0' : 'cursor-text')}
     onClick={() => change(title)}>{title}</button>
-  const heading = edit ? (
+  const heading = standalone ? (
+    <h3 className={`flex items-center bg-surface px-3 ${textClasses(sectionHeading)}`}
+      style={{ minHeight }}>{title}</h3>
+  ) : edit ? (
     <div className={width + ' relative'}>
       <div className={frame.className + ' ' + classes} style={{ ...frame.style, minHeight }}>
         <Collapsible.Trigger aria-label={title} className={'group/section flex cursor-pointer ' + iconClass('xs')}>
@@ -88,15 +93,16 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   )
   return (
     <Collapsible.Root render={<section />} defaultOpen={disclosure ? undefined : expanded}
-      open={disclosure?.open} onOpenChange={disclosure?.change}
-      className={thread ? 'flex max-h-full min-h-0 flex-col' : undefined}>
+      open={open} onOpenChange={disclosure?.change}
+      aria-label={standalone ? title : undefined} data-thread={thread}
+      className={thread ? 'group/thread flex max-h-full min-h-0 flex-col' : undefined}>
       <div data-section-heading="" className={(actions ? 'flex min-w-0 flex-wrap items-center gap-1 ' : '') +
-        (disclosure?.open === false ? 'rounded-lg' : 'rounded-t-lg')}
+        (open === false ? 'rounded-lg' : 'rounded-t-lg')}
         style={accent ? { backgroundColor: 'color-mix(in srgb, ' + accent + ' 18%, var(--color-surface))' } : undefined}>
         {heading}
-        {disclosure?.open !== false && actions}
+        {open !== false && actions}
       </div>
-      <Collapsible.Panel keepMounted className={(thread ? threadPanel + ' ' : '') + (animate ? panelMotion : '')}>
+      <Collapsible.Panel keepMounted className={(thread ? threadPanel + ' ' : '') + (standalone ? 'bg-elevated' : animate ? panelMotion : '')}>
         {children}
       </Collapsible.Panel>
     </Collapsible.Root>

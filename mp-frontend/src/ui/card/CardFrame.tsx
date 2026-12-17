@@ -40,7 +40,9 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   const panel = useRef<HTMLElement>(null)
   const [available, setAvailable] = useState(window.innerWidth)
   const [limit, setLimit] = useState<CardColumns>(3)
-  const [drag, setDrag] = useState<{ pointer: number; snap?: number }>()
+  const [gesture, setGesture] = useState<{ pointer: number; snap?: number } | 'settling'>()
+  const drag = gesture === 'settling' ? undefined : gesture
+  const snapAnimation = useRef<Animation | null>(null)
   const { modal } = layout
   useLayoutEffect(() => {
     // A docked card shares the work area with the sidebar. A dialog is
@@ -61,22 +63,40 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   // A centred dialog grows equally on both sides. Measure the 50 px zone
   // at the dragged edge and keep the raw pointer independent of the frame.
   const scale = modal ? 0.5 : 1
+  function animateEdge() {
+    const element = panel.current
+    if (!element || reduced) return
+    // On a reversal start at the painted edge. The implicit end keyframe
+    // tracks the live width as the pointer continues moving.
+    const start = getComputedStyle(element).width
+    snapAnimation.current?.cancel()
+    snapAnimation.current = element.animate([{ offset: 0, width: start }], {
+      duration: 150, easing: 'ease-out',
+    })
+  }
   function resize(pointer: number) {
     const target = cardPanelWidth(layout, nearestColumns(layout, pointer, maximum))
     const inside = (value: number) => Math.abs(value - target) * scale <= snapDistance
     // Follow the pointer immediately on pickup. Only latch on entering a
     // zone, then hold until the pointer leaves it in either direction.
     const snap = inside(pointer) && (drag?.snap === target || !inside(drag?.pointer ?? width)) ? target : undefined
-    if (snap !== drag?.snap && panel.current && !reduced) {
-      // The implicit end keyframe follows the live width, including when
-      // the user keeps dragging as the edge disengages.
-      panel.current.animate([{ offset: 0, width: getComputedStyle(panel.current).width }], {
-        duration: 150, easing: 'ease-out',
-      })
-    }
-    setDrag({ pointer, snap })
+    if (snap !== drag?.snap) animateEdge()
+    setGesture({ pointer, snap })
   }
-  const columns = fittingColumns(layout, width, maximum)
+  function release(pointer: number) {
+    const nearest = nearestColumns(layout, pointer, maximum)
+    if (nearest !== resting) size.select(nearest)
+    if (width !== cardPanelWidth(layout, nearest)) animateEdge()
+    const animation = snapAnimation.current
+    if (animation?.playState !== 'running') return setGesture(undefined)
+    setGesture('settling')
+    animation.onfinish = () => {
+      if (snapAnimation.current === animation) setGesture(undefined)
+    }
+  }
+  // Keep the current arrangement through the first few pixels of a pull
+  // back from a stop, just as when crossing it in a continuous gesture.
+  const columns = fittingColumns(layout, drag ? width + snapDistance / scale : width, maximum)
   const controls = useMemo(() => ({
     setLimit, defaultSize,
     toggle: maximum === 1 ? undefined : () => size.select(columns > 1 ? 1 : size.last ?? maximum),
@@ -94,23 +114,24 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   }
   const compact = !modal && !size.expanded && !reduced
   const offscreen = { marginInlineEnd: -width }
-  // The frame interpolates while the newly exposed columns stay at their target width.
+  // During a gesture the grid fills the actual frame on every animation
+  // frame. Button toggles reveal fixed-width columns without reflow.
   const contentWidth = Math.max(0, width - panelInset)
   const frameStyle = {
     ...(modal ? { width: contentWidth, height: layout.modalHeight - 10 } : { width, paddingInline: workspaceSideInset }),
-    '--card-content-width': contentWidth + 'px',
+    '--card-content-width': gesture ? '100%' : contentWidth + 'px',
   }
-  const transition = drag ? '' : 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out'
+  const transition = gesture ? '' : 'motion-safe:transition-[width,height] motion-safe:duration-200 motion-safe:ease-out'
   return (
     <Resizable axis="x" width={drag?.pointer ?? width} height={0} minConstraints={[minWidth, 0]}
       maxConstraints={[maxWidth, 0]} resizeHandles={['w']} transformScale={scale}
-      onResizeStart={() => setDrag({ pointer: width })}
-      onResize={(_, { size }) => resize(size.width)}
-      onResizeStop={(_, { size: final }) => {
-        setDrag(undefined)
-        const nearest = nearestColumns(layout, final.width, maximum)
-        if (nearest !== resting) size.select(nearest)
+      onResizeStart={() => {
+        snapAnimation.current?.cancel()
+        snapAnimation.current = null
+        setGesture({ pointer: width })
       }}
+      onResize={(_, { size }) => resize(size.width)}
+      onResizeStop={(_, { size }) => release(size.width)}
       handle={<div role="separator" aria-controls={panelId} aria-label={resizeLabel} aria-orientation="vertical"
         aria-valuenow={columns} aria-valuemin={1} aria-valuemax={maximum} aria-disabled={maximum === 1}
         tabIndex={maximum > 1 ? 0 : -1} onKeyDown={keyboard} onDoubleClick={() => size.select(1)}

@@ -395,31 +395,116 @@ test('the card snaps smoothly within 50 pixels while the pointer is held', async
 
   // Hold the pointer still just inside the boundary. The last 50 px come from the animation.
   const frames = await panel.evaluateHandle(element => {
-    const widths: number[] = []
+    const canvas = element.querySelector('[data-card-canvas]')!
+    const comments = element.querySelector('[data-card-block=comments]')!
+    const motion = { attracted: false, maxGap: 0, running: true }
     function sample() {
       const width = element.getBoundingClientRect().width
-      widths.push(width)
-      if (width < 1305) requestAnimationFrame(sample)
+      if (width > 1255 && width < 1305) motion.attracted = true
+      const gap = canvas.getBoundingClientRect().right - comments.getBoundingClientRect().right
+      motion.maxGap = Math.max(motion.maxGap, Math.abs(gap))
+      if (motion.running) requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
-    return widths
+    return motion
   })
   await drag(1255)
   await expectColumns(panel, 2)
-  expect((await frames.jsonValue()).some(width => width > 1255 && width < 1305)).toBe(true)
-  await frames.dispose()
+  expect((await frames.jsonValue()).attracted).toBe(true)
   await drag(1345)
   await expectColumns(panel, 2)
   await drag(1500)
   await expect(panel).toHaveCSS('width', '1500px')
   await drag(1900)
   await expectColumns(panel, 3)
+  await drag(1899)
+  await expect(panel).toHaveCSS('width', '1899px')
+  await drag(1356)
+  await expect(panel).toHaveCSS('width', '1356px')
   await drag(1355)
   await expectColumns(panel, 2)
+  // Cross the boundary in both directions before the previous pull finishes.
+  await drag(1254)
+  await drag(1257)
+  await drag(1254)
+  await expect(panel).toHaveCSS('width', '1254px')
+  await drag(711)
+  await expect(panel).toHaveCSS('width', '711px')
   await drag(710)
   await expectColumns(panel, 1)
+  // Releasing between stops must keep the same right edge through the final animation.
+  await drag(900)
+  await expect(panel).toHaveCSS('width', '900px')
   await page.mouse.up()
   await expectColumns(panel, 1)
+  expect(await frames.evaluate(motion => {
+    motion.running = false
+    return motion.maxGap
+  })).toBeLessThan(1)
+  await frames.dispose()
+})
+
+test('a dedicated comment column keeps the composer below the thread until the list scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 2520, height: 900 })
+  const items: { id: string; text: string; createdAt: string }[] = []
+  await page.route('**/api/web/records/Order/' + id + '/comments', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items } })
+    const message = { ...route.request().postDataJSON(), createdAt: '2026-03-20T08:30:00Z' }
+    items.unshift(message)
+    return route.fulfill({ status: 201, json: message })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.locator('[data-record-panel]')
+  const thread = panel.locator('[data-card-block=comments]')
+  const toggle = thread.getByRole('button', { name: 'Comments', exact: true })
+  const editor = thread.getByRole('textbox', { name: 'Record comment' })
+  await expect(editor).toBeVisible()
+  await toggle.click()
+  await expect(editor).toBeHidden()
+  await panel.getByRole('button', { name: 'Expand', exact: true }).click()
+  await expectColumns(panel, 3)
+  await expect(toggle).toHaveCount(0)
+  const heading = thread.getByRole('heading', { name: 'Comments', exact: true })
+  await expect(heading).toBeVisible()
+  const surface = await thread.evaluate(element => getComputedStyle(element).backgroundColor)
+  await expect(heading).toHaveCSS('background-color', surface)
+  await expect(thread.locator('[data-thread=column] > [data-open]')).not.toHaveCSS('background-color', surface)
+  const empty = thread.getByText('No comments yet')
+  const form = thread.locator('form')
+  const articles = thread.getByRole('article')
+  async function checkGap(last: Locator) {
+    const box = (await last.boundingBox())!
+    const input = (await form.boundingBox())!
+    expect(input.y - (box.y + box.height)).toBeCloseTo(4, 0)
+    return input.y
+  }
+  await expect(empty).toBeVisible()
+  await expect(empty).toHaveCSS('width', '192px')
+  await expect(empty).toHaveCSS('height', '192px')
+  await checkGap(empty)
+  async function post(text: string, count: number) {
+    await editor.fill(text)
+    await editor.press('Enter')
+    await expect(articles).toHaveCount(count)
+  }
+  await post('First comment', 1)
+  await expect(empty).toBeHidden()
+  const first = await checkGap(articles.last())
+  await post('Second comment', 2)
+  expect(await checkGap(articles.last())).toBeGreaterThan(first)
+  await post('Long comment '.repeat(500), 3)
+  await expect(articles.first()).not.toBeInViewport()
+  await expect(form).toBeInViewport({ ratio: 1 })
+  const bottom = (await thread.boundingBox())!
+  const input = (await form.boundingBox())!
+  expect(bottom.y + bottom.height - input.y - input.height).toBeCloseTo(8, 0)
+  await articles.first().scrollIntoViewIfNeeded()
+  await expect(articles.first()).toBeInViewport()
+  expect((await form.boundingBox())!.y).toBe(input.y)
+  await panel.getByRole('button', { name: 'Collapse', exact: true }).click()
+  await expectColumns(panel, 1)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(editor).toBeHidden()
 })
 
 test('the card snaps across three widths and remembers the chosen columns without losing the discussion draft', async ({ page }) => {
@@ -458,6 +543,13 @@ test('the card snaps across three widths and remembers the chosen columns withou
     const handle = (await edge.boundingBox())!
     await page.mouse.move(handle.x + 4, handle.y + 120)
     await page.mouse.down()
+    const startWidth = (await panel.boundingBox())!.width
+    if (startWidth > width) {
+      const current = await panel.getAttribute('data-card-columns')
+      await page.mouse.move(handle.x + 24, handle.y + 120)
+      await expect(panel).toHaveCSS('width', startWidth - 20 + 'px')
+      await expect(panel).toHaveAttribute('data-card-columns', current!)
+    }
     await page.mouse.move(right - width, handle.y + 120, { steps: 15 })
     await expect(panel).toHaveAttribute('data-card-columns', String(columns))
     await expect(columns === 1 ? expand : collapse).toBeVisible()

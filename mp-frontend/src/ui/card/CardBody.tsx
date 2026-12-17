@@ -1,7 +1,7 @@
 import { Collapsible } from '@base-ui/react/collapsible'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconChevronRight } from '@tabler/icons-react'
-import { useRef, type CSSProperties, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { defaultAppearance } from '../control-appearance'
 import { useDescriptionScroll } from './useDescriptionScroll'
@@ -69,6 +69,10 @@ export function CardBody({ layout, dark, locale, label, titleSlot, stages, tags,
   const columns = useCardColumns(hasTabs && comments ? 3 : hasTabs || comments ? 2 : 1)
   const split = columns > 1
   const threadBelowTabs = columns === 2 && hasTabs && !!comments
+  const threadColumn = split && !threadBelowTabs
+  // The preview has no saved disclosure. Remember its dock choice too,
+  // independently of the always-open discussion in a separate column.
+  const [commentsOpen, setCommentsOpen] = useState(true)
   const docked = !!comments && layout.commentsBottom
   const body = useRef<HTMLDivElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
@@ -98,7 +102,7 @@ export function CardBody({ layout, dark, locale, label, titleSlot, stages, tags,
   // height as the dock. A dedicated column fills the entire grid instead.
   const scroll = docked ? 'min-h-0 flex-1 overflow-y-auto' : 'shrink-0'
   const thread = threadBelowTabs ? '@container max-h-[60cqh]'
-    : split ? '@container max-h-full min-h-0 self-start has-[>section[data-open]]:h-full *:h-full'
+    : threadColumn ? '@container min-h-0 *:h-full'
     : docked ? 'mt-auto shrink-0 max-h-3/5' : 'shrink-0'
   const column = '@container min-h-0 min-w-0 overflow-y-auto'
   return (
@@ -143,7 +147,8 @@ export function CardBody({ layout, dark, locale, label, titleSlot, stages, tags,
         </div>
         {comments && <div data-card-block="comments" className={`relative min-w-0 overflow-clip rounded-lg bg-surface ${thread}`}
           style={threadPlacement}>
-          <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} expanded thread disclosure={commentsDisclosure}>
+          <CardSection dark={dark} height={layout.sectionHeight} title={commentsLabel} thread={threadColumn ? 'column' : 'dock'}
+            disclosure={commentsDisclosure ?? { open: commentsOpen, change: setCommentsOpen }}>
             {comments}
           </CardSection>
         </div>}

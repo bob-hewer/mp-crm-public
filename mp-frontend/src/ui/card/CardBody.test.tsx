@@ -52,6 +52,16 @@ it('keeps fields and drafts mounted and scrolls the description independently of
     expect(scroll).toHaveAttribute('data-scroll-group-y')
     expect(scroll?.contains(tabs)).toBe(columns === 1)
   }
+  await userEvent.click(screen.getByRole('button', { name: 'Comments' }))
+  expect(message).not.toBeVisible()
+  rerender(card(3))
+  expect(screen.queryByRole('button', { name: 'Comments' })).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Comments' })).toContainElement(message)
+  expect(message).toBeVisible()
+  expect(message).toHaveValue('Draft')
+  rerender(card(2))
+  expect(screen.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'false')
+  expect(message).not.toBeVisible()
 })
 
 it('limits columns to the regions available on this card, including a draft without a discussion', () => {
@@ -71,6 +81,7 @@ it('limits columns to the regions available on this card, including a draft with
   expect(setLimit).toHaveBeenLastCalledWith(1)
   rerender(card(false, true))
   expect(setLimit).toHaveBeenLastCalledWith(2)
+  expect(screen.getByRole('region', { name: 'Comments' })).toHaveTextContent('Messages')
 })
 
 it('uses the available main field width without remounting an active editor', async () => {

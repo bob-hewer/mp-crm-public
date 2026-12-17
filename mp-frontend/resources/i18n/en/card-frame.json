@@ -17,6 +17,7 @@
   "cancelRecord": "Discard changes",
   "info": "Record details",
   "comments": "Comments",
+  "emptyComments": "No comments yet",
   "newComment": "Record comment",
   "commentHint": "+ Comment",
   "commentLink": "Link",
