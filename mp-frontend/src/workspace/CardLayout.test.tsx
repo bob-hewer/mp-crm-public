@@ -622,7 +622,11 @@ it('opens and edits a task list template independently from the common card and 
   const body = JSON.parse(String(write.body))
   expect(body.version).toBe(8)
   expect(body.content[0].sections[1].title).toBe('Location')
-  expect(body.content[0].groups[1].widget).toBe('taskContexts')
+  expect(body.content[0].groups[0].rows).toEqual([['@crm']])
+  expect(body.content[0].groups[1].rows).toEqual([['author']])
+  expect(body.fields).toEqual(['author'])
+  expect(parseLayout(body.content, body.fields, task)).toEqual(body.content)
+  expect(parseLayout(body.content, body.fields, schema)).toBeUndefined()
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/layouts/compact'))).toBe(false)
 })
 

@@ -1,10 +1,40 @@
-import { factoryLayout, isAuditField, layoutFields, type Layout, type LayoutGroup, type Schema } from './schema'
+import { factoryLayout, hasMainBlock, isAuditField, layoutFields, taskContextKey, type Layout, type LayoutGroup, type Schema } from './schema'
+
+// Earlier publications put the context widget before the first main field.
+// Convert only existing widgets, preserving intentional omissions and the
+// locations of any copies the author placed in other sections.
+function upgradeContextWidgets(source: Layout): Layout {
+  if (!source.some(tab => tab.groups.some(item => item.widget === 'taskContexts'))) return source
+  const layout = structuredClone(source)
+  const main = hasMainBlock(layout) && layout[0].groups[0]
+  for (const tab of layout) {
+    const placed = new Set(tab.groups.filter(item => item.rows.flat().includes(taskContextKey))
+      .map(item => item.section ?? 0))
+    tab.groups = tab.groups.filter(item => {
+      if (item.widget !== 'taskContexts') return true
+      const section = item.section ?? 0
+      if (placed.has(section)) return false
+      placed.add(section)
+      if (main && tab === layout[0] && section === 0) {
+        main.rows.unshift([taskContextKey])
+        return false
+      }
+      item.widget = 'fields'
+      item.style = 'linear'
+      item.linearBlock = true
+      item.rows = [[taskContextKey]]
+      return true
+    })
+  }
+  return layout
+}
 
 // Old imports put a second copy of the overview and its service widgets
 // in the body. Project those defaults once, before the document reaches
 // the common editor. Saving any edit persists the resulting placements.
 export function upgradeLayout(source: Layout, schema: Schema): Layout {
-  if (source[0].formatVersion || schema.object !== 'Task') return source
+  if (schema.object !== 'Task') return source
+  if (source[0].formatVersion) return upgradeContextWidgets(source)
   const legacy = source.some(tab => tab.sections?.some(part =>
     part.titleKey === 'taskOverview' || part.titleKey === 'taskRecordInfo') ||
     tab.groups.some(item => item.widget === 'taskContexts' || item.widget === 'resources'))

@@ -62,6 +62,10 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 // The table, board, calendar, metrics and activity share projection checks,
 // active rows, SQL permissions, the filter compiler and title search.
 func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
+	placement, err := q.BoardPlacement(object, t.actor.KeyID == "")
+	if err != nil {
+		return selection{}, err
+	}
 	plan := t.baseSelection(object)
 	plan.taskOutcome = object == "Task"
 	plan.includeAvatar = q.IncludeAvatar
@@ -86,9 +90,8 @@ func (t *recordTx) querySelection(object string, q *records.Query) (selection, e
 		}
 	}
 	var predicate string
-	var err error
 	if q.CandidateField != "" {
-		predicate, err = t.candidateFilter(object, *q, &plan)
+		predicate, err = t.candidateFilter(object, *q, &plan, placement)
 	} else {
 		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
 	}

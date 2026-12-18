@@ -12,7 +12,7 @@ System objects and instance objects share the document format, editor and public
 
 The [import upgrade](../../mp-frontend/src/workspace/layout-upgrade.ts) converts earlier task overviews and service groups into current placements on read. It keeps additional fields, their overrides and custom sections. The next layout save records `formatVersion: 2` on the first tab so subsequent reads respect the author's changes, including removed defaults. Reading a card alone never writes a layout.
 
-The `taskContexts` widget presents the [single authorized CRM link](GO_TASKS.md#crm-links-and-task-templates) with the standard polymorphic relation control. Its source includes inherited links and forbids detachment. The `subtasks` widget displays the descendant tree. Neither widget stores field values in the layout.
+The [card schema](../../mp-frontend/src/workspace/schema.ts) exposes the [authorized CRM references](GO_TASKS.md#crm-links-and-task-templates) on a saved task as the movable field `@crm`. This reserved key cannot collide with a custom field. It participates in ordinary rows, local captions and the visible fields menu. The layout stores the placement only. Its values and permissions come from the task context service, so the key stays out of the list of record dependencies and writes. The reader converts old `taskContexts` widgets in published layouts to field placements, preserving a deliberate omission. The `subtasks` widget displays the descendant tree.
 
 ## Card document
 

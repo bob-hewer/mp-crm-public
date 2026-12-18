@@ -604,9 +604,14 @@ it.each([true, false])('moving between lists only retains a board required by th
     values: { ...task.values, listId: list, listName: 'Production',
       boardId: member, boardName: 'Tracking', ...(pinned && { taskTypeId }) } }
   const submitted: unknown[] = []
+  const boardQueries: unknown[] = []
   fetch.mockImplementation(async (url, init) => {
     const body = init.body && JSON.parse(String(init.body))
     switch (url.slice('/api/web/'.length)) {
+      case 'records/TaskBoard/schema': return Response.json({ ...listSchema, object: 'TaskBoard' })
+      case 'records/TaskBoard/query':
+        boardQueries.push(body)
+        return Response.json({ items: [] })
       case 'records/Task/schema': return Response.json({ ...descriptor, fields: {
         ...descriptor.fields, taskType: relation('taskType', 'TaskType'),
       } })
@@ -634,6 +639,13 @@ it.each([true, false])('moving between lists only retains a board required by th
   await userEvent.click(within(taskList).getByRole('button', { name: 'Clear' }))
   await click('Task list', 'combobox')
   await click('Release', 'option')
+  if (!pinned) {
+    await click('Board', 'combobox')
+    await waitFor(() => expect(boardQueries).toContainEqual(expect.objectContaining({
+      source: { object: 'Task', id: row.id, taskPlacement: { listId: second } }, candidateField: 'board',
+    })))
+    await userEvent.keyboard('{Escape}')
+  }
   await click('Preview changes')
   await screen.findByText('Proposed changes')
   expect(submitted).toEqual([{ listId: second, ...(!pinned && { boardId: null }) }])
@@ -653,6 +665,12 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
         name: 'Team', private: true, boardId: first, boardName: 'Production',
         ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
       } }] })
+    }
+    if (path === 'GET records/TaskBoard/schema') return Response.json({ ...listSchema, object: 'TaskBoard' })
+    if (path === 'POST records/TaskBoard/query') {
+      expect(body.source).toEqual({ object: 'Task', id: second, draftRevision: 1, taskPlacement: { listId: list } })
+      expect(body.candidateField).toBe('board')
+      return Response.json({ items: [{ id: first, version: 1, values: { name: 'Production' } }] })
     }
     if (path === 'POST records/User/query') {
       expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })
@@ -674,6 +692,8 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
   await screen.findByRole('option', { name: 'Anna' })
   expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
   await click('Anna', 'option')
+  await click('Board', 'combobox')
+  await screen.findByRole('option', { name: 'Production' })
   await userEvent.keyboard('{Escape}')
   await click('Add')
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))

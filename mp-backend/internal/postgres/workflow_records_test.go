@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	wf "mpcrm/internal/core/workflows"
 )
 
@@ -136,6 +137,12 @@ func TestWorkflowTaskMoveChecksSourceAndBoardRules(t *testing.T) {
 	if err := r.TaskContext(ctx, p, task.ID, task.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
 		t.Fatal(err)
 	}
+	move("referenceOnly", `{"crmObject":"Note"}`, "in_progress", "failed")
+	owners, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "root", Object: "Note", ID: note.ID})
+	if err != nil || len(owners.Items) != 1 {
+		t.Fatal(owners, err)
+	}
+	task = fCreate(t, r, p, "Task", map[string]any{"name": "Child", "parentTaskId": owners.Items[0].ID})
 	move("fromCRM", `{"crmObject":"Note"}`, "in_progress", "completed")
 	inbox, err := f.WorkflowInbox(ctx, p)
 	if err != nil || len(inbox) != 1 {

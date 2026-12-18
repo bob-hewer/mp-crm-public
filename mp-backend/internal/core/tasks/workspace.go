@@ -137,6 +137,7 @@ type Context struct {
 }
 
 type ContextPage struct {
+	Multiple   bool              `json:"multiple,omitempty"`
 	Items      []Context         `json:"items"`
 	NextOffset *int              `json:"nextOffset,omitempty"`
 	CanAttach  bool              `json:"canAttach,omitempty"`

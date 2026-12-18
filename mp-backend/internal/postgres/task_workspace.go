@@ -82,10 +82,9 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			if q.Scope == "root" {
 				plan.from += " AND o.id IN (" + roots + ")"
 			} else {
-				// Count and page the same set. A child may also have an
-				// explicit context from quick entry or a legacy import.
-				plan.from += " AND o.id NOT IN (" + roots + ") AND (" + t.inTaskTree(&plan, roots) +
-					" OR EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND tc.context_id=" + context + "))"
+				// Ordinary references from unrelated tasks do not place those
+				// tasks in the CRM record's subtask tree.
+				plan.from += " AND o.id NOT IN (" + roots + ") AND " + t.inTaskTree(&plan, roots)
 			}
 		case "context":
 			if err := t.taskContextAccess(records.Ref{Object: q.Object, ID: q.ID}, false); err != nil {
@@ -323,8 +322,8 @@ func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
 	links := "SELECT tc.task_id FROM " + taskContexts + " tc JOIN " + objectTable(object) + " o ON o.id=tc.context_id"
 	active := links + " JOIN " + lifecycle + " l ON l.id=o.id WHERE l.deleted_at IS NULL AND " + permitted
 	tree := t.inTaskTree(plan, active+" AND tc.crm_root")
-	plan.from += " AND ((" + placement + " AND o.id NOT IN (" + links + ")) OR ((" + placement +
-		" OR o." + attr("importedLocation") + " IS NULL) AND (o.id IN (" + active + ") OR " + tree + ")))"
+	plan.from += " AND ((" + placement + " AND (o.id NOT IN (" + links + ") OR o.id IN (" + active + ")))" +
+		" OR ((" + placement + " OR o." + attr("importedLocation") + " IS NULL) AND " + tree + "))"
 	return nil
 }
 
@@ -351,8 +350,8 @@ func (t *recordTx) checkTaskContextUpdate(task records.Ref) error {
 	return t.checkAccess(task, "update", nil)
 }
 
-// The first attachment reserves the task's only CRM link. Previously saved
-// links, including hidden ones, cannot be removed or replaced here.
+// Apply an idempotent membership delta without moving the task. Owning
+// relations are managed exclusively by the CRM root synchronizer.
 func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, id string, version int64, target records.Ref, remove bool) error {
 	if !records.ValidID(id) || version < 1 {
 		return records.ErrInvalid
@@ -372,17 +371,18 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if current != version {
 			return records.ErrVersionConflict
 		}
-		if remove {
-			return records.ErrForbidden
-		}
 		link, err := t.taskContextLink(id)
 		if err != nil {
 			return err
 		}
-		if link.target.ID != "" {
+		if link.owner || link.imported != "" && (remove || link.target.ID != "" || target.Object != link.imported) {
 			return records.ErrForbidden
 		}
-		_, err = t.Exec(ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES($1,$2)", id, target.ID)
+		stmt := "INSERT INTO " + taskContexts + " (task_id,context_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
+		if remove {
+			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
+		}
+		_, err = t.Exec(ctx, stmt, id, target.ID)
 		return err
 	})
 }

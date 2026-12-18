@@ -228,7 +228,9 @@ export function CardMain({ layout, children }: { layout: Pick<CardLayout, 'gap' 
 export function CardFieldSlot({ layout = 'linear', inert, children }: {
   layout?: 'linear' | 'tile' | 'title'; inert?: boolean; children: ReactNode
 }) {
-  return <div inert={inert} className="flex min-w-0">
+  // The card grid owns tile width. Grow the field frame inside its existing
+  // margins, leaving the value and the detached actions to share that space.
+  return <div inert={inert} className="flex min-w-0 [&>[data-field-layout=tile]]:grow">
     <FieldSet layout={layout === 'tile' ? 'tile' : 'linear'} usage="card">{children}</FieldSet>
   </div>
 }

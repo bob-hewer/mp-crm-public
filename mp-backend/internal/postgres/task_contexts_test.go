@@ -9,9 +9,9 @@ import (
 	"mpcrm/internal/core/tasks"
 )
 
-func TestTaskSingleContextAssignment(t *testing.T) {
+func TestTaskContextMembership(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, p := recordFixture(t, pipelineFiles(`{}`))
+	repo, pool, p := recordFixture(t, pipelineFiles(scheduledDeal))
 	create := func(object, name string) records.Row {
 		t.Helper()
 		return fCreate(t, repo, p, object, map[string]any{"name": name})
@@ -28,26 +28,57 @@ func TestTaskSingleContextAssignment(t *testing.T) {
 			results <- repo.TaskContext(ctx, p, task.ID, task.Version, records.Ref{Object: "Deal", ID: row.ID}, false)
 		}()
 	}
-	first, second := <-results, <-results
-	if first != nil {
-		first, second = second, first
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal("parallel attachment", err)
+		}
 	}
-	if first != nil || !errors.Is(second, records.ErrForbidden) {
-		t.Fatal("expected exactly one successful attachment", first, second)
+	ref := records.Ref{Object: "Deal", ID: a.ID}
+	if err := repo.TaskContext(ctx, p, task.ID, task.Version, ref, false); err != nil {
+		t.Fatal("attachment retry", err)
 	}
 	got, err := repo.TaskContexts(ctx, p, task.ID, 0)
-	if err != nil || got.CanAttach || len(got.Items) != 1 || got.Items[0].Removable || got.NextOffset != nil {
-		t.Fatal("expected one fixed link", got, err)
+	if err != nil || !got.Multiple || !got.CanAttach || len(got.Items) != 2 || !got.Items[0].Removable ||
+		!got.Items[1].Removable || got.NextOffset != nil || got.Scope != "inbox" {
+		t.Fatal("expected editable references", got, err)
 	}
-	var count int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+taskContexts+" WHERE task_id=$1", task.ID).Scan(&count); err != nil || count != 1 {
-		t.Fatal("more than one link persisted", count, err)
-	}
-	ref := records.Ref{Object: "Deal", ID: got.Items[0].ID}
-	for _, remove := range []bool{true, false} {
-		if err := repo.TaskContext(ctx, p, task.ID, task.Version, ref, remove); !errors.Is(err, records.ErrForbidden) {
-			t.Fatal("modified a fixed link", remove, err)
+	for _, query := range []tasks.Query{{Scope: "crm", Object: "Deal"}, {Scope: "card", Object: "Deal", ID: a.ID}} {
+		page, err := repo.TaskWorkspace(ctx, p, query)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for _, row := range page.Items {
+			if row.ID == task.ID {
+				t.Fatal("ordinary link placed a task in the CRM tree", query)
+			}
+		}
+	}
+	if err := repo.TaskContext(ctx, p, task.ID, task.Version+1, ref, true); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("stale removal", err)
+	}
+	for range 2 {
+		if err := repo.TaskContext(ctx, p, task.ID, task.Version, ref, true); err != nil {
+			t.Fatal("removal", err)
+		}
+	}
+	got, err = repo.TaskContexts(ctx, p, task.ID, 0)
+	if err != nil || !got.Multiple || !got.CanAttach || len(got.Items) != 1 || got.Items[0].ID != b.ID {
+		t.Fatal("only the chosen reference should disappear", got, err)
+	}
+	// Page repeated names by identity, not title. Only live records count.
+	for range records.DefaultPageSize {
+		row := create("Deal", "Release")
+		if _, err := pool.Exec(ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES ($1,$2)", task.ID, row.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = repo.TaskContexts(ctx, p, task.ID, 0)
+	if err != nil || len(got.Items) != records.DefaultPageSize || got.NextOffset == nil || *got.NextOffset != len(got.Items) {
+		t.Fatal("first page", got, err)
+	}
+	next, err := repo.TaskContexts(ctx, p, task.ID, *got.NextOffset)
+	if err != nil || len(next.Items) != 1 || next.Items[0].ID <= got.Items[len(got.Items)-1].ID || next.NextOffset != nil {
+		t.Fatal("continuation", next, err)
 	}
 }
 
@@ -76,7 +107,7 @@ func TestTaskSingleContextInheritedOwner(t *testing.T) {
 	}
 	for _, row := range []records.Row{root, child, leaf} {
 		links, err := repo.TaskContexts(ctx, admin, row.ID, 0)
-		if err != nil || len(links.Items) != 1 || links.Items[0].ID != deal.ID || links.Items[0].Title != "Release" || links.Items[0].Removable || links.CanAttach || links.NextOffset != nil {
+		if err != nil || len(links.Items) != 1 || links.Items[0].ID != deal.ID || links.Items[0].Title != "Release" || links.Multiple || links.Items[0].Removable || links.CanAttach || links.NextOffset != nil {
 			t.Fatal("wrong CRM owner", row.ID, links, err)
 		}
 	}
@@ -89,7 +120,8 @@ func TestTaskSingleContextInheritedOwner(t *testing.T) {
 	}
 	reader := discussionMember(t, repo, admin, "designer@example.com")
 	role := create("Role", values{"key": "design", "name": "Design", "users": []any{values{"id": reader.SubjectID}}})
-	for _, object := range []string{"Task", "Deal"} {
+	create("TaskBoard", values{"name": "Sessions", "crmObject": "Deal"})
+	for _, object := range []string{"Task", "Deal", "TaskBoard"} {
 		acl := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "relate", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}}
 		if object == "Task" {
 			acl.Grants[0].FieldAccess = map[string]metadata.AccessLevel{"parentTask": metadata.AccessNone}
@@ -101,6 +133,10 @@ func TestTaskSingleContextInheritedOwner(t *testing.T) {
 	for _, row := range []records.Row{leaf, peer} {
 		if links, err := repo.TaskContexts(ctx, reader, row.ID, 0); err != nil || links.CanAttach || len(links.Items) != 0 {
 			t.Fatal("hidden parent leaked or permitted replacement", links, err)
+		}
+		query := records.Query{CandidateField: "board", Source: &records.QuerySource{Object: "Task", ID: row.ID}, IncludeTotal: true}
+		if page, err := repo.Query(ctx, reader, "TaskBoard", query); err != nil || len(page.Items) != 0 || page.Total == nil || *page.Total != 0 {
+			t.Fatal("CRM boards revealed a hidden parent", page, err)
 		}
 	}
 	var oldID string

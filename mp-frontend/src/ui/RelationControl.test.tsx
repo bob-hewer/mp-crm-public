@@ -107,6 +107,27 @@ it('keeps link and create distinct in the single heading of a related table', as
   expect(table.getByText('New member')).toBeVisible()
 })
 
+it('keeps protected tags navigable but prevents removal by chip, keyboard or picker', async () => {
+  const user = userEvent.setup()
+  const onValuesChange = vi.fn()
+  const protectedMember = { ...records[0], removable: false }
+  render(<RelationCollection {...props} values={[protectedMember]} presentation="tags"
+    removeLabel="Remove" onValuesChange={onValuesChange} />)
+  expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
+  expect(screen.queryByRole('button', { name: 'Remove Alex' })).toBeNull()
+  await user.click(screen.getByRole('combobox'))
+  await user.keyboard('{Backspace}{Backspace}{Escape}')
+  expect(onValuesChange).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const choices = dialog.getAllByRole('checkbox', { name: 'Alex' })
+  expect(choices[0]).toBeChecked()
+  expect(choices[0]).toHaveAttribute('data-disabled')
+  await user.click(choices[1])
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(onValuesChange).toHaveBeenCalledWith([protectedMember, records[1]])
+})
+
 it('uses record identity for duplicate titles in the list and the single-choice picker', async () => {
   const user = userEvent.setup()
   const onValueChange = vi.fn()

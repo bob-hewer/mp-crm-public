@@ -332,7 +332,7 @@ Use the ordinary target query for a relation picker. Supply the logical endpoint
 }
 ```
 
-Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records/Offer/query` use a saved source and omit `draftRevision`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. Keep draft values out of the request body.
+Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records/Offer/query` use a saved source and omit `draftRevision`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. The server supplies all draft values used by `$source`.
 
 ```json
 {
@@ -353,6 +353,28 @@ For picker suggestions, omit `fields` to request the readable title in `values`.
 [Candidate selection](../../mp-backend/internal/postgres/candidates.go) checks the source relation, its read and mutation grants, target read access and any necessary opposite write grants. An integration key needs both `records:read` and `records:write`. Occupied unique links are excluded. For an inverse one-to-many picker the target's foreign key must be empty or point to the source. This restriction applies before `includeTotal`, `countOnly` and cursor pagination. To move an occupied child explicitly, edit its owning link with the required permissions and versions. A concurrent change can still produce `relation_occupied` at save. Both endpoints' configured conditions, the optional user filter and the title search apply together before counting and paging. Each policy interprets `$source` relative to its own endpoint. On the inverse side this means the target row being offered. The caller cannot remove a configured condition with an OR group. A missing ad hoc filter is valid here.
 
 Selection reserves nothing. On save the server checks the proposed graph again, including changes to inputs or permissions since selection. An existing relationship stays intact when it stops matching. A search without `candidateField` remains a general record query and does not establish eligibility to link.
+
+### Choosing a board before saving a task
+
+The browser can preview [board eligibility](GO_TASKS.md) after changing a task's list, parent or type. Only `POST /api/web/records/TaskBoard/query` with `candidateField: "board"` and a Task source accepts `source.taskPlacement`. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
+
+```json
+{
+  "candidateField": "board",
+  "source": {
+    "object": "Task",
+    "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc",
+    "taskPlacement": {
+      "listId": "c1ff01ec-89c8-4798-bf1e-2b9bb3e6ee3f",
+      "parentTaskId": null
+    }
+  }
+}
+```
+
+Send changed links only. Each of `listId`, `parentTaskId` and `taskTypeId` accepts a UUID or `null` to clear the link. Omit the placement entirely if nothing changed. Include `source.draftRevision` for a draft. When creating a task from a CRM record, the draft may use `taskPlacement.taskContext` with the record's `object` and `id` instead of `listId` and `parentTaskId`. The server checks access to the record and resolves its existing root without creating one.
+
+The server checks permission to change proposed links and read their targets. The proposal only scopes board candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination.
 
 ## Filter candidates using the open card
 

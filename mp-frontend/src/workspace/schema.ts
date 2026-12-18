@@ -237,14 +237,40 @@ function tileRecordInfo(layout: Layout): Layout {
   return layout
 }
 
+export function hasMainBlock(layout: Layout) {
+  const page = layout[0]
+  const first = page.groups[0]
+  const section = page.sections?.[0]
+  return first.widget === 'fields' && !first.linearBlock && first.width === 'full' &&
+    !first.title && !first.titleKey && !first.collapsed &&
+    (section ? !first.section && !section.title && !section.titleKey && !section.collapsed :
+      !page.title && !page.titleKey && page.groups.length === 1 && first.style === 'linear')
+}
+
 export function layoutFields(layout: Layout) {
   return [...new Set(layout.flatMap(tab => tab.groups.flatMap(group => group.rows.flat())))]
 }
 
+// A card can place values authorized by a separate record service. Reserve
+// a namespace outside CRM field keys so even a custom field called "crm"
+// can coexist with the protected, possibly inherited context.
+export const taskContextKey = '@crm'
+export function cardFieldSchema(schema: Schema, locale: string): Schema {
+  if (schema.object !== 'Task') return schema
+  const text = locale === 'ru' ? ruTasks : enTasks
+  const context: FieldInfo = {
+    type: 'relation', component: 'taskContext', relation: 'parent', multiple: false,
+    create: false, update: false, attributes: [],
+    settings: { label: text['tasks.crmRecord'], presentation: { create: false, list: false, copyable: false } },
+  }
+  return { ...schema, fields: { ...schema.fields, [taskContextKey]: context } }
+}
+
 // The layout API authorizes local dependencies. Keep a linked placement's
-// full path in the document and declare the local link only once.
+// full path in the document and declare the local link only once. Projected
+// values are authorized by their own query and never enter a record write.
 export function layoutDependencies(layout: Layout) {
-  return [...new Set(layoutFields(layout).map(key => key.split('.', 1)[0]))]
+  return [...new Set(layoutFields(layout).filter(key => key !== taskContextKey).map(key => key.split('.', 1)[0]))]
 }
 
 export function parseLayout(content: unknown, fields: string[], schema: Schema, mode: 'read' | 'publish' = 'publish') {
@@ -280,6 +306,7 @@ export function parseLayout(content: unknown, fields: string[], schema: Schema, 
       }
       const local = new Set<string>()
       for (const row of item.rows) for (const name of row) {
+        if (name === taskContextKey && schema.object !== 'Task') return
         if (name.includes('.')) {
           const link = schema.fields[name.split('.', 1)[0]]
           if (!displayPath.safeParse(name).success || link.relation !== 'one' || link.multiple) return
@@ -308,7 +335,7 @@ export function factoryLayout(schema: Schema) {
   if (!Object.hasOwn(factoryLayouts, schema.object)) return
   const layout = structuredClone(factoryLayouts[schema.object])
   for (const tab of layout) for (const group of tab.groups) {
-    group.rows = group.rows.map(keys => keys.filter(key => Object.hasOwn(schema.fields, key))).filter(keys => keys.length)
+    group.rows = group.rows.map(keys => keys.filter(key => key === taskContextKey || Object.hasOwn(schema.fields, key))).filter(keys => keys.length)
     for (const key of Object.keys(group.settings ?? {})) {
       if (!Object.hasOwn(schema.fields, key)) delete group.settings![key]
     }

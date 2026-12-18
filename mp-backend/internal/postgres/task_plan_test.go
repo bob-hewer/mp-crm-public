@@ -341,11 +341,11 @@ func TestTaskWorkspaceTotalRespectsScopeAndVisibility(t *testing.T) {
 		t.Fatal("private task exposed", err)
 	}
 	links, err := repo.TaskContexts(ctx, admin, hidden.ID, 0)
-	if err != nil || len(links.Items) != 1 || links.Items[0].ID != note.ID || links.Items[0].Removable || links.CanAttach || links.Templates["compact"] != template || links.Scope != "list:"+list.ID {
+	if err != nil || len(links.Items) != 1 || links.Items[0].ID != note.ID || !links.Multiple || !links.Items[0].Removable || !links.CanAttach || links.Templates["compact"] != template || links.Scope != "list:"+list.ID {
 		t.Fatal("private list owner", links, err)
 	}
 	links, err = repo.TaskContexts(ctx, reader, first.ID, 0)
-	if err != nil || len(links.Items) != 1 || links.Items[0].Title != "Context" || links.Items[0].Removable || links.CanAttach || links.Templates["compact"] != tasks.LayoutKey("compact", "crm:Note") {
+	if err != nil || len(links.Items) != 1 || links.Items[0].Title != "Context" || links.Items[0].Removable || links.CanAttach || !links.Multiple || len(links.Templates) != 1 || links.Templates["detail"] != "detailInbox" || links.Scope != "inbox" {
 		t.Fatal("context read", links, err)
 	}
 	if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"name": metadata.AccessNone}}}}); err != nil {
@@ -419,6 +419,8 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	tagField := f.snapshot().TagField("Task")
 	selected := []any{catalog.Items[1].Key, catalog.Items[0].Key, catalog.Items[2].Key}
 	note := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "A"})
+	second := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "B"})
+	archived := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Archived"})
 	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
 		"priority": "high", "allDay": true,
 		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
@@ -440,7 +442,16 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: note.ID}, false); err != nil {
+	for _, target := range []string{note.ID, second.ID, archived.ID} {
+		if err := f.TaskContext(ctx, f.admin, base.ID, base.Version, records.Ref{Object: "Note", ID: target}, false); err != nil {
+			t.Fatal(err)
+		}
+		base, err = f.Get(ctx, f.admin, "Task", base.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.Delete(ctx, f.admin, "Note", archived.ID, archived.Version); err != nil {
 		t.Fatal(err)
 	}
 	restarted := (&Service{sessionPool: f.pool}).Records(f.snapshot)
@@ -476,11 +487,19 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	if err != nil || len(page.Items) != 2 {
 		t.Fatal("missing repeated context", err)
 	}
+	other, err := restarted.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "context", Object: "Note", ID: second.ID})
+	if err != nil || len(other.Items) != 2 {
+		t.Fatal("missing second repeated context", err)
+	}
 	for _, item := range page.Items {
 		tags, _ := item.Values[tagField].([]any)
 		expected := selected
 		if item.ID != base.ID {
 			expected = selected[:2]
+			var total int
+			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM "+taskContexts+" WHERE task_id=$1", item.ID).Scan(&total); err != nil || total != 2 {
+				t.Fatal("only active CRM contexts should be copied", total, err)
+			}
 		}
 		if !slices.Equal(tags, expected) {
 			t.Fatal("did not preserve the selected tag keys in order", item.ID)
@@ -489,6 +508,60 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	var reminders int
 	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_reminder'").Scan(&reminders); err != nil || reminders != 2 {
 		t.Fatal(reminders, err)
+	}
+}
+
+func TestTaskRecurrenceKeepsCRMTreeProtected(t *testing.T) {
+	ctx := t.Context()
+	r, pool, admin := recordFixture(t, pipelineFiles(scheduledDeal))
+	deal := fCreate(t, r, admin, "Deal", map[string]any{"name": "Session"})
+	other := fCreate(t, r, admin, "Deal", map[string]any{"name": "Extra link"})
+	page, err := r.TaskWorkspace(ctx, admin, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	root := page.Items[0]
+	child := fCreate(t, r, admin, "Task", map[string]any{"name": "Mix", "parentTaskId": root.ID})
+	imported := fCreate(t, r, admin, "Task", map[string]any{"name": "Imported"})
+	// Historical data can contain additional links alongside a protected
+	// CRM placement. They must not be revived in the next occurrence.
+	if _, err := pool.Exec(ctx, "UPDATE "+objectTable("Task")+" SET "+attr("importedLocation")+"='crm',"+
+		attr("importedLocationObject")+"='Deal' WHERE id=$1", imported.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES ($1,$5),($2,$5),($3,$4),($3,$5)",
+		root.ID, child.ID, imported.ID, deal.ID, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range []records.Row{root, child, imported} {
+		values := map[string]any{"name": "Repeated"}
+		if current.ID == child.ID {
+			values["parentTaskId"] = root.ID
+		}
+		next := fCreate(t, r, admin, "Task", values)
+		if err := r.runMutation(ctx, admin, "Task", func(tx *recordTx) error {
+			if err := tx.readableTarget(records.Ref{Object: "Task", ID: current.ID}); err != nil {
+				return err
+			}
+			return tx.copyTaskContexts(current.ID, next.ID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		links, err := r.TaskContexts(ctx, admin, next.ID, 0)
+		if err != nil || len(links.Items) != 1 {
+			t.Fatal(links, err)
+		}
+		if current.ID != imported.ID && links.Items[0].ID != deal.ID {
+			t.Fatal("wrong CRM record", links)
+		}
+		if current.ID == child.ID {
+			var direct bool
+			if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" WHERE task_id=$1)", next.ID).Scan(&direct); err != nil || direct {
+				t.Fatal("a repeated child must inherit its context only through the parent", err)
+			}
+		} else if !links.Multiple || !links.Items[0].Removable {
+			t.Fatal("repeating a CRM task must not clone ownership", links)
+		}
 	}
 }
 

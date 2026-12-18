@@ -403,7 +403,7 @@ export function LayoutTools(props: LayoutToolsProps) {
   const containers = wide ? sectionRows(tab, s, pinned) : [g]
   const shown = new Set(containers.flatMap(i => tab.groups[i].rows.flat()))
   const fieldSource = wide ? tiles(s) : widget
-  const types = ['recordActions', ...(schema.object === 'Task' ? ['resources', 'subtasks', 'taskContexts'] as const : [])] as const
+  const types = ['recordActions', ...(schema.object === 'Task' ? ['resources', 'subtasks'] as const : [])] as const
 
   function edit(update: (next: Layout, page: Layout[number], item: LayoutGroup) => Location | void) {
     const next = structuredClone(layout)
@@ -450,12 +450,6 @@ export function LayoutTools(props: LayoutToolsProps) {
                 }
                 cleanRows(page, pinned)
               })} />}
-            {kind === 'main' && schema.object === 'Task' &&
-              <Check title={i18n._('tasks.crmRecord')} checked={neighbors.some(i => tab.groups[i].widget === 'taskContexts')}
-                change={value => edit((_, page) => {
-                  if (value) page.groups.push({ ...blank(s, 'taskContexts'), hideTitle: true })
-                  else page.groups = page.groups.filter(group => (group.section ?? 0) !== s || group.widget !== 'taskContexts')
-                })} />}
             {wide && <Submenu title={t('addWidget')} icon={<IconLayoutGridAdd aria-hidden className="size-icon-sm" />}>
               {types.map(type => <Menu.Item key={type} className={row} onClick={() => edit((_, page) => {
                 page.groups.push(blank(s, type))

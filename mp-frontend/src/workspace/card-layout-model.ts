@@ -4,9 +4,11 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import type { usePersonalDocument } from './record-view-settings'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, layoutDependencies, layoutFields, parseLayout, priorityKey, recordSchema,
+  hasMainBlock, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, layoutDependencies, layoutFields, parseLayout, priorityKey, recordSchema,
   type Layout, type LayoutGroup, type LayoutSection, type Placement, type Schema,
 } from './schema'
+
+export { hasMainBlock }
 
 export type Variant = 'compact' | 'create'
 export type Location = { tab: number; group: number; row?: number; field?: string; descriptionSide?: 'before' | 'after' }
@@ -174,16 +176,6 @@ export function withMainBlock(layout: Layout): Layout {
   for (const group of page.groups) group.section = (group.section ?? 0) + 1
   page.groups.unshift(blank(0))
   return next
-}
-
-export function hasMainBlock(layout: Layout) {
-  const page = layout[0]
-  const first = page.groups[0]
-  const section = page.sections?.[0]
-  return first.widget === 'fields' && !first.linearBlock && first.width === 'full' &&
-    !first.title && !first.titleKey && !first.collapsed &&
-    (section ? !first.section && !section.title && !section.titleKey && !section.collapsed :
-      !page.title && !page.titleKey && page.groups.length === 1 && first.style === 'linear')
 }
 
 export function relationTable(section: number, name: string, settings?: Placement): LayoutGroup {

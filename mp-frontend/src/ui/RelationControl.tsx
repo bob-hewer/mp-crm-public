@@ -298,7 +298,7 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
                   <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
                 </div>
               }>
-              {accessible && !readOnly && (!required || values.length > 1) && (
+              {accessible && member.removable !== false && !readOnly && (!required || values.length > 1) && (
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
                     onValuesChange(values.filter((_, position) => position !== index))
@@ -337,6 +337,7 @@ function RelationEditor(props: Single | Multiple) {
   const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
+  const restoringChipFocus = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -374,7 +375,7 @@ function RelationEditor(props: Single | Multiple) {
     if (multiple) {
       // Preserve inaccessible members, including anonymous entries with identical labels.
       const keep = new Set(next.map(recordKey))
-      const retained = props.values.filter(item => !hasTarget(item, polymorphic) || keep.has(recordKey(item)))
+      const retained = props.values.filter(item => !hasTarget(item, polymorphic) || item.removable === false || keep.has(recordKey(item)))
       props.onValuesChange([...retained, ...next.filter(item => !selectedKeys.has(recordKey(item)))])
     } else {
       props.onValueChange(next[0])
@@ -396,7 +397,7 @@ function RelationEditor(props: Single | Multiple) {
     // reconcile the readable members against the entire saved collection.
     const writable = !disabled && !readOnly
     const members = selected.map((member, index) => {
-      const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
+      const canRemove = writable && hasTarget(member, polymorphic) && member.removable !== false && (!required || selected.length > 1)
       return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
         remove={canRemove ? {
           label: props.removeLabel(member.label), icon: <IconX />,
@@ -510,12 +511,18 @@ function RelationEditor(props: Single | Multiple) {
   )
   const entry = {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
-    emptyLabel: labels.empty, onFocus: () => setOpen(true),
+    emptyLabel: labels.empty, onFocus: () => { if (!restoringChipFocus.current) setOpen(true) },
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
     <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
       onValueChange={(next, details) => {
+        // Base UI focuses the input synchronously after ChipRemove. Preserve
+        // focus without opening a chooser the user did not ask for.
+        if (details.reason === 'chip-remove-press') {
+          restoringChipFocus.current = true
+          queueMicrotask(() => { restoringChipFocus.current = false })
+        }
         if (next.some(item => item.id === null)) {
           details.cancel()
           create()
@@ -523,7 +530,7 @@ function RelationEditor(props: Single | Multiple) {
         }
         // ChipRemove, Backspace and Delete all arrive here. A missing ID cannot be reconstructed.
         if (details.reason === 'escape-key' || (required && !next.length) ||
-          selected.some(item => !hasTarget(item, polymorphic) && !next.includes(item))) {
+          selected.some(item => (!hasTarget(item, polymorphic) || item.removable === false) && !next.includes(item))) {
           details.cancel()
           return
         }
@@ -532,7 +539,7 @@ function RelationEditor(props: Single | Multiple) {
       }}>
       <MultiChoiceEntry {...entry}>
         {selected.map((member, index) => {
-          const canRemove = hasTarget(member, polymorphic) && (!required || selected.length > 1)
+          const canRemove = hasTarget(member, polymorphic) && member.removable !== false && (!required || selected.length > 1)
           return (
             <Combobox.Chip key={recordKey(member) || index} data-field-enter=""
               className="inline-flex min-h-lh max-w-full items-center rounded-md"

@@ -10,6 +10,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { CrmField } from '../ui/CrmField'
 import { SelectControl } from '../ui/ChoiceControls'
+import { proposedTaskPlacement } from './task-fields'
 import { useTaskStages } from './task-stages'
 import { TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import type { RelationRecord } from '../ui/RelationControl'
@@ -177,6 +178,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const authorized = inline || !!draft || !!grants?.includes('update') && (!statusChange || editableTaskField(schema, 'status', false))
   const defaults = draft?.preview?.find(record => record.object === edit.object && record.id === draft.id)?.values
   const values = { ...defaults, ...source?.values, ...edits }
+  const taskPlacement = edit.object === 'Task' && source ? proposedTaskPlacement(edits, source.values, taskContext) : undefined
   const listId = typeof values.listId === 'string' ? values.listId : undefined
   const typeId = typeof values.taskTypeId === 'string' ? values.taskTypeId : undefined
   const assigning = edit.object === 'Task' && ['quick', 'move', 'organize'].includes(edit.mode) && (!inline || !!draft)
@@ -216,7 +218,19 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     visible.values.boardId = boardId
     visible.values.boardName = type.data?.values.boardName ?? null
   }
-  if (visible && commands.boardId === null) visible.values.boardName = null
+  // The saved display name and navigation grant belong to the old target.
+  // Keeping them after a move turns a cleared board into a locked placeholder.
+  if (visible && source) {
+    for (const field of ['list', 'board', 'taskType', 'parentTask'] as const) {
+      const key = field + 'Id'
+      if (visible.values[key] === source.values[key]) continue
+      if ('relationAccess' in visible && visible.relationAccess?.[field]) {
+        visible.relationAccess = { ...visible.relationAccess }
+        delete visible.relationAccess[field]
+      }
+      if (field !== 'board' || !fixedBoard) visible.values[field + 'Name'] = null
+    }
+  }
   if (visible && list.data && edit.initial?.listId === listId) visible.values.listName = list.data.values.name
   const root = 'records/' + edit.object
   const requestKey = useRef<{ body: string; key: string }>(undefined)
@@ -364,7 +378,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         priority={schema.fields.priority && localize('priority', schema.fields.priority)}
         render={(name, compact) => name === 'stage' ? columnChoice : visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
           cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
-          field={localize(name, schema.fields[name])} row={visible} revision={draft.revision}
+          field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
         {!!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
@@ -384,7 +398,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
               ['name', 'description', 'outcome', 'members', 'predecessors'].includes(name) ? 'sm:col-span-2' : undefined}>
               {name === 'stage' ? columnChoice : <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
                 cardTags={name === schema.tagField} hideLabel={name === schema.tagField} publishing={setCreatingTag}
-                field={localize(name, schema.fields[name])} row={visible} revision={draft?.revision}
+                field={localize(name, schema.fields[name])} row={visible} revision={draft?.revision} taskPlacement={taskPlacement}
                 candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
                 onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))}
                 onChange={change} />}

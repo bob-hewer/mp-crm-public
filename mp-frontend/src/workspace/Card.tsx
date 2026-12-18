@@ -22,6 +22,7 @@ import { CardHeaderButton, RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
 import { useCardSize, type CardDefault } from '../ui/card/card-columns'
 import { useWorkspaceStorage } from './workspace-state'
+import { proposedTaskPlacement } from './task-fields'
 import { useTaskHeader } from './useTaskHeader'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
@@ -363,6 +364,7 @@ function CardSession(props: Props & {
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
+    taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values) : undefined}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}

@@ -24,10 +24,21 @@ func taskSchemas() map[string]obj {
 		return obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 	}
 	text := obj{"type": "string", "minLength": 1}
+	link := obj{"oneOf": []obj{id, {"type": "null"}}}
 	return map[string]obj{
+		"TaskBoardPlacement": {
+			"type": "object", "additionalProperties": false, "minProperties": 1,
+			"description": "Local choices for the Task.board picker on a TaskBoard query. Omit unchanged links and send null to clear a selection. Only a new task draft can supply taskContext, without listId or parentTaskId.",
+			"properties": obj{
+				"listId": link, "parentTaskId": link, "taskTypeId": link,
+				"taskContext": object(obj{"object": text, "id": id}, "object", "id"),
+			},
+			"dependentSchemas": obj{"taskContext": obj{"properties": obj{"listId": false, "parentTaskId": false}}},
+		},
 		"TaskVersion":  object(obj{"id": id, "version": version}, "id", "version"),
 		"TaskContexts": object(obj{"id": id, "offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647}}, "id"),
 		"TaskContextPage": object(obj{
+			"multiple":   obj{"type": "boolean", "description": "Ordinary task references form a collection. Omitted for a protected CRM placement."},
 			"items":      obj{"type": "array", "items": object(obj{"id": id, "object": text, "title": text, "removable": obj{"type": "boolean"}}, "id", "object")},
 			"canAttach":  obj{"type": "boolean"},
 			"scope":      obj{"type": "string", "description": "Readable task workspace on the first page, independent of template availability. One of inbox, list:<UUID> or crm:<object key>."},

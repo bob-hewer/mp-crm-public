@@ -207,7 +207,8 @@ func (t *recordTx) validateTaskChanges() error {
 	boardScope := "l." + attr("boardId") + " IS NOT NULL AND x.board<>l." + attr("boardId")
 	if t.hasBoardOwners() {
 		owner := "b." + attr("listId")
-		boardScope = "(" + owner + " IS NOT NULL AND " + owner + " IS DISTINCT FROM x.list) OR (" + owner + " IS NULL AND " + boardScope + ")"
+		boardScope += " OR (x.board IS DISTINCT FROM l." + attr("boardId") + " AND " + pinnedTaskBoard("x.board") + ")"
+		boardScope = "(" + owner + " IS NOT NULL AND " + owner + " IS DISTINCT FROM x.list) OR (" + owner + " IS NULL AND (" + boardScope + "))"
 	}
 	check(destination, "task_destination", `SELECT EXISTS(SELECT FROM affected x
  LEFT JOIN `+objectTable("TaskList")+` l ON `+activeKeyPredicate("TaskList", "l")+` l.id=x.list

@@ -40,6 +40,26 @@ it('groups on stable keys, recomputes visible subtotals and preserves collapse a
   expect(screen.getByRole('status')).toHaveTextContent('Empty')
 })
 
+it('preserves nesting and disclosure when the task tree uses compact indents', async () => {
+  const user = userEvent.setup()
+  const records = [{ id: 'one' }, { id: 'two', parent: 'one' }, { id: 'three', parent: 'two' }]
+  render(
+    <RecordList readOnly compactTree data={records} rowId={row => row.id} label="Tasks" emptyLabel="Empty"
+      hierarchy={{
+        parentId: row => row.parent, toggleLabel: (row, expanded) => (expanded ? 'Collapse ' : 'Expand ') + row.id,
+        expandAllLabel: 'Expand all', collapseAllLabel: 'Collapse all',
+      }}>
+      {(row, branch) => <>{branch}{row.id}</>}
+    </RecordList>,
+  )
+  const levels = () => screen.getAllByRole('listitem').map(item => item.getAttribute('aria-level'))
+  expect(levels()).toEqual(['1', '2', '3'])
+  await user.click(screen.getByRole('button', { name: 'Collapse one · 1' }))
+  expect(levels()).toEqual(['1'])
+  await user.click(screen.getByRole('button', { name: 'Expand one · 1' }))
+  expect(levels()).toEqual(['1', '2', '3'])
+})
+
 it('moves relative to a visible neighbour without disturbing filtered records', () => {
   const all = ['a', 'hidden1', 'b', 'hidden2', 'c']
   const visible = ['a', 'b', 'c']

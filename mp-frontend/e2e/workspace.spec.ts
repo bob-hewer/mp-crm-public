@@ -1723,6 +1723,7 @@ test('card tabs share visible task and file totals and show a lower bound while 
   expect(before).toBeCloseTo(after, 0)
   await tasks.getByRole('button', { name: 'More', exact: true }).click()
   await expect(task.last()).toHaveAttribute('aria-level', '2')
+  await expect(task.last()).toHaveCSS('margin-inline-start', '8px')
   await tasks.getByRole('button', { name: 'Collapse subtasks Call back · 1/1' }).click()
   await expect(task).toHaveCount(1)
   await expect(tab('Tasks')).toHaveText('Tasks14')
@@ -4498,6 +4499,57 @@ test('compact tile boundaries align across rows and dragging the row previews bo
   await expect(main.locator('[data-placement=owner] [data-placement-handle]')).toBeFocused()
   await expect(card.locator('[data-layout-section="1"] [data-placement]')).toHaveCount(2)
   await expect(card.locator('[data-layout-section="1"] [data-placement]').first()).toBeVisible()
+})
+
+test('card tiles fill their allocated width and reserve the detached relation picker', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const model = await useHeadline(page)
+  const guests = { ...peopleField, settings: { label: 'Guests' },
+    attributes: peopleField.attributes.map(item => ({ ...item, key: item.key.replace('people', 'guests') })) }
+  const owner = { ...model, fields: { ...model.fields, people: peopleField, guests } }
+  const base = { widget: 'fields', title: '', width: 'full', labelWidth: 160 }
+  const relatedActions = [...actions, 'relate']
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, label: 'Orders', actions: relatedActions },
+    { object: 'Person', navigation: false, actions },
+  ] } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id, version: 1, actions: relatedActions }],
+  } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 3, fields: ['name', 'stage', 'people', 'guests'], content: [{
+      title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Contacts', columns: 1 }],
+      groups: [{ ...base, style: 'linear', rows: [['stage']] },
+        { ...base, section: 1, style: 'tile', rows: [['people'], ['guests', 'name']], settings: {
+          people: { units: 4, relationView: 'tags' }, guests: { units: 1, relationView: 'rows' }, name: { units: 3 },
+        } }],
+    }] },
+  } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [], guests: [] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const tile = (key: string) => card.locator(`[data-placement="${key}"]`)
+  for (const key of ['people', 'guests', 'name']) {
+    const field = tile(key)
+    const controls = field.locator('[data-field-layout=tile] > [data-field-controls]').first()
+    await expect(controls).toBeVisible()
+    await controls.hover({ trial: true })
+    const slot = (await field.boundingBox())!
+    const box = (await controls.boundingBox())!
+    expect(box.x - slot.x).toBeCloseTo(10, 0)
+    expect(slot.width - box.width).toBeCloseTo(20, 0)
+    if (key === 'name') continue
+    const picker = controls.locator('button[aria-haspopup=dialog]')
+    await expect(picker).toBeVisible()
+    const action = (await picker.boundingBox())!
+    const entry = (await controls.getByRole('combobox').boundingBox())!
+    expect(action.x + action.width).toBeCloseTo(box.x + box.width, 0)
+    expect(entry.x + entry.width).toBeLessThan(action.x)
+    expect(entry.width).toBeGreaterThan(slot.width - 100)
+  }
+  expect((await tile('people').boundingBox())!.width).toBeGreaterThan(500)
+  expect((await tile('guests').boundingBox())!.width).toBeLessThan(200)
 })
 
 test('layout swaps a linear field and a tiled collection visibly inside both destination slots', async ({ page, iam }) => {

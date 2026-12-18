@@ -14,6 +14,7 @@ import { colorPlan, colorSettings, colorTone, type ColorView } from './record-co
 import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } from './board-model'
 import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from './calendar-model'
+import { taskScopes } from './task-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 export type ViewKind = z.infer<typeof kind>
@@ -22,6 +23,7 @@ const key = z.union([kind, z.guid(), z.string().regex(/^pipeline:[A-Za-z0-9_-]{0
 const viewName = z.string().trim().min(1).max(128)
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 const lane = z.string().nullable()
+export const maxBoardLanes = 1001
 export { columnTotal, maxTableMeasures }
 const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional() })
 const columnLayout = column.extend({ field: displayPath, pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
@@ -43,7 +45,7 @@ const tab = z.strictObject({
   boardPipeline: z.string().max(128).optional(),
   extra: displayPath.array().optional(),
   hidden: lane.array().optional(),
-  laneOrder: lane.array().max(1001).optional(),
+  laneOrder: lane.array().max(maxBoardLanes).optional(),
   boardTotal: z.strictObject({ field, op: operation }).nullable().optional(),
   colorColumns: z.boolean().optional(),
   createInOptions: z.string().array().max(1000).optional(),
@@ -73,7 +75,7 @@ export const publishedViewSettings = baseSettings.omit({ order: true, names: tru
 // An aggregate task board has no board ID. Keep its fields separate from
 // the list's own settings and from the defaults for all tasks.
 const virtualList = z.string().regex(/^(?:inbox|crm-[A-Z][A-Za-z0-9]{0,127})$/)
-const taskList = z.union([z.guid(), virtualList])
+const taskList = z.union([z.guid(), virtualList, z.enum(taskScopes)])
 const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]), z.templateLiteral(['task:boards:', taskList])])
 const settings = baseSettings.extend({ tabs: z.record(personalKey, tab).optional() })
 

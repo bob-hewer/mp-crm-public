@@ -44,6 +44,183 @@ func (t *recordTx) readableBoardObjects() []string {
 	return objects
 }
 
+// CRM quick entry inherits the root at save. Resolve existing links for the
+// same access checks as an explicit choice, without creating a root here.
+func (t *recordTx) previewCRMPlacement(task *records.Record, placement records.TaskBoardPlacement) error {
+	ctx := placement.Context
+	if !task.IsDraft() || !taskBoardObject(t.cat, ctx.Object) {
+		return records.ErrInvalid
+	}
+	if err := t.taskContextAccess(ctx, true); err != nil {
+		return err
+	}
+	root, err := t.rootPeer(ctx)
+	if err != nil {
+		return err
+	}
+	values := task.Current()
+	if requested := values["parentTaskId"]; requested != nil && requested != root.ID {
+		return errUnavailablePath
+	}
+	if root.ID != "" {
+		row, err := t.rootRow(root, []string{"list"})
+		if err != nil {
+			return err
+		}
+		list, visible := row.Values["listId"]
+		if !visible {
+			return errUnavailablePath
+		}
+		placement.Changes["parentTaskId"] = root.ID
+		if list != nil {
+			placement.Changes["listId"] = list
+		}
+	}
+	if requested := values["listId"]; requested != nil && requested != placement.Changes["listId"] {
+		return errUnavailablePath
+	}
+	return nil
+}
+
+// Apply only authorized local links to a separate projection. Never change
+// the server draft or the $source bindings of user or catalog predicates.
+func (t *recordTx) taskPlacementInputs(inputs *queryInputs, changes map[string]any) (*queryInputs, error) {
+	if len(changes) == 0 {
+		return inputs, nil
+	}
+	root := inputs.graph.Root()
+	ref := root.Ref()
+	node := records.Node{Object: ref.Object, ID: ref.ID, Version: root.Version(), Values: changes}
+	repo := RecordRepository{transaction: t}
+	issues, err := repo.PreviewDraft(t.ctx, t.actor, node, nil, map[records.Ref]map[string]any{ref: changes})
+	if err != nil {
+		return nil, err
+	}
+	if len(issues) != 0 {
+		return nil, &issues[0]
+	}
+	preview := &queryInputs{graph: inputs.graph.Clone(), masks: inputs.masks}
+	return preview, preview.graph.Root().Assign(changes)
+}
+
+// Use the task's placement, independent of the page or filter that opened
+// the picker. A list has priority over a secondary link to a CRM record.
+func (t *recordTx) scopeTaskBoardCandidates(plan *selection, source *queryInputs, placement records.TaskBoardPlacement) error {
+	if placement.Context.ID != "" {
+		if err := t.previewCRMPlacement(source.graph.Root(), placement); err != nil {
+			return err
+		}
+	}
+	inputs, err := t.taskPlacementInputs(source, placement.Changes)
+	if err != nil {
+		return err
+	}
+	task := inputs.graph.Root()
+	anchor := task.Ref()
+	links := func(field string) ([]records.Ref, error) {
+		refs, err := inputs.sourceLinks(t, task, field)
+		if err == nil && len(refs) > 0 && !t.relationIdentityVisible("Task", field, inputs.masks[anchor]) {
+			return nil, errUnavailablePath
+		}
+		return refs, err
+	}
+	types, err := links("taskType")
+	if err != nil {
+		return err
+	}
+	if len(types) > 0 {
+		row, err := t.rootRow(types[0], []string{"board"})
+		if err != nil {
+			return err
+		}
+		board, visible := row.Values["boardId"]
+		if !visible {
+			return errUnavailablePath
+		}
+		if board != nil {
+			plan.from += " AND o.id=" + addArg(&plan.args, board)
+		}
+	}
+	lists, err := links("list")
+	if err != nil {
+		return err
+	}
+	if len(lists) > 0 {
+		list, err := t.rootRow(lists[0], []string{"board"})
+		if err != nil {
+			return err
+		}
+		owned := "o." + attr("listId") + "=" + addArg(&plan.args, list.ID)
+		if pinned, ok := list.Values["boardId"].(string); ok {
+			owned += " OR o.id=" + addArg(&plan.args, pinned)
+		}
+		plan.from += " AND (" + owned + ")"
+		return nil
+	}
+
+	if placement.Context.ID != "" {
+		plan.from += " AND o." + attr("crmObject") + "=" + addArg(&plan.args, placement.Context.Object)
+		return nil
+	}
+	id := anchor.ID
+	if task.IsDraft() {
+		parents, err := links("parentTask")
+		if err != nil {
+			return err
+		}
+		if len(parents) == 0 {
+			return errUnavailablePath
+		}
+		id = parents[0].ID
+	}
+	values := task.Current()
+	object, err := t.taskBoardSource(id, values, task.IsDraft(), placement.Changes)
+	if err != nil {
+		return err
+	}
+	if object != "" && taskBoardObject(t.cat, object) {
+		plan.from += " AND o." + attr("crmObject") + "=" + addArg(&plan.args, object)
+		return nil
+	}
+	// Legacy unowned boards have no workspace to select them from. Keep
+	// an existing assignment visible without suggesting unrelated boards.
+	if current, ok := values["boardId"].(string); ok && !task.IsDraft() {
+		plan.from += " AND o.id=" + addArg(&plan.args, current) + " AND o." + attr("listId") +
+			" IS NULL AND o." + attr("crmObject") + " IS NULL AND NOT " + pinnedTaskBoard("o.id")
+		return nil
+	}
+	return errUnavailablePath
+}
+
+// Only a CRM root establishes a workspace for the task and its children.
+// A legacy imported location applies to the saved task alone.
+func (t *recordTx) taskBoardSource(id string, values map[string]any, inherited bool, changes map[string]any) (string, error) {
+	if !inherited && values["importedLocation"] != nil {
+		object, _ := values["importedLocationObject"].(string)
+		if values["importedLocation"] != "crm" || !taskBoardObject(t.cat, object) {
+			return "", nil
+		}
+		// A legacy placement can exist without any link. If an explicit
+		// link does exist, the workspace requires a readable, active source.
+		if ok, err := t.inCRMTaskScope(object, []string{id}); err != nil || !ok {
+			return "", err
+		}
+		return object, nil
+	}
+	if inherited {
+		changes = nil // The draft's parent ID is already the start of this lookup.
+	}
+	link, err := t.taskContextAt(id, changes)
+	if err != nil || !link.owner || !link.active || !link.visiblePath {
+		return "", err
+	}
+	return link.target.Object, t.readableTarget(link.target)
+}
+
+func pinnedTaskBoard(id string) string {
+	return "EXISTS (SELECT FROM " + objectTable("TaskList") + " pinned WHERE " + activeKeyPredicate("TaskList", "pinned") + " pinned." + attr("boardId") + "=" + id + ")"
+}
+
 // Run only after all graph nodes exist. A client can supply a board together
 // with its list. Older clients can still link an existing TaskList.board.
 func (g *recordGraph) syncTaskBoards() error {
@@ -140,23 +317,31 @@ func (t *recordTx) checkCRMBoardPlacement(ids []string) error {
 		return err
 	}
 	for _, group := range groups {
-		if err := t.allow("Task", "read"); err != nil {
+		ok, err := t.inCRMTaskScope(group.Object, group.IDs)
+		if err != nil {
 			return err
 		}
-		plan := t.baseSelection("Task")
-		if err := t.scopeCRMTasks(&plan, group.Object); err != nil {
-			return err
-		}
-		var count int
-		query := "SELECT count(*)" + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, group.IDs) + "::text[]::uuid[])"
-		if err := t.QueryRow(t.ctx, query, plan.args...).Scan(&count); err != nil {
-			return err
-		}
-		if count != len(group.IDs) {
+		if !ok {
 			return taskInvalid("task_destination")
 		}
 	}
 	return nil
+}
+
+func (t *recordTx) inCRMTaskScope(object string, ids []string) (bool, error) {
+	if err := t.allow("Task", "read"); err != nil {
+		return false, err
+	}
+	plan := t.baseSelection("Task")
+	if err := t.scopeCRMTasks(&plan, object); err != nil {
+		return false, err
+	}
+	var count int
+	query := "SELECT count(*)" + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+	if err := t.QueryRow(t.ctx, query, plan.args...).Scan(&count); err != nil {
+		return false, err
+	}
+	return count == len(ids), nil
 }
 
 func (t *recordTx) ensureTaskListBoards(lists []string) error {

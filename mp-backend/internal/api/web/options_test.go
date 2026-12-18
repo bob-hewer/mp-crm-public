@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -28,7 +29,7 @@ func (s *optionSpy) CheckOptionField(_ context.Context, p iam.Principal, input r
 
 func (s *optionSpy) CreateOption(_ context.Context, p iam.Principal, base string, input records.OptionRequest) (records.CreatedOption, error) {
 	s.submits++
-	if p.SubjectID != "account" || base != previousRevision || input != s.checked {
+	if p.SubjectID != "account" || base != previousRevision || !reflect.DeepEqual(input, s.checked) {
 		return records.CreatedOption{}, records.ErrInvalid
 	}
 	return records.CreatedOption{CatalogID: records.NewID(), Revision: savedRevision, Options: json.RawMessage(`["open"]`), Key: "open"}, nil

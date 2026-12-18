@@ -37,12 +37,63 @@ type QuerySort struct {
 }
 
 // QuerySource identifies the open card independently of each candidate row.
-// Only a trusted draft store supplies Draft. Its body is never accepted on the wire.
+// Only a trusted draft store supplies Draft. TaskPlacement is an untrusted
+// proposal for the board picker and never supplies $source values.
 type QuerySource struct {
-	Object        string     `json:"object"`
-	ID            string     `json:"id"`
-	DraftRevision int64      `json:"draftRevision,omitempty"`
-	Draft         *DraftView `json:"-"`
+	Object        string         `json:"object"`
+	ID            string         `json:"id"`
+	DraftRevision int64          `json:"draftRevision,omitempty"`
+	Draft         *DraftView     `json:"-"`
+	TaskPlacement map[string]any `json:"taskPlacement,omitempty"`
+}
+
+// TaskBoardPlacement distinguishes an omitted link from an explicit null.
+// Only the browser's board picker accepts these unsaved assignments.
+type TaskBoardPlacement struct {
+	Changes map[string]any
+	Context Ref
+}
+
+func (q Query) BoardPlacement(target string, browser bool) (TaskBoardPlacement, error) {
+	var out TaskBoardPlacement
+	if q.Source == nil || q.Source.TaskPlacement == nil {
+		return out, nil
+	}
+	input := q.Source.TaskPlacement
+	if !browser || target != "TaskBoard" || q.Source.Object != "Task" || q.CandidateField != "board" || len(input) == 0 {
+		return out, ErrInvalid
+	}
+	out.Changes = make(map[string]any, len(input))
+	for key, value := range input {
+		switch key {
+		case "listId", "parentTaskId", "taskTypeId":
+			if id, ok := value.(string); value != nil && (!ok || !ValidID(id)) {
+				return out, ErrInvalid
+			}
+			out.Changes[key] = value
+		case "taskContext":
+			ref, ok := value.(map[string]any)
+			if !ok || len(ref) != 2 || q.Source.DraftRevision == 0 {
+				return out, ErrInvalid
+			}
+			out.Context.Object, _ = ref["object"].(string)
+			out.Context.ID, _ = ref["id"].(string)
+			if !metadata.ValidObjectKey(out.Context.Object) || !ValidID(out.Context.ID) {
+				return out, ErrInvalid
+			}
+		default:
+			return out, ErrInvalid
+		}
+	}
+	if out.Context.ID != "" {
+		if _, ok := input["listId"]; ok {
+			return out, ErrInvalid
+		}
+		if _, ok := input["parentTaskId"]; ok {
+			return out, ErrInvalid
+		}
+	}
+	return out, nil
 }
 
 // ImageOptions controls display images independently of logical value fields.

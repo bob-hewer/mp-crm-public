@@ -412,10 +412,10 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 }
 
 func (t *recordTx) copyTaskContexts(from, to string) error {
-	// Recurrence already copies the parent. Never duplicate its inherited
-	// context, or revive additional links from a legacy multi-link task.
+	// The copied parent already supplies an inherited CRM context. Never
+	// turn a protected tree into a set of independently editable links.
 	current, err := t.taskContextLink(to)
-	if err != nil || current.target.ID != "" {
+	if err != nil || current.target.ID != "" || current.imported != "" {
 		return err
 	}
 	source, err := t.taskContextLink(from)
@@ -428,9 +428,30 @@ func (t *recordTx) copyTaskContexts(from, to string) error {
 	if err = t.checkTaskContextUpdate(records.Ref{Object: "Task", ID: to}); err != nil {
 		return err
 	}
-	if err = t.taskContextAccess(source.target, true); err != nil {
-		return err
+	// A root or an explicit CRM placement contributes only its selected
+	// context, even when an old import left additional rows in the table.
+	targets := []records.Ref{source.target}
+	if !source.owner && source.imported == "" {
+		rows, err := t.Query(t.ctx, `SELECT i.object_key,i.id::text FROM `+taskContexts+` c
+ JOIN `+accountIdentities+` i ON i.id=c.context_id JOIN `+lifecycle+` l ON l.id=i.id
+ WHERE c.task_id=$1 AND NOT c.crm_root AND l.deleted_at IS NULL ORDER BY i.object_key,i.id`, from)
+		if err != nil {
+			return err
+		}
+		targets, err = pgx.CollectRows(rows, pgx.RowToStructByPos[records.Ref])
+		if err != nil {
+			return err
+		}
 	}
-	_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) VALUES($1,$2)", to, source.target.ID)
+	// Do not use the caller's paged projection: it would silently lose
+	// active links if the scheduling actor's permissions changed.
+	ids := make([]string, len(targets))
+	for i, target := range targets {
+		if err = t.taskContextAccess(target, true); err != nil {
+			return err
+		}
+		ids[i] = target.ID
+	}
+	_, err = t.Exec(t.ctx, "INSERT INTO "+taskContexts+" (task_id,context_id) SELECT $1,unnest($2::text[]::uuid[])", to, ids)
 	return err
 }

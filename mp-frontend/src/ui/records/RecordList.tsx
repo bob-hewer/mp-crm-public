@@ -27,6 +27,7 @@ type ListProps<T> = {
   rowId: (record: T) => string
   /** Reserve a gutter for a grip and show a drag cursor over free space in flat rows. */
   dragSurface?: boolean
+  compactTree?: boolean
   onRowOpen?: (row: T) => void
   onVisibleOrder?: (ids: string[]) => void
   children: (record: T, branch?: ReactNode) => ReactNode
@@ -115,9 +116,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
   children: ReactNode
 }) {
   const rowClick = useRowClick()
-  const indent = group
-    ? 'ps-[calc(var(--depth)*--spacing(4))] sm:ps-[calc(var(--depth)*--spacing(7))]'
-    : 'ms-[calc(var(--depth)*--spacing(4))] sm:ms-[calc(var(--depth)*--spacing(7))]'
+  const indent = group ? 'ps-[calc(var(--depth)*var(--tree-indent))]' : 'ms-[calc(var(--depth)*var(--tree-indent))]'
   return (
     <li ref={ref} role="listitem" tabIndex={label === undefined ? undefined : 0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
       aria-level={branch && branch.depth + 1} data-parent={branch?.parentId} data-drop-placement={branch?.dropParent ? 'inside' : undefined}
@@ -204,7 +203,7 @@ export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseA
   return { collapsed, toggle, controls }
 }
 
-export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface }: ListProps<T>) {
+export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface, compactTree }: ListProps<T>) {
   const groups = useBranchDisclosure(grouping)
   const branches = useBranchDisclosure(hierarchy)
   const columns = grouping
@@ -237,7 +236,10 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
       </ListGroup>
     )
   }
-  const className = `w-full min-w-0 overflow-auto ${rowText}`
+  const indentation = compactTree
+    ? '[--tree-indent:--spacing(2)] sm:[--tree-indent:--spacing(3.5)]'
+    : '[--tree-indent:--spacing(4)] sm:[--tree-indent:--spacing(7)]'
+  const className = `w-full min-w-0 overflow-auto ${rowText} ${hierarchy ? indentation : ''}`
   // Keep the same outline and disclosure controls for server-ordered lists.
   // No drag sensors or focusable move targets are mounted in this mode.
   if (readOnly) {

@@ -160,7 +160,7 @@ func TestBrowserTagCreation(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w = call(rt, "POST", "/tags", input+"}", headers...)
-	if w.Code != 200 || store.locale != "" || store.source != (records.QuerySource{Object: "Order", ID: id}) {
+	if w.Code != 200 || store.locale != "" || !reflect.DeepEqual(store.source, records.QuerySource{Object: "Order", ID: id}) {
 		t.Fatal(w.Code, w.Body.String(), store.source)
 	}
 	store.failure = records.ErrForbidden

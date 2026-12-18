@@ -345,6 +345,44 @@ func TestCandidateQueryRequiresSourceAndField(t *testing.T) {
 	}
 }
 
+func TestTaskBoardPlacementQuery(t *testing.T) {
+	const id = "439d64f1-2432-4453-a3ba-911d5c9ca0cc"
+	store := new(queryStore)
+	drafts := &queryDraftStore{view: records.DraftView{ID: id, Revision: 3}}
+	h := Handler{Repository: store, Drafts: drafts}
+	query := func(key, target, owner, field, patch, revision string, want error) {
+		t.Helper()
+		path := "/records/" + target + "/query"
+		route, _ := Match(path)
+		body := `{"candidateField":"` + field + `","source":{"object":"` + owner + `","id":"` + id + `","taskPlacement":` + patch + revision + `}}`
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{SubjectID: "owner", KeyID: key}, route)
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: got %v, want %v", body, err, want)
+		}
+	}
+	const changes = `{"listId":"` + id + `","parentTaskId":null,"taskTypeId":null}`
+	const ctx = `{"taskContext":{"object":"Deal","id":"` + id + `"}}`
+	query("", "TaskBoard", "Task", "board", changes, "", nil)
+	if patch := store.received.Source.TaskPlacement; len(patch) != 3 || patch["listId"] != id || patch["parentTaskId"] != nil {
+		t.Fatal("lost placement changes", patch)
+	}
+	query("", "TaskBoard", "Task", "board", ctx, `,"draftRevision":3`, nil)
+	query("", "TaskBoard", "Task", "board", changes, `,"draftRevision":2`, records.ErrVersionConflict)
+	query("key", "TaskBoard", "Task", "board", changes, "", records.ErrInvalid)
+	query("", "TaskList", "Task", "board", changes, "", records.ErrInvalid)
+	query("", "TaskBoard", "TaskType", "board", changes, "", records.ErrInvalid)
+	query("", "TaskBoard", "Task", "list", changes, "", records.ErrInvalid)
+	for _, patch := range []string{"{}", "null", ctx, `{"boardId":null}`, `{"listId":""}`, `{"parentTaskId":4}`, `{"status":"open"}`} {
+		query("", "TaskBoard", "Task", "board", patch, "", records.ErrInvalid)
+	}
+	query("", "TaskBoard", "Task", "board", `{"listId":null,`+ctx[1:], `,"draftRevision":3`, records.ErrInvalid)
+	if store.calls != 2 {
+		t.Fatal("invalid source reached the repository", store.calls)
+	}
+}
+
 func TestRootRecordCommands(t *testing.T) {
 	ids, items := make([]any, 201), make([]any, 201)
 	for i := range ids {

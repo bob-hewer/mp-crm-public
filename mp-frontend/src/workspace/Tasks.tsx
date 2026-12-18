@@ -30,6 +30,7 @@ import { ListLine } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
+import { taskGroupings } from './task-summary'
 import { TaskCatalog } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
@@ -82,10 +83,14 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const [hierarchical, setHierarchical] = useWorkspaceState('tasks.hierarchy.' + scope, z.boolean(), true)
   // Gantt and resource planning reuse these pages for their loading progress.
   const timelineScope = !!item && (scope === 'all' || byList)
-  const board = !!item && descriptor?.fields.status?.type === 'enum' && Array.isArray(descriptor.fields.status.settings?.options)
+  const scoped = useMemo(() => descriptor && taskFieldSchema(descriptor, taskFieldContext(scope)), [descriptor, scope])
+  const summary = scopes.includes(scope)
+  const board = !!item && !!scoped && (summary ? taskGroupings(scoped).length > 0 :
+    (byList || !!source) && scoped.fields.status?.type === 'enum' && Array.isArray(scoped.fields.status.settings?.options))
   const [boardSelection, setBoardSelection] = useState<{ id?: string; aggregate: boolean }>()
   const usesPresentation = boardSelection?.aggregate
   const boardKey = taskBoardViewKey(scope, boardSelection?.id)
+  const settingsKey = summary ? boardKey : 'board'
   const boardSettings = { ...personal.tabs.board, ...personal.tabs[boardKey] }
   const sort = descriptor && boardSort(descriptor, boardSettings?.sort ?? personal.tabs.table?.sort, undefined)
   const calendar = !!descriptor && (scope === 'all' ? calendarFields(descriptor).length > 0 :
@@ -116,7 +121,6 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
   const timeline = selected === 'gantt' || selected === 'planning'
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const slots = listSettings.listFields
-  const scoped = useMemo(() => descriptor && taskFieldSchema(descriptor, taskFieldContext(scope)), [descriptor, scope])
   const related = useRelatedFields(scoped, selected === 'list' && slots ? [...slots.top, ...slots.bottom] : [])
   const boardModel = selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
   const boardChoices = boardModel ? listFields(boardModel).filter(name => name !== boardModel.titleField && name !== 'status') : []
@@ -265,7 +269,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       change={extra => personal.update(boardKey, { extra })} /> }] : [],
     selected === 'board' && usesPresentation ? (['automatic', 'manual'] as const).map(mode => ({
       id: mode, label: i18n._('board.' + mode), disabled: (boardSettings?.boardOrder ?? 'automatic') === mode,
-      onClick: () => personal.update('board', { boardOrder: mode }),
+      onClick: () => personal.update(settingsKey, { boardOrder: mode }),
     })) : [],
     selected !== 'list' ? [{ id: 'remove', label: t('remove'), onClick: () => {
       views.setDraft({ ...views.current, [scope]: active.filter(key => key !== selected) })
@@ -317,9 +321,9 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {selected === 'board' ? <TaskBoards key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor}
             scope={scope} weekStart={weekStart} open={open} catalog={catalog} initial={canCreate ? initial : undefined}
-            onSelection={setBoardSelection} options={personal.tabs.board}
+            onSelection={setBoardSelection} options={summary ? boardSettings : personal.tabs.board}
             boardFields={id => personal.tabs[taskBoardViewKey(scope, id)]?.extra}
-            order={sort} updateSettings={patch => personal.update('board', patch)}
+            order={sort} updateSettings={patch => personal.update(settingsKey, patch)}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
               <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
@@ -336,7 +340,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
         ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {loadState ?? <>
-        <RecordList {...listProps} onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
+        <RecordList {...listProps} compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
           data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)

@@ -16,6 +16,18 @@ func TestTaskQueryWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	source := schemas["QuerySource"]["properties"].(obj)
+	placement := schemas["TaskBoardPlacement"]
+	if source["taskPlacement"].(obj)["$ref"] != "#/components/schemas/TaskBoardPlacement" ||
+		placement["additionalProperties"] != false || placement["minProperties"] != 1 ||
+		schemas["CreateTag"]["properties"].(obj)["taskPlacement"] != nil {
+		t.Fatal("board placement must be restricted to the candidate query", source, placement)
+	}
+	for _, field := range []string{"listId", "parentTaskId", "taskTypeId", "taskContext"} {
+		if placement["properties"].(obj)[field] == nil {
+			t.Error("missing board placement field", field)
+		}
+	}
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
 	scopes := query["properties"].(obj)["scope"].(obj)["enum"].([]string)
 	if !slices.Contains(scopes, "card") || !slices.Contains(scopes, "context") || !slices.Contains(scopes, "subtree") {

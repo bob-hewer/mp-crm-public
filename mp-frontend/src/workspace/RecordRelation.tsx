@@ -57,16 +57,23 @@ export function useRelationSearch() {
   return { onSearch, search: search === query ? search : undefined }
 }
 
-function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props,
+function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource, taskPlacement }: Props,
   fields?: string[], pending = false) {
   const subject = useSubject()
   const { onSearch, search } = useRelationSearch()
-  const source = candidateSource ?? { object: row.object, id: row.id, draftRevision: revision }
+  // A new record version can have a different candidate set even if the
+  // search text is unchanged, for example after moving a task to a list.
+  const saved = useRecordEditor()?.snapshot
+  const version = mode === 'saved' && saved?.object === row.object && saved.id === row.id ? saved.version : undefined
+  const source = candidateSource ?? {
+    object: row.object, id: row.id, draftRevision: revision,
+    taskPlacement: row.object === 'Task' && name === 'board' ? taskPlacement : undefined,
+  }
   const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search ? [] :
     field.targets?.filter(target => !search.object || search.object === target) ?? []
   const results = useQueries({ queries: targets.map(target => ({
     ...quiet,
-    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields],
+    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields, version],
     queryFn: ({ signal }: { signal: AbortSignal }) => queryRecords(target, {
       source, candidateField: name, fields, search: search?.text.trim() || undefined, limit: 100,
     }, csrfToken, signal),

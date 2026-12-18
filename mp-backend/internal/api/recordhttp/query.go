@@ -31,6 +31,9 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	if err != nil {
 		return Result{}, err
 	}
+	if _, err := q.BoardPlacement(route.Object, p.KeyID == ""); err != nil {
+		return Result{}, err
+	}
 	if route.search {
 		if tag == "" && (q.Search == "" || q.Cursor != "") {
 			return Result{}, records.ErrInvalid
@@ -94,11 +97,20 @@ func decodeQuerySource(value any) (*records.QuerySource, error) {
 		return nil, records.ErrInvalid
 	}
 	source := &records.QuerySource{Object: object, ID: id}
-	if len(m) == 2 {
+	expected := 2
+	if value, present := m["taskPlacement"]; present {
+		placement, ok := value.(map[string]any)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		source.TaskPlacement = placement
+		expected++
+	}
+	if len(m) == expected {
 		return source, nil
 	}
 	number, ok := m["draftRevision"].(json.Number)
-	if len(m) != 3 || !ok {
+	if len(m) != expected+1 || !ok {
 		return nil, records.ErrInvalid
 	}
 	revision, err := number.Int64()

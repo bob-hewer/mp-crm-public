@@ -81,6 +81,13 @@ export function recordNeedsReload(reason: unknown) {
 
 type ImageOptions = { includeAvatar?: boolean; includeCover?: boolean }
 
+export type TaskPlacement = {
+  listId?: string | null
+  parentTaskId?: string | null
+  taskTypeId?: string | null
+  taskContext?: { object: string; id: string }
+}
+
 type PageQuery = ImageOptions & {
   filter?: object
   id?: string
@@ -90,7 +97,7 @@ type PageQuery = ImageOptions & {
   cursor?: string
   search?: string
   includeTotal?: boolean
-  source?: { object: string; id: string; draftRevision?: number }
+  source?: { object: string; id: string; draftRevision?: number; taskPlacement?: TaskPlacement }
   candidateField?: string
 }
 

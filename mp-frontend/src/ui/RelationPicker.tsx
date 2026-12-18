@@ -15,7 +15,11 @@ import { buttonTone } from './button-preview'
 import { defaultAppearance } from './control-appearance'
 
 type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
-export type RelationRecord = RelationLabel & { id: string; canOpen: boolean; preview?: RecordValues }
+export type RelationRecord = RelationLabel & {
+  id: string; canOpen: boolean; preview?: RecordValues
+  /** An existing member may be readable even when its link is protected. */
+  removable?: boolean
+}
 // The server can expose the saved label without exposing a selectable identity.
 export type RelationValue = RelationRecord | (RelationLabel & { id?: never; canOpen: false })
 
@@ -83,7 +87,9 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   const [selected, select] = useState(value)
   const recordKey = identityFor(polymorphic)
   const selectedKeys = new Set(selected.map(recordKey))
+  const protectedKeys = new Set(value.filter(record => record.removable === false).map(recordKey))
   function choose(record: RelationRecord) {
+    if (protectedKeys.has(recordKey(record))) return
     if (!multiple) select([record])
     else if (selectedKeys.has(recordKey(record))) select(selected.filter(item => recordKey(item) !== recordKey(record)))
     else select([...selected, record])
@@ -120,6 +126,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
         return (
           <Field.Root key={recordKey(record)}>
             <CheckboxControl appearance={row} label={type ? record.label + ', ' + type.label : record.label}
+              disabled={protectedKeys.has(recordKey(record))}
               checked={selectedKeys.has(recordKey(record))} onCheckedChange={() => choose(record)}>
               <RecordLabel record={record} object={type} dark={dark} size="xs" />
             </CheckboxControl>

@@ -42,7 +42,7 @@ export function CardTasks({ tasks, t, dark, hierarchy, label }: {
         const task = node.record
         const showState = task.hasState ?? !!task.onComplete
         return <li key={task.id} {...rowClick(task.onOpen)} aria-level={depth + 1} data-parent={parentId}
-          style={{ marginInlineStart: `min(${depth}rem, 25%)` }}
+          style={{ marginInlineStart: `min(${depth * 0.5}rem, 25%)` }}
           className={`flex cursor-pointer items-center gap-1 pe-2 py-1.5 hover:bg-record-hover focus-within:bg-record-hover
           ${showState ? 'ps-1' : 'ps-2'}
           ${task.complete ? '[&_[data-record-title]]:line-through' : ''}`}>

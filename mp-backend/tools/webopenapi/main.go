@@ -116,6 +116,9 @@ func generate(origin string, raw []byte) (obj, error) {
 	}
 	extendEditorSchemas(shared.Components["schemas"])
 	extendTagSchemas(shared.Components["schemas"])
+	// Only the board picker takes a placement. Tag and option creation
+	// above reuse just the saved or draft card identity.
+	source["properties"].(obj)["taskPlacement"] = ref("TaskBoardPlacement")
 	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
 	for name, schema := range planningSchemas() {
 		shared.Components["schemas"][name] = schema

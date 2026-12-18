@@ -21,7 +21,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { useRelatedFields } from './useRelationColumns'
 import {
-  describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, type Layout,
+  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -49,7 +49,7 @@ import { taskFieldSchema } from './task-fields'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
 
-type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview'> & {
+type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
   row: RecordProjection; admin: boolean; version?: number; writable: boolean; canRelate?: boolean
@@ -63,7 +63,6 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
 }
 
 const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
-const TaskLinks = lazy(() => import('./TaskLinks'))
 const TaskResources = lazy(() => import('./TaskResources'))
 const sensors = [PointerSensor, SlotKeyboard]
 function activityWidget(widget: string) {
@@ -156,8 +155,10 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const location = contextPages?.[0].scope
   const crmObject = !listId && location?.startsWith('crm:') ? location.slice(4) : undefined
   const inbox = !listId && (!version || location === 'inbox')
-  const displaySchema = useMemo(() => taskFieldSchema(local, { listId, boardId, crmObject, inbox }),
-    [local, listId, boardId, crmObject, inbox])
+  const displaySchema = useMemo(() => {
+    const fields = taskFieldSchema(local, { listId, boardId, crmObject, inbox })
+    return variant === 'compact' ? cardFieldSchema(fields, i18n.locale) : fields
+  }, [local, listId, boardId, crmObject, inbox, variant, i18n.locale])
   const displayedPaths = useMemo(() => paths.filter(path => displaySchema.fields[path.split('.', 1)[0]]), [displaySchema, paths])
   const related = useRelatedFields(displaySchema, displayedPaths)
   const { schema } = related
@@ -457,6 +458,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
         {asLine => <CardFieldSlot layout={!cell && !slot ? 'title' : asLine ? 'linear' : 'tile'}>
           <FieldSet copy={copyLabels}>
             <RecordInput {...props} name={name} cardSchema={schema} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
+              taskContext={task && version ? { version, query: contexts, pages: contextPages } : undefined}
               cardDescription={slot === 'editor' && name === description}
               hideLabel={slot === 'tags' || slot === 'editor' || slot === 'checklist' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
               relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
@@ -496,14 +498,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       </>}
     </div>
   }
-  const contextField = version && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-    <TaskLinks dark={dark} csrfToken={csrfToken} query={contexts} pages={contextPages} row={{ ...row, version }}
-      writable={writable} pending={props.disabled} onOpen={props.onOpen} />
-  </Suspense>
   const fields: ReactNode[] = []
-  if (main && layout[0].groups.some(group => !group.section && group.widget === 'taskContexts') && version) {
-    fields.push(<div key="crm" data-placement="crm">{contextField}</div>)
-  }
   const afterEditor: ReactNode[] = []
   const editor = showDescription && renderField(description, undefined, 'editor')
   let legacyEditor: ReactNode
@@ -578,7 +573,6 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     </FieldSet>
   }
   function visibleWidget(group: Layout[number]['groups'][number]) {
-    if (group.widget === 'taskContexts' && (!version || main && index === 0 && !group.section)) return false
     if (group.widget === 'subtasks' && !showTasks && !editing) return false
     if (activityWidget(group.widget) || main && group === first) return false
     // A record rule can hide every value without hiding the section or
@@ -632,7 +626,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
           })}
           {group.linearBlock && nextRow(index, g, true)}
         </FieldLayoutGroup>
-      </FieldSet> : group.widget === 'taskContexts' ? contextField : group.widget === 'subtasks' ?
+      </FieldSet> : group.widget === 'subtasks' ?
         showTasks ? <div data-widget="tasks" className="min-w-0 p-1.25"><Activity {...props} id={row.id} widget="tasks" /></div> : null :
       group.widget === 'resources' ? <div className="grid min-w-0 gap-2 p-1">
         {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
@@ -646,7 +640,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
         </Suspense> : group.widget === 'recordActions' && <CardActionWidget {...props} id={row.id} />}</div>
     const key = widgetKey(tab, g)
     const unnamedSection = !layoutTitle(sections(tab)[group.section ?? 0], t)
-    const view = <section key={key} data-widget={group.widget} data-placement={group.widget === 'taskContexts' ? 'crm' : undefined}
+    const view = <section key={key} data-widget={group.widget}
       className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
         (group.linearBlock && !heading ? 'min-h-control-md' : '')}>
       {editWidget && !heading && <div className={'absolute top-0 z-10 ' + (unnamedSection ? 'end-12' : 'end-7')}>

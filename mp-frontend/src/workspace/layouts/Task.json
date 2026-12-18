@@ -10,14 +10,13 @@
     "groups": [
       {
         "widget": "fields", "title": "", "section": 0, "style": "linear", "width": "full", "labelWidth": 160,
-        "rows": [["stage"], ["list"], ["taskType"], ["assignee"], ["parentTask"], ["board"]],
+        "rows": [["@crm"], ["stage"], ["list"], ["taskType"], ["assignee"], ["parentTask"], ["board"]],
         "settings": {
           "stage": { "titleKey": "cardStage" },
           "list": { "titleKey": "cardList" },
           "taskType": { "titleKey": "cardType" }
         }
       },
-      { "widget": "taskContexts", "section": 0, "title": "", "hideTitle": true, "style": "linear", "width": "full", "labelWidth": 160, "rows": [] },
       { "widget": "subtasks", "section": 1, "title": "", "hideTitle": true, "style": "tile", "width": "full", "labelWidth": 160, "rows": [] },
       { "widget": "fields", "section": 2, "title": "", "style": "tile", "width": "full", "labelWidth": 160, "rows": [["predecessors", "successors"], ["relatedTasks"]] }
     ]
