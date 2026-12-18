@@ -108,7 +108,9 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await page.goto('/crm/ContainerSave')
           const saved = page.getByRole('row').filter({ hasText: value })
           await expect(saved).toHaveCount(1)
-          await saved.click()
+          const title = saved.getByRole('link', { name: value, exact: true })
+          await expect(title).toHaveAttribute('href', path)
+          await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
         } finally {

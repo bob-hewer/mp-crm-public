@@ -96,7 +96,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	}
 	web.call("GET", "/api/web/workflow-inbox", nil, 200, nil)
 	input := object{"values": object{"amount": 3}}
-	var browserID string
+	var browserID, integrationID string
 	for _, client := range []recordHTTPFixture{web, public} {
 		prefix := "/api/web"
 		if client.key != "" {
@@ -145,6 +145,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 			t.Fatal(state)
 		}
 		if client.key != "" {
+			integrationID = launched.ID
 			client.call("POST", run+"/answer", object{}, 404, nil)
 		} else {
 			browserID = launched.ID
@@ -162,27 +163,39 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	if !records.ValidID(hook.ID) || replayed != hook {
 		t.Fatal(hook, replayed)
 	}
-	var history struct {
-		Items      []struct{ ID, Status, Node, CreatedAt string }
-		NextCursor string
+	// This browser session belongs to the administrator. Both direct action
+	// runs and the webhook delivery must appear in reverse creation order.
+	checkHistory := func(path string) {
+		t.Helper()
+		var history struct {
+			Items      []struct{ ID, Status, Node, CreatedAt string }
+			NextCursor string
+		}
+		web.call("GET", path, nil, 200, &history)
+		want := []struct{ id, status string }{{hook.ID, "pending"}, {integrationID, "cancelled"}, {browserID, "cancelled"}}
+		if len(history.Items) != len(want) || history.NextCursor != "" {
+			t.Fatal(path, history)
+		}
+		for i, item := range history.Items {
+			if item.ID != want[i].id || item.Status != want[i].status || item.Node != "done" || item.CreatedAt == "" {
+				t.Fatal(path, i, item)
+			}
+		}
 	}
-	web.call("GET", "/api/web/workflow-runs", nil, 200, &history)
-	if len(history.Items) != 1 || history.Items[0].ID != browserID || history.Items[0].Status != "cancelled" ||
-		history.Items[0].Node != "done" || history.Items[0].CreatedAt == "" {
-		t.Fatal(history)
-	}
+	checkHistory("/api/web/workflow-runs")
 	start := web
 	start.idempotencyKey = "review-2"
 	var second workflows.Receipt
 	start.call("POST", "/api/web/actions/"+key+"/run", input, 202, &second)
+	var history struct {
+		Items      []struct{ ID string }
+		NextCursor string
+	}
 	web.call("GET", runs+"&limit=1", nil, 200, &history)
 	if len(history.Items) != 1 || history.Items[0].ID != second.ID || history.NextCursor != second.ID {
 		t.Fatal(history)
 	}
-	web.call("GET", runs+"&cursor="+second.ID, nil, 200, &history)
-	if len(history.Items) != 1 || history.Items[0].ID != browserID {
-		t.Fatal(history)
-	}
+	checkHistory(runs + "&cursor=" + history.NextCursor)
 	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": false}, 200, &draft)
 	if draft.Published != 0 {
 		t.Fatal(draft)

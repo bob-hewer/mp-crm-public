@@ -1041,9 +1041,9 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
 
-test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
+async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
-  let modelRevision = candidate
+  let modelRevision = initial === 'published' ? revision : candidate
   const colors = ['#FBEAAC', '#19355A', '#C17C52']
   const phase = { ...fields.phase, settings: { ...fields.phase.settings,
     optionSource: { kind: 'catalog', catalogId: savedId },
@@ -1056,15 +1056,20 @@ test('colors the board, shares only display keys, and previews a column WIP chan
       { key: 'archive', label: 'Archive', active: false, description: 'Retired stage' },
     ],
   }
-  const primary = { ...stages[0], key: 'main', label: '' }
+  const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
   const imported = { groupBy: 'phase', colorColumns: false }
-  const state = { canManage: true, workspace: { revision: 1, formatVersion: 1,
-    values: { 'recordViews.Deal': { tabs: { board: imported } } } }, personal: { revision: 2, values: {} } }
+  const sharedTabs = { board: imported, 'pipeline:main': {
+    groupBy: 'phase', boardPipeline: 'main', colorColumns: true,
+    boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
+  } }
+  const state = { canManage: true, workspace: { revision: initial === 'published' ? 2 : 1, formatVersion: 1,
+    values: { 'recordViews.Deal': { tabs: initial === 'published' ? sharedTabs : { board: imported } } } },
+    personal: { revision: initial === 'published' ? 5 : 2, values: {} } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {
     const body = route.request().postDataJSON()
@@ -1074,10 +1079,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   })
   await page.route('**/api/web/admin/workspace', route => {
     const body = route.request().postDataJSON()
-    expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: { board: imported, 'pipeline:main': {
-      groupBy: 'phase', boardPipeline: 'main', colorColumns: true,
-      boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
-    } } } } })
+    expect(body).toEqual({ revision: 1, formatVersion: 1, values: { 'recordViews.Deal': { tabs: sharedTabs } } })
     state.workspace = { ...body, revision: 2 }
     return route.fulfill({ json: state })
   })
@@ -1129,11 +1131,17 @@ test('colors the board, shares only display keys, and previews a column WIP chan
     return route.fulfill({ json: { revision } })
   })
   await page.goto('/crm/Deal')
-  const board = page.getByRole('tab', { name: 'Main pipeline', exact: true })
+  const board = page.getByRole('tab', { name: primary.label || 'Main pipeline', exact: true })
   await board.click()
   const lane = (name: string) => page.getByRole('region', { name, exact: true })
   const first = lane('New')
   const marker = (name: string) => lane(name).locator('h2 [data-lane-color]')
+  await expect(first.locator('h2 button [data-lane-color]')).toBeVisible()
+  return { state, primary, board, lane, first, marker, isPublished: () => published }
+}
+
+test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
+  const { state, primary, board, lane, first, marker, isPublished } = await openColorBoard(page, 'imported')
   const status = first.getByRole('article').locator('.tag-frame')
   // CSS color-mix may serialize as OKLab. Compare rendered sRGB colors and opacity.
   const renderedColors = (part: Locator) => part.evaluate(element => {
@@ -1146,7 +1154,6 @@ test('colors the board, shares only display keys, and previews a column WIP chan
       return [...ctx.getImageData(0, 0, 1, 1).data]
     })
   })
-  await expect(first.locator('h2 button [data-lane-color]')).toBeVisible()
   const original = [[251, 234, 172, 255], [0, 0, 0, 255]]
   await expect(status).toHaveCount(0)
   expect((await renderedColors(marker('New')))[0]).toEqual(original[0])
@@ -1198,14 +1205,20 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   const publish = page.getByRole('button', { name: 'Publish', exact: true })
   await expect(publish).toBeVisible()
-  expect(published).toBe(false)
+  expect(isPublished()).toBe(false)
   await publish.click()
-  await expect.poll(() => published).toBe(true)
+  await expect.poll(isPublished).toBe(true)
   primary.label = 'Sales'
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
+  expect(state.personal.revision).toBe(5)
+  expect(state.workspace.revision).toBe(2)
+})
 
+test('keeps column order personal and updates the catalog color on a published board', async ({ page }) => {
+  const { state, lane, first, marker } = await openColorBoard(page, 'published')
+  await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   // Start on empty header space, then cross the adjacent column with the mouse held down.
   const columns = page.locator('[data-column]')
   const from = (await lane('Won').locator('[data-board-handle]').boundingBox())!

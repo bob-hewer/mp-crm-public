@@ -1,13 +1,16 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { NavigationEntry } from '../src/workspace/navigation-model'
 import { expect, test } from './iam'
 import { openUserMenu } from './user-menu'
 
 test.use({ locale: 'en-US' })
 
-test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page, iam }) => {
+test.beforeEach(({ iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
+})
+
+async function navigationEditor(page: Page) {
   const record = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', version: 1, values: { name: 'One' } }
   const snapshot = {
     workspace: { revision: 1, formatVersion: 1, values: { defaultCountry: 'RU' } as Record<string, unknown> },
@@ -134,6 +137,15 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(add).toHaveCount(0)
   await expect(layout).toHaveCount(0)
   await page.evaluate(() => document.fonts.ready)
+  return {
+    menu, logo, layout, cancel, save, button, command, objects, reports, order, folder, add, more, reportActions,
+    nameInput, shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure,
+  }
+}
+
+test('the layout editor keeps the menu geometry and cancels inline changes without writing', async ({ page }) => {
+  const { menu, layout, cancel, save, button, command, objects, reports, order, add, more, reportActions,
+    nameInput, shown, geometry, checkMenuEnd, edit, addNamed, writes } = await navigationEditor(page)
   const initial = await geometry()
   await edit()
   await page.mouse.move(0, 0)
@@ -222,7 +234,14 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(button('Overview')).toHaveCount(0)
   await expect(more).toHaveCount(0)
   expect(writes).toEqual([])
+  await edit()
+  await expect(button('Overview')).toHaveCount(0)
+  await expect(reports).toHaveCount(0)
+})
 
+test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page }) => {
+  const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+    shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure } = await navigationEditor(page)
   await edit()
   await addNamed(add, 'Section', 'Reports')
   await addNamed(reportActions, 'Folder', 'Sales', 'blur')
