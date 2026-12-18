@@ -37,15 +37,17 @@ export type TagProps = {
   trailing?: ReactNode
   leadingAction?: Action
   trailingAction?: Action
+  labelControl?: ReactNode
   iconSize?: CompactSize
   disabled?: boolean
+  pressed?: boolean
 } & (
   | { onClick?: () => void; href?: never }
   | { href?: string; onClick?: never }
 )
 
 export function Tag({
-  shape, label, accent, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, disabled: disabledProp,
+  shape, label, labelControl, accent, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, pressed, disabled: disabledProp,
 }: TagProps) {
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
@@ -53,6 +55,7 @@ export function Tag({
   const selected = colorAccent(accent)
   if (selected) frame.style['--color-control-accent'] = selected
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
+  const control = disabled || onClick || href ? undefined : labelControl
 
   function action(item: Action) {
     const ActionButton = item.component ?? Button
@@ -67,24 +70,24 @@ export function Tag({
 
   return (
     <span style={frame.style} data-disabled={disabled ? '' : undefined}
-      className={`tag-frame relative isolate max-w-full cursor-default select-none justify-center align-middle whitespace-nowrap font-medium
+      className={`tag-frame relative isolate max-w-full ${control ? 'cursor-pointer!' : 'cursor-default'} select-none justify-center align-middle whitespace-nowrap font-medium
       in-data-disabled:data-disabled:opacity-100 ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}
-      {onClick && <Button type="button" disabled={disabled} aria-label={label} onClick={onClick}
+      {onClick && <Button type="button" disabled={disabled} aria-label={label} aria-pressed={pressed} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
       {href && !disabled ? (
         <Hint onlyOverflow content={label} trigger={
           <a href={href} data-field-view=""
-            className="truncate cursor-pointer before:absolute before:inset-0"
+            className={(selected ? 'text-inherit no-underline' : 'crm-link') + ' truncate cursor-pointer before:absolute before:inset-0'}
             onKeyDown={event => {
               // Combobox.Chip redirects Enter to its input and traps Tab on the link.
               if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()
             }}>{label}</a>
         } />
-      ) : <span className="truncate" aria-hidden={onClick ? true : undefined}>{label}</span>}
+      ) : control ?? <span className="truncate" aria-hidden={onClick ? true : undefined}>{label}</span>}
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
     </span>

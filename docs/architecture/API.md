@@ -34,6 +34,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 
 | Relative paths | Use and response |
 | --- | --- |
+| `/tags` | Read the [shared tag directory](FIELD_VALUES_GO.md#system-tags). The session also supports creation and administrator edits. |
 | `/records`, `/records/{object}/schema`, `/records/{object}/capabilities`, `/expressions/functions` | Discover visible objects, field attributes, type settings, available actions and functions for [authorized queries and editors](QUERY_API_GO.md). |
 | `/records/{object}`, `/records/{object}/query`, `/search`, `/records/{object}/views` | List, filter and page authorized records, search across objects, and manage [saved views](QUERY_API_GO.md#saved-views). See [filter syntax](QUERY_FILTERS_GO.md). |
 | `/records/{object}`, `/records/{object}/{id}` and `/relations/{field}` beneath a record | Create, retrieve or edit a [record graph](RECORDS.md#editing-a-graph-in-go). Read relation members or modify an endpoint or a specific target. Respect [navigation flags](RECORDS.md#relation-labels-and-navigation) on returned labels. |
@@ -56,7 +57,8 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | `/favorites`, `/notifications`, `/notifications/push` | Read personal lists and inbox items and register [push delivery](GO_PUSH.md). |
 | `/live` | Subscribe over WebSocket to a [table window or saved card](LIVE_UPDATES.md#live-pages) with current values, or follow [change notifications](LIVE_UPDATES.md#change-notifications). |
 | `/presentation`, `/tasks`, `/planning` | [Boards, calendars and analytics](GO_PRESENTATION.md), [task operations](GO_TASKS.md), [availability and resource reservations](GO_RESOURCES.md). Each service checks access to the underlying data. |
-| `/workflow-inbox`, `/workflow-runs`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). Page through [personal runs](GO_WORKFLOWS.md#execution-and-recovery). |
+| `/records/{object}/{id}/view` | Signal an authorized visible card opening for [view triggers](GO_WORKFLOWS.md#triggers-and-human-work). Reuse the opening's idempotency key on retry. |
+| `/workflow-inbox`, `/workflow-runs`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). Page through [run history](GO_WORKFLOWS.md#execution-and-recovery) for the signed-in user or, as an administrator, for all initiators. |
 | `/jobs`, `/jobs/imports`, `/jobs/exports`, `/jobs/{id}` | Start [imports and exports](GO_JOBS_API.md#bulk-imports-and-exports), inspect the caller's jobs, cancel a run or retrieve results. |
 | `/documents/convert` | Convert [document content](FIELD_VALUES_GO.md#editor-conversion) for editing. |
 

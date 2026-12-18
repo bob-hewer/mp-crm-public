@@ -199,6 +199,10 @@ func (in *ruleInputs) draftComputed(ref records.Ref, field string) (map[string]a
 			return in.computed[ep], nil
 		}
 	}
+	filter, err := expressions.RollupPredicate(in.t.cat, calc.Filter)
+	if err != nil {
+		return nil, err
+	}
 	inputs := map[string]expressions.Value{}
 	resolve := func(dep string) (expressions.Value, error) {
 		if v, ok := inputs[dep]; ok {
@@ -215,7 +219,7 @@ func (in *ruleInputs) draftComputed(ref records.Ref, field string) (map[string]a
 		if err != nil {
 			return expressions.Value{}, err
 		}
-		data, err := in.resolve(ref, path)
+		data, err := in.resolveFiltered(ref, path, filter)
 		if err != nil {
 			return expressions.Value{}, err
 		}

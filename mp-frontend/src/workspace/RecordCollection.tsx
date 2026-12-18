@@ -1,5 +1,7 @@
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
+import { ChecklistControl } from '../ui/ChecklistControl'
+import { checklist, type ChecklistItem } from '../ui/checklist-value'
 import { CollectionControl } from '../ui/CollectionControl'
 import { Contact } from '../ui/Contact'
 import { contactList, displayContact, displayUrl, emptyContact, type ContactValue } from '../ui/contact-value'
@@ -16,7 +18,7 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { collectionLimit } from './schema'
 
-export const collectionTypes = new Set(['string_array', 'multi_email', 'multi_phone', 'multi_url', 'multi_contact'])
+export const collectionTypes = new Set(['string_array', 'checklist', 'multi_email', 'multi_phone', 'multi_url', 'multi_contact'])
 
 type Props = RecordInputProps & { control: FieldControl }
 
@@ -44,6 +46,23 @@ export function RecordCollection(props: Props) {
     const maxItems = collectionLimit(field)
     if (count > maxItems) return feedback('max_items', { maxItems })
     if (typeof minItems === 'number' && count < minItems) return feedback('min_items', { minItems })
+  }
+  if (type === 'checklist') {
+    const readItems = (record: RecordProjection) => checklist.parse(record.values[name] ?? [])
+    const patch = (items: ChecklistItem[]) => ({ [name]: items })
+    const checkText = (item: ChecklistItem, index: number) => item.text.trim()
+      ? undefined : feedback('rowMessage', { row: index + 1, message: feedback('required') })
+    return <ChecklistControl {...control} field={name} addLabel={t('add')} removeLabel={t('remove')}
+      placeholder={t('addChecklistItem')} clearLabel={clearLabel} checkCount={checkCount}
+      initial={readItems(row)} readSaved={readItems} encode={patch}
+      prepareItem={(item, index) => {
+        const issue = checkText(item, index)
+        return issue ? { issue } : { value: item }
+      }}
+      local={mode === 'saved' ? undefined : { row, onChange(items) {
+        onInvalid?.(name, checkCount(items.length) ?? items.map(checkText).find(Boolean))
+        onChange?.(patch(items))
+      } }} />
   }
   function check(item: ContactValue, index: number): PreparedDraft<ContactValue> {
     const result = checkInput({ type: compound ? item.kind : kind, settings: { ...field.settings, required: true } }, item.value)

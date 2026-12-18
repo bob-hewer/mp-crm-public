@@ -531,8 +531,21 @@ func adaptArchivedField(plan *transfer.RestorePlan, object, source, destination 
 			}
 		}
 		return true
-	case "Task.descriptionMarkdown":
-		return typeName == "short_text" && destination == "long_text"
+	case "Task.descriptionMarkdown", "Task.description":
+		if destination != "rich_text" || typeName != "short_text" && typeName != "long_text" {
+			return false
+		}
+		for _, side := range []string{"before", "after"} {
+			if change[side] == nil {
+				continue
+			}
+			root, err := transfer.TaskDescriptionRoot(change[side])
+			if err != nil {
+				return false
+			}
+			change[side] = root
+		}
+		return true
 	case "Task.duration":
 		return typeName == "duration" && destination == "integer"
 	case "Task.lists":

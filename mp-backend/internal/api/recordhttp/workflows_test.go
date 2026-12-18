@@ -20,17 +20,19 @@ func TestWorkflowRoutes(t *testing.T) {
 		sessionOnly, keyOnly bool
 	}{
 		{"/actions", "GET", false, false},
+		{"/records/Note/" + records.NewID() + "/view", "POST", true, false},
 		{"/actions/review/preview", "POST", false, false},
 		{"/actions/review/run", "POST", false, false},
 		{"/webhooks/review", "POST", false, true},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
 		{"/admin/workflows", "GET", true, false},
+		{"/admin/workflows/http-origins", "GET", true, false},
 		{run, "GET", false, false},
 		{run + "/answer", "POST", true, false},
 		{run + "/retry", "POST", false, false},
 		{run + "/cancel", "POST", false, false},
-		{"/admin/workflows/review", "GET, PUT", true, false},
+		{"/admin/workflows/review", "GET, PUT, DELETE", true, false},
 		{"/admin/workflows/review/publish", "POST", true, false},
 	} {
 		route, ok := Match(tc.path)
@@ -53,11 +55,30 @@ type workflowProbe struct {
 	draft  workflows.Draft
 	input  workflows.Input
 	answer workflows.Answer
+	view   records.Ref
+	key    string
+}
+
+func (p *workflowProbe) ObserveRecord(_ context.Context, _ iam.Principal, ref records.Ref, key string) error {
+	p.view, p.key = ref, key
+	return nil
 }
 
 func (p *workflowProbe) SaveWorkflow(_ context.Context, _ iam.Principal, _ string, d workflows.Draft) (workflows.Draft, error) {
 	p.draft = d
 	return d, nil
+}
+
+func (p *workflowProbe) DeleteWorkflow(_ context.Context, _ iam.Principal, key string, revision, published int64) error {
+	p.key = key
+	p.draft = workflows.Draft{Revision: revision, Published: published}
+	return nil
+}
+
+func (p *workflowProbe) ResumeWorkflow(_ context.Context, _ iam.Principal, key string, revision, previous int64) (workflows.Draft, error) {
+	p.key = key
+	p.draft = workflows.Draft{Revision: revision, Published: previous}
+	return p.draft, nil
 }
 
 func (p *workflowProbe) StartWorkflow(_ context.Context, _ iam.Principal, _, _ string, in workflows.Input, _ string) (workflows.Receipt, error) {
@@ -89,7 +110,52 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		_, err := handler.Execute(httptest.NewRecorder(), req, iam.Principal{}, route)
 		return err
 	}
+	viewID := records.NewID()
+	view := "/records/Note/" + viewID + "/view"
+	if call("POST", view, "") == nil || call("POST", view, "{}", "opening") == nil || call("POST", view, "", "a", "b") == nil || probe.key != "" {
+		t.Fatal("invalid view signal")
+	}
+	if err := call("POST", view, "", "opening"); err != nil || probe.view.Object != "Note" || probe.view.ID != viewID || probe.key != "opening" {
+		t.Fatal(probe.view, probe.key, err)
+	}
 	const draft = "/admin/workflows/testAction"
+	for _, bad := range []string{`{"revision":3}`, `{"revision":3,"published":4}`, `{"revision":3,"published":null}`, `{"revision":1,"published":0,"other":true}`} {
+		if err := call("DELETE", draft, bad); err == nil {
+			t.Fatal("accepted invalid delete", bad)
+		}
+	}
+	if err := call("DELETE", draft, `{"revision":3,"published":2}`); err != nil || probe.draft.Revision != 3 || probe.draft.Published != 2 || probe.key != "testAction" {
+		t.Fatal(probe.draft, err)
+	}
+	if err := call("POST", draft+"/publish", `{"revision":5,"active":true,"resumeVersion":2}`); err != nil ||
+		probe.key != "testAction" || probe.draft.Revision != 5 || probe.draft.Published != 2 {
+		t.Fatal("resume publication", probe.draft, err)
+	}
+	const loop = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","triggerPosition":{"x":0,"y":1},"start":"each","nodes":{"each":{"kind":"foreach","position":{"x":-5.3,"y":0},"label":"Lines","body":{"start":"pause","nodes":{"pause":{"kind":"wait","seconds":5}}}}}}}`
+	if err := call("PUT", draft, loop); err != nil {
+		t.Fatal(err)
+	}
+	n := probe.draft.Definition.Nodes["each"]
+	if n.Position == nil || n.Position.X != -5.3 || n.Label != "Lines" || n.Body == nil || n.Body.Nodes["pause"].Seconds != 5 {
+		t.Fatal("lost node settings", n)
+	}
+	const parallel = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","start":"split","nodes":{"split":{"kind":"parallel","branches":[{"start":"left","nodes":{"left":{"kind":"wait","seconds":5}}},{"start":"right","nodes":{"right":{"kind":"end"}}}]}}}}`
+	if err := call("PUT", draft, parallel); err != nil || len(probe.draft.Definition.Nodes["split"].Branches) != 2 {
+		t.Fatal("parallel branches", err)
+	}
+	for _, bad := range []string{
+		strings.Replace(parallel, `"start":"right",`, "", 1),
+		strings.Replace(parallel, `"seconds":5`, `"seconds":0`, 1),
+		strings.Replace(loop, `"x":0,`, "", 1),
+		strings.Replace(loop, `,"y":0`, "", 1),
+		strings.Replace(loop, `"start":"pause",`, "", 1),
+		strings.Replace(loop, `"seconds":5`, `"seconds":0`, 1),
+		strings.Replace(loop, `"seconds":5`, `"unexpected":1`, 1),
+	} {
+		if err := call("PUT", draft, bad); err == nil {
+			t.Fatal("accepted invalid nested definition", bad)
+		}
+	}
 	const body = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","start":"done","nodes":{"done":{"kind":"end","with":{"a":{"literal":null},"b":{"literal":9007199254740993}}}}}}`
 	if err := call("PUT", draft, body); err != nil {
 		t.Fatal(err)
@@ -123,6 +189,12 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	}
 	const run = "/actions/testAction/run"
 	const values = `{"values":{"amount":9007199254740993}}`
+	if err := call("POST", run, `{"inputBindings":{"amount":{"expression":"3 + 5"}}}`, "fx"); err != nil || probe.input.InputBindings["amount"].Expression != "3 + 5" {
+		t.Fatal(err, probe.input)
+	}
+	if _, err := decodeWorkflowInput(map[string]any{"inputBindings": map[string]any{"amount": map[string]any{"expression": "3 + 5"}}}, false); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("integration accepted an interactive formula", err)
+	}
 	if err := call("POST", run, values, "request"); err != nil || probe.input.Values["amount"] != json.Number("9007199254740993") {
 		t.Fatal(err, probe.input)
 	}
@@ -146,6 +218,10 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{"/actions/testAction/preview", values, []string{"a"}},
 		{draft + "/publish", `{"revision":0,"active":true}`, nil},
 		{draft + "/publish", `{"revision":1,"active":"true"}`, nil},
+		{draft + "/publish", `{"revision":5,"active":false,"resumeVersion":2}`, nil},
+		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":0}`, nil},
+		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":null}`, nil},
+		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":2,"extra":false}`, nil},
 		{answer, `{"node":"review"}`, nil},
 		{answer, `{"node":"review","values":null}`, nil},
 		{"/workflow-runs/" + id + "/cancel", "{}", nil},

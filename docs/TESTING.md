@@ -1,8 +1,10 @@
 # Testing MP CRM
 
+Start with [local development checks](#local-development-checks) for the change in progress. Use the [preflight](#preflight-before-a-pull-request) when preparing a pull request. The sections below also describe how to reproduce individual CI jobs and verify releases.
+
 ## Go backend checks
 
-The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test jobs with the race detector and one independent [production build](RELEASING.md#go-backend-preview). The final `verify` job requires all seven to pass. Pushes to `refactor/go-backend` and `refactor/full-rewrite` and pull requests into `refactor/full-rewrite` run the workflow for changes to the backend or its build and test inputs.
+The [pull request workflow](../.github/workflows/pull-request.yml) selects six Go test groups with the race detector through the shared planner. A separate [backend preview](../.github/workflows/go-backend.yml) packages the [production build](RELEASING.md#go-backend-preview) for pull requests that touch its inputs.
 
 | Job | Coverage |
 | --- | --- |
@@ -11,7 +13,7 @@ The [Go backend workflow](../.github/workflows/go-backend.yml) runs six test job
 | `postgres` | Four runners split the sorted list of top-level tests in `internal/postgres` by position. Subtests stay together. Each runner compares its selected and executed test names. |
 | `preview` | The compiled image waits for an explicit CLI migration. The probe creates the first administrator, a record and a draft via the browser API. It checks PostgreSQL connections, command rejection and persistence of maintenance across container replacement. Cache clearing must preserve the draft and login. The test checks the session, metadata revision, key files, storage health and job counters. The [packaged backup CLI](OPERATIONS.md#backup-and-recovery) must restore the record and draft in isolation, revoke earlier sessions on resume and exclude storage contents. |
 
-Run one or more groups from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
+To reproduce a Go job, run the relevant group from the repository root on Linux as a regular user with Go from [go.mod](../mp-backend/go.mod), a C compiler, Docker, OpenSSL and `rclone`. Each invocation starts its own authenticated PostgreSQL and Redis containers with random loopback ports and removes them on exit. This isolates database-wide session notifications. The scripts reject unexpected skipped tests. The external S3 bucket check and four performance measurements remain opt-in.
 
 ```bash
 bash scripts/ci/test-go.sh core
@@ -308,9 +310,11 @@ The test suite must have a clear structure that makes it possible to locate test
 
 Test names must reflect the behavior or contract being verified.
 
+The Go and React suites cover the current application. The Python and Vue source under `app/` serves as a migration reference. The [test planner](../scripts/ci/test-model.mjs) checks the entire repository for unregistered tests, including `app/`. The Python tests in the active suite cover the installer, Go backup tools and table benchmark.
+
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
-Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The Go workflow selects jobs by paths and packages and does not infer a P0 classification for each test.
+Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The planner selects jobs by paths and packages and does not infer a P0 classification for each test.
 
 Shared fixtures, data factories, and supporting mechanisms should be reused when they have equivalent responsibilities and do not conceal important test conditions.
 
@@ -392,13 +396,15 @@ Test selection results must make it possible to determine which checks were sele
 
 Changes to test selection tools must undergo their own verification and must not be used to circumvent mandatory requirements.
 
-The [Go workflow](../.github/workflows/go-backend.yml) also supports manual dispatch. Its path filters include `mp-frontend/package.json` for the [phone metadata check](#international-phone-validation). Edits limited to React source files or documentation fall outside those filters. Check the affected contracts directly. A successful backend run does not exercise the React browser scenarios.
+The [planner](../scripts/ci/test-selection.mjs) selects the applicable checks. Run `node scripts/ci/check.mjs preflight local origin/main --plan-only` to see the file selection without provisioning services. `--expand` includes the full applicable inventory. `node scripts/ci/test-selection.mjs --inventory` lists the active entries. Unsupported test entry points fail planning. An unavailable comparison or unmapped change expands the plan.
 
-The [application workflow](../.github/workflows/rewrite.yml) checks pushes and incoming pull requests on `refactor/full-rewrite` through the same [planner](../scripts/ci/test-selection.mjs) used for `main` and `develop`. Run `node scripts/ci/check.mjs preflight local origin/main --plan-only` to see the file selection without provisioning services. `--expand` includes the full applicable inventory. `node scripts/ci/test-selection.mjs --inventory` lists the active entries. Unsupported test entry points fail planning. An unavailable comparison or unmapped change expands the plan.
+In hosted CI, changes to the client and the local FullCalendar Gantt workspace require TypeScript, Vitest, Vite and Chromium fixtures. Go changes also select these consumers, the six [Go groups](#go-backend-checks) and production checks. The production group verifies SPA routing, compiled assets, first registration, login and logout, then exercises the Go restart and restore checks. A release verifies the exact image digest and the extracted deployment archive.
 
-Changes to the client and the local FullCalendar Gantt workspace require TypeScript, Vitest, Vite and Chromium fixtures. Go changes also select these consumers, the six [Go groups](#go-backend-checks) and production checks. Browser fixtures run on isolated Vite, split across up to four workers in hosted CI. `auth-live.spec.ts` runs separately against the assembled application. [Browser evidence](../scripts/ci/browser-results.mjs) must contain every selected file, with zero skipped, failed or flaky tests. The production group verifies SPA routing, compiled assets, first registration, login and logout, then exercises the Go restart and restore checks. A release verifies the exact image digest and the extracted deployment archive.
+The [planner](../scripts/ci/check-parts.mjs) assigns each browser fixture file to one of up to six hosted runners, starting with the longest file and choosing the lightest runner each time. The [fixture driver](../scripts/ci/browser-fixtures.mjs) runs two Playwright workers per isolated Vite server. This bounds concurrent page loads even on hosts with many cores. With `--fully-parallel` the workers can share cases from a large file. Keep each case independent. `auth-live.spec.ts` runs separately against the assembled application. [Browser evidence](../scripts/ci/browser-results.mjs) must contain every selected file, with zero skipped, failed or flaky tests.
 
-After `pnpm setup:dev`, run `node scripts/ci/check.mjs suite ci` for repository formatting, workflow contracts, release archive extraction, Compose configuration, backup and benchmark helper tests. The archive test uses `docker compose config` without starting services. The [release workflow](../.github/workflows/ci.yml) additionally starts an empty installation from the unpacked files and checks that the session, record and draft survive a cold restart. These checks cover one image. See the [release boundary](RELEASING.md#application-image-and-deployment-archive) for upgrade qualification.
+Refresh [browser weights](../scripts/ci/browser-weights.json) after substantial fixture changes. For each file, sum individual test durations in milliseconds from successful hosted `browser-results.json` reports, including nested suites. Use the repository-relative path as the key. New files use the median estimate until measured.
+
+To reproduce the repository checks locally after `pnpm setup:dev`, use `node scripts/ci/check.mjs suite ci`. It covers formatting, workflow contracts, release archive extraction, Compose configuration, backup and benchmark helper tests. The archive and [wizard tests](../deploy/tests/installer.py) use `docker compose config` without starting services. The [lifecycle test](../scripts/ci/lifecycle.mjs) verifies automatic initialization on an empty database, successful installer exit, no repeated migration after a cold restart and preservation of manual maintenance. The [release workflow](../.github/workflows/ci.yml) additionally starts an empty installation from the unpacked files and checks that the session, record and draft survive a cold restart. These checks cover one image. See the [release boundary](RELEASING.md#application-image-and-deployment-archive) for upgrade qualification.
 
 ### Preflight before a pull request
 
@@ -408,7 +414,7 @@ The complete preflight normally runs in hosted CI. For local checks, compare the
 
 ## Local Development Checks
 
-Local checks are performed after each logically complete block of work and before submitting a pull request for review.
+After each logically complete change, run the smallest set of local checks that exercises the affected behavior and its consumers. Select individual cases by name or file. For a UI change, include a [running browser check](#interaction-checks). Expand coverage when a change crosses additional boundaries, results are inconclusive or a required procedure calls for it. A commit or push alone does not require repeating checks on unchanged code.
 
 Regular development checks cover the following areas.
 
@@ -425,7 +431,11 @@ Documentation-only changes that do not affect application execution require chec
 
 ## Pull Request Checks
 
-Mandatory pull request checks are performed through automated CI.
+Automatic CI runs only on `pull_request` events targeting `main` or `develop`. The [validation workflow](../.github/workflows/pull-request.yml) checks the proposed merge when the pull request opens, reopens or receives new commits (`synchronize`). This includes drafts. A standalone `push` starts no workflow. Changing labels or marking a draft ready does not start a run.
+
+The [Go preview](../.github/workflows/go-backend.yml) also filters by changed paths. The [shared check suites](../.github/workflows/check-suites.yml) run when another workflow calls them. [Release validation](../.github/workflows/ci.yml), [publication](../.github/workflows/publish-release.yml) and [development image builds](../.github/workflows/build-development.yml) require an explicit manual dispatch.
+
+Maintainers configure branch protection and review rules on the hosting service. Require `Required pull request checks` for both target branches. It verifies the merge direction and the result of the selected suites, including plans that omit runtime checks. To expand the plan for one pull request, assign the `ci:full` label before a validation event. Verify the applicable checks for the proposed merge revision.
 
 The required checks depend on the target branch and the nature of the changes.
 
@@ -457,13 +467,16 @@ Checks must cover the proposed merge result against the current target branch.
 
 Successful pull request checks do not replace mandatory release testing.
 
-Configure `Required pull request checks` as a required check for `main` and `develop`. Pull request CI checks the proposed merge result, verifies the merge direction, and reports a stable check name even when the affected-area plan omits runtime checks. To expand the plan for one pull request, assign the `ci:full` label before a validation-triggering event. Opening, reopening or pushing new commits triggers validation. Label changes and transitions from draft to ready do not trigger duplicate runs. Branch protection and review rules are configured by maintainers on the hosting service.
-
-The [pull request workflow](../.github/workflows/pull-request.yml) for `main` and `develop` and the [Go workflow](#go-backend-checks) for the refactoring branches have separate triggers and results. Verify the applicable runs for the proposed revision.
-
 ## User Interface Testing
 
-Use the [React development environment](DEVELOPMENT.md#react-development) and run the checks below in `mp-frontend/`. The root `pnpm typecheck` runs Go vet and TypeScript. The [test runner](../scripts/ci/check.mjs) also builds React and verifies test reports. Run the Playwright install step when setting up Chromium or updating Playwright.
+Use the [React development environment](DEVELOPMENT.md#react-development) in `mp-frontend/`. For a local iteration, select the relevant Vitest and Playwright cases. These examples exercise table pagination and keyboard opening.
+
+```sh
+pnpm test src/ui/records/RecordTable.test.tsx -t 'pages after sorting'
+pnpm test:e2e e2e/record-live.spec.ts -g 'opens rows by keyboard'
+```
+
+The following commands cover the full frontend when that scope is required. The root `pnpm typecheck` runs Go vet and TypeScript. The [test runner](../scripts/ci/check.mjs) also builds React and verifies test reports. Run the Playwright install step when setting up Chromium or updating Playwright.
 
 ```sh
 pnpm typecheck
@@ -492,7 +505,7 @@ pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/
 pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
 ```
 
-The [timeline browser checks](../mp-frontend/e2e/calendar-views.spec.ts) exercise zoom reversals, shared snap distances, anchor positions and jumps between opposite ends of both panes. The 400-task fixture uses [Chromium tracing](../mp-frontend/e2e/timeline-latency.ts) to pair wheel input with presentation of the first frame containing the frozen cells and lanes. The half-second ceiling catches long stalls. Inspect the attached timings separately when comparing responsiveness. The coverage check alone cannot measure latency.
+The [timeline browser checks](../mp-frontend/e2e/calendar-views.spec.ts) exercise zoom reversals, shared snap distances, anchor positions and jumps between opposite ends of both panes. The 400-task fixture uses [Chromium tracing](../mp-frontend/e2e/timeline-latency.ts) to pair wheel input with presentation of the first frame containing the frozen cells and lanes. Each pane starts with fresh timing marks so a jump waits for coverage in that pane before the next wheel input. The half-second ceiling applies to every jump. Inspect the attached timings separately when comparing responsiveness. The coverage check alone cannot measure latency.
 
 The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens and reloads that card. It then creates a second record through the UI, saves and reloads its draft, submits the draft to Go and checks the returned ID and name against the saved card, a direct reload and the row reopened from the list. Manual sign-in checks without this marker skip record operations.
 

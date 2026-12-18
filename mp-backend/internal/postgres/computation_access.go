@@ -69,15 +69,15 @@ func (t *recordTx) canShareProgram(object, key string, liveSources map[string]bo
 			if calc.Stored {
 				return nil
 			}
-			if t.cat.VisibleProgram(v.object, v.field) == nil {
+			if !t.cat.CalculationSourceVisible(v.object, v.field) {
 				return records.ErrForbidden
 			}
 		}
-		for _, dep := range calc.Program.Dependencies {
-			path, err := t.cat.CalculationPath(v.object, dep)
-			if err != nil {
-				return err
-			}
+		paths, err := calc.InputPaths(t.cat, v.object)
+		if err != nil {
+			return err
+		}
+		for _, path := range paths {
 			remote := v.related
 			for part := &path; part != nil; part = part.Projection {
 				for _, step := range part.Steps {

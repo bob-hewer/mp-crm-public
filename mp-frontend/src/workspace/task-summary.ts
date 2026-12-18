@@ -1,0 +1,118 @@
+import { Temporal } from 'temporal-polyfill'
+import type { RecordRow, RecordValues } from '../records'
+import { boardFields, boardPreset, lanes, type Lane } from './board-model'
+import { valueFields, type Schema } from './schema'
+import type { WeekStart } from './task-lists'
+import { editableTaskField } from './task-model'
+
+// Use the protected start field as the preference key, even when only the
+// deadline is visible. This cannot shadow a custom enum called "weekday".
+export function taskGroupings(schema: Schema) {
+  const visible = new Set(valueFields(schema))
+  const keys: string[] = []
+  const status = schema.fields.status
+  if (visible.has('status') && status.type === 'enum' && Array.isArray(status.settings?.options)) keys.push('status')
+  if (visible.has('start') || visible.has('deadline')) keys.push('start')
+  if (visible.has('assignee') && schema.fields.assignee.attributes.some(attr => attr.role === 'name')) keys.push('assignee')
+  return [...keys, ...boardFields(schema).filter(name => name !== 'status')]
+}
+
+export function taskGroupingProjection(schema: Schema, group: string) {
+  const visible = new Set(valueFields(schema))
+  const fields = group === 'start' ? ['start', 'deadline'] : [group]
+  return fields.filter(name => visible.has(name))
+}
+
+function weekday(value: unknown, timeZone: string) {
+  if (typeof value !== 'string' || !value) return
+  try {
+    // Calendar dates have no time zone. Only an instant changes its day
+    // when the user's zone changes.
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? Temporal.PlainDate.from(value).dayOfWeek :
+      Temporal.Instant.from(value).toZonedDateTimeISO(timeZone).dayOfWeek
+  } catch {
+    return
+  }
+}
+
+type SummaryLane = Lane & { id: string; records: RecordRow[]; initial?: RecordValues }
+type Summary = {
+  schema: Schema; group: string; scope: string; rows: RecordRow[]
+  timeZone: string; weekStart: WeekStart; locale: string; b: (key: string) => string
+  order?: (string | null)[]; today?: Temporal.PlainDate
+}
+
+export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekStart, locale, b, order,
+  today = Temporal.Now.plainDateISO(timeZone) }: Summary) {
+  const columns = new Map<string, SummaryLane>()
+  function add(id: string, label: string, initial?: RecordValues, lane?: Lane) {
+    const column: SummaryLane = { value: id, active: true, ...lane, id, label, initial, records: [] }
+    columns.set(id, column)
+    return column
+  }
+  if (group === 'start') {
+    const first = weekStart === 'today' ? today.dayOfWeek : weekStart === 'sunday' ? 7 : 1
+    const beginning = today.subtract({ days: (today.dayOfWeek - first + 7) % 7 })
+    const scheduled = ['start', 'end', 'allDay'].every(name => editableTaskField(schema, name, true))
+    for (let i = 0; i < 7; i++) {
+      const date = beginning.add({ days: i })
+      const name = date.toLocaleString(locale, { weekday: 'long' })
+      const start = date.toZonedDateTime(timeZone)
+      // Only a bounded date filter gives a weekday a unique calendar date.
+      const initial = scheduled && (scope === 'week' || scope === 'today' && date.equals(today)) ?
+        { start: start.toInstant().toString(), end: start.add({ days: 1 }).toInstant().toString(), allDay: true } : undefined
+      add(String(date.dayOfWeek), name.charAt(0).toLocaleUpperCase(locale) + name.slice(1), initial)
+    }
+    const undated = add('undated', b('undated'), ['week', 'today', 'overdue'].includes(scope) ? undefined : {})
+    const fields = taskGroupingProjection(schema, group)
+    for (const row of rows) {
+      let day: number | undefined
+      for (const field of fields) {
+        if (row.ruleStates?.[field]?.visible !== false) day = weekday(row.values[field], timeZone)
+        if (day) break
+      }
+      const column = columns.get(String(day)) ?? undated
+      column.records.push(row)
+    }
+  } else if (group === 'assignee') {
+    const assignable = editableTaskField(schema, 'assignee', true)
+    const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'inbox' && scope !== 'mine' ?
+      { assigneeId: null } : undefined)
+    for (const row of rows) {
+      const { assigneeId: id, assigneeName: name } = row.values
+      if (row.ruleStates?.assignee?.visible === false || id && (typeof name !== 'string' || !name.trim())) {
+        const unavailable = columns.get('unavailable') ?? add('unavailable', b('columnUnavailable'))
+        unavailable.records.push(row)
+        continue
+      }
+      if (typeof id !== 'string' || !id || typeof name !== 'string') {
+        unassigned.records.push(row)
+        continue
+      }
+      const column = columns.get(id) ?? add(id, name, assignable ? { assigneeId: id } : undefined)
+      column.records.push(row)
+    }
+    const people = [...columns.values()].filter(column => column !== unassigned)
+    columns.clear()
+    for (const person of people.sort((a, b) => a.label.localeCompare(b.label, locale))) columns.set(person.id, person)
+    columns.set(unassigned.id, unassigned)
+  } else {
+    for (const lane of lanes(schema.fields[group], b)) {
+      add(lane.value === null ? 'missing' : 'option:' + lane.value, lane.label, boardPreset(schema, group, lane), lane)
+    }
+    const missing = columns.get('missing')!
+    for (const row of rows) {
+      const value = row.ruleStates?.[group]?.visible === false ? undefined : row.values[group]
+      const column = typeof value === 'string' ? columns.get('option:' + value) ?? missing : missing
+      column.records.push(row)
+    }
+  }
+  const ordered: SummaryLane[] = []
+  for (const key of order ?? []) {
+    if (key === null) continue
+    const column = columns.get(key)
+    if (column) ordered.push(column)
+    columns.delete(key)
+  }
+  return [...ordered, ...columns.values()]
+}

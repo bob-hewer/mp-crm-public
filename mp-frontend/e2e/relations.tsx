@@ -5,13 +5,14 @@ import labels from '../resources/i18n/ru/fields.json'
 import '../src/styles.css'
 import '../src/ui/overlay-scroll'
 import { LiveRecordFields } from '../src/ui/LiveRecordFields'
+import { RecordTitleLink } from '../src/ui/records/RecordTable'
 import { LiveRecordTable } from '../src/ui/records/LiveRecordTable'
 import { getRecord, queryRecords, type RecordRow } from '../src/records'
 import { readRelationMembers, relationCandidate } from '../src/relations'
 import { RelationControl, RelationName, type RelationRecord } from '../src/ui/RelationControl'
 import { RelationSamples } from '../src/ui/RelationSamples'
 import { InputControl, ToggleControl, segmentButtonAppearance } from '../src/ui/ActionControls'
-import { ControlGroup } from '../src/ui/ControlGroup'
+import { ControlGroup, FieldGroup } from '../src/ui/ControlGroup'
 import { CrmField, type FieldControl } from '../src/ui/CrmField'
 import { RecordFields, useFieldDraft } from '../src/ui/field-edit'
 import { FieldSet } from '../src/ui/field-presentation'
@@ -94,7 +95,9 @@ function LiveSamples({ table }: { table: boolean }) {
     <input type="search" aria-label={messages.search} value={search} onChange={event => setSearch(event.target.value)} />
     <output data-status={status} data-total={total}>{String(selected?.values.name ?? '')}</output>
     <LiveRecordTable object={album.object} csrfToken="fixture" label={labels.name} emptyLabel={messages.empty}
-      onRowOpen={setSelected} onStatusChange={setStatus} onTotalChange={setTotal}
+      renderCell={(row, key, content) => key === 'name'
+        ? <RecordTitleLink href={'#' + row.id} onOpen={() => setSelected(row)}>{content}</RecordTitleLink> : content}
+      onStatusChange={setStatus} onTotalChange={setTotal}
       query={search ? { search } : undefined} viewport={{ height: 320, columnWidth: 160 }} columns={columns} />
   </div>
   return <LiveRecordFields {...album} csrfToken="fixture" error={labels.saveFailed} conflict={labels.saveConflict}
@@ -150,10 +153,10 @@ function Samples() {
   if (location.search === '?actions') return (
     <CrmField fieldType="short_text" label={labels.short_text} dark={false}>
       {control => (
-        <ControlGroup {...control} growIndex={0}>
+        <FieldGroup {...control} growIndex={0}>
           <InputControl {...control} defaultValue={labels.name} />
           <ToggleControl label={messages.pin} appearance={segmentButtonAppearance(control.appearance)} activeTone="accent" />
-        </ControlGroup>
+        </FieldGroup>
       )}
     </CrmField>
   )

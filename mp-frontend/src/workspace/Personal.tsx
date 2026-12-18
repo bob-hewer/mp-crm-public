@@ -20,7 +20,9 @@ import type { ShellLabels } from '../ui/shell/shell-labels'
 import { Tag } from '../ui/Tag'
 import { Hint } from '../ui/Hint'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { cardEntry, PreferencesContext } from './preferences'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { PreferencesContext } from './preferences'
+import { useLinkedCard } from './card-navigation'
 import { categories, useFavorites, useInbox, useInboxHead, useStar, type Reference } from './personal-data'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import { recordSchema } from './schema'
@@ -28,7 +30,7 @@ import { recordSchema } from './schema'
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 type Panel = Props & { close: () => void }
 const tabs = { favorites: IconStar, notifications: IconBell }
-const entry = 'flex min-w-0 flex-1 items-center gap-2 py-1 font-semibold hover:text-record-link hover:underline'
+const entry = 'flex min-w-0 flex-1 items-center gap-2 py-1 crm-link'
 const path = (object: string, id: string) => '/crm/' + object + '/record/' + id
 
 export function usePersonalLabels(dark: boolean) {
@@ -196,7 +198,7 @@ function ReferenceLink({ item, close, dark, notification }: Pick<Panel, 'close' 
     },
   })
   const target = path(object, recordId) + (item.commentId ? '?comment=' + item.commentId : '')
-  return <Link ref={link} to={target} state={cardEntry(notification ? 'notification' : 'other')} className={entry} onClick={close}>
+  return <Link ref={link} to={target} state={useLinkedCard(notification ? 'notification' : 'other')} className={entry} onClick={close}>
     <RecordLabel dark={dark} size="xs" object={{ key: object, label: object, palette: 'slate' }}
       record={{ id: recordId, object, label: !name.isError && !schema.isError && name.data || recordId, canOpen: true }} />
   </Link>
@@ -208,7 +210,7 @@ function Favorites({ dark, close, csrfToken }: Panel) {
   const list = useFavorites()
   const items = list.data?.pages.flatMap(page => page.items) ?? []
   if (list.isError) return <Failure dark={dark} error={list.error} retry={() => void list.refetch()} />
-  if (list.isPending) return <p role="status">{t('loading')}</p>
+  if (list.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   return <div className="grid min-w-0 gap-2">
     {write.isError && <Alert dark={dark} tone="error" title={problem(write.error)} />}
     <RecordList readOnly label={t('favorites')} emptyLabel={t('noFavorites')} data={items} rowId={item => item.object + '/' + item.recordId}>
@@ -248,7 +250,7 @@ function Inbox({ dark, csrfToken, close }: Panel) {
     </div>
     {acknowledge.isError && <Alert dark={dark} tone="error" title={problem(acknowledge.error)} />}
     {read.isError ? <Failure dark={dark} error={read.error} retry={() => void read.refetch()} /> :
-      read.isPending ? <p role="status">{t('loading')}</p> : <>
+      read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
         <RecordList readOnly label={t('notifications')} emptyLabel={t('empty')} data={items} rowId={item => item.id}>
           {item => <>
             <div className="min-w-0 flex-1">

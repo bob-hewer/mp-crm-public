@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 type ArchiveRow struct {
@@ -172,9 +174,17 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 		moveValue(v, "dueAt", "deadline")
 		delete(v, "taskOutcome")
 		delete(v, "completed")
-		if v["descriptionMarkdown"] != nil {
-			v["description"] = v["descriptionMarkdown"]
-			delete(v, "descriptionMarkdown")
+		description := v["descriptionMarkdown"]
+		delete(v, "descriptionMarkdown")
+		if text, ok := v["description"].(string); ok && description == nil {
+			description = text
+		}
+		if description != nil {
+			root, err := TaskDescriptionRoot(description)
+			if err != nil {
+				return SectionError("legacy_record")
+			}
+			v["description"] = root
 		}
 		fallthrough
 	case "Booking", "Occupancy":
@@ -191,6 +201,20 @@ func (p *RestorePlan) systemValues(name, id string, v map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// TaskDescriptionRoot keeps v1 Markdown literal. Both the row and history
+// adapters expect a bare document root and add the version during validation.
+func TaskDescriptionRoot(value any) (map[string]any, error) {
+	text, ok := value.(string)
+	if !ok {
+		return nil, document.ErrInvalid
+	}
+	doc, err := document.FromPlainText(text)
+	if err != nil {
+		return nil, err
+	}
+	return jsonutil.ParseObject(entityJSON(doc.Doc))
 }
 
 func (p *RestorePlan) restoreValues(c *metadata.Catalog, ref records.Ref, values map[string]any) (map[string]any, error) {

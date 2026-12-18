@@ -19,6 +19,7 @@ import (
 
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/workflows"
 )
 
 var errUnavailable = errors.New("external service unavailable")
@@ -71,7 +72,7 @@ func NewClient() *Client { return &Client{http: HTTPClient()} }
 var deliveryKey = regexp.MustCompile(`^[!-~]{1,256}$`)
 
 // Post never returns remote bodies, error messages or URLs to job history.
-func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, secret []byte) (int, error) {
+func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, secret []byte, headers map[string]string) (int, error) {
 	if integrations.EndpointOrigin(endpoint) == "" || !deliveryKey.MatchString(deliveryID) ||
 		len(body) > integrations.MaxDeliveryBytes || !json.Valid(body) || len(secret) != sha256.Size {
 		return 0, jobs.ErrPermanent
@@ -79,6 +80,12 @@ func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, se
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return 0, jobs.ErrPermanent
+	}
+	for name, value := range headers {
+		if !workflows.ValidHTTPHeader(name, value) {
+			return 0, jobs.ErrPermanent
+		}
+		req.Header.Set(name, value)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", deliveryID)

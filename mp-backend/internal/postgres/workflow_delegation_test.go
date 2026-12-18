@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records"
 	wf "mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -132,6 +133,27 @@ func TestWorkflowGraphDelegation(t *testing.T) {
 	if err != nil || len(runs.Items) != 1 || runs.Items[0].Status != "completed" {
 		t.Fatal("publisher did not see their scheduled run", runs, err)
 	}
+	page, err := r.WorkflowRuns(ctx, admin, "daily", "", 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != runs.Items[0].ID || page.Items[0].ActorLabel == "" {
+		t.Fatal("administrator did not see the publisher's scheduled run", page, err)
+	}
+	if run, err := r.WorkflowRun(ctx, admin, runs.Items[0].ID); err != nil || run.CanControl || run.Result != nil || run.Status != "completed" {
+		t.Fatal("scheduled run audit", run, err)
+	}
+	restricted := f.publish("restricted", `{"label":"Restricted","object":"Note","scope":"object","start":"add",
+		"nodes":{"add":{"kind":"command","commands":[{"op":"create","object":"Note"}]}}}`)
+	off, err := r.PublishWorkflow(ctx, admin, "restricted", restricted.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off.Definition = draft.Definition
+	off, err = r.SaveWorkflow(ctx, editor, "restricted", off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ResumeWorkflow(ctx, editor, "restricted", off.Revision, restricted.Published); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("resumed an administrator's command using a permitted draft", err)
+	}
 	r.publishAdminPolicy(t, "automations", `{"designer":{"read":{}}}`)
 	if _, err := r.PublishWorkflow(ctx, editor, "review", saved.Revision, false); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("deactivated with trigger grant only", err)
@@ -165,7 +187,7 @@ func TestWorkflowGraphDelegation(t *testing.T) {
 
 func TestWorkflowWebhookDelegation(t *testing.T) {
 	ctx := t.Context()
-	r, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	r, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	editor := discussionMember(t, r, admin, "publisher@example.com")
 	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Publisher", "key": "publisher", "users": []any{map[string]any{"id": editor.SubjectID}}})
 	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}); err != nil {
@@ -182,6 +204,15 @@ func TestWorkflowWebhookDelegation(t *testing.T) {
 	}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if draft.IntegrationLabels[key.ID] == "" {
+		t.Fatal("save response lost the integration caption")
+	}
+	for _, viewer := range []access.Principal{admin, editor} {
+		view, err := r.WorkflowDraft(ctx, viewer, "send")
+		if err != nil || (view.IntegrationLabels[key.ID] != "") != (viewer.SubjectID == admin.SubjectID) {
+			t.Fatal("integration label must follow directory permissions", view.IntegrationLabels, err)
+		}
 	}
 	list, err := r.WorkflowDrafts(ctx, editor, "", 10)
 	if err != nil || len(list.Items) != 1 || !list.Items[0].Webhook || !list.Items[0].Combined || list.Items[0].PublishedWebhook {
@@ -216,7 +247,23 @@ func TestWorkflowWebhookDelegation(t *testing.T) {
 	}
 	r.publishAdminPolicy(t, "webhooks", `{"publisher":{"update":{}}}`)
 	off, err := r.PublishWorkflow(ctx, editor, "send", next.Revision, false)
-	if err != nil || off.Published != 0 || off.PublishedWebhook {
+	if err != nil || off.Published != 0 || off.PublishedWebhook || off.PreviousVersion != live.Published || !off.PreviousWebhook {
 		t.Fatal(off, err)
+	}
+	list, err = r.WorkflowDrafts(ctx, editor, "", 10)
+	if err != nil || len(list.Items) != 1 || !list.Items[0].PreviousWebhook || list.Items[0].PreviousVersion != live.Published {
+		t.Fatal("inactive webhook summary", list, err)
+	}
+	r.publishAdminPolicy(t, "webhooks", `{"publisher":{}}`)
+	if _, err := r.ResumeWorkflow(ctx, editor, "send", off.Revision, off.PreviousVersion); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("resumed a webhook after losing permission", err)
+	}
+	resumed, err := r.ResumeWorkflow(ctx, admin, "send", off.Revision, off.PreviousVersion)
+	if err != nil || !resumed.PublishedWebhook || resumed.Definition.Trigger.WebhookKey != "" || resumed.Published == live.Published {
+		t.Fatal("expected a fresh webhook publication and an unchanged draft", resumed, err)
+	}
+	var publisher string
+	if err := pool.QueryRow(ctx, "SELECT publisher::text FROM "+workflowVersions+" WHERE key='send' AND version=$1", resumed.Published).Scan(&publisher); err != nil || publisher != admin.SubjectID {
+		t.Fatal("resumed with a previous publisher", publisher, err)
 	}
 }

@@ -1,9 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
+import { CrmField } from './CrmField'
 import { RelationCollection, RelationControl } from './RelationControl'
 import { RelationSamples } from './RelationSamples'
 import { defaultAppearance } from './control-appearance'
+import { FieldSet } from './field-presentation'
 
 const labels = {
   clear: 'Clear', search: 'Search', filters: 'Filters', create: 'Create', close: 'Close', apply: 'Apply', empty: 'Empty',
@@ -23,17 +25,78 @@ function expectStaticFrames(container: HTMLElement) {
   }
 }
 
+it.each(['tile', 'linear'] as const)('keeps the type and clear action with the %s link and separates search', async layout => {
+  const user = userEvent.setup()
+  const onValueChange = vi.fn()
+  const polymorphic = {
+    objectLabel: 'Type', allLabel: 'All', locale: 'en',
+    objects: [{ key: 'User', label: 'User', palette: 'blue' }],
+  } as const
+  render(<FieldSet layout={layout} usage="card">
+    <CrmField label="Owner" fieldType="parent" dark={false}>
+      {control => <RelationControl {...props} {...control} polymorphic={polymorphic}
+        value={{ ...records[0], object: 'User' }} onValueChange={onValueChange} />}
+    </CrmField>
+  </FieldSet>)
+  const link = screen.getByRole('link')
+  const clear = screen.getByRole('button', { name: 'Clear' })
+  expect(link.closest('[data-control-group]')).toContainElement(screen.getByRole('combobox', { name: 'Type' }))
+  expect(link.closest('.control-frame')).toContainElement(clear)
+  expect(screen.getByRole('button', { name: 'Search' }).closest('[data-control-group]')).toBeNull()
+  await user.click(clear)
+  expect(onValueChange).toHaveBeenCalledWith(null)
+})
+
+it('keeps row removal and the picker beside separate card controls and groups them in admin forms', async () => {
+  const user = userEvent.setup()
+  const onValuesChange = vi.fn()
+  function field(usage: 'card' | 'admin') {
+    return <FieldSet usage={usage}>
+      <CrmField label="Owner" fieldType="relation_many" dark={false}>
+        {control => <RelationCollection {...props} {...control} presentation="rows" values={records}
+          removeLabel="Remove" placeholder="Add owner" onValuesChange={onValuesChange} />}
+      </CrmField>
+    </FieldSet>
+  }
+  const { rerender } = render(field('card'))
+  const group = screen.getByRole('group', { name: 'Owner' })
+  expect(group).toHaveAttribute('data-field-parts', 'vertical')
+  expect(group.querySelector('[data-control-group]')).toBeNull()
+  const remove = screen.getAllByRole('button', { name: 'Clear' })[0]
+  expect(screen.getAllByRole('link')[0].closest('.control-frame')).not.toContainElement(remove)
+  const add = screen.getByPlaceholderText('Add owner')
+  expect(add.closest('[data-field-parts="horizontal"]')).toContainElement(screen.getByRole('button', { name: 'Search' }))
+  await user.click(remove)
+  expect(onValuesChange).toHaveBeenCalledWith([records[1]])
+  rerender(field('admin'))
+  const admin = screen.getByRole('group', { name: 'Owner' })
+  expect(admin).toHaveAttribute('data-control-group')
+  expect(admin.querySelector('[data-field-parts]')).toBeNull()
+})
+
 it('keeps link and create distinct in the single heading of a related table', async () => {
   const user = userEvent.setup()
   render(<RelationSamples table locale="en" dark={false} showTypes={false} disabled={false} t={key => key} />)
-  const heading = screen.getByRole('heading', { name: 'relation_many' })
+  await user.click(screen.getByRole('button', { name: 'expandRelation relation_many' }))
+  const expanded = within(await screen.findByRole('dialog', { name: 'relation_many' }))
+  expect(expanded.getByRole('table', { name: 'relation_many' })).toBeVisible()
+  expect(expanded.queryByRole('button', { name: 'expandRelation relation_many' })).toBeNull()
+  await user.click(expanded.getByRole('button', { name: 'close' }))
+  const heading = await screen.findByRole('heading', { name: 'relation_many 2' })
   const toolbar = within(heading.parentElement!)
   const table = within(screen.getByRole('table', { name: 'relation_many' }))
-  await user.click(toolbar.getByRole('button', { name: 'addRelationHint' }))
+  expect(within(heading).getByText('2')).toBeVisible()
+  const create = toolbar.getByRole('button', { name: 'create' })
+  const menu = toolbar.getByRole('button', { name: 'relationActions' })
+  expect(create.closest('[data-control-group]')).toBe(menu.closest('[data-control-group]'))
+  expect(create.closest('[data-control-group]')).not.toBeNull()
+  await user.click(menu)
+  await user.click(await screen.findByRole('menuitem', { name: 'attachRelation' }))
   const picker = within(await screen.findByRole('dialog'))
   await user.click(picker.getByRole('checkbox', { name: 'artist' }))
   await user.click(picker.getByRole('button', { name: 'apply' }))
   expect(table.getByText('artist')).toBeVisible()
+  expect(within(heading).getByText('3')).toBeVisible()
   await user.click(toolbar.getByRole('button', { name: 'create' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'create' }))
   await user.type(dialog.getByRole('textbox'), 'New member')
@@ -42,6 +105,27 @@ it('keeps link and create distinct in the single heading of a related table', as
   await user.click(table.getByRole('button', { name: 'unlink artist' }))
   expect(table.queryByText('artist')).toBeNull()
   expect(table.getByText('New member')).toBeVisible()
+})
+
+it('keeps protected tags navigable but prevents removal by chip, keyboard or picker', async () => {
+  const user = userEvent.setup()
+  const onValuesChange = vi.fn()
+  const protectedMember = { ...records[0], removable: false }
+  render(<RelationCollection {...props} values={[protectedMember]} presentation="tags"
+    removeLabel="Remove" onValuesChange={onValuesChange} />)
+  expect(screen.getByRole('link', { name: 'Alex' })).toHaveAttribute('href', '/records/User/a')
+  expect(screen.queryByRole('button', { name: 'Remove Alex' })).toBeNull()
+  await user.click(screen.getByRole('combobox'))
+  await user.keyboard('{Backspace}{Backspace}{Escape}')
+  expect(onValuesChange).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const choices = dialog.getAllByRole('checkbox', { name: 'Alex' })
+  expect(choices[0]).toBeChecked()
+  expect(choices[0]).toHaveAttribute('data-disabled')
+  await user.click(choices[1])
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(onValuesChange).toHaveBeenCalledWith([protectedMember, records[1]])
 })
 
 it('uses record identity for duplicate titles in the list and the single-choice picker', async () => {

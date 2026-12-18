@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { partsFor } from './check-parts.mjs';
+import { hostedBrowserShards, partsFor } from './check-parts.mjs';
 import { planChecks } from './test-selection.mjs';
 
 test('the production target contains Go, the local calendar workspace, compiled React and Caddy', () => {
   const recipe = readFileSync('Dockerfile', 'utf8');
   assert.match(recipe, /FROM go-production AS production/);
+  assert.match(recipe, /COPY mp-frontend\/patches\/\*\.patch patches\//);
+  assert.match(
+    readFileSync('mp-frontend/Dockerfile', 'utf8'),
+    /COPY patches\/\*\.patch patches\//,
+  );
   assert.match(recipe, /COPY mp-packages\/fullcalendar-gantt\/patches/);
   assert.match(recipe, /pnpm install --frozen-lockfile/);
   assert.match(
@@ -15,7 +20,7 @@ test('the production target contains Go, the local calendar workspace, compiled 
   );
   assert.match(recipe, /COPY --from=caddy \/usr\/bin\/caddy/);
   const stack = readFileSync('deploy/go-production/compose.yaml', 'utf8');
-  assert.equal(stack.match(/image: \*crm-image/g)?.length, 2);
+  assert.equal(stack.match(/image: \*crm-image/g)?.length, 3);
   assert.equal(stack.match(/ports:/g)?.length, 1);
   assert.match(stack, /127\.0\.0\.1:/);
   assert.doesNotMatch(stack, /build:|target: development/);
@@ -41,12 +46,12 @@ test('local Gantt and Go changes select their consumers, with a separate live si
   assert.deepEqual(api.browser.lifecycle, [
     'mp-frontend/e2e/auth-live.spec.ts',
   ]);
-  const parts = partsFor({ plan: api, browserShards: 4 });
+  const parts = partsFor({ plan: api, browserShards: hostedBrowserShards });
   for (const part of [
     'go-core',
     'go-application',
     'go-postgres-4',
-    'browser-4',
+    'browser-6',
     'client',
     'runtime',
   ])

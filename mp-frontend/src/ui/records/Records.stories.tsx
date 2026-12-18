@@ -36,7 +36,7 @@ const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'te
 const views = { table: IconTable, list: IconList, kanban: IconLayoutKanban, gallery: IconLayoutGrid }
 type View = keyof typeof views
 const groupOptions = ['ungrouped', 'stage', 'client', 'owner'] as const
-const imageModes = ['cover', 'avatar'] as const
+const imageModes = ['cover', 'avatar', 'none'] as const
 type GroupOption = typeof groupOptions[number]
 type Props = { view?: View; virtual?: boolean; completion?: boolean }
 type Stage = keyof typeof stages
@@ -44,7 +44,6 @@ type Message = keyof typeof en
 type Translate = (key: Message) => string
 const stageKeys = Object.keys(stages) as Stage[]
 const viewKeys = Object.keys(views) as View[]
-
 // Stable keys keep local edits independent of the language and active view.
 const orders = [
   ['2048', 'album', 'clientA', 'ownerA', '2026-12-22', 245000, 'active', 'high', ['music', 'studio']],
@@ -168,7 +167,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
   }).format, [locale])
   const format = useMemo(() => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }), [locale])
   const date = (row: Order) => <time dateTime={row.deadline}>{format.format(new Date(row.deadline))}</time>
-  const count = virtual && view === 'table' ? 25000 : ordered.length
+  const count = view === 'table' ? (virtual ? 25000 : 2071) : ordered.length
   const allRecords = useMemo<Order[]>(() => Array.from({ length: count }, (_, index) => {
     const [reference, title, client, owner, deadline, budget, stage, priority, tags] = ordered[index % ordered.length]
     const id = count > ordered.length ? String(10000 + index) : reference
@@ -243,8 +242,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
   function content(mode: View) {
     if (mode === 'table') return (
       <RecordTable label={t('table')} columns={columns} data={data} rowId={row => row.id} alignEnd={['budget']} emptyLabel={t('empty')}
-        pagination={{ dark, locale }}
-        onRowOpen={row => select(row.id)}
+        pagination={{ dark, locale, compact: view !== 'table', criteria: query }}
         selectAll={rows => {
           const all = !!rows.length && rows.every(item => checked.has(item.id))
           return <CheckboxControl appearance={choice} checked={all} disabled={!rows.length} label={t('selectAll')}
@@ -260,7 +258,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         virtual={virtual ? { height: 560, criteria: query } : undefined} />
     )
     if (mode === 'list') return (
-      <RecordList<Order> label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
+      <RecordList<Order> onRowOpen={row => select(row.id)} label={t('list')} data={data} rowId={row => row.id} emptyLabel={t('empty')}
         moveLabel={row => t('move') + ' ' + row.title} onReorder={reorderVisible}
         hierarchy={hierarchical ? {
           parentId: row => parents[row.id], allRecords, maxDepth: 4,
@@ -302,8 +300,9 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     if (mode === 'gallery') return (
       <RecordGrid label={t('gallery')}>
         {data.map(row => (
-          <GalleryCard key={row.id} reference={<>№ {row.id}</>} title={row.title} onOpen={() => select(row.id)}
-            mode={imageMode} coverFormat={coverFormat} image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
+          <GalleryCard key={row.id} title={row.title} onOpen={() => select(row.id)}
+            mode={imageMode === 'none' ? undefined : imageMode} coverFormat={coverFormat}
+            image={<OrderArtwork id={row.id} />} action={badge(row.stage)}
             fields={[
               { key: 'client', label: t('client'), value: row.client },
               { key: 'owner', label: t('owner'), value: row.owner },
@@ -334,7 +333,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     <Tabs.Root value={current} onValueChange={next => {
       const mode = viewKeys.find(key => key === next)
       if (mode) setView(mode)
-    }} className="flex min-w-0 flex-col gap-3">
+    }} className="flex min-h-0 min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {!view && (
           <Tabs.List aria-label={t('views')} className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-surface p-1">
@@ -372,9 +371,9 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         {current === 'gallery' && (
           <div className="flex flex-wrap gap-2">
             <SelectControl width="auto" label={t('image')} items={imageModes} value={imageMode}
-              itemLabels={{ cover: t('cover'), avatar: t('avatar') }} emptyLabel={t('cover')}
+              itemLabels={{ cover: t('cover'), avatar: t('avatar'), none: t('noImage') }} emptyLabel={t('noImage')}
               appearance={{ ...defaultAppearance, variant: 'subtle', size: 'sm', fontSize: 'sm', dark }}
-              onValueChange={value => setImageMode(value === 'avatar' ? value : 'cover')} />
+              onValueChange={value => setImageMode(imageModes.find(mode => mode === value) ?? 'none')} />
             {imageMode === 'cover' && <CoverFormatControl value={coverFormat} onChange={setCoverFormat} dark={dark} t={t} />}
           </div>
         )}
@@ -399,7 +398,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
 
 function Records(props: Props) {
   return (
-    <Showcase title={locale => messages[locale].title}>
+    <Showcase title={locale => messages[locale].title} fitViewport={props.view === 'table'}>
       {options => <Orders {...options} {...props} />}
     </Showcase>
   )

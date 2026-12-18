@@ -18,6 +18,7 @@
   "dependencies": {
     "@base-ui/react": "1.9.0",
     "@dagrejs/dagre": "3.1.4",
+    "@dnd-kit/dom": "0.5.3",
     "@dnd-kit/react": "0.5.3",
     "@fontsource-variable/nunito-sans": "5.3.1",
     "@fullcalendar/google-calendar": "7.1.5",
@@ -35,6 +36,8 @@
     "@tanstack/react-table": "9.3.1",
     "@tanstack/react-virtual": "3.14.33",
     "@tiptap/extension-collaboration": "3.35.2",
+    "@tiptap/extension-drag-handle": "3.35.2",
+    "@tiptap/extension-drag-handle-react": "3.35.2",
     "@tiptap/extension-list": "3.35.2",
     "@tiptap/extension-mention": "3.35.2",
     "@tiptap/pm": "3.35.2",

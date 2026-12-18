@@ -21,10 +21,24 @@ func matchTasks(op string) (Route, bool) {
 
 func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	var q tasks.Query
-	if !viewText(body, "scope", &q.Scope) || !optionalText(body, "object", &q.Object) || !optionalText(body, "id", &q.ID) {
+	if !viewText(body, "scope", &q.Scope) || !optionalText(body, "object", &q.Object) || !optionalText(body, "id", &q.ID) ||
+		!optionalText(body, "boardId", &q.BoardID) || !optionalText(body, "timeZone", &q.TimeZone) ||
+		!optionalText(body, "weekStart", &q.WeekStart) || !optionalText(body, "from", &q.From) || !optionalText(body, "to", &q.To) {
 		return q, records.ErrInvalid
 	}
 	for key, v := range body {
+		if key == "fields" || key == "relatedFields" {
+			fields, err := decodeQueryFields(v)
+			if err != nil {
+				return q, err
+			}
+			if key == "relatedFields" {
+				q.RelatedFields = fields
+			} else {
+				q.Fields = fields
+			}
+			continue
+		}
 		if key == "includeTotal" {
 			include, ok := v.(bool)
 			if !ok {

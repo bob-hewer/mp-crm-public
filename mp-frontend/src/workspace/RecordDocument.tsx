@@ -24,7 +24,7 @@ export function editableDocument(value: unknown): value is RichTextValue {
     'doc' in value && supportedNode(value.doc)
 }
 
-export function RecordDocument({ field, name, row, mode, onChange, control }: RecordInputProps & { control: FieldControl }) {
+export function RecordDocument({ field, name, row, mode, onChange, control, cardDescription }: RecordInputProps & { control: FieldControl }) {
   const { t } = useInputLabels()
   const key = field.attributes[0].key
   function read(source: RecordProjection) {
@@ -34,7 +34,7 @@ export function RecordDocument({ field, name, row, mode, onChange, control }: Re
   const encode = (value: RichTextValue) => ({ [key]: z.json().parse(value) })
   const [value, change] = useFieldDraft(() => read(row), encode, read, undefined,
     { field: name, local: mode !== 'saved' ? { row, onChange: next => onChange?.(encode(next)) } : undefined })
-  return <Suspense fallback={<div className="min-h-control-md" aria-busy="true" />}>
-    <RichTextControl {...control} t={t} value={value} onValueChange={change} />
+  return <Suspense fallback={<div className={cardDescription ? 'h-(--description-min)' : 'min-h-control-md'} aria-busy="true" />}>
+    <RichTextControl {...control} cardDescription={cardDescription} t={t} value={value} onValueChange={change} />
   </Suspense>
 }

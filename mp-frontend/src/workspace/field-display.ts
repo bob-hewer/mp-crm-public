@@ -8,6 +8,7 @@ import type { RecordValues } from '../records'
 import { calendarFormats } from '../ui/calendar-values'
 import { contact, contactList, displayContact, displayUrl, emptyPhone } from '../ui/contact-value'
 import { PreferencesContext, phoneFormats, type PhoneDefaults } from './preferences'
+import { scheduleText } from './schedule'
 import { display, type FieldInfo } from './schema'
 
 export function phoneText(raw: string, style: PhoneDefaults['displayFormat']) {
@@ -72,6 +73,7 @@ export function useFieldDisplay(): typeof display {
   const { t, locale } = useInputLabels()
   const preferences = useContext(PreferencesContext)
   return (field, values, name) => {
+    if (field.schedule) return scheduleText(field.schedule, values, locale, preferences.timeZone)
     const type = field.component ?? field.type
     const formatPhone = phoneFormatter(field, preferences.displayFormat)
     if (type === 'contact') {
@@ -100,8 +102,8 @@ export function useFieldDisplay(): typeof display {
   }
 }
 
-export function usePhoneCountry(field: FieldInfo) {
+export function usePhoneCountry(field?: FieldInfo) {
   const { defaultCountry } = useContext(PreferencesContext)
-  const code = field.settings?.defaultCountry
+  const code = field?.settings?.defaultCountry
   return typeof code === 'string' && isSupportedCountry(code) ? code : defaultCountry
 }

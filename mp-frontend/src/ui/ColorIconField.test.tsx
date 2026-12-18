@@ -4,10 +4,55 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { catalogColors } from './catalog-colors'
 import { catalogIconNames } from './CatalogIcon'
-import { ColorIconField, colorAccent, type ColorIconValue } from './ColorIconField'
+import { ColorIconField, ColorPicker, IconPickerButton, colorAccent, type ColorIconValue } from './ColorIconField'
 
 afterEach(() => vi.restoreAllMocks())
+
+it('opens the complete standard palette in the same order from a custom trigger without an icon picker', async () => {
+  const change = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}>
+    <ColorPicker dark={false} value="rose" onChange={change} trigger={<button type="button" aria-label="Color · Won" />} />
+  </I18nProvider>)
+  const trigger = screen.getByRole('button', { name: 'Color · Won' })
+  expect(screen.queryByRole('button', { name: 'Choose icon' })).toBeNull()
+  fireEvent.click(trigger)
+  const palette = within(await screen.findByRole('group', { name: 'Colors' }))
+  expect(palette.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(catalogColors)
+  expect(palette.getByRole('button', { name: 'rose' })).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(palette.getByRole('button', { name: 'primary' }))
+  expect(change).toHaveBeenCalledWith('primary')
+  expect(change).toHaveBeenCalledOnce()
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+})
+
+it('opens only the icon grid from the supplied button and supports keyboard selection and clearing', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320)
+  const select = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}>
+    <IconPickerButton dark label="Icon · Orders" value="zoom-in-filled" select={select}
+      trigger={<button type="button" className="size-(--shell-menu-icon)"><svg aria-hidden /></button>} />
+  </I18nProvider>)
+  const trigger = screen.getByRole('button', { name: 'Icon · Orders' })
+  expect(trigger).toHaveClass('size-(--shell-menu-icon)')
+  expect(trigger.querySelector('svg')).toBeInTheDocument()
+  expect(trigger).toHaveTextContent(/^$/)
+  expect(screen.getAllByRole('button')).toHaveLength(1)
+  fireEvent.click(trigger)
+  const dialog = within(await screen.findByRole('dialog', { name: 'Icon · Orders' }))
+  const search = dialog.getByRole('combobox', { name: 'Search icons' })
+  fireEvent.change(search, { target: { value: 'Zoom In Filled' } })
+  expect(await dialog.findByRole('option', { name: 'zoom-in-filled' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.change(search, { target: { value: 'zoom-out-filled' } })
+  fireEvent.keyDown(search, { key: 'Enter' })
+  expect(select).toHaveBeenLastCalledWith('zoom-out-filled')
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('option', { name: 'No icon' }))
+  expect(select).toHaveBeenLastCalledWith(undefined)
+})
 
 it('keeps color and icon independent, searches every Tabler icon and limits the rendered window', async () => {
   expect(catalogIconNames).toEqual([...tablerIcons].sort())

@@ -18,7 +18,11 @@ import (
 func (r *RecordRepository) Duplicates(ctx context.Context, p access.Principal, object string, values map[string]any, excludeID string) ([]records.DuplicateMatch, error) {
 	var hits []records.DuplicateMatch
 	err := r.run(ctx, p, func(t *recordTx) error {
-		var err error
+		// A duplicate check can validate new names without publishing them.
+		values, _, err := t.prepareTagNames(object, values, false)
+		if err != nil {
+			return err
+		}
 		hits, err = t.duplicateMatches(object, values, excludeID, false)
 		return err
 	})

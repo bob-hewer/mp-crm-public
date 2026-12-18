@@ -28,21 +28,23 @@ type ManagerOptionCatalog struct {
 	FactoryField  string `json:"factoryField,omitempty"`
 }
 type ManagerObjectView struct {
-	Key          string             `json:"key"`
-	Instance     bool               `json:"instance"`
-	Open         bool               `json:"open"`
-	AddFields    bool               `json:"addFields"`
-	AddRelations bool               `json:"addRelations"`
-	Properties   []ManagerProperty  `json:"properties,omitempty"`
-	Fields       []ManagerFieldView `json:"fields,omitempty"`
+	OverrideSource json.RawMessage    `json:"overrideSource,omitempty"`
+	Key            string             `json:"key"`
+	Instance       bool               `json:"instance"`
+	Open           bool               `json:"open"`
+	AddFields      bool               `json:"addFields"`
+	AddRelations   bool               `json:"addRelations"`
+	Properties     []ManagerProperty  `json:"properties,omitempty"`
+	Fields         []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
-	ScopeTarget string                 `json:"scopeTarget,omitempty"`
-	Program     *formula.Program       `json:"program,omitempty"`
-	Key         string                 `json:"key"`
-	Open        bool                   `json:"open"`
-	Properties  []ManagerProperty      `json:"properties,omitempty"`
-	Attributes  []ManagerAttributeView `json:"attributes,omitempty"`
+	CalculationKind string                 `json:"calculationKind,omitempty"`
+	ScopeTarget     string                 `json:"scopeTarget,omitempty"`
+	Program         *formula.Program       `json:"program,omitempty"`
+	Key             string                 `json:"key"`
+	Open            bool                   `json:"open"`
+	Properties      []ManagerProperty      `json:"properties,omitempty"`
+	Attributes      []ManagerAttributeView `json:"attributes,omitempty"`
 }
 type ManagerAttributeView struct {
 	Key     string `json:"key"`
@@ -76,6 +78,17 @@ type ManagerProperty struct {
 // ValidObjectKey is the common identifier check for metadata authoring boundaries.
 func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
 
+// ManagerEditView supplies replacement documents only on the manager GET.
+// Preview and public schemas use the filtered descriptions alone.
+func (c *Catalog) ManagerEditView() ManagerView {
+	view := c.ManagerView()
+	for i := range view.Objects {
+		obj := &view.Objects[i]
+		obj.OverrideSource = bytes.Clone(c.overrideSources[obj.Key])
+	}
+	return view
+}
+
 func (c *Catalog) ManagerView() ManagerView {
 	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
 	if len(c.definitions.OptionCatalogs) != 0 {
@@ -108,6 +121,13 @@ func (c *Catalog) ManagerView() ManagerView {
 		summary := ManagerObjectView{
 			Key: key, Instance: c.InstanceObject(key), Open: access.Open,
 			AddFields: access.Open && policy.AddFields, AddRelations: access.Open && policy.AddRelations,
+		}
+		if obj.Deleted() {
+			// A preview must identify the deletion. Subsequent reads need only
+			// the reserved key and its status, never the retained definition.
+			summary.Properties = []ManagerProperty{{Path: "/settings/deleted", Kind: "boolean", Value: json.RawMessage("true")}}
+			v.Objects = append(v.Objects, summary)
+			continue
 		}
 		if access.Open {
 			summary.Properties = c.objectProperties(key, obj, policy)
@@ -143,6 +163,15 @@ func (c *Catalog) ManagerView() ManagerView {
 							entry.ScopeTarget = target
 							break
 						}
+					}
+				}
+			} else if !obj.Inactive() && !c.definitions.FieldTypes[f.Type].Collection {
+				// Closed settings do not preclude a lookup such as assignee.name.
+				// Only describe a usable scalar at the already listed field key.
+				use := c.AttributeUse(key, field)
+				if use.Visible && use.Calculable && !use.ComponentOnly {
+					if path, err := c.CalculationPath(key, field); err == nil && path.Attribute.Field == field {
+						entry.CalculationKind = path.Kind
 					}
 				}
 			}

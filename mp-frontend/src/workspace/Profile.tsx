@@ -12,6 +12,7 @@ import { nameProblem, passwordProblem } from '../iam-registration'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TextEntry } from './BuilderFields'
 import { quiet, type useAccount, useLabels } from './runtime'
 
@@ -136,7 +137,7 @@ export function Profile({ dark, account, session }: Props) {
     <Alert dark={dark} tone="error" title={i18n._('auth.profileFailed')} />
     <ButtonControl label={t('reload')} appearance={button} disabled={isFetching} onClick={() => void refetch()} />
   </div>
-  if (!data) return <p role="status">{t('loading')}</p>
+  if (!data) return <ShellLoading>{t('loading')}</ShellLoading>
   const problem = edit && nameProblem(edit.name)
   const conflict = update.error instanceof IAMError && update.error.status === 409
   return <div className="min-h-0 flex-1 overflow-auto p-4">

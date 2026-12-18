@@ -8,8 +8,8 @@ import { terms } from './filter-model'
 import { usePipelineLabels } from './pipeline-labels'
 import type { Schema } from './schema'
 
-export function Conditions({ dark, schema, csrfToken, label, value = [], change }: {
-  dark: boolean; schema?: Schema; csrfToken: string
+export function Conditions({ dark, schema, sourceSchema, csrfToken, label, value = [], change }: {
+  dark: boolean; schema?: Schema; sourceSchema?: Schema; csrfToken: string
   label: string; value: Settings[] | undefined; change: (value: Settings[] | undefined) => void
 }) {
   const { t, action } = usePipelineLabels(dark)
@@ -29,14 +29,14 @@ export function Conditions({ dark, schema, csrfToken, label, value = [], change 
     </div>
     {value.map((rule, i) => <div key={i} className="flex items-center gap-2">
       <div className="min-w-0 flex-1">
-        {schema ? <FilterTags dark={dark} schema={schema} value={rule} active={[]} favorites={[]}
+        {schema ? <FilterTags dark={dark} schema={schema} sourceSchema={sourceSchema} value={rule} active={[]} favorites={[]}
           edit={() => edit(i)} change={({ filter }) => apply(i, filter)} /> : <span>{label} · {i + 1}</span>}
       </div>
       <ButtonControl label={t('editCondition')} appearance={action} disabled={!schema} onClick={() => edit(i)} />
       {(!schema || terms(rule).length > 1) && <ButtonControl label={t('remove')} appearance={action} iconOnly
         leading={<IconTrash />} onClick={() => apply(i)} />}
     </div>)}
-    {index !== undefined && schema && <Filter dark={dark} schema={schema} csrfToken={csrfToken} value={value[index]}
+    {index !== undefined && schema && <Filter dark={dark} schema={schema} sourceSchema={sourceSchema} csrfToken={csrfToken} value={value[index]}
       onClose={() => edit(undefined)} onApply={condition => apply(index, condition)} />}
   </section>
 }

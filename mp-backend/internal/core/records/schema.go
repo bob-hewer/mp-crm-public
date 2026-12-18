@@ -10,21 +10,32 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+// WorkflowFields supplements the card schema only in a graph editor.
+type WorkflowFields struct {
+	Revision string                      `json:"revision"`
+	Add      bool                        `json:"add"`
+	Fields   map[string]FieldDescription `json:"fields"`
+}
+
 // RecordSchema is a read projection for a single principal. It cannot be
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
-	Pipelines     []PipelineDescription       `json:"pipelines,omitempty"`
-	Views         *ViewDefaults               `json:"views,omitempty"`
-	RelatedFields map[string]FieldDescription `json:"relatedFields,omitempty"`
-	Validation    *ValidationProfile          `json:"validation,omitempty"`
-	Indexes       *metadata.ObjectIndexes     `json:"indexes,omitempty"`
-	Object        string                      `json:"object"`
-	Revision      string                      `json:"revision"`
-	TitleField    string                      `json:"titleField,omitempty"`
-	TagField      string                      `json:"tagField,omitempty"`
-	Fields        map[string]FieldDescription `json:"fields"`
-	MaxHops       int                         `json:"maxHops"`
+	TaskFieldScopes  map[string]string           `json:"taskFieldScopes,omitempty"`
+	Schedule         map[string]string           `json:"schedule,omitempty"`
+	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`
+	Views            *ViewDefaults               `json:"views,omitempty"`
+	RelatedFields    map[string]FieldDescription `json:"relatedFields,omitempty"`
+	Validation       *ValidationProfile          `json:"validation,omitempty"`
+	Indexes          *metadata.ObjectIndexes     `json:"indexes,omitempty"`
+	Object           string                      `json:"object"`
+	Revision         string                      `json:"revision"`
+	TitleField       string                      `json:"titleField,omitempty"`
+	TagField         string                      `json:"tagField,omitempty"`
+	DescriptionField string                      `json:"descriptionField,omitempty"`
+	ObserveView      bool                        `json:"observeView,omitempty"`
+	Fields           map[string]FieldDescription `json:"fields"`
+	MaxHops          int                         `json:"maxHops"`
 }
 
 // ViewDefaults contains browser presentation settings for the readable fields
@@ -47,28 +58,35 @@ type ViewDefaults struct {
 }
 
 type PipelineDescription struct {
-	Key      string   `json:"key"`
-	Label    string   `json:"label"`
-	Selector string   `json:"selector,omitempty"`
-	Field    string   `json:"field"`
-	Stages   []string `json:"stages"`
-	Start    string   `json:"start"`
+	Key           string   `json:"key"`
+	Label         string   `json:"label"`
+	Selector      string   `json:"selector,omitempty"`
+	Field         string   `json:"field"`
+	Stages        []string `json:"stages"`
+	Start         string   `json:"start"`
+	Success       string   `json:"success"`
+	Failure       string   `json:"failure"`
+	StartActions  []string `json:"startActions,omitempty"`
+	CompleteLabel string   `json:"completeLabel,omitempty"`
+	CancelLabel   string   `json:"cancelLabel,omitempty"`
 }
 
 type FieldDescription struct {
-	Document    *document.Schema             `json:"document,omitempty"`
-	Type        string                       `json:"type"`
-	Component   string                       `json:"component,omitempty"`
-	Multiple    bool                         `json:"multiple"`
-	Create      bool                         `json:"create"`
-	Update      bool                         `json:"update"`
-	Relation    string                       `json:"relation,omitempty"`
-	Targets     []string                     `json:"targets,omitempty"`
-	Attributes  []AttributeDescription       `json:"attributes"`
-	Settings    map[string]json.RawMessage   `json:"settings,omitempty"`
-	Rules       map[string][]json.RawMessage `json:"rules,omitempty"`
-	OptionRules []OptionRuleDescription      `json:"optionRules,omitempty"`
-	Program     *formula.Program             `json:"program,omitempty"`
+	ComponentOnly bool                         `json:"componentOnly,omitempty"`
+	Document      *document.Schema             `json:"document,omitempty"`
+	Type          string                       `json:"type"`
+	Component     string                       `json:"component,omitempty"`
+	Multiple      bool                         `json:"multiple"`
+	Create        bool                         `json:"create"`
+	Update        bool                         `json:"update"`
+	Relation      string                       `json:"relation,omitempty"`
+	Targets       []string                     `json:"targets,omitempty"`
+	Attributes    []AttributeDescription       `json:"attributes"`
+	Settings      map[string]json.RawMessage   `json:"settings,omitempty"`
+	Rules         map[string][]json.RawMessage `json:"rules,omitempty"`
+	OptionRules   []OptionRuleDescription      `json:"optionRules,omitempty"`
+	Calculated    bool                         `json:"calculated,omitempty"`
+	Program       *formula.Program             `json:"program,omitempty"`
 }
 type OptionRuleDescription struct {
 	Conditions []json.RawMessage `json:"conditions"`

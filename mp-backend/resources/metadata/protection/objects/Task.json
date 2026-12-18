@@ -1,11 +1,20 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 6,
+  "RevisionVersion": 12,
   "visible": true,
-  "open": false,
+  "open": true,
+  "addFields": true,
+  "addRelations": true,
+  "settings": {
+    "/settings/taskFieldScopes": {
+      "visible": true,
+      "editable": true
+    }
+  },
   "objectUse": {
     "visible": true,
-    "navigation": true,
+    "navigation": false,
+    "serviceOnly": true,
     "relatable": true,
     "filterable": true,
     "calculable": true,
@@ -17,6 +26,10 @@
       "open": false
     },
     "description": {
+      "visible": true,
+      "open": false
+    },
+    "checklist": {
       "visible": true,
       "open": false
     },
@@ -34,23 +47,53 @@
     },
     "start": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "end": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "deadline": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "duration": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "allDay": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "milestone": {
       "visible": true,
@@ -132,6 +175,10 @@
       "visible": true,
       "open": false
     },
+    "relatedTasks": {
+      "visible": true,
+      "open": false
+    },
     "requestedPerformers": {
       "visible": true,
       "open": false
@@ -161,6 +208,10 @@
       "open": false
     },
     "importedLocationObject": {
+      "visible": true,
+      "open": false
+    },
+    "stage": {
       "visible": true,
       "open": false
     }

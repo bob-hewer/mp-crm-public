@@ -102,7 +102,11 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 		if !d.AllowsObject(object, "read") {
 			continue
 		}
-		item := records.ObjectActions{Object: object, TasksEnabled: t.cat.TasksEnabled(object), Navigation: use.Navigation, Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false)}
+		item := records.ObjectActions{
+			Object: object, TasksEnabled: t.cat.TasksEnabled(object),
+			Navigation: use.Navigation, ServiceOnly: use.ServiceOnly,
+			Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false),
+		}
 		item.BookingEnabled = use.ManualRelationTarget && t.cat.BookingEnabled(object)
 		settings := t.defs.Objects[object].Settings
 		for key, dst := range map[string]*string{"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color} {
@@ -149,7 +153,17 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 			needed |= d.RequiredScopes(action)
 		}
 		mask := t.scopeExpr(object, d, needed, &plan.args)
-		stmt := "SELECT o.id::text,coalesce(l.version,1)," + mask + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) ORDER BY o.id"
+		owned := "FALSE"
+		if object == "Task" && !trash {
+			// A stale root flag is not an owner. Check the same live peer
+			// that protects the task in applyLifecycle, irrespective of ACLs.
+			owned = "EXISTS (SELECT FROM " + taskContexts + " c JOIN " + lifecycle +
+				" src ON src.id=c.context_id WHERE c.crm_root AND c.task_id=o.id AND src.deleted_at IS NULL)"
+		}
+		if object == "TaskBoard" && !trash && t.hasBoardOwners() {
+			owned = lastTaskBoard("o", "", "")
+		}
+		stmt := "SELECT o.id::text,coalesce(l.version,1)," + mask + "," + owned + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) ORDER BY o.id"
 		rows, err := t.Query(ctx, stmt, plan.args...)
 		if err != nil {
 			return err
@@ -159,10 +173,14 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 		for rows.Next() {
 			var item records.RowActions
 			var scope metadata.RowScopes
-			if err := rows.Scan(&item.ID, &item.Version, &scope); err != nil {
+			var hasOwner bool
+			if err := rows.Scan(&item.ID, &item.Version, &scope, &hasOwner); err != nil {
 				return err
 			}
 			item.Actions = actions(d, records.Ref{Object: object, ID: item.ID}, scope, write, trash)
+			if hasOwner {
+				item.Actions = slices.DeleteFunc(item.Actions, func(action string) bool { return action == "delete" || action == "archive" })
+			}
 			out.Items = append(out.Items, item)
 		}
 		return rows.Err()

@@ -31,7 +31,8 @@ export type ScheduleProps = {
   compact?: boolean
   columnWidth?: number
   disabled?: boolean
-  available?: { interval: boolean; deadline: boolean }
+  summary?: string
+  available?: { interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
 }
 
 type Labels = ReturnType<typeof useScheduleLabels>
@@ -50,9 +51,19 @@ type EditorProps = {
 export function scheduleSummary(value: ScheduleValue, locale: InterfaceLocale) {
   const [first, last] = value.range.split(rangeSeparator)
   const { display } = calendarFormats[locale]
+  if (value.endpoints) {
+    const { start, end } = value.endpoints
+    if (start || end) return [start, end].flatMap(date => date ? [display(date)] : []).join(rangeSeparator)
+  }
   if (!first) return value.deadline ? display(value.deadline) : undefined
   const span = display(first === last ? first : value.range)
   return value.allDay ? span : span + ', ' + value.from + '–' + value.to
+}
+
+// Calendar masks edit minutes. Keep the original sub-minute precision when
+// the minute is reapplied or only the date changes.
+function withPrecision(previous: string, value: string, size: number) {
+  return value.length === size && value.slice(-5) === previous.slice(size - 5, size) ? value + previous.slice(size) : value
 }
 
 function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted, available }: EditorProps) {
@@ -62,21 +73,32 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
   const setDuration = (text: string) => update(changeDuration(draft, text))
   return (
     <>
-      <div className={available ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
+      {draft.endpoints ? (['start', 'end'] as const).map(key => {
+        const value = draft.endpoints?.[key]
+        if (value === undefined) return null
+        const kind = draft.allDay ? 'date' : 'datetime'
+        return <div key={key} className="col-span-4 @min-[26rem]:col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType={kind} disabled={!available?.[key]}
+            label={t(key === 'start' ? 'calendarFrom' : 'calendarTo')} issue={issue(issues.dates)}>
+            {control => <CalendarControl {...control} {...calendar} kind={kind} value={value.slice(0, 16)}
+              onValueChange={date => update({ ...draft, endpoints: { ...draft.endpoints, [key]: withPrecision(value, date, 16) } })} />}
+          </CrmField>
+        </div>
+      }) : <div className={available && !available.allDay ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
         <CrmField standalone dark={dark} widthUnits="full" fieldType="dateRange" label={t('scheduleDate')} issue={issue(issues.dates)}>
           {control => <CalendarControl {...control} {...calendar} kind="dateRange" value={draft.range}
             onValueChange={range => update(changeDates(draft, { range }))} />}
         </CrmField>
-      </div>
-      {!available && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
+      </div>}
+      {(!available || available.allDay) && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
         <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
           onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
       </div>}
-      {!draft.allDay && <>
+      {!draft.allDay && !draft.endpoints && <>
         <div className="col-span-2">
           <CrmField standalone dark={dark} widthUnits="full" fieldType="time" label={t('from')} issue={issue(issues.time)}>
-            {control => <CalendarControl {...control} {...calendar} kind="time" value={draft.from}
-              onValueChange={from => update(changeDates(draft, { from }))} />}
+            {control => <CalendarControl {...control} {...calendar} kind="time" value={draft.from.slice(0, 5)}
+              onValueChange={from => update(changeDates(draft, { from: withPrecision(draft.from, from, 5) }))} />}
           </CrmField>
         </div>
         <div className="col-span-2">
@@ -89,7 +111,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
           </CrmField>
         </div>
       </>}
-      <div className="col-span-4 @min-[22rem]:col-span-2">
+      {(!draft.endpoints || available?.duration) && <div className="col-span-4 @min-[22rem]:col-span-2">
         {draft.allDay ? (
           <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('lengthDays')} issue={issue(issues.duration)}>
             {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={draft.duration}
@@ -102,7 +124,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
               value={draft.duration} onValueChange={setDuration} />}
           </CrmField>
         )}
-      </div>
+      </div>}
     </>
   )
 }
@@ -252,7 +274,7 @@ function Reminders({ draft, update, t, locale, appearance, attempted }: EditorPr
   )
 }
 
-export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available,
+export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available, summary,
   columnWidth = cardMetrics.scheduleColumnWidth[0] }: ScheduleProps) {
   const t = useScheduleLabels(locale)
   const portal = useContext(ControlPortalContext)
@@ -263,7 +285,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
   const appearance = { ...defaultAppearance, dark }
   const issues = scheduleIssues(current)
   const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted, available }
-  const label = scheduleSummary(value, locale)
+  const label = summary || scheduleSummary(value, locale)
   function finish(cancel = false) {
     if (!cancel && !disabled && draft) {
       const result = readSchedule(draft)
@@ -302,10 +324,12 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
               {!available && <Reminders {...props} />}
               {(!available || available.deadline) && <div className="col-span-4 grid grid-cols-subgrid border-t border-divider pt-2">
                 <div className="col-span-4 @min-[22rem]:col-span-3">
-                  <CrmField standalone dark={dark} widthUnits="full" fieldType="datetime" label={t('deadline')}
+                  <CrmField standalone dark={dark} widthUnits="full" fieldType={current.deadlineDate ? 'date' : 'datetime'} label={t('deadline')}
                     issue={attempted && issues.deadline ? t(issues.deadline) : undefined}>
-                    {control => <CalendarControl {...control} kind="datetime" locale={locale} t={t} value={current.deadline}
-                      clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current, deadline })} />}
+                    {control => <CalendarControl {...control} kind={current.deadlineDate ? 'date' : 'datetime'}
+                      locale={locale} t={t} value={current.deadline.slice(0, 16)}
+                      clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current,
+                        deadline: withPrecision(current.deadline, deadline, 16) })} />}
                   </CrmField>
                 </div>
               </div>}

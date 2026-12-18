@@ -126,6 +126,10 @@ func TestObjectOverridePreservesNewObjectAndSkipsInheritedProperties(t *testing.
 	for _, tc := range []struct{ object, input, want string }{
 		{"User", `{"settings":{"label":"User"},"fields":{"email":{"type":"text","settings":{"label":"New"}}}}`, `{"fields":{"email":{"settings":{"label":"New"}}}}`},
 		{"User", `{"settings":{"label":"User"}}`, ""},
+		{"User", `{"settings":{"color":"#3b82f6","label":"Member"}}`, `{"settings":{"label":"Member"}}`},
+		{"Project", `{"settings":{"color":"#3B82F6","label":"Blue"}}`, `{"settings":{"color":"blue","label":"Blue"}}`},
+		{"Project", `{ "settings": { "color": "#12Ab4C" } }`, `{ "settings": { "color": "#12Ab4C" } }`},
+		{"Project", `{ "settings": { "color": "blue" } }`, `{ "settings": { "color": "blue" } }`},
 		{"Project", `{}`, `{}`},
 	} {
 		got, err := ObjectOverride(factory, tc.object, []byte(tc.input))

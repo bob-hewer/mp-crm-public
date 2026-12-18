@@ -110,6 +110,9 @@ func (t *recordTx) cascadeChildren(p *lifecyclePlan, frontier, next map[string][
 	// Freeze the set at the start of this wave. A peer selected in this
 	// wave may be the last one removed in the next wave.
 	selected := sortedKeys(p.all)
+	if err := t.cascadeCRMTasks(p, frontier, next); err != nil {
+		return err
+	}
 	for _, obj := range sortedKeys(t.defs.Objects) {
 		def := t.defs.Objects[obj]
 		for _, field := range sortedKeys(def.Relations) {
@@ -151,6 +154,55 @@ func (t *recordTx) cascadeChildren(p *lifecyclePlan, frontier, next map[string][
 		}
 	}
 	return nil
+}
+
+// A CRM root is owned through task_contexts, outside the ordinary relation
+// catalog. Follow only that edge and its task hierarchy. Collecting through
+// the normal plan keeps the same authorization, size and restore rules.
+func (t *recordTx) cascadeCRMTasks(p *lifecyclePlan, frontier, next map[string][]string) error {
+	if _, ok := t.cat.RelationBinding("Task", "parentTask"); !ok {
+		return nil
+	}
+	var sources []string
+	for object, ids := range frontier {
+		if object != "Task" {
+			sources = append(sources, ids...)
+		}
+	}
+	// A root left behind by a legacy deletion can itself be the selected
+	// record. Active ownership is checked again by applyLifecycle.
+	var standalone []string
+	for _, id := range frontier["Task"] {
+		if p.parent[id] == "" {
+			standalone = append(standalone, id)
+		}
+	}
+	if len(sources) == 0 && len(standalone) == 0 {
+		return nil
+	}
+	// Standalone recovery uses the native root marker. Schemas from before
+	// its promotion still have the ownership edge, but no marker column.
+	standaloneRoot := "FALSE"
+	if _, _, exists := t.cat.RecordField("Task", "isCrmRoot"); exists {
+		standaloneRoot = "o." + attr("isCrmRoot") + " IS TRUE"
+	}
+	rows, err := t.Query(t.ctx, `WITH RECURSIVE tree(id, parent, version) AS (
+		SELECT c.task_id, c.context_id, l.version FROM `+taskContexts+` c
+		JOIN `+lifecycle+` l ON l.id=c.task_id AND l.deleted_at IS NULL
+		WHERE c.crm_root AND c.context_id=ANY($1::text[]::uuid[])
+		UNION
+		SELECT o.id, NULL::uuid, l.version FROM `+objectTable("Task")+` o
+		JOIN `+lifecycle+` l ON l.id=o.id
+		WHERE o.id=ANY($3::text[]::uuid[]) AND `+standaloneRoot+`
+		UNION
+		SELECT o.id, tree.id, l.version FROM tree
+		JOIN `+objectTable("Task")+` o ON o.`+attr("parentTaskId")+`=tree.id
+		JOIN `+lifecycle+` l ON l.id=o.id AND l.deleted_at IS NULL
+	) SELECT 'Task', id::text, version, parent::text FROM tree WHERE parent IS NOT NULL LIMIT $2`, sources, maxCascadeRecords+1, standalone)
+	if err != nil {
+		return err
+	}
+	return p.collect(rows, next)
 }
 
 func (p *lifecyclePlan) collect(rows pgx.Rows, next map[string][]string) error {

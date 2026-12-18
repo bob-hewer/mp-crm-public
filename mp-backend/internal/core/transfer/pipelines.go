@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
@@ -162,6 +164,17 @@ func (p *pipelineOwner) graph() (json.RawMessage, error) {
 			alternatives = append(alternatives, other)
 		}
 		graph["alternatives"] = alternatives
+	} else {
+		// Single graphs have no selector. Preserve each usable identifier
+		// independently so older archives can still use the native defaults.
+		primary := c.Models[0]
+		if fieldtypes.ValidOption(primary.Key) {
+			graph["key"] = primary.Key
+		}
+		label := strings.TrimSpace(primary.Name)
+		if label != "" && !strings.ContainsRune(label, 0) && utf8.RuneCountInString(label) <= fieldtypes.MaxOptionLabel {
+			graph["label"] = label
+		}
 	}
 	return json.Marshal(graph)
 }

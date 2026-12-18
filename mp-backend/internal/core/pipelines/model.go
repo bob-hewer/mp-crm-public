@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -24,15 +26,16 @@ type Limits struct {
 }
 
 type Model struct {
-	Key, Selector string
-	Alternatives  []*Model
-	StageOrder    []string
+	Key, Selector, Label       string
+	CompleteLabel, CancelLabel string
+	Alternatives               []*Model
+	StageOrder                 []string
 	Limits
-	Field       string
-	Assignee    string
-	Start       string
-	Stages      map[string]Stage
-	Transitions []Transition
+	Field                   string
+	Assignee                string
+	Start, Success, Failure string
+	Stages                  map[string]Stage
+	Transitions             []Transition
 }
 
 type Stage struct {
@@ -55,7 +58,7 @@ type effect struct {
 	columns     map[string]any
 }
 
-// A single pipeline has an empty key. A multi-pipeline object shares one
+// A single pipeline defaults to "main". A multi-pipeline object shares one
 // stage field and one create-only selector, with a graph per selector option.
 // The first graph owns pre-existing rows without a selector.
 func (m *Model) Variants() []*Model {
@@ -72,7 +75,8 @@ func (m *Model) HasStage(key string) bool {
 }
 
 func (m *Model) Select(key string) *Model {
-	if m.Key == key {
+	// Older reports omit the key of a single graph.
+	if m.Key == key || key == "" && m.Selector == "" {
 		return m
 	}
 	for _, other := range m.Alternatives {
@@ -93,8 +97,9 @@ func (m *Model) VisitKey(key string) string {
 }
 
 type definition struct {
-	Key, Selector string
-	Alternatives  []definition
+	Key, Selector, Label       string
+	CompleteLabel, CancelLabel string
+	Alternatives               []definition
 	Limits
 	Field, Assignee string
 	Stages          []struct {
@@ -119,7 +124,7 @@ func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model,
 	models := map[string]*Model{}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		raw := defs.Objects[object].Settings["pipeline"]
-		if raw == nil {
+		if raw == nil || defs.Objects[object].Inactive() {
 			continue
 		}
 		m, err := compileModel(c, object, raw)
@@ -142,10 +147,20 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 		return nil, err
 	}
 	if len(def.Alternatives) == 0 {
-		if m.Selector != "" || m.Key != "" {
+		if m.Selector != "" {
 			return nil, errors.New("a pipeline selector requires additional graphs")
 		}
+		if m.Key == "" {
+			m.Key = "main"
+		}
+		if !fieldtypes.ValidOption(m.Key) || def.Label != "" && strings.TrimSpace(def.Label) == "" {
+			return nil, errors.New("invalid pipeline key or label")
+		}
+		m.Label = strings.TrimSpace(def.Label)
 		return m, nil
+	}
+	if def.Label != "" {
+		return nil, errors.New("a pipeline selector owns the graph labels")
 	}
 	f, _, ok := c.RecordField(object, m.Selector)
 	if !ok || f.Type != "enum" || m.Selector == m.Field || string(f.Settings["allowCustomOptions"]) == "true" ||
@@ -187,6 +202,10 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		return nil, errors.New("assignee must be a single User relation")
 	}
 	m := &Model{Key: def.Key, Selector: def.Selector, Limits: def.Limits, Field: def.Field, Assignee: def.Assignee, Stages: map[string]Stage{}}
+	m.CompleteLabel, m.CancelLabel = strings.TrimSpace(def.CompleteLabel), strings.TrimSpace(def.CancelLabel)
+	if def.CompleteLabel != "" && m.CompleteLabel == "" || def.CancelLabel != "" && m.CancelLabel == "" {
+		return nil, errors.New("empty pipeline action label")
+	}
 	if m.PerAssignee > 0 && m.Assignee == "" {
 		return nil, errors.New("missing assignee field")
 	}
@@ -210,8 +229,13 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if err != nil {
 			return nil, fmt.Errorf("stage %q: %w", s.Key, err)
 		}
-		if s.Kind == "start" {
+		switch s.Kind {
+		case "start":
 			m.Start = s.Key
+		case "success":
+			m.Success = s.Key
+		case "failure":
+			m.Failure = s.Key
 		}
 		kinds[s.Kind]++
 		m.Stages[s.Key] = stage

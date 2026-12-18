@@ -1,11 +1,12 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 5,
   "visible": true,
   "open": false,
   "objectUse": {
     "visible": true,
-    "navigation": true,
+    "navigation": false,
+    "serviceOnly": true,
     "relatable": true,
     "filterable": true,
     "calculable": true,
@@ -13,6 +14,14 @@
   },
   "fields": {
     "name": {
+      "visible": true,
+      "open": false
+    },
+    "icon": {
+      "visible": true,
+      "open": false
+    },
+    "color": {
       "visible": true,
       "open": false
     },

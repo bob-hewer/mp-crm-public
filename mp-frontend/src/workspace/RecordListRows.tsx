@@ -1,11 +1,12 @@
+import { displayProjection, displayValues, projectionKeys } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
-import { useWorkspaceStorage } from './workspace-state'
-import { avatarInitials } from '../record-images'
+import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
+import { recordAvatar } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
-import { createRecordPatcher, type RecordRow } from '../records'
+import { createRecordPatcher, RecordRequestError, type RecordRow } from '../records'
 import { relationBinding } from '../relations'
 import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
@@ -20,15 +21,20 @@ import type { LineLayout } from '../ui/records/RecordLine'
 import { RecordList as List } from '../ui/records/RecordList'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { RecordTitleLink, tablePageSize, type RowActions } from '../ui/records/RecordTable'
+import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/TablePagination'
+import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
+import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
-import type { ViewSettings } from './record-view-settings'
+import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { ListLine, RecordPriority } from './ListLine'
+import { listGrouping } from './list-model'
 import { useTaskEditor } from './TaskEditor'
-import { taskLineCompletion } from './task-completion'
+import { TableSurface } from './PendingRecordList'
+import { taskLineCompletion, useTaskToggle } from './task-completion'
+import { taskIssueText } from './TaskPlanReview'
 import { Lifecycle } from './Trash'
 import { useFieldDisplay } from './field-display'
 import { label, priorityKey } from './schema'
@@ -40,15 +46,20 @@ export type RowMode = 'table' | 'list' | 'gallery'
 export type CheckedRows = { all?: false; items: Map<string, number> } | { all: true; excluded: Set<string> }
 export type Appearance = {
   layout: LineLayout
-  image: 'avatar' | 'cover'
+  image?: ReturnType<typeof galleryImage>
+  imagePending?: boolean
   format: 'portrait' | 'square'
   lines: 'oneLine' | 'twoLines' | 'fourLines'
 }
-export const initialAppearance: Appearance = { layout: 'twoLines', image: 'avatar', format: 'portrait', lines: 'oneLine' }
+export const initialAppearance: Appearance = { layout: 'twoLines', format: 'portrait', lines: 'oneLine' }
 
 type Source = Screen & Appearance & {
+  viewKey: string
+  galleryPanel?: { open: boolean; width: number }
+  openRecordId?: string
+  listPane?: RefObject<HTMLElement | null>
   pageKey?: string
-  onVisibleOrder?: (ids: string[]) => void
+  onVisibleOrder?: (ids: string[], versions?: number[]) => void
   mode: RowMode
   fields: string[]
   columnLayout: ColumnLayout
@@ -57,6 +68,7 @@ type Source = Screen & Appearance & {
   canDelete?: boolean
   canUpdate?: boolean
   listFields?: ViewSettings['listFields']
+  listGroupBy?: ViewSettings['listGroupBy']
   rowOrder?: string[]
   reorderRows?: (ids: string[]) => void
   reloadRows: () => void
@@ -78,7 +90,7 @@ type Source = Screen & Appearance & {
 type Props = Source & { display: ReturnType<typeof useFieldDisplay> }
 
 function value({ schema, display }: Props, row: RecordRow, field: string) {
-  return row.ruleStates?.[field]?.visible === false ? '' : display(schema.fields[field], row.values, field)
+  return row.ruleStates?.[field]?.visible === false ? '' : display(schema.fields[field], displayValues(row, field, schema.fields[field]), field)
 }
 
 function headline(props: Props, row: RecordRow) {
@@ -86,7 +98,7 @@ function headline(props: Props, row: RecordRow) {
   const title = titleKey(schema)
   if (props.mode === 'list') return { key: title ?? '', title: title && value(props, row, title) || row.id }
   const key = title && fields.includes(title) ? title : fields[0]
-  return { key, title: value(props, row, key) || row.id }
+  return { key, title: key && value(props, row, key) || row.id }
 }
 
 function selection(props: Props, row: RecordRow, title: string) {
@@ -114,7 +126,7 @@ function selection(props: Props, row: RecordRow, title: string) {
 function checkbox(props: Props, row: RecordRow, title: string, pending = false) {
   const pick = selection(props, row, title)
   if (!pick) return
-  return <div className="relative z-1 flex w-control-md shrink-0 justify-center">
+  return <div className="relative z-1 flex w-control-md max-w-full shrink-0 justify-center">
     <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: props.dark }} label={title} checked={pick.checked} disabled={pending || pick.disabled}
       onCheckedChange={pick.onChange}>{false}</CheckboxControl>
   </div>
@@ -156,6 +168,8 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   const tagEdit = source.layout === 'twoLines' && tags && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
   const grants = useCapabilities(source, needGrants ? rows.map(rowId) : [], false, rows.map(row => row.version))
+  const toggle = useTaskToggle({ schema, csrfToken, show: editor.show, conflict: source.reloadRows,
+    current: id => ({ row: rows.find(row => row.id === id), grant: grants.data?.find(entry => entry.id === id) }) })
   const move = useMutation({
     ...quiet,
     mutationFn: async ({ row, parent }: { row: RecordRow; parent?: RecordRow; order?: string[] }) => {
@@ -191,16 +205,22 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     parentId, countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
-  const list = { label: source.label, emptyLabel: t('empty'), data, rowId, onVisibleOrder: source.onVisibleOrder,
+  const groups = listGrouping(schema, source.listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'))
+  const open = (row: RecordRow) => source.open(row.id)
+  const list = { label: source.label, emptyLabel: t('empty'),
+    grouping: groups && { ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups') },
+    data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
+    rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
       const grant = grants.data?.find(item => item.id === row.id && item.version === row.version)
-      const access = grants.isFetching ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
+      const checking = grants.isFetching || schema.object === 'Task' && toggle.pending.has(row.id)
+      const access = checking ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
-        dark: source.dark, show: editor.show, busy: editor.busy || grants.isFetching, text: key => i18n._('tasks.' + key),
+        dark: source.dark, toggle: toggle.toggle, busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
       return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} dark={source.dark} title={title} layout={source.layout}
-        selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => source.open(row.id)} />
+        selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
     },
   }
   const error = move.error ?? grants.error
@@ -213,13 +233,15 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
       }} />
     </div>}
     {editor.content}
+    {toggle.error && <Alert dark={source.dark} tone="error" title={toggle.error instanceof RecordRequestError && toggle.error.issues.length
+      ? taskIssueText(toggle.error.issues, i18n) : problem(toggle.error)} />}
     {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
       <List {...list} moveLabel={row => t('moveRecord') + ' ' + headline(source, row).title} onReorder={reorder}
         hierarchy={hierarchy && { ...hierarchy, canMove, rootLabel: t('moveToRoot') }} />}
   </>
 }
 
-const pageStarts = z.array(z.int().nonnegative().max(2147483647)).min(1)
+const pageStarts = z.array(z.int().nonnegative().max(maxPageOffset)).min(1)
   .refine(starts => starts.every((n, i) => i ? n > starts[i - 1] : n === 0))
 
 function usePageMemory({ mode, schema, pageKey }: Props) {
@@ -233,28 +255,35 @@ function usePageMemory({ mode, schema, pageKey }: Props) {
 }
 
 function Page(props: Props) {
-  const { mode, csrfToken, schema, fields, image, format, criteria, order, open, status, refresh } = props
+  const { mode, csrfToken, schema, fields, image, imagePending, format, criteria, order, open, status, refresh } = props
   const { action, t } = useLabels(props.dark)
   const parent = mode === 'list' && props.parentField || undefined
-  const query = { ...criteria, fields: parent && !fields.includes(parent) ? [...fields, parent] : fields,
-    sort: order, limit: 50,
-    includeAvatar: mode === 'gallery' && image === 'avatar', includeCover: mode === 'gallery' && image === 'cover' }
-  const key = hashKey([query])
+  const preview = mode === 'gallery' ? image : undefined
+  // Live visibility rules are evaluated only for projected fields. The image
+  // receipt itself never appears among the text values of the gallery card.
+  const extra = parent ?? preview?.field
+  const query = { ...criteria, ...displayProjection(extra && !fields.includes(extra) ? [...fields, extra] : fields, schema),
+    sort: order, limit: 50, includeAvatar: preview?.mode === 'avatar', includeCover: preview?.mode === 'cover' }
   const { initialPages, onPagesChange } = usePageMemory(props)
-  const [history, setHistory] = useState({ key, offsets: initialPages ?? [0] })
-  const offsets = history.key === key ? history.offsets : [0]
-  if (history.key !== key) setHistory({ key, offsets })
+  // Keep the list subscription until the gallery's image projection is known.
+  // A fresh tab waits for the layout before opening its first live window.
+  const [history, setHistory] = useState({ key: imagePending ? null : query, offsets: initialPages ?? [0] })
+  const key = imagePending ? history.key : query
+  const signature = hashKey([key])
+  const changed = signature !== hashKey([history.key])
+  const offsets = history.key && changed ? [0] : history.offsets
+  if (changed) setHistory({ key, offsets })
   const offset = offsets.at(-1)!
-  const request = { ...query, offset }
-  const live = useLiveRecords({ object: schema.object, csrfToken, query: request,
+  const request = key && { ...key, offset }
+  const live = useLiveRecords(request && { object: schema.object, csrfToken, query: request,
     onReset: reason => { if (reason !== 'invalid') refresh() } })
   // A new query can leave the old live snapshot available until its replacement arrives.
-  const current = live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
+  const current = imagePending || live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
   useLayoutEffect(() => {
     if (current !== 'ready') return
     if (offset && !live.rows.length) setHistory({ key, offsets: [0] })
     else onPagesChange(offsets)
-  }, [key, current, offsets, live.rows.length, props.pageKey])
+  }, [signature, current, offsets, live.rows.length, props.pageKey])
   useEffect(() => { status(current) }, [current, status, mode])
   useLayoutEffect(() => {
     if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
@@ -264,13 +293,19 @@ function Page(props: Props) {
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto">
       {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
-        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label}>
+        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label} panel={props.galleryPanel}>
           {live.rows.map(row => {
             const { key, title } = headline(props, row)
-            return <GalleryCard key={row.id} title={title} mode={image} coverFormat={format} reference={row.id.slice(0, 8)}
-              onOpen={() => open(row.id)} action={checkbox(props, row, title)}
-              image={<ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)"
-                avatar={{ src: row[image], initials: avatarInitials(title) }} />}
+            const avatar = preview && row.ruleStates?.[preview.field]?.visible !== false
+              ? recordAvatar(title, row[preview.mode]) : undefined
+            // Reserve the same title width in both modes. Center the full checkbox
+            // hit target on the first line without letting it stretch the heading.
+            const selectionSlot = <div className="flex h-control-xs w-control-md shrink-0 items-center">
+              {checkbox(props, row, title)}
+            </div>
+            return <GalleryCard key={row.id} title={title} mode={preview?.mode} coverFormat={format}
+              current={row.id === props.openRecordId} onOpen={() => open(row.id)} action={selectionSlot}
+              image={avatar && <ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)" avatar={avatar} />}
               fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({
                 key: name, label: label(name, schema.fields[name]), value: value(props, row, name),
               }))} />
@@ -286,9 +321,24 @@ function Page(props: Props) {
   </>
 }
 
+type MenuTarget = { id: string; ids: string[] }
+
+// Keep closed menus stable across route changes, including docking a card.
+const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page, inspect }: {
+  dark: boolean; name: string; disabled: boolean; commands?: Command[]; id: string; page: RecordRow[]
+  inspect: React.Dispatch<React.SetStateAction<MenuTarget | undefined>>
+}) {
+  const { t, action } = useLabels(dark)
+  return <ActionMenu label={name} items={commands ?? []} appearance={action} pendingLabel={commands ? undefined : t('loading')}
+    placement={{ side: 'right', align: 'start' }}
+    trigger={<MoreButton aria-label={name} disabled={disabled} />}
+    onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
+      current?.id === id ? undefined : current)} />
+})
+
 function useRowActions(props: Props) {
-  const { t, action, problem } = useLabels(props.dark)
-  const [menu, inspect] = useState<{ id: string; ids: string[] }>()
+  const { t, problem } = useLabels(props.dark)
+  const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
   // Capture a single authorized window at menu open. Scrolling and mounting
   // virtual rows do not subscribe to per-row permission queries.
@@ -306,15 +356,13 @@ function useRowActions(props: Props) {
       if (props.canDelete && allowed.includes('delete')) {
         commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
       }
-      if (!commands.length) {
-        const info = loading ? t('loading') : rights.isError ? problem(rights.error) :
+      if (!loading && !commands.length) {
+        const info = rights.isError ? problem(rights.error) :
           grant && grant.version !== version ? t('conflict') : t('noRowActions')
         commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
       }
-      return <ActionMenu label={name} items={commands} appearance={action} placement={{ side: 'right', align: 'start' }}
-        trigger={<MoreButton aria-label={name} disabled={!!remove} />}
-        onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
-          current?.id === id ? undefined : current)} />
+      return <RowMenu dark={props.dark} name={name} disabled={!!remove} commands={loading ? undefined : commands}
+        id={id} page={page} inspect={inspect} />
     },
   } : undefined
   return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
@@ -327,36 +375,66 @@ function useRowActions(props: Props) {
     }} /> }
 }
 
+const pageSize = z.literal(tablePageSizes)
+const tablePosition = z.object({ size: pageSize, starts: pageStarts, order: z.string() })
+
 function Table(props: Props) {
-  const memory = usePageMemory(props)
   const { fields, columnLayout, csrfToken, schema, criteria, order, lines, status, refresh, open, sort } = props
+  const sortKey = hashKey([order])
+  const [position, savePosition] = useWorkspaceState('table.' + schema.object + '.' + props.viewKey, tablePosition,
+    () => ({ size: tablePageSize, starts: [0], order: sortKey }))
+  const [size, setSize] = useState(position.size)
+  // Only persist confirmed pages. Temporary searches and filters share the
+  // chosen size, but their offsets are meaningless in the unfiltered view.
+  function remember(starts: number[]) {
+    if (!props.pageKey) {
+      if (size !== position.size) savePosition({ size, starts: [0], order: sortKey })
+      return
+    }
+    if (size !== position.size || position.order !== sortKey ||
+      starts.length !== position.starts.length || starts.some((n, i) => n !== position.starts[i])) {
+      savePosition({ size, starts, order: sortKey })
+    }
+  }
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
   const { rowActions, dialog } = useRowActions(props)
+  const cell = useTableCell(props)
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
+    const element = area.current!
+    // Mount the header before the first paint. ResizeObserver handles subsequent changes.
+    resize(element.clientHeight)
     const observer = new ResizeObserver(([entry]) => resize(Math.floor(entry.contentRect.height)))
-    observer.observe(area.current!)
+    observer.observe(element)
     return () => observer.disconnect()
   }, [])
   const title = titleKey(schema)
   const priority = priorityKey(schema)
   const columns = useMemo(() => fields.map(id => {
     const field = schema.fields[id]
-    return { id, header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
+    return { id, projection: projectionKeys([id], schema), header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
       sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <TableSurface>
     {error}
     {dialog}
+    {cell.error}
     <div className="flex min-h-0 flex-1 flex-col" ref={area}>
       {height > 0 && <LiveRecordTable dark={props.dark} key={JSON.stringify([...fields].sort())} object={schema.object} csrfToken={csrfToken} label={props.label}
         emptyLabel={t('empty')} query={criteria} columns={columns} initialSort={order} onOrderChange={sort} decoration={props.decoration}
-        footer={footer} rowActions={rowActions} pageSize={tablePageSize} {...memory}
+        footer={footer} rowActions={rowActions} pageSize={size}
+        onPageSizeChange={value => {
+          const option = pageSize.safeParse(value)
+          if (option.success) setSize(option.data)
+        }}
+        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : undefined}
+        onPagesChange={remember}
+        editCell={props.canUpdate ? (row, id) => id !== title && id !== priority ? cell.activate(row, id) : undefined : undefined}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
           id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
-          id !== title ? content :
+          id !== title ? cell.render(row, id, content) :
           <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>
             {value(props, row, id) || row.id}
           </RecordTitleLink>}
@@ -374,13 +452,13 @@ function Table(props: Props) {
           },
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
-        viewport={{ height, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
-        onRowOpen={row => open(row.id)} onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
+        viewport={{ height, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}
     </div>
-  </div>
+  </TableSurface>
 }
 
 function pinOrder(layout: ColumnLayout, id: string) {
@@ -390,6 +468,7 @@ function pinOrder(layout: ColumnLayout, id: string) {
 
 export function RecordListRows(source: Source) {
   useLayoutEffect(() => () => source.onVisibleOrder?.([]), [source.onVisibleOrder])
-  const props = { ...source, display: useFieldDisplay() }
+  const fields = source.mode === 'gallery' ? source.fields.filter(key => source.schema.fields[key].type !== 'image') : source.fields
+  const props = { ...source, fields, display: useFieldDisplay() }
   return props.mode === 'table' ? <Table {...props} /> : <Page {...props} />
 }

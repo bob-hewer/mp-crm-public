@@ -50,7 +50,7 @@ func reconcileLayouts(ctx context.Context, tx pgx.Tx) error {
 // The digest includes the live grants as well as the publication. Never
 // acknowledge a browser cache hit on the basis of the catalog revision alone.
 func (t *recordTx) editorTag(object, key string, fields, relatedFields []string) string {
-	raw, _ := json.Marshal([]any{"editor-v2", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
+	raw, _ := json.Marshal([]any{"editor-v3", t.cat.Digest(), object, key, fields, relatedFields, t.actor.SubjectID, t.membership})
 	return fmt.Sprintf(`"%x-`, sha256.Sum256(raw))
 }
 
@@ -79,6 +79,26 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		prefix := t.editorTag(object, key, fields, relatedFields)
+		scopes, err := t.visibleTaskFieldScopes(object)
+		if err != nil {
+			return err
+		}
+		if len(scopes) != 0 {
+			// Private list membership can change independently of the catalog.
+			raw, _ := json.Marshal(scopes)
+			prefix += fmt.Sprintf("%x-", sha256.Sum256(raw))
+		}
+		observe := false
+		if write {
+			processes, err := t.viewWorkflows(object)
+			if err != nil {
+				return err
+			}
+			observe = len(processes) > 0
+			if observe {
+				prefix += "observe-"
+			}
+		}
 		if name := t.cat.TagField(object); name != "" && (fields == nil || key != "" || slices.Contains(fields, name)) {
 			list, err := t.tagCatalog()
 			if err != nil {
@@ -114,6 +134,8 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
+		attachTaskFieldScopes(&page.Schema, scopes)
+		page.Schema.ObserveView = observe
 		if err := t.describeRelated(&page.Schema, relatedFields); err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name"
   },
@@ -9,6 +9,18 @@
       "type": "short_text",
       "settings": {
         "required": true
+      }
+    },
+    "icon": {
+      "type": "short_text",
+      "settings": {
+        "maxLength": 100
+      }
+    },
+    "color": {
+      "type": "short_text",
+      "settings": {
+        "maxLength": 32
       }
     },
     "bookingEnabled": {

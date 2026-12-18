@@ -5,6 +5,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, useLabels, useSubject } from './runtime'
 
@@ -53,7 +54,7 @@ export function RecordViewShare({ dark, csrfToken, path, source, close, reload }
             {result.isError ? <>
               <Alert tone="error" dark={dark} title={problem(result.error)} />
               <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => void result.refetch()} />
-            </> : !result.data ? <p role="status">{t('loading')}</p> : <>
+            </> : !result.data ? <ShellLoading>{t('loading')}</ShellLoading> : <>
               {recipients.size ? <Choice dark={dark} label={t('recipient')} items={[...recipients.keys()]}
                 value={recipientId} display={key => recipients.get(key)!} change={select} disabled={send.isPending} />
                 : <p>{t('empty')}</p>}

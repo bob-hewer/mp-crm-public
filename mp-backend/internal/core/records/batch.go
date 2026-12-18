@@ -24,6 +24,7 @@ type ObjectActions struct {
 	TasksEnabled   bool                     `json:"tasksEnabled,omitempty"`
 	BookingEnabled bool                     `json:"bookingEnabled,omitempty"`
 	Navigation     bool                     `json:"navigation"`
+	ServiceOnly    bool                     `json:"serviceOnly,omitempty"`
 	Actions        []string                 `json:"actions"`
 }
 type ObjectCatalog struct {

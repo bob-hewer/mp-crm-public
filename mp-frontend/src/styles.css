@@ -10,6 +10,17 @@
   --color-syntax: --value(--color-*);
 }
 
+/* Field and tag accents can be local. Links always follow the shell's primary palette. */
+@utility crm-link {
+  @apply font-medium text-role-primary no-underline;
+  @variant hover {
+    color: light-dark(
+      oklch(from var(--color-role-primary) calc(l - 0.06) calc(c * 1.12) h),
+      oklch(from var(--color-role-primary) calc(l + 0.07) calc(c * 1.25) h)
+    );
+  }
+}
+
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-sans--font-variation-settings: "YTLC" 518;
@@ -63,7 +74,8 @@
   --border-width-card: 1px;
   --border-width-rule: 1px;
   --border-width-action: 0px;
-  --color-accent: var(--color-blue-500);
+  --color-role-primary: var(--color-blue-500);
+  --color-accent: var(--color-role-primary);
   --color-record-header: var(--color-elevated);
   --color-record-header-ink: var(--color-muted);
   --color-record-row: var(--color-surface);
@@ -148,10 +160,41 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
-/* The view starts directly under the tabs. Only the working pane owns
-   these insets, so a docked card keeps its full height and width. */
+/* One track spans the workspace beside the menu. A short load can finish
+   mid-pass, so let the track carry its moving segment out to the right. */
+.workspace-progress {
+  display: none;
+  transform: translateX(100%);
+  transition: transform 180ms ease-out, display 180ms allow-discrete;
+}
+.workspace-content:is([aria-busy=true], :has([data-shell-loading], [data-table-frame] table[aria-busy=true])) > .workspace-progress {
+  display: block;
+  transform: none;
+  transition: none;
+}
+@keyframes workspace-pass {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-progress > div { animation: workspace-pass 900ms ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-progress { transition: none; }
+  .workspace-progress > div { width: 100%; }
+}
+
+/* Use the same vertical inset above each presentation, including its loading frame. */
+@utility shell-inset-top {
+  padding-top: var(--shell-gutter);
+}
+
+@utility shell-inset-x {
+  padding-inline: min(var(--shell-side-gutter), 6cqw);
+}
+
 @utility shell-inset {
-  padding-inline: var(--shell-gutter);
+  @apply shell-inset-x;
   padding-bottom: var(--shell-gutter);
   background-color: var(--shell-header-bg);
 }
@@ -173,11 +216,49 @@
   }
 }
 
+/* The menu is portaled out of the section. Keep its triggers visible as the
+   pointer crosses into the popup, without changing the heading's geometry. */
+@utility relation-heading-action {
+  --heading-ink: var(--section-ink, var(--color-content));
+  @apply relative bg-transparent! inset-ring-0! motion-safe:transition-[color,opacity] motion-safe:duration-150;
+  color: color-mix(in srgb, var(--heading-ink) 85%, transparent) !important;
+  & svg {
+    @apply opacity-65! motion-safe:transition-opacity motion-safe:duration-150;
+    color: var(--heading-ink);
+  }
+  /* Fade the fixed stroke separately so a shadow transition cannot clear it. */
+  &::after {
+    @apply pointer-events-none absolute inset-0 rounded-[inherit] border opacity-0 motion-safe:transition-opacity;
+    content: '';
+    border-color: var(--heading-ink);
+  }
+  &:not([data-disabled]):is(:hover, :focus-visible, [aria-expanded="true"]) {
+    color: var(--heading-ink) !important;
+    & svg { @apply opacity-80!; }
+    &::after { @apply opacity-30; }
+  }
+  @media (hover: hover) {
+    .group\/card-section:not(:hover, :has(.relation-heading-action:is(:focus-visible, [aria-expanded="true"]))) & {
+      opacity: 0 !important;
+    }
+  }
+}
+
 /* A compound field has one action area. Each collection row has its own.
    Keep the controls discoverable on devices without hover and in open popups. */
 @custom-variant field-idle {
   @media (hover: hover) {
-    [data-field-mode="view"]:not([data-readonly]) [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
+    [data-field-mode="view"] [data-field-controls]:not(:hover, :focus-within, :has([aria-expanded="true"])) & {
+      @slot;
+    }
+  }
+}
+
+/* The same condition controls the actions, caption width and disclosure.
+   A pointer click must not pin the editing UI after the mouse leaves. */
+@custom-variant menu-idle {
+  @media (hover: hover) {
+    [data-menu-slot]:not(:hover, :has(:focus-visible, [data-popup-open])) & {
       @slot;
     }
   }
@@ -190,6 +271,9 @@
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
   }
+  :root:has([data-dnd-dragging][data-menu-slot]), :root:has([data-dnd-dragging][data-menu-slot]) *,
+  :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
+  :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
   :root[data-record-grabbing], :root[data-record-grabbing] * {
     cursor: grabbing !important;
   }

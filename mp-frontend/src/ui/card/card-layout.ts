@@ -1,4 +1,7 @@
+import { workspaceSideInset } from '../workspace-spacing'
+
 // The card canvas is four half-units. The host adds its outer inset separately.
+export const panelInset = 2 * workspaceSideInset
 export const sectionHeading = 'h6'
 export const cardMetrics = {
   width: [640, 640, 1280],
@@ -6,7 +9,7 @@ export const cardMetrics = {
   padding: [5, 0, 24],
   gap: [5, 0, 24],
   headerHeight: [36, 28, 72],
-  headerInset: [5, 0, 36],
+  headerInset: [0, 0, 36],
   buttonSize: [28, 22, 40],
   iconSize: [16, 12, 22],
   buttonGap: [2, 0, 12],
@@ -23,7 +26,7 @@ export const cardMetrics = {
   rowHeight: [32, 24, 56],
   labelWidth: [160, 64, 280],
   sectionHeight: [36, 28, 64],
-  editorHeight: [80, 56, 320],
+  editorHeight: [150, 150, 320],
 } as const
 
 export type Metric = keyof typeof cardMetrics
@@ -42,7 +45,7 @@ export const initialCardLayout: CardLayout = {
   ...Object.fromEntries(Object.entries(cardMetrics).map(([key, [initial]]) => [key, initial])) as Record<Metric, number>,
   ...cardOptions,
   fieldColumns: 1,
-  tabTone: 'primary',
+  tabTone: 'neutral',
 }
 
 export function changeMetric(key: Metric, next: number) {

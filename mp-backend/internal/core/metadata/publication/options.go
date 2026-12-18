@@ -69,7 +69,7 @@ func (s *Service) objectCatalogCandidate(ctx context.Context, expected string, o
 		}
 		lists[id] = raw
 	}
-	src, changes, err := s.prepareDefinitions(ctx, expected, objects, lists)
+	src, changes, err := s.prepareObjectChanges(ctx, expected, objects, lists, true)
 	if err != nil {
 		return sources{}, Changes{}, nil, err
 	}

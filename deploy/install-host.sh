@@ -46,7 +46,7 @@ host_run() {
 
 host_prepare() {
   local mode=$1 kernel os pretty arch environment='Linux' desktop=false
-  local -a packages=() required=(curl:curl python3:python3 flock:util-linux sed:sed sha256sum:coreutils)
+  local -a packages=() required=(curl:curl python3:python3 stty:coreutils)
   local item compose_version endpoint username runtime_os
   host_new_group=false
   case $mode in
@@ -103,8 +103,8 @@ host_prepare() {
   for item in "${required[@]}"; do
     command -v "${item%:*}" >/dev/null || { host_error 'Required command unavailable: %s' 'Требуемая команда недоступна: %s' "${item%:*}"; return 1; }
   done
-  python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || {
-    host_error 'Install Python 3.9 or newer for the installation and release tools.' 'Для установки требуется Python 3.9 или новее.'; return 1
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || {
+    host_error 'Install Python 3.10 or newer for the installation and backup tools.' 'Для установки и резервного копирования требуется Python 3.10 или новее.'; return 1
   }
   compose_version=$(docker compose version --short) && host_compose_version_ok "$compose_version" || {
     host_error 'The selected Docker CLI must provide Compose 2.24.4 or newer.' 'Для выбранного Docker требуется Compose версии 2.24.4 или новее.'; return 1
@@ -146,9 +146,12 @@ host_check_project() {
   if [[ -z $objects ]]; then objects=$(docker volume ls -q --filter "$label") || return 1; fi
   if [[ -z $objects ]]; then objects=$(docker network ls -q --filter "$label") || return 1; fi
   # Compose can discover a manually provisioned volume by its canonical name
-  # even when it lacks Compose labels. Reserve the data and network names, too.
+  # even when it lacks Compose labels. Cover both Compose files and preserve
+  # the names of retained volumes from earlier installations.
   if [[ -z $objects ]]; then
-    objects=$(docker volume ls -q --filter "name=^${project}_(postgres-data|attachment-data|configuration-data|restore-key|caddy-data)$") || return 1
+    local volumes='postgres-data|redis-data|state|install-state|control|caddy-data|caddy-config'
+    volumes+='|attachment-data|configuration-data|restore-key'
+    objects=$(docker volume ls -q --filter "name=^${project}_(${volumes})$") || return 1
   fi
   if [[ -z $objects ]]; then
     objects=$(docker network ls -q --filter "name=^${project}_default$") || return 1

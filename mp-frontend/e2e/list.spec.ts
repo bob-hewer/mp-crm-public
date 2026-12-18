@@ -73,6 +73,7 @@ test('compact tags keep their own controls and never start a row move', async ({
     await expect(item).not.toHaveAttribute('data-drop-slot', 'true')
     await expect(page.locator('[data-row-preview]')).toHaveCount(0)
     await page.mouse.up()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   }
   await remove.click()
   await expect(remove).toHaveCount(0)

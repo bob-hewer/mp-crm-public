@@ -103,16 +103,17 @@ export const capabilities = z.object({
   revision: z.string(),
   items: z.array(z.object({ id: z.guid(), version: z.int(), actions: z.string().array() })),
 })
+export async function readCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, signal?: AbortSignal) {
+  const result = capabilities.parse(await request('records/' + schema.object + '/capabilities', {
+    method: 'POST', csrfToken, body: trash ? { ids, trash } : { ids },
+  }, signal))
+  if (schema.revision !== result.revision) throw new RecordRequestError(409)
+  return result.items
+}
+
 export function useCapabilities(screen: Screen | undefined, ids: string[], trash = false, version?: number | readonly number[]) {
   return useQuery({
     ...quiet, queryKey: ['crm', 'rights', screen?.schema.object, screen?.schema.revision, ids, trash, version],
-    queryFn: !screen || !ids.length ? skipToken : async ({ signal }) => {
-      const { schema, csrfToken } = screen
-      const result = capabilities.parse(await request('records/' + schema.object + '/capabilities', {
-        method: 'POST', csrfToken, body: trash ? { ids, trash } : { ids },
-      }, signal))
-      if (schema.revision !== result.revision) throw new RecordRequestError(409)
-      return result.items
-    },
+    queryFn: !screen || !ids.length ? skipToken : ({ signal }) => readCapabilities(screen, ids, trash, signal),
   })
 }

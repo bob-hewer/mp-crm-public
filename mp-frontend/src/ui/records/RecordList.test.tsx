@@ -40,6 +40,52 @@ it('groups on stable keys, recomputes visible subtotals and preserves collapse a
   expect(screen.getByRole('status')).toHaveTextContent('Empty')
 })
 
+it('keeps read-only branches and navigation within the displayed group of each record', async () => {
+  const user = userEvent.setup()
+  const visibleOrder = vi.fn()
+  const rows = [
+    { id: 'outside', parent: 'root', group: 'B' },
+    { id: 'nested', parent: 'root', group: 'A' },
+    { id: 'root', group: 'A' },
+  ]
+  render(
+    <RecordList readOnly data={rows} rowId={row => row.id} label="Orders" emptyLabel="Empty" onVisibleOrder={visibleOrder}
+      grouping={{ key: row => row.group, heading: row => row.group, compare: (a, b) => a.group.localeCompare(b.group),
+        expandAllLabel: 'Expand groups', collapseAllLabel: 'Collapse groups' }}
+      hierarchy={{ parentId: row => row.parent, toggleLabel: row => 'Toggle ' + row.id,
+        expandAllLabel: 'Expand all', collapseAllLabel: 'Collapse all' }}>
+      {(row, branch) => <>{branch}{row.id}</>}
+    </RecordList>,
+  )
+  expect(visibleOrder).toHaveBeenLastCalledWith(['root', 'nested', 'outside'])
+  expect(screen.getAllByRole('listitem').map(item => item.getAttribute('aria-level'))).toEqual(['1', '2', '1'])
+  await user.click(screen.getByRole('button', { name: 'Toggle root · 1' }))
+  expect(visibleOrder).toHaveBeenLastCalledWith(['root', 'outside'])
+  await user.click(screen.getByRole('button', { name: 'A 2' }))
+  expect(visibleOrder).toHaveBeenLastCalledWith(['outside'])
+  expect(screen.getAllByRole('listitem')).toHaveLength(1)
+})
+
+it('preserves nesting and disclosure when the task tree uses compact indents', async () => {
+  const user = userEvent.setup()
+  const records = [{ id: 'one' }, { id: 'two', parent: 'one' }, { id: 'three', parent: 'two' }]
+  render(
+    <RecordList readOnly compactTree data={records} rowId={row => row.id} label="Tasks" emptyLabel="Empty"
+      hierarchy={{
+        parentId: row => row.parent, toggleLabel: (row, expanded) => (expanded ? 'Collapse ' : 'Expand ') + row.id,
+        expandAllLabel: 'Expand all', collapseAllLabel: 'Collapse all',
+      }}>
+      {(row, branch) => <>{branch}{row.id}</>}
+    </RecordList>,
+  )
+  const levels = () => screen.getAllByRole('listitem').map(item => item.getAttribute('aria-level'))
+  expect(levels()).toEqual(['1', '2', '3'])
+  await user.click(screen.getByRole('button', { name: 'Collapse one · 1' }))
+  expect(levels()).toEqual(['1'])
+  await user.click(screen.getByRole('button', { name: 'Expand one · 1' }))
+  expect(levels()).toEqual(['1', '2', '3'])
+})
+
 it('moves relative to a visible neighbour without disturbing filtered records', () => {
   const all = ['a', 'hidden1', 'b', 'hidden2', 'c']
   const visible = ['a', 'b', 'c']

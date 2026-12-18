@@ -27,6 +27,7 @@ test('settings use the session profile revision and keep personal pages separate
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await expect(page.getByText('Профиль обновлён')).toBeVisible()
   expect(changes).toEqual([{ name: 'Алексей Иванов', version: 1 }])
+  await expect(sidebar.getByRole('button', { name: 'Меню пользователя' })).toContainText('Алексей Иванов')
   const menu = await openUserMenu(page, 'Меню пользователя')
   await expect(menu.getByText('Алексей Иванов')).toBeVisible()
 })
@@ -77,8 +78,22 @@ test('opens the localized workspace directly for a valid session and signs out f
   })
   await page.goto('/?view=mine#today')
   await expect(page.getByTestId('work-area')).toContainText('Нет объектов в меню')
+  const sidebar = page.locator('[data-shell=menu]')
+  const account = sidebar.getByRole('button', { name: 'Меню пользователя' })
+  await expect(account.getByText(registration.name, { exact: true })).toBeVisible()
+  await expect(account.getByText('AD', { exact: true })).toBeVisible()
+  const area = (await sidebar.boundingBox())!
+  const trigger = (await account.boundingBox())!
+  expect(trigger.height).toBe(32)
+  expect(trigger.width).toBeLessThan(area.width - 24)
+  await expect(account.locator('svg')).toHaveCount(1)
+  expect(area.y + area.height - trigger.y - trigger.height).toBeLessThan(20)
+  await page.setViewportSize({ width: 390, height: 720 })
+  await expect(account).toHaveText('AD')
+  await expect(account).toHaveAccessibleDescription(registration.name)
   const menu = await openUserMenu(page, 'Меню пользователя')
   await expect(menu.getByText(registration.name, { exact: true })).toBeVisible()
+  await expect(menu).toBeInViewport({ ratio: 1 })
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
   await expect(page).toHaveURL('/crm?view=mine#today')
   expect(navigations).not.toContain('/login')
@@ -102,7 +117,9 @@ test('a different session profile is never shown under the previous identity', a
   } }))
   await page.goto('/')
   const menu = await openUserMenu(page)
-  await expect(menu.getByRole('alert')).toContainText('Не удалось загрузить профиль')
+  // The shell owns the alert layer. Retry stays inside the account popover.
+  await expect(page.getByRole('alert')).toContainText('Не удалось загрузить профиль')
+  await expect(menu.getByRole('button', { name: 'Повторить' })).toBeEnabled()
   await expect(page.getByText('Other User')).toHaveCount(0)
   await expect(page.getByText('other-user')).toHaveCount(0)
   await page.unroute('**/api/web/profile')
@@ -129,6 +146,7 @@ test('a session change refreshes the menu, profile and preferences without copyi
   expect((await next).status()).toBe(200)
   const current = await openUserMenu(page, 'User menu')
   await expect(current.getByText('other.user', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'User menu' })).toContainText('other.user')
   await expect(current.getByText(registration.name)).toHaveCount(0)
   await expect(current.getByRole('button', { name: 'Sign out' })).toBeVisible()
   await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'light')
@@ -145,7 +163,8 @@ test('sign out stays available after an unsuccessful attempt', async ({ page, ia
   const logout = menu.getByRole('button', { name: 'Выйти' })
   await expect(menu.getByText(registration.name)).toBeVisible()
   await logout.click()
-  await expect(menu.getByRole('alert')).toContainText('Не удалось выйти')
+  await expect(page.getByRole('alert')).toContainText('Не удалось выйти')
+  await expect(logout).toBeEnabled()
   await expect(page).toHaveURL('/crm')
   await logout.click()
   await expect(page).toHaveURL('/login')
@@ -218,7 +237,7 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await expect(title).toHaveCount(0)
 })
 
-test('the inbox opens below the header bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
+test('the inbox opens beside the rail bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }
   const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', category: 'mention',
@@ -237,7 +256,8 @@ test('the inbox opens below the header bell, follows the dark shell and closes w
     return route.fulfill({ status: 204 })
   })
   await page.goto('/crm')
-  const bell = page.locator('[data-shell=header]').getByRole('button', { name: 'Уведомления' })
+  const rail = page.locator('[data-shell=rail]')
+  const bell = rail.getByRole('button', { name: 'Уведомления' })
   const popup = page.getByRole('dialog', { name: 'Уведомления', exact: true })
   await expect(bell).toHaveAttribute('aria-description', 'Непрочитанные 1')
   await expect(bell.getByText('1')).toBeVisible()
@@ -247,12 +267,13 @@ test('the inbox opens below the header bell, follows the dark shell and closes w
   await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
   const button = (await bell.boundingBox())!
   const panel = (await popup.boundingBox())!
-  // The bell can sit on a half pixel inside the bordered header. Floating UI
-  // snaps the positioner's origin to device pixels after applying the offset.
+  const strip = (await rail.boundingBox())!
+  expect(button.y + button.height / 2).toBeGreaterThan(strip.y + strip.height / 2)
+  // Floating UI snaps the positioner's origin to device pixels after applying the offset.
   const ratio = await page.evaluate(() => window.devicePixelRatio)
   const snap = (value: number) => Math.round(value * ratio) / ratio
-  expect(panel.x).toBeCloseTo(snap(button.x + button.width - panel.width))
-  expect(panel.y).toBeCloseTo(snap(button.y + button.height + 8))
+  expect(panel.x).toBeCloseTo(snap(button.x + button.width + 8))
+  expect(panel.y).toBeCloseTo(snap(button.y + button.height - panel.height))
   await expect(popup.getByText('Не прочитано', { exact: true })).toBeVisible()
   await popup.getByRole('button', { name: 'Отметить прочитанным' }).click()
   await expect(popup.getByText('Прочитано', { exact: true })).toBeVisible()
@@ -264,8 +285,8 @@ test('the inbox opens below the header bell, follows the dark shell and closes w
   await expect(popup).toBeHidden()
   await bell.click()
   await expect(popup).toBeVisible()
-  // The right-aligned panel can overlap the centre of the work area.
-  await page.getByTestId('work-area').click({ position: { x: 32, y: 180 } })
+  const area = page.getByTestId('work-area')
+  await area.click({ position: { x: (await area.boundingBox())!.width - 32, y: 180 } })
   await expect(popup).toBeHidden()
 })
 
@@ -436,8 +457,8 @@ test('profile avatar uses the current account and binds only the returned image'
     return route.fulfill({ status: 201, json: { id, value } })
   })
   await page.goto('/crm/profile')
-  const avatar = page.locator('[data-shell=header]').getByRole('button', { name: 'Меню пользователя' })
-  await expect(avatar).toHaveText('AD')
+  const avatar = page.locator('[data-shell=menu]').getByRole('button', { name: 'Меню пользователя' })
+  await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   await page.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png })
   const remove = page.getByRole('button', { name: 'Удалить аватар' })
   await expect(remove).toBeVisible()
@@ -446,6 +467,6 @@ test('profile avatar uses the current account and binds only the returned image'
   await page.locator('[data-image-frame]').hover()
   await remove.click()
   await expect(remove).toHaveCount(0)
-  await expect(avatar).toHaveText('AD')
+  await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   expect(saved).toBeFalsy()
 })

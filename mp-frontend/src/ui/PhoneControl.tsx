@@ -55,11 +55,12 @@ function SubscriberInput({ value, onChange, clear, typed, view, maskLength, ...p
   typed: RefObject<string>
   onChange: (event: { target: { value: string } }) => void
 }) {
-  const { linear } = useFieldPresentation()
+  const { linear, admin } = useFieldPresentation()
   const prefix = phonePrefix(value)
   const local = value.slice(prefix.length).trimStart()
   const text = view ?? local
   const length = Math.max(text.length, maskLength)
+  const width = length ? length + 'ch' : 'var(--spacing-field-empty)'
   // Keep the number of unedited digits to the right of a mid-number edit
   // when the formatter inserts or removes spaces.
   const cursor = useRef<{ input: HTMLInputElement; remaining: number }>(undefined)
@@ -76,7 +77,7 @@ function SubscriberInput({ value, onChange, clear, typed, view, maskLength, ...p
     input.setSelectionRange(position, position)
   })
   return <InputControl {...props} value={text} trailingAction={clearAction(clear, value)}
-    style={linear ? { width: length ? length + 'ch' : 'var(--spacing-field-empty)' } : undefined} onChange={event => {
+    style={linear && admin ? { width } : undefined} onChange={event => {
     const input = event.currentTarget
     const text = input.value
     const remaining = text.slice(input.selectionStart ?? text.length).replace(/\D/g, '').length
@@ -87,8 +88,9 @@ function SubscriberInput({ value, onChange, clear, typed, view, maskLength, ...p
   }} />
 }
 
-function CountrySelect({ appearance, label, options, value, onChange, input, number }: {
+function CountrySelect({ compact, appearance, label, options, value, onChange, input, number }: {
   number: string
+  compact: boolean
   appearance: ControlAppearance
   label: string
   options: CountryOption[]
@@ -110,10 +112,10 @@ function CountrySelect({ appearance, label, options, value, onChange, input, num
   return (
     <Field.Root className="flex w-full min-w-0 items-stretch">
       <SelectControl appearance={appearance} width="full" label={label} emptyLabel={label}
-        arrow="none" triggerClassName="[&>span]:w-full" items={items} itemLabels={names} value={value ?? ''}
+        arrow="none" triggerClassName={compact ? 'px-0.5!' : '[&>span]:w-full'} items={items} itemLabels={names} value={value ?? ''}
         renderValue={() => (
           <span className="flex w-full items-center justify-between gap-1 tabular-nums">
-            {Flag ? <span aria-hidden className="w-5 shrink-0 [&>svg]:w-full"><Flag title="" /></span>
+            {Flag ? <span aria-hidden className={`shrink-0 [&>svg]:w-full ${compact ? 'w-4' : 'w-5'}`}><Flag title="" /></span>
               : <IconWorld aria-hidden className={iconClass(appearance.size)} />}
             {prefix}
           </span>
@@ -137,13 +139,15 @@ export function PhoneControl({
   const disabled = useControlDisabled(disabledProp)
   const session = useFieldSession()
   const viewing = session?.editing === false
+  const { linear, admin, stretch } = useFieldPresentation()
+  const compact = linear && !admin && !stretch
   const [country, setCountry] = useState<Country>()
   const region = country ?? defaultCountry
   const sample = useMemo(() => region && getExampleNumber(region, examples), [region])
-  // Give linear fields room for the selected format even before the first digit.
-  // In the editor the country code already has its own segment.
-  const mask = !sample ? '' : viewing ? formatPhone(sample.number)
-    : sample.formatInternational().slice(sample.countryCallingCode.length + 1).trimStart()
+  const formatted = formatPhone(value)
+  const mask = !sample ? '' : admin
+    ? sample.formatInternational().slice(sample.countryCallingCode.length + 1).trimStart()
+    : formatPhone(sample.number)
   const input = useRef<HTMLInputElement | null>(null)
   useImperativeHandle(ref, () => input.current!, [])
 
@@ -167,22 +171,35 @@ export function PhoneControl({
     onValueChange('')
   }
 
-  return (
+  const segmentClasses = [
+    viewing ? 'hidden!' : compact ? 'w-max' : 'w-20',
+    compact && !viewing ? '[&>.control-frame]:ps-0! [&>.control-frame]:gap-1!' : '',
+  ]
+  const phone = (
     <PhoneInput international defaultCountry={defaultCountry} value={value.length > 1 ? value : undefined} onChange={changeNumber}
       onCountryChange={setCountry}
       smartCaret={false} labels={countryLabels[locale]} locales={locale} disabled={disabled}
       reset={reset}
       ref={(node: unknown) => { input.current = node instanceof HTMLInputElement ? node : null }}
       containerComponent={ControlGroup}
-      containerComponentProps={{ appearance, label, growIndex: 1, segmentClasses: [viewing ? 'hidden!' : 'w-20'], disabled }}
+      containerComponentProps={{ appearance, label, growIndex: 1, segmentClasses, disabled }}
       countrySelectComponent={CountrySelect} focusInputOnCountrySelection={false}
-      countrySelectProps={{ appearance, label: countryLabel, input, number: value }}
+      countrySelectProps={{ compact, appearance, label: countryLabel, input, number: value }}
       inputComponent={SubscriberInput}
-      numberInputProps={{ typed, appearance, label, required, endContent, view: viewing ? formatPhone(value) : undefined,
+      numberInputProps={{ typed, appearance, label, required, endContent, view: viewing ? formatted : undefined,
         maskLength: mask.length, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}
       onPaste={(event: ClipboardEvent<HTMLInputElement>) => {
         // A pasted international number replaces even a previously selected prefix.
         if (event.clipboardData.getData('text/plain').trimStart().startsWith('+')) event.currentTarget.select()
       }} />
   )
+  if (!compact) return phone
+  // Size the complete control from the display mask. Showing the selector
+  // must use some of that space rather than add to the field's width.
+  const length = Math.max(formatted.length, mask.length)
+  const measured = `calc(${length}ch + var(--spacing-control-sm) + 2 * var(--spacing-inset-md) + var(--spacing-gutter-md) + 1px)`
+  // An incomplete dialling prefix may not identify a country yet. Keep
+  // room to type while waiting for the first applicable mask.
+  const width = mask ? measured : `max(var(--spacing-field-empty), ${measured})`
+  return <div className="min-w-0 max-w-full" style={{ width }}>{phone}</div>
 }

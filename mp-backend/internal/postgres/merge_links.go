@@ -51,6 +51,11 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string, plan *mergePlan
 			if err != nil {
 				return nil, err
 			}
+			// A link between the two merging tasks disappears with the
+			// duplicate. Redirecting it would link the survivor to itself.
+			if owner == object && (endpoint{target, field}).symmetricTaskLink() {
+				delete(versions, targetID)
+			}
 			if len(versions)+len(inactive) > records.MaxRelated || slices.Contains(inactive, sourceID) || slices.Contains(inactive, targetID) {
 				return nil, records.ErrConflict
 			}
@@ -234,17 +239,22 @@ func (g *recordGraph) redirectInactive() error {
 		if err := t.captureRelation(b.OwnerObject, b.OwnerField, ids); err != nil {
 			return err
 		}
-		table, owner, member := relationStorage(b)
-		args := []any{g.merge.source.ID, g.root.ID, ids}
-		where := " WHERE e." + member + "=$1 AND e." + owner + "=ANY($3::text[]::uuid[])"
-		if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
-			stmt := "DELETE FROM " + table + " e" + where + " AND EXISTS (SELECT FROM " + table + " keep WHERE keep." + owner + "=e." + owner + " AND keep." + member + "=$2)"
-			if _, err := t.Exec(t.ctx, stmt, args...); err != nil {
+		if err := g.moveStoredLinks(b, ids); err != nil {
+			return err
+		}
+		// Inactive peers bypass planEdge. Redirect their mirrors too, so a
+		// later restore exposes the link on both tasks.
+		if ep := (endpoint{g.root, b.OwnerField}); b.OwnerObject == g.root.Object && ep.symmetricTaskLink() {
+			for _, ref := range []records.Ref{g.root, g.merge.source} {
+				if err := t.checkOtherEndpoint(ep, ref, false); err != nil {
+					return err
+				}
+			}
+			reverse := b
+			reverse.Reversed = true
+			if err := g.moveStoredLinks(reverse, ids); err != nil {
 				return err
 			}
-		}
-		if _, err := t.Exec(t.ctx, "UPDATE "+table+" e SET "+member+"=$2"+where, args...); err != nil {
-			return err
 		}
 		if err := t.checkInactiveOwners(b, ids); err != nil {
 			return err
@@ -262,4 +272,18 @@ func (g *recordGraph) redirectInactive() error {
 		}
 	}
 	return nil
+}
+
+func (g *recordGraph) moveStoredLinks(b metadata.RelationBinding, ids []string) error {
+	table, owner, member := relationStorage(b)
+	args := []any{g.merge.source.ID, g.root.ID, ids}
+	where := " WHERE e." + member + "=$1 AND e." + owner + "=ANY($3::text[]::uuid[])"
+	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
+		stmt := "DELETE FROM " + table + " e" + where + " AND EXISTS (SELECT FROM " + table + " keep WHERE keep." + owner + "=e." + owner + " AND keep." + member + "=$2)"
+		if _, err := g.t.Exec(g.t.ctx, stmt, args...); err != nil {
+			return err
+		}
+	}
+	_, err := g.t.Exec(g.t.ctx, "UPDATE "+table+" e SET "+member+"=$2"+where, args...)
+	return err
 }

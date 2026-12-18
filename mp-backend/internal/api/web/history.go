@@ -30,8 +30,8 @@ func (rt *Router) historyRoute(path string) (string, http.HandlerFunc, bool) {
 		}
 		q, err := jobQuery(r, "limit", "before", "field", "action", "actorId")
 		limit, e1 := jobNumber(q, "limit", 50, 1, 100)
-		before, e2 := jobNumber(q, "before", 0, 1, records.MaxSafeInteger)
-		filter := records.HistoryQuery{Limit: int(limit), Before: before, Field: q.Get("field"), Action: q.Get("action"), ActorID: q.Get("actorId")}
+		before, e2 := jobCursor(q, "before", 1, records.MaxSafeInteger)
+		filter := records.HistoryQuery{Limit: limit, Before: before, Field: q.Get("field"), Action: q.Get("action"), ActorID: q.Get("actorId")}
 		if err != nil || e1 != nil || e2 != nil || filter.Validate() != nil {
 			reject(w, 400, "invalid_record")
 			return
@@ -53,9 +53,9 @@ func (rt *Router) audit(w http.ResponseWriter, r *http.Request, p iam.Principal)
 	}
 	q, err := jobQuery(r, "limit", "before", "object", "recordId", "action", "actorId")
 	limit, e1 := jobNumber(q, "limit", 50, 1, 100)
-	before, e2 := jobNumber(q, "before", 0, 1, records.MaxSafeInteger)
+	before, e2 := jobCursor(q, "before", 1, records.MaxSafeInteger)
 	ref := records.Ref{Object: q.Get("object"), ID: q.Get("recordId")}
-	filter := records.HistoryQuery{Limit: int(limit), Before: before, Action: q.Get("action"), ActorID: q.Get("actorId")}
+	filter := records.HistoryQuery{Limit: limit, Before: before, Action: q.Get("action"), ActorID: q.Get("actorId")}
 	if err != nil || e1 != nil || e2 != nil || records.ValidateAudit(ref, filter) != nil {
 		reject(w, 400, "invalid_record")
 		return

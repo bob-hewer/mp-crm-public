@@ -29,6 +29,7 @@ type recordFieldIndex struct {
 	tagField              string
 	keys, required        []string
 	input                 map[string]string
+	scheduleRoles         map[string]string
 	protected             map[string]bool
 	imageField, imageMode string
 }
@@ -54,10 +55,25 @@ func (c *Catalog) indexRecordFields() error {
 	c.recordFields = make(map[string]recordFieldIndex, len(defs.Objects))
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		o := defs.Objects[object]
-		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}}
+		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}, scheduleRoles: c.scheduleRoles(object)}
 		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]
+			if raw := f.Settings["workflowService"]; raw != nil {
+				var policy struct {
+					PublishExternal bool `json:"publishExternal"`
+				}
+				if !slices.Contains(workflowTypes, f.Type) || string(f.Settings["hidden"]) != "true" || json.Unmarshal(raw, &policy) != nil {
+					return AtObjectSource(object, AtSourcePath(SourcePointer("fields", key, "settings", "workflowService"), ErrInvalidChange))
+				}
+				if c.serviceFields == nil {
+					c.serviceFields = map[string]map[string]bool{}
+				}
+				if c.serviceFields[object] == nil {
+					c.serviceFields[object] = map[string]bool{}
+				}
+				c.serviceFields[object][key] = policy.PublishExternal
+			}
 			if tagSource(f) {
 				index.tagField = key
 			}

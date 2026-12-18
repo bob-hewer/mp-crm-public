@@ -8,7 +8,15 @@ import { ExpressionPopup } from './ExpressionMenu'
 import type { FieldControl } from './CrmField'
 import { substitutionOptions, type ExpressionItem, type ExpressionLeaf, type SubstitutionOption } from './expression'
 
+export type SubstitutionInput = {
+  onSearch?: (text: string) => void
+  text?: string
+  onTextChange?: (text: string) => void
+  action?: (control: FieldControl, input: RefObject<HTMLInputElement | null>) => ReactElement
+}
+
 type Props = FieldControl & {
+  input?: SubstitutionInput
   fields: readonly ExpressionItem[]
   inputId: string
   inputRef: RefObject<HTMLInputElement | null>
@@ -25,11 +33,14 @@ function operand(item: ExpressionItem) {
 }
 
 export function SubstitutionCombobox({
-  appearance, label, disabled, inputId, inputRef, fields, value, onValueChange, insertLabel, clearLabel, emptyLabel, renderGroup,
+  appearance, label, disabled, inputId, inputRef, fields, value, onValueChange, insertLabel, clearLabel, emptyLabel, renderGroup, input,
 }: Props) {
   const catalog = useMemo(() => substitutionOptions(fields), [fields])
   const selected = catalog.fields.find(option => operand(option.item) === value) ?? null
-  const [searching, setSearching] = useState(false)
+  const [query, setQuery] = useState<string>()
+  const searching = !!query?.trim()
+  const free = !selected && !!input?.onTextChange
+  const opened = useRef(false)
   const actions = useRef<Combobox.Root.Actions>(null)
   const { contains } = Combobox.useFilter()
   const row = itemClasses(appearance)
@@ -46,14 +57,14 @@ export function SubstitutionCombobox({
         {(option: SubstitutionOption) => {
           const { item } = option
           if (item.kind === 'group') return (
-            <Menu.Root key={item.key} modal={false}>
+            <Menu.Root key={item.key} modal={false} onOpenChange={open => { if (open) item.onOpen?.() }}>
               <Combobox.Item value={option} role="option" tabIndex={-1}
                 render={<Menu.Trigger nativeButton={false} render={<div />} openOnHover />}
                 className={`${row} justify-between data-popup-open:bg-elevated/50`}>
                 <span className="truncate">{item.label}</span>
                 <IconChevronRight aria-hidden className="shrink-0" />
               </Combobox.Item>
-              <ExpressionPopup appearance={appearance} items={item.items} onPick={pick} side="right" finalFocus={inputRef} />
+              <ExpressionPopup appearance={appearance} items={item.items} emptyLabel={item.emptyLabel} onPick={pick} side="right" finalFocus={inputRef} />
             </Menu.Root>
           )
           return (
@@ -68,20 +79,40 @@ export function SubstitutionCombobox({
 
   return (
     <Combobox.Root<SubstitutionOption> disabled={disabled} actionsRef={actions} autoHighlight
-      items={searching ? catalog.fields : catalog.root} value={selected}
+      items={searching ? catalog.fields : catalog.root} value={selected} openOnInputClick={!free}
+      inputValue={input ? query ?? selected?.path ?? input.text ?? '' : undefined}
       itemToStringLabel={option => option.path}
       itemToStringValue={option => option.item.key}
-      filter={(option, query) => contains(option.path, query)}
-      onInputValueChange={(text, details) => setSearching(details.reason === 'input-change' && !!text.trim())}
-      onOpenChange={open => { if (!open) setSearching(false) }}
+      filter={(option, text) => !searching || contains(option.path, text)}
+      onInputValueChange={(text, details) => {
+        if (details.reason === 'clear-press') {
+          setQuery(undefined)
+          if (free) input.onTextChange?.('')
+        }
+        if (details.reason !== 'input-change') return
+        // A literal and a search for a replacement have independent lifetimes.
+        if (free && !opened.current) input.onTextChange?.(text)
+        else {
+          setQuery(text || undefined)
+          input?.onSearch?.(text)
+        }
+      }}
+      onOpenChange={(open, details) => {
+        if (open && free && details.reason === 'input-change') return details.cancel()
+        opened.current = open
+        if (!open) setQuery(undefined)
+        else if (details.reason !== 'input-change') input?.onSearch?.('')
+      }}
       onValueChange={(option, details) => {
         if (option?.item.kind === 'group') details.cancel()
+        else if (!option && free) return
         else onValueChange(option ? operand(option.item) : '')
       }}>
       {renderGroup(
         <>
           <ComboboxEntry inputId={inputId} ref={inputRef} label={label} appearance={appearance} arrow="none"
             items={[]} width="full" clearLabel={clearLabel} emptyLabel={emptyLabel}
+            endContent={free ? input.action?.({ appearance, label, disabled }, inputRef) : undefined}
             inputHint={searching ? undefined : selected?.path} onFocus={event => event.currentTarget.select()}
             onKeyDown={event => {
               if (event.key !== 'ArrowRight' || event.nativeEvent.isComposing || event.shiftKey

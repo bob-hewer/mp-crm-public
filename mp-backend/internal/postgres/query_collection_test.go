@@ -37,6 +37,8 @@ func TestQueryCollectionBothDirections(t *testing.T) {
 		{`name oneOf labels`, first},
 		{`name notOneOf labels`, second},
 		{`labels contains name`, first},
+		{`labels isNull`, second},
+		{`not labels isNull`, first},
 		{`labels notContains name`, second},
 		{`labels contains "name'x"`, first},
 		{`labels notContains "second"`, second},
@@ -97,7 +99,10 @@ func TestQueryCollectionBothDirections(t *testing.T) {
 			{Action: "read", Scope: "all", Fields: []string{"name"}},
 			{Action: "read", Scope: "own", Fields: []string{"labels", "markers"}},
 		}}}
-		for _, text := range []string{`labels contains name`, `not labels contains name`, `labels notContains "x"`, `name notOneOf labels`, `markers notContains "` + first + `"`} {
+		for _, text := range []string{
+			`labels contains name`, `not labels contains name`, `labels notContains "x"`, `name notOneOf labels`, `markers notContains "` + first + `"`,
+			`labels isNull`, `not labels isNull`, `markers isNull`, `not markers isNull`,
+		} {
 			page, err := tx.queryPage("Note", records.Query{FilterText: text, CountOnly: true})
 			if err != nil {
 				return err

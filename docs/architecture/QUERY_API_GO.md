@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
+| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and [tag lookup](#system-tag-lookup) |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -33,12 +33,15 @@ Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the 
   "revision": "41e5...",
   "items": [
     {"object": "Deal", "label": "Deals", "navigation": true, "actions": ["read", "create", "update", "archive"]},
+    {"object": "Task", "serviceOnly": true, "navigation": false, "actions": ["read", "create"]},
     {"object": "User", "navigation": false, "actions": ["read"]}
   ]
 }
 ```
 
 Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
+
+When `serviceOnly` is true, use the dedicated workspace for the object. For example, task lists and planning resources belong in the Tasks workspace. These objects always have `navigation` set to false. The flag is omitted for ordinary objects, including those hidden from the menu by an administrator. Record permissions still govern queries and edits in both APIs.
 
 The optional `icon` and `color` use the same [Tabler glyphs](../../mp-frontend/src/ui/CatalogIcon.tsx) and [palette](../../mp-frontend/src/ui/catalog-colors.ts) as catalog options. A glyph key can start with a digit. Colors can be named hues, theme roles (`primary`, `secondary`, `neutral`) or six-digit `#RRGGBB` values. Resolve theme roles at display time so the same object follows the active palette. An unavailable glyph leaves the menu's default object icon in place.
 
@@ -89,6 +92,9 @@ For example, a response for Deal can include the following field. The example om
 ```
 
 * Use logical keys from `fields` for projections. The optional `titleField` names the field used for display. A field's `type`, `component`, `multiple` and visible `settings` describe the [value format and constraints](FIELD_VALUES_GO.md). Some compound attributes can be absent even when their siblings are readable. Preserve the difference between withheld values and explicit nulls.
+* The browser schema includes `descriptionField` only when the caller's projection contains the [record description](GO_METADATA.md#record-description), a `rich_text` field keyed `description`. Check presentation flags, row rules and write permissions before rendering the editor. The public API keeps the ordinary field descriptor and omits the marker.
+* In the browser, `componentOnly: true` on a field reserves it for [compound display](GO_METADATA.md#components-of-a-displayed-field). Keep it out of standalone display choices. Its original key remains available for authorized queries, filters, expressions, substitutions and aggregates.
+* The browser's optional top-level `schedule` maps `start`, `end`, `duration`, `allDay` and `deadline` to local keys in `fields`. Only readable components in the requested projection appear. For example, `"schedule":{"deadline":"due"}` can occur without a start date or any `views` settings. Use one schedule field in display choices and the dedicated schedule area on cards. Check each component's row rules and access independently. Read and write the mapped scalar fields. Neither the schedule descriptor nor the presentation flag appears in the integration API.
 * For a [polymorphic type filter](QUERY_FILTERS_GO.md#filter-by-object-type), use the attribute with `role: "type"`. For example, `{"key":"ownerParentType","role":"type","kind":"text","sortable":false,"operators":["eq","ne","oneOf","notOneOf","isNull"],"filterTargets":["Order","Project","Payment"]}`. Use `filterTargets` for the right operand. The field's `targets` controls which objects can be linked and may be broader. Hide the type filter if the attribute has no operators. Refresh choices when permissions or the schema change.
 * For a [relation](RECORDS.md#relation-labels-and-navigation), `targets` lists readable object types. A field with just a name attribute and no targets is for display only. Do not fetch a target schema or offer a picker for it. Even with targets present, use the returned `canOpen` decision for each link.
 * Use attribute keys for scalar comparisons, sorting and formula references. Only offer operators returned for the selected attribute. For example, use `feeValue` and `feeCurrency` independently. `sortable` applies to local attributes. With a relation, use the logical key for `has`. Open the schema of a permitted `targets` entry for nested choices, stopping at `maxHops`. Following a `parent` or `parent_many` endpoint requires an explicit qualifier, such as `owner:Company.name`. A to-many hop yields a collection. Offer membership and compatible reductions using the [function signatures](#discover-functions-for-an-expression-editor), retaining the original field as a choice.
@@ -151,6 +157,8 @@ The `result` identifies the default result kind. When `resultByKind` is present,
 Missing or invalid credentials return 401. A valid key without `records:read` returns 403. A body, query parameters or Idempotency-Key returns 400. An unsupported method returns 405. A temporary authentication outage returns 503.
 
 ## Query one object
+
+To read a specific row with a narrow projection, pass its UUID as `id` alongside `fields` and `limit: 1`. The ID is an additional condition. Normal visibility, field access and filters still apply. Missing and unreadable rows both return an empty page. Editors compare the returned version with the selected row before applying a change.
 
 For an object named Invoice with a text title and an integer rank, send this body to either query route with `Invoice` as the object key.
 
@@ -232,6 +240,8 @@ For a card or schema, append `?relatedFields=buyer.phone,buyer.office.city` to `
 
 A saved view holds the criteria for a repeatable selection and optional table settings for one object. Both APIs use the following paths under `/api/web` or `/api/v1`. Every operation requires read access to the object. A reader can manage personal views even when they cannot edit the records.
 
+For `contains` and `notContains` on [tags](FIELD_VALUES_GO.md#system-tags), v1 accepts a known name or translation and returns the current base name. [Saved predicates](../../mp-backend/internal/postgres/views_access.go) store internal keys, so a rename preserves the selection. An unknown name on save returns HTTP 400 without creating a tag. If a referenced tag was deleted, v1 omits the view and its preference references to avoid disclosing a key or silently widening the filter. The browser continues to use the stored keys.
+
 | Method and path | Request | Success |
 | --- | --- | --- |
 | `GET /records/{object}/views` | No body | 200 with the available items and personal preferences |
@@ -257,6 +267,8 @@ For example, the following request creates a personal view for Invoice.
 
 * `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
 * `filter` accepts the [JSON condition tree](QUERY_FILTERS_GO.md) for this object, including Fx. `sort` accepts up to five terms in [query format](#query-one-object). Both are optional. A filter-only preset can omit sort and columns. Keep one-off search, `filterText`, open-card references including `$source`, draft state, cursors and pagination outside the definition.
+* Set `smartFilter` to `true` for a named filter that can be activated in any [record view](RECORD_VIEWS.md). Supply `filter` and omit both `sort` and `columns`. The [definition](../../mp-backend/internal/core/records/views.go) stores this flag explicitly because a view tab may also contain only a predicate. Existing definitions without the flag keep their tab behavior. A replacement must preserve the kind of definition.
+* `replaceFilter` preserves an imported replacement preference. It requires `smartFilter: true`. Both flags default to false and travel with a personal copy. The CRM [favorite tags](RECORD_VIEWS.md#view-filters-and-smart-filters) always combine their predicates with AND.
 * `columns` is optional. When supplied, list 1–1,000 distinct logical field keys in display order. Each entry requires `field`. Optional settings are `width` in CSS pixels from 40 to 4,096, `hidden` (default false), and `pinned` (`left` or `right`, omitted for an unpinned column). An omitted list leaves the current column layout to the client.
 * The encoded definition is limited to 64 KiB. Each object supports up to 100 personal views per user and 100 shared views. The saved item adds `id`, `version` and `editable`. Only send the definition and the current version on replacement. Omitted options are cleared.
 
@@ -292,7 +304,7 @@ To select this view on the next visit and mark it as a favorite, PUT the followi
 }
 ```
 
-Use version 0 for the first write. Thereafter use the returned version. Supply the entire ordered array of up to 200 distinct favorite IDs. An empty array clears favorites. Omit `defaultId` to clear the default. It can name any visible view of the same object, independently of favorites. Deleting a view removes its ID from affected preferences and increments their versions in the same transaction. On HTTP 409, reload the list and reconcile edits before retrying. Check the per-scope limit when creation conflicts.
+Use version 0 for the first write. Thereafter use the returned version. Supply the entire ordered array of up to 200 distinct favorite IDs. An empty array clears favorites. Omit `defaultId` to clear the default. Only a visible tab of the same object can be the default. Favorites can include both tabs and smart filters independently of the default. Deleting a view removes its ID from affected preferences and increments their versions in the same transaction. On HTTP 409, reload the list and reconcile edits before retrying. Check the per-scope limit when creation conflicts.
 
 To apply a view, copy its `filter` and `sort` into the ordinary query request. Derive `fields` from visible columns and add other fields the renderer needs. For the creation example the resulting body is the one in [Query one object](#query-one-object). Start a new page sequence after a selection change. The server never applies a default implicitly to queries, exports or writes.
 
@@ -324,7 +336,7 @@ Use the ordinary target query for a relation picker. Supply the logical endpoint
 }
 ```
 
-Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records/Offer/query` use a saved source and omit `draftRevision`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. Keep draft values out of the request body.
+Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records/Offer/query` use a saved source and omit `draftRevision`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. The server supplies all draft values used by `$source`.
 
 ```json
 {
@@ -345,6 +357,28 @@ For picker suggestions, omit `fields` to request the readable title in `values`.
 [Candidate selection](../../mp-backend/internal/postgres/candidates.go) checks the source relation, its read and mutation grants, target read access and any necessary opposite write grants. An integration key needs both `records:read` and `records:write`. Occupied unique links are excluded. For an inverse one-to-many picker the target's foreign key must be empty or point to the source. This restriction applies before `includeTotal`, `countOnly` and cursor pagination. To move an occupied child explicitly, edit its owning link with the required permissions and versions. A concurrent change can still produce `relation_occupied` at save. Both endpoints' configured conditions, the optional user filter and the title search apply together before counting and paging. Each policy interprets `$source` relative to its own endpoint. On the inverse side this means the target row being offered. The caller cannot remove a configured condition with an OR group. A missing ad hoc filter is valid here.
 
 Selection reserves nothing. On save the server checks the proposed graph again, including changes to inputs or permissions since selection. An existing relationship stays intact when it stops matching. A search without `candidateField` remains a general record query and does not establish eligibility to link.
+
+### Choosing a board before saving a task
+
+The browser can preview [board eligibility](GO_TASKS.md) after changing a task's list, parent or type. Only `POST /api/web/records/TaskBoard/query` with `candidateField: "board"` and a Task source accepts `source.taskPlacement`. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
+
+```json
+{
+  "candidateField": "board",
+  "source": {
+    "object": "Task",
+    "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc",
+    "taskPlacement": {
+      "listId": "c1ff01ec-89c8-4798-bf1e-2b9bb3e6ee3f",
+      "parentTaskId": null
+    }
+  }
+}
+```
+
+Send changed links only. Each of `listId`, `parentTaskId` and `taskTypeId` accepts a UUID or `null` to clear the link. Omit the placement entirely if nothing changed. Include `source.draftRevision` for a draft. When creating a task from a CRM record, the draft may use `taskPlacement.taskContext` with the record's `object` and `id` instead of `listId` and `parentTaskId`. The server checks access to the record and resolves its existing root without creating one.
+
+The server checks permission to change proposed links and read their targets. The proposal only scopes board candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination.
 
 ## Filter candidates using the open card
 
@@ -440,9 +474,9 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. The required `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+Send `{"search":"invoice","limit":5}` to either search route. The title substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
+Results are ordered by object key and then ID. Search skips objects marked `serviceOnly` in the [catalog](#object-catalog-and-row-actions) and objects without a searchable, permitted title. A [query for one object](#query-one-object) can still match a service object's title. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
 
 ```json
 {
@@ -460,7 +494,19 @@ Results are ordered by object key and then ID. Objects without a searchable, per
 }
 ```
 
-Search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+Title search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+
+### System tag lookup
+
+For a [system tag](FIELD_VALUES_GO.md#system-tags), send `{"tag":"Urgent"}` to `POST /api/v1/search`. Matching uses the whole name or translation and ignores case. An unknown name returns an empty result without creating a tag. Use `{"filter":{"field":"tags","op":"contains","value":"Urgent"}}` with `POST /api/v1/records/{object}/query` to restrict the search to one object.
+
+The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. A browser example follows.
+
+```json
+{"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}
+```
+
+Results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
 
 ## Errors before streaming
 

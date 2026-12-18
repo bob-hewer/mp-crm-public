@@ -86,7 +86,7 @@ else
     find mp-backend/cmd mp-backend/internal mp-backend/resources mp-backend/tools -type f -name '*.go' -print0 |
         xargs -0 -r cp --parents -t "$fixture" --
 fi
-cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,index.html,vite.config.ts,tsconfig.json} "$fixture"
+cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,patches/*.patch,index.html,vite.config.ts,tsconfig.json} "$fixture"
 cp --parents mp-packages/fullcalendar-gantt/{.dockerignore,package.json,styles.css,patches/*.patch} "$fixture"
 find mp-frontend/src mp-frontend/resources/i18n mp-packages/fullcalendar-gantt/src -type d -name node_modules -prune -o \
     -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' -o -name '*.json' \) -print0 |

@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -440,12 +440,15 @@ it('keeps the active profile on rejected logout and leaves only after Go confirm
     signOuts++
     return new Response(null, { status: signOuts === 1 ? 503 : 204 })
   })
-  await userEvent.click(await screen.findByRole('button', { name: 'User menu' }))
-  await screen.findByText(profile.name)
-  const button = screen.getByRole('button', { name: 'Sign out' })
+  const account = await screen.findByRole('button', { name: 'User menu' })
+  await userEvent.click(account)
+  const menu = within(await screen.findByRole('dialog', { name: 'User menu' }))
+  await menu.findByText(profile.name)
+  const button = menu.getByRole('button', { name: 'Sign out' })
   await userEvent.click(button)
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not sign out.')
-  expect(screen.getByText(profile.name)).toBeVisible()
+  expect(menu.getByText(profile.name)).toBeVisible()
+  expect(account).toHaveTextContent(profile.name)
   expect(button).toBeEnabled()
   await userEvent.click(button)
   await screen.findByRole('heading', { name: 'Sign in' })

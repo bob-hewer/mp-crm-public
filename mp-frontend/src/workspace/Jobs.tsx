@@ -13,6 +13,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
 import { ExportEditor, groupLabel, Queues, Schedules } from './JobSettings'
@@ -97,7 +98,7 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
       {mine && <ButtonControl label={op('exportNow')} appearance={primary} onClick={() => create(true)} />}
     </div>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {!invalid && !list.isError && (list.isPending ? <p role="status">{t('loading')}</p> :
+    {!invalid && !list.isError && (list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
       <RecordTable data={list.data.slice(0, pageSize)} rowId={row => row.id}
         label={op(mine ? 'mine' : 'runs')} emptyLabel={op('noJobs')} columns={[
           { id: 'handler', header: op('handler'), cell: ({ row }) =>
@@ -185,7 +186,7 @@ function ExportResult({ dark, id }: { dark: boolean; id: string }) {
     {file.isError && <Alert dark={dark} tone="error" title={problem(file.error)} />}
     {!!pages.length && <>
       {result.isError ? <Alert dark={dark} tone="error" title={problem(result.error)} /> :
-        result.isPending ? <p role="status">{t('loading')}</p> :
+        result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
           <div className="max-h-64 min-w-0 overflow-auto">
             <RecordTable label={op('record_export')} emptyLabel={t('empty')} data={rows} rowId={row => row.id} columns={columns} />
           </div>}

@@ -11,11 +11,14 @@ import (
 )
 
 func (s sources) publicationInputs() (*metadata.Catalog, Changes, error) {
-	changes, err := s.sourceUpgrades()
+	upgrades, err := s.sourceUpgrades()
 	if err != nil {
 		return nil, Changes{}, err
 	}
-	if changes.count() == 0 {
+	changes := upgrades.Changes
+	// Palette changes can use the current source, including manual edits.
+	// Retired structures must be replaced before the compiler can read them.
+	if !upgrades.structural {
 		if err := s.repair(); err != nil {
 			return nil, Changes{}, err
 		}
@@ -79,26 +82,32 @@ func (s sources) publicationInputs() (*metadata.Catalog, Changes, error) {
 	return c, changes, err
 }
 
-// Use only the accepted sources. An object can contain both a retired tag
-// relation and embedded choice lists, so stage its replacement just once.
-func (s sources) sourceUpgrades() (Changes, error) {
+type sourceUpgrade struct {
+	Changes
+	structural bool
+}
+
+// Use only the accepted sources. Stage each replacement once even if it
+// combines a retired tag relation, embedded lists and an old object color.
+func (s sources) sourceUpgrades() (sourceUpgrade, error) {
 	const prefix = "definition/objects/"
-	ch := Changes{Objects: map[string]json.RawMessage{}, ACL: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
+	ch := sourceUpgrade{Changes: Changes{Objects: map[string]json.RawMessage{}, ACL: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}}
 	// The old factory always materialized an ACL for TaskTag. The schema
 	// migrator independently verifies the old bindings and empty tables.
 	tags := s.prior[metadata.ObjectACLPath("TaskTag")] != nil && s.prior[prefix+"TaskTag.json"] == nil
 	if tags {
+		ch.structural = true
 		ch.ACL["TaskTag"] = nil
 	}
 	removeTag := false
 	for file, raw := range s.prior {
-		if !strings.HasPrefix(file, prefix) || !tags && !bytes.Contains(raw, []byte(`"optionCatalogs"`)) {
+		if !strings.HasPrefix(file, prefix) || !tags && !bytes.Contains(raw, []byte(`"optionCatalogs"`)) && !bytes.Contains(raw, []byte(`"color"`)) {
 			continue
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(file, prefix), ".json")
 		doc, err := jsonutil.ParseObject(raw)
 		if err != nil {
-			return Changes{}, err
+			return sourceUpgrade{}, err
 		}
 		settings, _ := doc["settings"].(map[string]any)
 		embedded, hasLists := settings["optionCatalogs"]
@@ -106,15 +115,18 @@ func (s sources) sourceUpgrades() (Changes, error) {
 		link, _ := relations["tags"].(map[string]any)
 		targets, _ := link["targets"].([]any)
 		membership := tags && len(targets) == 1 && targets[0] == "Tag"
-		if !membership && !hasLists {
+		color := metadata.NormalizeObjectColor(doc)
+		if membership || hasLists {
+			ch.structural = true
+			if !bytes.Equal(raw, s.observed[file]) {
+				return sourceUpgrade{}, metadata.ErrRevisionConflict
+			}
+		} else if !color || !bytes.Equal(raw, s.observed[file]) {
 			continue
-		}
-		if !bytes.Equal(raw, s.observed[file]) {
-			return Changes{}, metadata.ErrRevisionConflict
 		}
 		if hasLists {
 			if err := s.moveCatalogs(embedded, ch.Catalogs); err != nil {
-				return Changes{}, err
+				return sourceUpgrade{}, err
 			}
 			delete(settings, "optionCatalogs")
 			if len(settings) == 0 {
@@ -132,12 +144,12 @@ func (s sources) sourceUpgrades() (Changes, error) {
 		}
 		ch.Objects[name], err = json.Marshal(doc)
 		if err != nil {
-			return Changes{}, err
+			return sourceUpgrade{}, err
 		}
 	}
 	if removeTag {
 		if !bytes.Equal(s.prior[prefix+"Tag.json"], s.observed[prefix+"Tag.json"]) {
-			return Changes{}, metadata.ErrRevisionConflict
+			return sourceUpgrade{}, metadata.ErrRevisionConflict
 		}
 		ch.Objects["Tag"] = nil
 		ch.ACL["Tag"] = nil
@@ -145,7 +157,7 @@ func (s sources) sourceUpgrades() (Changes, error) {
 	for key := range ch.ACL {
 		file := metadata.ObjectACLPath(key)
 		if !bytes.Equal(s.observed[file], s.prior[file]) {
-			return Changes{}, metadata.ErrRevisionConflict
+			return sourceUpgrade{}, metadata.ErrRevisionConflict
 		}
 	}
 	return ch, nil

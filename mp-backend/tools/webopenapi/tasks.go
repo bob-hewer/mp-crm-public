@@ -24,23 +24,42 @@ func taskSchemas() map[string]obj {
 		return obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 	}
 	text := obj{"type": "string", "minLength": 1}
+	link := obj{"oneOf": []obj{id, {"type": "null"}}}
 	return map[string]obj{
+		"TaskBoardPlacement": {
+			"type": "object", "additionalProperties": false, "minProperties": 1,
+			"description": "Local choices for the Task.board picker on a TaskBoard query. Omit unchanged links and send null to clear a selection. Only a new task draft can supply taskContext, without listId or parentTaskId.",
+			"properties": obj{
+				"listId": link, "parentTaskId": link, "taskTypeId": link,
+				"taskContext": object(obj{"object": text, "id": id}, "object", "id"),
+			},
+			"dependentSchemas": obj{"taskContext": obj{"properties": obj{"listId": false, "parentTaskId": false}}},
+		},
 		"TaskVersion":  object(obj{"id": id, "version": version}, "id", "version"),
 		"TaskContexts": object(obj{"id": id, "offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647}}, "id"),
 		"TaskContextPage": object(obj{
+			"multiple":   obj{"type": "boolean", "description": "Ordinary task references form a collection. Omitted for a protected CRM placement."},
 			"items":      obj{"type": "array", "items": object(obj{"id": id, "object": text, "title": text, "removable": obj{"type": "boolean"}}, "id", "object")},
 			"canAttach":  obj{"type": "boolean"},
+			"scope":      obj{"type": "string", "description": "Readable task workspace on the first page, independent of template availability. One of inbox, list:<UUID> or crm:<object key>."},
 			"nextOffset": obj{"type": "integer", "minimum": 1},
 			"templates":  object(obj{"compact": text, "detail": text}),
 		}, "items"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
 		"TaskQuery": object(obj{
-			"scope":        obj{"type": "string", "enum": []string{"all", "inbox", "list", "board", "children", "crm", "context", "digest"}},
-			"id":           id,
-			"object":       text,
-			"limit":        obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
-			"offset":       obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
-			"includeTotal": obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
+			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
+			"relatedFields": ref("RelatedFields"),
+			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
+			"id":            id,
+			"object":        text,
+			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to unassigned tasks."},
+			"timeZone":      obj{"type": "string", "minLength": 1, "maxLength": 128, "description": "IANA time zone for today and week. Defaults to UTC."},
+			"weekStart":     obj{"type": "string", "enum": []string{"monday", "sunday", "today"}, "description": "First day of the week scope. Defaults to Monday."},
+			"from":          obj{"type": "string", "format": "date-time", "description": "Inclusive schedule range start. Supply with to, except in today and week."},
+			"to":            obj{"type": "string", "format": "date-time", "description": "Exclusive schedule range end."},
+			"limit":         obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
+			"offset":        obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
+			"includeTotal":  obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
 		}, "scope"),
 		"TaskPlan": object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
 		"TaskPage": object(obj{

@@ -1,12 +1,12 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { IconLayoutDashboard } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
+import { IconGripVertical, IconLayoutDashboard } from '@tabler/icons-react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
-import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { request, RecordRequestError, type DraftNode, type RecordProjection } from '../records'
+import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { type RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { CardSection, type SectionDisclosure } from '../ui/card/CardSection'
+import { CardSection, type SectionDisclosure, type SectionEdit } from '../ui/card/CardSection'
 import { activityTabs, CardBody } from '../ui/card/CardBody'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { CardFieldSlot, CardTitleFrame } from '../ui/card/CardFrame'
@@ -15,34 +15,47 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Alert } from '../ui/feedback/Feedback'
 import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
 import { FieldLayoutGroup, FieldSet } from '../ui/field-presentation'
-import { MoreButton } from '../ui/MoreButton'
-import { RecordInput, type RecordInputProps } from './RecordInput'
+import { canEditInput, RecordInput, type RecordInputProps } from './RecordInput'
 import { quiet, type Screen, useLabels } from './runtime'
 import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
+import { useRelatedFields } from './useRelationColumns'
 import {
-  describeLayout, disabledPriorityKey, fieldVisible, isAuditField, label, layoutFields, parseLayout, priorityKey, taskRequests, type Layout,
+  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, type Layout,
 } from './schema'
 import {
-  CardSectionsContext, canSwap, eligible, layoutPath, layoutTitle, placementId, publication, readLayout, sectionGroups, sections, setPlacement, startTab,
-  swapFields, type Location, type WorkingCopy,
+  CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
+  blank, rowWidths, sectionGroups, sections, setPlacement, startTab,
+  swapFields, type FieldLocation, type Location, type WorkingCopy,
+  hasMainBlock, normalizeLinearBlocks, withMainBlock,
 } from './card-layout-model'
-import { pointerCollisions, SlotKeyboard } from '../ui/records/SortableRecords'
+import { SlotKeyboard } from '../ui/records/SortableRecords'
 import { useMemberCreation, type MemberPatch } from './useMemberCreation'
 import { Choice } from './BuilderFields'
 import { usePipelineLabels } from './pipeline-labels'
-import { LayoutDialog } from './LayoutDialog'
-import { LayoutLayer } from './LayoutLayer'
-import { Activity } from './Activity'
+import { DraftPipelineStrip } from './PipelineStrip'
+import { appendField, canAppend, cleanRows, isTileRow, prepareLayout, relationBlock, tiles } from './layout-rows'
+import { layoutCollisions, LayoutPosition, moveLayoutPosition, positionTarget, widgetKey } from './LayoutPosition'
+import { AnalyticsTableMenu, SectionDialog, LayoutFieldActions, LayoutTools, type LayoutToolsProps } from './LayoutTools'
+import { appendSection, availableRelations, sectionKind } from './layout-relations'
+import { layoutTabMenu, type AddSectionKind } from './LayoutTabMenu'
+import { useLayoutCommands } from './layout-commands'
+import { useLayoutSession } from './layout-session'
+import { LayoutGrid, LayoutLayer, LayoutSpace, type TileDimensions } from './LayoutLayer'
+import { LayoutFieldContent, LayoutFieldDrag, useFieldHover } from './LayoutFieldDrag'
+import { Activity, useActivityCounts } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
+import { taskFieldSchema } from './task-fields'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
 
-type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts'> & {
+type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
-  row: RecordProjection; admin: boolean; expanded: boolean; version?: number; writable: boolean
+  row: RecordProjection; admin: boolean; version?: number; writable: boolean; canRelate?: boolean
   issues: RecordRequestError['issues']; editing: boolean; configure: (active: boolean) => void
+  onLayoutChange?: (dirty: boolean) => void
+  onRelatedFieldsChange?: (selection: string) => void
   timingFields?: ReadonlySet<string>
   tasksEnabled?: boolean
   historyEnabled?: boolean
@@ -50,28 +63,51 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
 }
 
 const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
-const TaskLinks = lazy(() => import('./TaskLinks'))
 const TaskResources = lazy(() => import('./TaskResources'))
 const sensors = [PointerSensor, SlotKeyboard]
 function activityWidget(widget: string) {
   return widget === 'comments' || activityTabs.some(id => id === widget)
 }
-const columns = ['', '', '@3xl:grid-cols-2', '@3xl:grid-cols-2 @5xl:grid-cols-3',
-  '@3xl:grid-cols-2 @5xl:grid-cols-3 @7xl:grid-cols-4']
+// The common layout can load alongside the record. A task may select a
+// template by context, so it needs the first authorized record version.
+export function useCardLayoutSource({ schema, csrfToken, id, draft, version, editing }: {
+  schema: Screen['schema']; csrfToken: string; id: string; draft: boolean; version?: number; editing: boolean
+}) {
+  const variant = draft ? 'create' : 'compact'
+  const task = schema.object === 'Task' && !draft
+  const contexts = useTaskContexts(csrfToken, id, task ? version : undefined, editing)
+  const contextPages = useCardDisplay(task ? [id, schema.revision] : undefined,
+    contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
+  const template = task ? contextPages?.[0].templates?.compact : undefined
+  const { queryKey, queryFn } = layoutQuery(schema, variant, template)
+  const current = useQuery({
+    ...quiet, queryKey, queryFn, enabled: !task || !contexts.isPending,
+    refetchOnWindowFocus: !editing, refetchOnReconnect: !editing, refetchOnMount: !editing,
+  })
+  return { current, contexts, contextPages, queryKey, variant, pending: current.isPending || task && contexts.isPending } as const
+}
 
 export function CardLayout(props: Props) {
-  const { expanded, dark, schema, csrfToken, admin, editing, configure, row, version, writable, issues } = props
+  const source = useCardLayoutSource({ schema: props.schema, csrfToken: props.csrfToken, id: props.row.id,
+    draft: !props.version, version: props.version, editing: props.editing })
+  return <CardLayoutContent {...props} source={source} />
+}
+
+export function CardLayoutContent({ source, ...props }: Props & { source: ReturnType<typeof useCardLayoutSource> }) {
+  const session = useLayoutSession(props)
+  const counts = useActivityCounts(props)
+  const { dark, schema: local, csrfToken, admin, editing: mode, configure, row, version, writable, issues, onRelatedFieldsChange } = props
   const { t, action, i18n, problem } = useLabels(dark)
   const { t: input } = useInputLabels()
   const { t: pipeline } = usePipelineLabels(dark)
   const display = useFieldDisplay()
   const creation = useMemberCreation(props)
-  const [lastTab, rememberTab] = useWorkspaceState('card.tab.' + schema.object,
+  const [lastTab, rememberTab] = useWorkspaceState('card.tab.' + local.object,
     z.object({ record: z.string(), tab: z.string() }).optional(), undefined)
   const [previewTab, previewPage] = useState<string>()
-  const active = editing ? previewTab : lastTab?.record === row.id ? lastTab.tab : undefined
+  const active = mode ? previewTab : lastTab?.record === row.id ? lastTab.tab : undefined
   function switchTab(tab?: string) {
-    if (editing) previewPage(tab)
+    if (mode) previewPage(tab)
     else rememberTab(tab === undefined ? undefined : { record: row.id, tab })
   }
   const preferences = useContext(CardSectionsContext)
@@ -79,12 +115,63 @@ export function CardLayout(props: Props) {
   const [dismissed, dismiss] = useState<Set<string>>()
   const [revealedFields, revealFields] = useState('')
   const [discussionDenied, denyDiscussion] = useState<string>()
-  const [filesDenied, denyFiles] = useState<string>()
-  const [location, inspect] = useState<Location>()
-  const [selected, select] = useState<Location>()
-  const [copy, change] = useState<WorkingCopy>()
+  const [dialog, openDialog] = useState<'relation' | 'analytics'>()
+  const [dragging, setDragging] = useState<FieldLocation>()
+  const { publish, valid } = session
   const canvas = useRef<HTMLDivElement>(null)
+  const hover = useFieldHover(canvas, !!dragging)
   const moved = useRef<string | undefined>(undefined)
+  const { variant, contexts, contextPages, queryKey, current } = source
+  const selectedTemplate = current.data?.template
+  const path = layoutPath(local, variant, selectedTemplate)
+  const [widgetColumns, setWidgetColumns] = useWorkspaceState('card.columns.' + path,
+    z.object({ version: z.number(), fields: z.record(z.string(), z.string().array().min(1)) }).optional(), undefined)
+  // Prepare the same geometry for both modes. Opening the editor should
+  // only add controls, even for imported rows and narrow card panels.
+  const sourceLayout = useMemo(() => {
+    const source = current.data?.layout ?? describeLayout(local)
+    const main = hasMainBlock(source)
+    return normalizeLinearBlocks(prepareLayout(source, main, local), main, local)
+  }, [current.data?.layout, local])
+  const draft = session.draft(path)
+  const copy = useMemo(() => {
+    if (!mode || !admin || !current.data?.layout) return
+    if (draft) return draft.revision === local.revision ? draft : undefined
+    const main = hasMainBlock(sourceLayout)
+    const layout = structuredClone(sourceLayout)
+    // Keep the primary group pinned when a tab gets a name or a sibling.
+    if (main) layout[0].sections ??= sections(layout[0])
+    return { layout, version: current.data.version }
+  }, [admin, mode, current.data, draft, local.revision, sourceLayout])
+  const layout = copy?.layout ?? sourceLayout
+  const placements = useMemo(() => layoutFields(layout), [layout])
+  const paths = useMemo(() => placements.filter(key => key.includes('.')).sort(), [placements])
+  // Narrow the display only. All placements, including those from other
+  // scopes, are retained and validated against the original schema on save.
+  const listId = row.ruleStates?.list?.visible !== false && typeof row.values.listId === 'string' ? row.values.listId : undefined
+  const boardId = row.ruleStates?.board?.visible !== false && typeof row.values.boardId === 'string' ? row.values.boardId : undefined
+  // An imported workspace can differ from the linked record. A missing
+  // scope on an existing row may also mean that its list is unreadable.
+  const location = contextPages?.[0].scope
+  const crmObject = !listId && location?.startsWith('crm:') ? location.slice(4) : undefined
+  const inbox = !listId && (!version || location === 'inbox')
+  const displaySchema = useMemo(() => {
+    const fields = taskFieldSchema(local, { listId, boardId, crmObject, inbox })
+    return variant === 'compact' ? cardFieldSchema(fields, i18n.locale) : fields
+  }, [local, listId, boardId, crmObject, inbox, variant, i18n.locale])
+  const displayedPaths = useMemo(() => paths.filter(path => displaySchema.fields[path.split('.', 1)[0]]), [displaySchema, paths])
+  const related = useRelatedFields(displaySchema, displayedPaths)
+  const { schema } = related
+  // Share one display projection across tabs. A missing target must not
+  // invalidate an otherwise usable card or become a write dependency.
+  const selectedPaths = displayedPaths.filter(key => Object.hasOwn(schema.fields, key) &&
+    !schema.fields[key].componentOnly && fieldVisible(schema.fields[key], variant))
+  const selection = selectedPaths.join(',')
+  useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
+  const editing = !!copy
+  useLayoutEffect(() => {
+    if (!editing) setDragging(undefined)
+  }, [editing, path])
   useLayoutEffect(() => {
     if (!moved.current) return
     // Moving between rows remounts the field and drops the library's original handle.
@@ -95,66 +182,18 @@ export function CardLayout(props: Props) {
     })
     return () => cancelAnimationFrame(frame)
   }, [copy])
-  const client = useQueryClient()
-  const cardVariant = expanded ? 'detail' : 'compact'
-  const variant = version ? cardVariant : 'create'
-  const task = schema.object === 'Task' && !!version
-  const contexts = useTaskContexts(csrfToken, row.id, task ? version : undefined, editing)
-  const contextPages = useCardDisplay(task ? [row.id, schema.revision] : undefined,
-    contexts.isSuccess ? contexts.data.pages : undefined, contexts.isPending)
-  const templates = task ? contextPages?.[0].templates : undefined
-  const template = templates?.[cardVariant]
-  const queryKey = ['crm', 'layout', layoutPath(schema, variant, template), schema.revision, cardVariant]
-  const current = useQuery({
-    ...quiet, queryKey, enabled: !task || !contexts.isPending, refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
-    queryFn: ({ signal }) => readLayout(schema, variant, signal, cardVariant, template),
-  })
-  const selectedTemplate = current.data?.template
-  const path = layoutPath(schema, variant, selectedTemplate)
-  function end() {
-    inspect(undefined)
-    select(undefined)
-    configure(false)
-    change(undefined)
-    switchTab(undefined)
-  }
-  const publish = useMutation({
-    ...quiet,
-    onMutate: () => props.publishing?.(true),
-    onSettled: () => props.publishing?.(false),
-    mutationFn: async (content: Layout | null) => {
-      if (!admin || !copy) throw new RecordRequestError(403)
-      await client.cancelQueries({ queryKey })
-      if (!content) {
-        if (!copy.version) throw new RecordRequestError(409)
-        await request(path + '?version=' + copy.version, { method: 'DELETE', csrfToken })
-        if (variant === 'create' || selectedTemplate) return readLayout(schema, variant, new AbortController().signal, cardVariant)
-        return { version: 0, layout: describeLayout(schema) }
-      }
-      const fields = layoutFields(content)
-      const normalized = parseLayout(content, fields, schema)
-      if (!normalized) throw new Error('Invalid layout')
-      const result = publication.parse(await request(path, {
-        method: 'PUT', csrfToken, body: { fields, revision: schema.revision, version: copy.version, content: normalized },
-      }))
-      const layout = parseLayout(result.content, result.fields, schema)
-      if (!layout || result.revision !== schema.revision) throw new RecordRequestError(409)
-      return { version: result.version, layout, template: selectedTemplate }
-    },
-    onSuccess(data) { client.setQueryData(queryKey, data); end() },
-  })
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   // The selector is create-only. Imported layouts can predate this
   // field and the chosen graph, not a free stage choice, supplies its start.
-  const primary = !version ? schema.pipelines?.[0] : undefined
-  const selector = primary?.selector
+  const primary = schema.pipelines?.[0]
+  const selector = !version ? primary?.selector : undefined
   const canChoose = selector && schema.fields[selector]?.create && fieldVisible(schema.fields[selector], 'create') &&
     row.ruleStates?.[selector]?.visible !== false
   const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
-    if (selector && (name === selector || name === primary?.field)) return false
+    if (name === selector || name === primary?.field) return false
     const field = schema.fields[name]
-    return field && row.ruleStates?.[name]?.visible !== false && fieldVisible(field, variant)
+    return field && !field.componentOnly && !field.schedule && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
   }
   const errors = issues.length ? Object.keys(schema.fields).filter(name => visible(name) &&
     fieldFeedback(issues, { object: row.object, id: row.id, field: name,
@@ -171,47 +210,44 @@ export function CardLayout(props: Props) {
     dismiss(undefined)
     switchTab(undefined)
   }, [errors])
+  const layoutCommands = mode || admin && !current.isError && current.data?.layout ? {
+    editing: mode, disabled: !!props.disabled || !mode && current.isFetching || publish.isPending,
+    canSave: admin && valid && !current.isFetching && !!current.data?.layout,
+    start() {
+      if (!admin || !current.data?.layout) return
+      if (!session.shared) publish.reset()
+      previewPage(activeId)
+      setPreview(state)
+      configure(true)
+    },
+    cancel: session.cancel,
+    save() { return valid && admin ? publish.mutateAsync().then(() => true, () => false) : Promise.resolve(false) },
+  } : undefined
+  const activeCommands = useLayoutCommands(layoutCommands)
   if (current.isError && !copy) return <><Alert tone="error" dark={dark} title={problem(current.error)} />
     <ButtonControl appearance={action} label={t('retry')} onClick={() => void current.refetch()} /></>
   if (!current.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const layout = copy?.layout ?? current.data.layout ?? describeLayout(schema)
   const card = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
-  // The editor still addresses original placements, including a standalone
-  // discussion. In read mode conversations always belong to the bottom dock.
-  const dock = editing && layout.length > 1 ? layout.findIndex(page => {
-    const [group] = page.groups
-    return !page.start && !page.sections && !layoutTitle(page, t) && page.groups.length === 1 && group.widget === 'comments' &&
-      !layoutTitle(group, t) && !group.hideTitle && !group.collapsed && !group.section && group.width === 'full'
-  }) : -1
-  const inlineThread = editing && dock < 0 && layout.some(page => page.groups.some(group => group.widget === 'comments'))
-  const showThread = !!version && !inlineThread && (discussionDenied !== row.id || !!props.focusComments)
-  const enabled = { tasks: !!props.tasksEnabled, files: filesDenied !== row.id, history: props.historyEnabled !== false }
-  const services = !editing && version ? activityTabs.filter(id => enabled[id]) : []
-  function open(target: Location) {
-    select(target)
-    inspect(target)
-  }
+  const showThread = !!version && (discussionDenied !== row.id || !!props.focusComments)
+  const task = schema.object === 'Task'
+  const showTasks = !!version && !!props.tasksEnabled
+  const pages = layoutTabs(layout, activityTabs, {
+    tasks: showTasks && !task,
+    files: !!version && !counts.filesDenied,
+    history: !!version && props.historyEnabled !== false,
+  }, t)
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
-  const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key))) ||
-    group.widget === 'resources' && taskRequests.some(key => invalid.has(key))
+  const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key)))
   const errorTab = invalid.size ? layout.findIndex(page => page.groups.some(hasError)) : -1
-  // Filter by original index. Renumbering here would change disclosure keys,
-  // field-error targets and the placements used when opening the editor.
-  const pages = layout.flatMap((page, i) => {
-    const first = page.groups.find(group => editing || !activityWidget(group.widget))
-    if (!first || i === dock) return []
-    return [{ id: String(i), index: i, name: layoutTitle(page, t) || t(first.widget === 'fields' ? 'details' : first.widget) }]
-  })
-  const initial = errorTab >= 0 ? errorTab : startTab(layout)
-  const preferred = active ?? String(initial)
-  const selectedPage = pages.find(page => page.id === preferred) ?? pages.find(page => page.index === initial) ?? pages[0]
-  const selectedService = services.find(id => id === active) ?? (!active && layout[initial].start &&
-    !pages.some(page => page.index === initial) ? services.find(id => layout[initial].groups.some(group => group.widget === id)) : undefined)
-  const activeId = selectedService ?? selectedPage?.id ?? services[0] ?? ''
-  const index = selectedPage?.index ?? 0
+  const firstTab = startTab(layout, pages)
+  const initial = errorTab >= 0 ? errorTab : firstTab
+  const selected = pages.find(page => page.id === active) ?? pages.find(page => page.index === initial) ?? pages[0]
+  const activeId = selected?.id ?? ''
+  const primaryPage = pages.find(page => !page.service)?.index ?? 0
+  const index = selected && !selected.service ? selected.index : primaryPage
   const tab = layout[index]
   const inherited = current.data.inheritedVersion
-  const scope = schema.object + '.' + (selectedTemplate ?? (inherited === undefined ? variant : 'create.' + cardVariant))
+  const scope = schema.object + '.' + (selectedTemplate ?? (inherited === undefined ? variant : 'create.compact'))
   const layoutVersion = inherited ?? current.data.version
   const saved = preferences?.current?.[scope]
   const state = editing || !preferences ? preview : saved?.version === layoutVersion ? saved.open : {}
@@ -233,118 +269,337 @@ export function CardLayout(props: Props) {
     errorTab >= 0 ? hasError(group) : !!props.focusComments && group.widget === 'comments'
   const title = schema.titleField && visible(schema.titleField) ? schema.titleField : undefined
   const first = layout[0].groups[0]
-  // V1 kept the primary block in the first unnamed section of the first tab.
-  // Default cards have the same group in a standalone unnamed page.
-  const firstSection = layout[0].sections?.[0]
-  const main = first.widget === 'fields' && first.width === 'full' && !layoutTitle(first, t) && !first.collapsed &&
-    (firstSection ? !first.section && !layoutTitle(firstSection, t) && !firstSection.collapsed :
-      !layoutTitle(layout[0], t) && layout[0].groups.length === 1 && first.style === 'linear')
+  const main = hasMainBlock(layout)
+  // Extra columns hold whole blocks. The fields within a block keep their grid.
+  const capacity = 4
+  function change(updated: WorkingCopy, createMain = false) {
+    const next = updated.layout
+    if (sourceLayout[0].formatVersion) next[0].formatVersion = sourceLayout[0].formatVersion
+    // In the legacy format the first unnamed expanded section marks the
+    // pinned block. Materializing sections or reordering tabs must never
+    // turn an existing tile row into that block and discard its widths.
+    if (!main && !createMain && hasMainBlock(next)) {
+      const first = next[0]
+      const parts = first.sections ??= sections(first)
+      parts[0].title = t('section') + ' 1'
+    }
+    if (!main && createMain) {
+      // withMainBlock inserts a section and group before the existing ones.
+      // Keep the open source section visible even if it starts collapsed.
+      setPreview(state => Object.fromEntries(Object.entries(state).map(([key, open]) => [
+        key.replace(/^0\.(section|widget)\.(\d+)$/, (_, kind, index) => '0.' + kind + '.' + (Number(index) + 1)), open,
+      ])))
+    }
+    normalizeLinearBlocks(next, hasMainBlock(next), schema)
+    session.change(path, { ...updated, queryKey, template: selectedTemplate, revision: schema.revision }, copy?.layout)
+  }
+  function apply(next: Layout, page: number, createMain = false) {
+    if (!copy || publish.isPending) return
+    change({ ...copy, layout: next }, createMain)
+    if (page !== index) previewPage(String(page))
+  }
+  const tabOptions = { layout, tabs: pages, selected, apply, pinned: main, initial: selected?.index === firstTab }
+  const tabMenu = editing && copy ? layoutTabMenu(tabOptions, addSection, t, {
+    add: addSpecial, relations: availableRelations(schema, tab).length > 0,
+  }) : layoutCommands && activeCommands && !mode ? { commands: [{
+    id: 'layout', label: t('layoutSettings'), icon: <IconLayoutDashboard />,
+    disabled: activeCommands.disabled, onClick: activeCommands.start,
+  }] } : undefined
+  function reorderTabs(ids: string[]) {
+    if (!copy || publish.isPending) return
+    const next = reorderLayoutTabs(layout, pages, ids)
+    if (!next) return
+    change({ ...copy, layout: next })
+    previewPage(activeId)
+  }
+  function reorderSections(from: number, to: number) {
+    const next = moveLayoutPosition(layout, { kind: 'section', tab: index, index: from },
+      { kind: 'section', tab: index, index: to }, main)
+    if (!next) return
+    // Preview disclosure keys are positional. Follow the section's groups
+    // across a move, without writing the reader's saved preferences.
+    setPreview(current => {
+      const updated = { ...current }
+      for (const { s, groups } of bodySections) {
+        const previous = index + '.section.' + s
+        const destination = index + '.section.' + (next[index].groups[groups[0]].section ?? 0)
+        if (previous in current) updated[destination] = current[previous]
+        else delete updated[destination]
+      }
+      return updated
+    })
+    apply(next, index)
+  }
+  function tools(kind: LayoutToolsProps['kind'], location: Location, caption: string) {
+    if (!editing) return
+    const source = kind === 'main' && !main ? withMainBlock(layout) : layout
+    const s = layout[location.tab].groups[location.group].section ?? 0
+    return <LayoutTools dark={dark} csrfToken={csrfToken} schema={schema}
+      key={kind + ':' + location.tab} caption={caption} kind={kind}
+      location={location} layout={source} main={main || kind === 'main'} capacity={capacity}
+      order={kind === 'section' ? { position: sortable.findIndex(item => item.s === s), length: sortable.length,
+        move: position => reorderSections(s, sortable[position].s) } : undefined}
+      onApply={(next, page) => apply(next, kind === 'main' ? index : page, kind === 'main')} />
+  }
+  function editHeading(kind: 'section' | 'widget', g: number, title: string, hidden = false) {
+    const s = tab.groups[g].section ?? 0
+    const move: SectionEdit['move'] = kind === 'section' && sortable.length > 1 ? {
+      label: t('moveCardSection'),
+      wrap: caption => <LayoutPosition kind="section" location={{ tab: index, group: g }}
+        main={main} layout={layout} order={sortable.findIndex(item => item.s === s)}>{caption}</LayoutPosition>,
+    } : undefined
+    return {
+      label: t(kind === 'section' ? 'sectionName' : 'widgetName'),
+      move,
+      menu: <>
+        {/* Titleless sections still occupy a drop slot and move via their order menu. */}
+        {hidden && move?.wrap(<span hidden />)}
+        {tools(kind, { tab: index, group: g }, t(kind === 'section' ? 'sectionMenu' : 'widgetMenu') + ' · ' + title)}
+      </>,
+      rename(name: string) {
+        const next = structuredClone(layout)
+        const page = next[index]
+        const item = kind === 'section' ? (page.sections ??= sections(page))[s] : page.groups[g]
+        item.title = name
+        delete item.titleKey
+        if ('analytics' in item && item.analytics) item.analytics.title = name
+        if (kind === 'section' && sectionKind(page, s) === 'analytics') page.groups[g].analytics!.title = name
+        apply(next, index)
+      },
+    }
+  }
+  function finishSection(next: Layout) {
+    openDialog(undefined)
+    apply(next, index)
+    const number = sections(next[index]).length - 1
+    requestAnimationFrame(() => canvas.current?.querySelector<HTMLElement>('[data-layout-section="' + number + '"]')
+      ?.scrollIntoView({ block: 'nearest' }))
+  }
+  function addSection() {
+    const next = structuredClone(layout)
+    const page = next[index]
+    const parts = page.sections ??= sections(page)
+    const number = parts.push({ title: t('section') + ' ' + (parts.length + 1), columns: 1 }) - 1
+    page.groups.push(tiles(number))
+    finishSection(next)
+  }
+  function addSpecial(kind: AddSectionKind) {
+    if (kind === 'linear') {
+      finishSection(appendSection(layout, index, t('linearBlock'), { ...blank(0), linearBlock: true, hideTitle: true }))
+    } else openDialog(kind)
+  }
   const tagField = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
+  const description = descriptionKey(schema)
+  const checklist = primaryChecklistKey(schema)
+  const items = checklist && row.values[checklist]
+  const showChecklist = !!checklist && visible(checklist) && (
+    !!version && Array.isArray(items) && items.length > 0 ||
+    (!version || writable) && canEditInput(schema.fields[checklist], version ? 'saved' : 'create', row.ruleStates?.[checklist]?.editable)
+  )
+  const showDescription = !!description && visible(description) && (!!version || schema.fields[description].create)
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
   function outsideBody(name: string) {
-    return name === tagField || !editing && name === priority
+    return name === tagField || name === priority || name === description || name === checklist
   }
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
   }
+  const bodySections = sections(tab).flatMap((section, s) => {
+    const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
+    return groups.length ? [{ section, s, groups }] : []
+  })
+  const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
-  function renderField(name: string, cell?: { tab: number; group: number; row: number; resizable: boolean },
-    slot?: 'main' | 'tags' | 'editor' | 'audit', heading?: RecordInputProps['relationSection']) {
+  // Candidate queries select logical fields, but a compound field returns
+  // separate attributes. Project only the ones placed on this card.
+  function candidatePreview(name: string) {
+    if (!Object.hasOwn(related.titles, name)) return
+    const title = related.titles[name]
+    const paths = selectedPaths.filter(path => path.startsWith(name + '.'))
+    if (!paths.length) return
+    const fields = [...new Set([title, ...paths.map(path => path.slice(name.length + 1))])]
+    if (fields.length > 1000) return
+    const attributes = paths.flatMap(path => {
+      const field = schema.fields[path]
+      return field.multiple ? [path] : field.attributes.map(attr => attr.key)
+    })
+    return { title, fields, attributes: attributes.map(key => key.slice(name.length + 1)) }
+  }
+  function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
+    slot?: 'main' | 'tags' | 'editor' | 'checklist', heading?: RecordInputProps['relationSection']) {
     const group = cell && layout[cell.tab].groups[cell.group]
     const definition = schema.fields[name]
     const options = group?.settings?.[name]
-    const caption = options?.title || (options?.relationView === 'table' && group && !group.hideTitle && !group.collapsed && layoutTitle(group, t))
+    const caption = options?.title || (options?.titleKey && i18n._('tasks.' + options.titleKey)) || (options?.relationView === 'table' && group && !group.hideTitle && !group.collapsed && layoutTitle(group, t))
     const field = caption ? { ...definition, settings: { ...definition.settings, label: caption } } : definition
     const feedback = fieldFeedback(issues, {
       object: row.object, id: row.id, field: name, attributes: field.attributes.map(attr => attr.key),
       fieldLabel: key => Object.hasOwn(schema.fields, key) && visible(key) ? label(key, schema.fields[key]) : undefined,
     }, labels)
-    const linear = slot === 'main' && !isAuditField(name) && (options?.style ?? group?.style) === 'linear'
-    const style = group && linear ?
-      { '--spacing-field-label': (options?.labelWidth ?? group.labelWidth) + 'px' } as CSSProperties : undefined
-    const placement = cell && { tab: cell.tab, group: cell.group, row: cell.row, field: name }
-    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)} className="relative min-w-0" style={style}>
-      <CardFieldSlot inert={editing} layout={!cell && !slot ? 'title' : linear ? 'linear' : 'tile'}>
-        <FieldSet copy={copyLabels}>
-          <RecordInput {...props} name={name} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
-            hideLabel={slot === 'tags' || slot === 'editor' || heading?.title === label(name, field)}
-            relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
-            tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
-            createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
-            onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
-            relationView={options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
-            field={writable || !version ? field : { ...field, update: false }} {...feedback} />
-        </FieldSet>
-      </CardFieldSlot>
-      {editing && copy && placement && group && placement.tab === index && eligible(schema, group, name) &&
-        <LayoutLayer dark={dark} caption={label(name, field)} accepts={source => canSwap(layout, source, placement, schema)}
-          selected={selected?.tab === index && selected.group === placement.group && selected.field === name}
-          location={placement} inspect={open} units={options?.units ?? 1}
-          resize={cell?.resizable ? units => {
+    const linear = slot === 'main' || !!group?.linearBlock
+    const dimensions = cell?.dimensions
+    const style = {
+      ...(group && linear ? { '--spacing-field-label': (options?.labelWidth ?? group.labelWidth) + 'px' } : {}),
+      ...(dimensions ? { '--tile-units': dimensions.current[dimensions.index] } : {}),
+    } as CSSProperties
+    const dedicatedTable = cell && group && options?.relationView === 'table' &&
+      sectionKind(layout[cell.tab], group.section ?? 0) === 'table'
+    const placement = cell && slot !== 'editor' && group && !dedicatedTable ? { tab: cell.tab, group: cell.group, row: cell.row, field: name } : undefined
+    const configurable = editing && placement && group && eligible(schema, group, name)
+    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
+      className={'relative min-w-0 ' + (dimensions ? '@min-[480px]/widget:col-[span_var(--tile-units)] ' : '') +
+        (dedicatedTable ? 'w-full ' : '') +
+        (configurable && !relationBlock(group) && !dragging
+          ? 'group/placement cursor-grab hover:rounded-md hover:outline hover:-outline-offset-1 hover:outline-accent/70 [&_label]:cursor-text [&_dt>span]:cursor-text'
+          : '')} style={style}>
+      <LayoutFieldContent id={placement && placementId(placement)} linear={linear}>
+        {asLine => <CardFieldSlot layout={!cell && !slot ? 'title' : asLine ? 'linear' : 'tile'}>
+          <FieldSet copy={copyLabels}>
+            <RecordInput {...props} name={name} cardSchema={schema} cardTitle={!cell && !slot} cardTags={slot === 'tags'}
+              taskContext={task && version ? { version, query: contexts, pages: contextPages } : undefined}
+              cardDescription={slot === 'editor' && name === description}
+              hideLabel={slot === 'tags' || slot === 'editor' || slot === 'checklist' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
+              relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
+              tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
+              relationScope={mode ? undefined : scope}
+              candidatePreview={field.relation === 'one' ? candidatePreview(name) : undefined}
+              onTableChange={editing && copy && cell && options?.relationView === 'table' ? (target, settings) => {
+                const next = structuredClone(layout)
+                setPlacement(next[cell.tab].groups[cell.group], name, {
+                  ...options, tables: { ...options.tables, [target]: settings },
+                })
+                apply(next, index)
+              } : undefined}
+              createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
+              onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
+              relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
+                options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
+              field={!version || writable ? field : { ...field, update: false }} {...feedback} />
+          </FieldSet>
+        </CardFieldSlot>}
+      </LayoutFieldContent>
+      {configurable && <>
+        <LayoutFieldActions dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
+          layout={layout} caption={label(name, field)} apply={next => apply(next, index)} />
+        {!relationBlock(group) && <LayoutLayer dark={dark} caption={label(name, field)} linearGrip={linear}
+          accepts={source => linear ? canAppend(layout, source, placement, schema) : canSwap(layout, source, placement, schema)}
+          location={placement} dimensions={dimensions}
+          resize={widths => {
+            if (!dimensions) return
             const next = structuredClone(layout)
-            setPlacement(next[index].groups[placement.group], name, { ...options, units })
-            change({ ...copy, layout: next })
-          } : undefined} />}
+            const item = next[placement.tab].groups[placement.group]
+            dimensions.names.forEach((key, i) => setPlacement(item, key, {
+              ...item.settings?.[key], units: widths[i],
+            }))
+            apply(next, index)
+          }} />}
+      </>}
     </div>
-  }
-  function rowOptions(g: number, r: number, names: string[]) {
-    return editing && <MoreButton className="absolute start-5 top-0 z-10 h-control-md w-5 rounded-md bg-surface! opacity-60 hover:opacity-100"
-      aria-label={t('row') + ' ' + (r + 1) + ' ' + names.map(key => label(key, schema.fields[key])).join(', ')}
-      onClick={() => open({ tab: index, group: g, row: r })} />
   }
   const fields: ReactNode[] = []
-  const details: ReactNode[] = []
-  let editor: ReactNode
+  const afterEditor: ReactNode[] = []
+  const editor = showDescription && renderField(description, undefined, 'editor')
+  let legacyEditor: ReactNode
   const tags = tagField && row.ruleStates?.[tagField]?.visible !== false &&
     renderField(tagField, undefined, 'tags')
-  function specialRow(key: string, r: number, slot: 'editor' | 'audit') {
-    return <div key={key} className="relative min-w-0">
-      {renderField(key, { tab: 0, group: 0, row: r, resizable: false }, slot)}
-      {index === 0 && rowOptions(0, r, [key])}
-    </div>
-  }
   if (main) {
+    let rows = fields
     for (const [r, keys] of first.rows.entries()) {
+      if (showDescription && keys.includes(description)) rows = afterEditor
       const rowFields: string[] = []
       for (const key of keys) {
         if (!visibleBodyField(key) || !current.data.version && props.timingFields?.has(key)) continue
         const field = schema.fields[key]
-        if (isAuditField(key)) details.push(specialRow(key, r, 'audit'))
-        else if (key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
-          editor = specialRow(key, r, 'editor')
+        if (!description && key === 'description' && ['rich_text', 'long_text'].includes(field.component ?? field.type)) {
+          legacyEditor = renderField(key, { tab: 0, group: 0, row: r }, 'editor')
         } else rowFields.push(key)
       }
-      if (rowFields.length) fields.push(fieldRow(0, 0, r, rowFields))
+      if (rowFields.length) rows.push(fieldRow(0, 0, r, rowFields))
     }
+  }
+  function widgetOrder(page: number, g: number) {
+    const tab = layout[page]
+    return sectionGroups(tab, tab.groups[g].section ?? 0)
+      .filter(i => !(main && page === 0 && i === 0) && visibleWidget(tab.groups[i]))
   }
   function fieldRow(page: number, g: number, r: number, names: string[], heading?: RecordInputProps['relationSection']) {
     const group = layout[page].groups[g]
     const primary = main && group === first
-    const tracks = names.map(name => 'minmax(0,' + (group.settings?.[name]?.units ?? 1) + 'fr)').join(' ')
-    return <div key={r} className="@container/widget relative w-full min-w-0">
-      <div className="grid min-w-0 grid-cols-1 items-start @lg/widget:grid-cols-(--field-columns)"
-        style={{ '--field-columns': tracks } as CSSProperties}>
-        {names.map(name => renderField(name, { tab: page, group: g, row: r, resizable: names.length > 1 }, primary ? 'main' : undefined, heading))}
-      </div>
-      {index === page && rowOptions(g, r, names)}
+    const location = { tab: page, group: g, row: r }
+    if (primary || group.linearBlock) return <div key={names[0]} data-layout-row={r}
+      className="group/row relative w-full min-w-0">
+      {renderField(names[0], location, primary ? 'main' : undefined, heading)}
+    </div>
+    const widths = rowWidths(group, names, capacity)
+    const free = Math.max(0, capacity - widths.reduce((a, b) => a + b, 0))
+    const flat = isTileRow(group)
+    const peers = editing && flat ? widgetOrder(page, g) : []
+    const order = flat ? peers.indexOf(g) : r
+    return <div key={names[0]} data-layout-row={r} className="group/row @container/widget relative w-full min-w-0">
+      {editing && (flat ? peers.length : group.rows.length) > 1 &&
+        <LayoutPosition kind={flat ? 'widget' : 'row'} main={main} layout={layout} location={location} order={order}>
+        <button type="button" aria-label={t('move') + ' ' + t('row') + ' ' + (order + 1)}
+          className="absolute start-0 top-1/2 z-10 flex w-3 -translate-y-1/2 text-muted opacity-0
+            group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
+          <IconGripVertical aria-hidden className="h-5 w-3" />
+        </button>
+      </LayoutPosition>}
+      <LayoutGrid capacity={capacity}>{(preview, show) => <>
+        {names.map((name, i) => renderField(name, { ...location,
+          dimensions: { current: preview ?? widths, index: i, capacity, names, widths, preview: show },
+        }, undefined, heading))}
+        {editing && !preview && free > 0 && names.length < 4 && <LayoutSpace location={location} free={free}
+          accepts={source => canDropInRow(layout, source, location, schema)} />}
+      </>}</LayoutGrid>
     </div>
   }
+  function nextRow(page: number, group: number, block: boolean, descriptionSide?: Location['descriptionSide']) {
+    const target = { tab: page, group, row: layout[page].groups[group]?.rows.length ?? 0, descriptionSide }
+    if (!dragging || !canAppend(layout, dragging, target, schema)) return
+    const zone = descriptionSide ? 'block:description:' + descriptionSide : (block ? 'block:' : 'section:') + page + ':' + group
+    return <LayoutSpace location={target} free={capacity} append={block ? 'block' : 'section'}
+      zone={zone} visible={hover.zone === zone}
+      accepts={source => canAppend(layout, source, target, schema)}>
+      {t('dropField')}
+    </LayoutSpace>
+  }
+  function mainRows(content: ReactNode[], side?: Location['descriptionSide']) {
+    const target = nextRow(0, main ? 0 : -1, true, side)
+    if (!content.length) return target
+    return <FieldSet layout="linear" usage="card">
+      <FieldLayoutGroup labelWidth={first.labelWidth}>{content}{target}</FieldLayoutGroup>
+    </FieldSet>
+  }
   function visibleWidget(group: Layout[number]['groups'][number]) {
-    if (editing) return true
-    if (activityWidget(group.widget)) return false
-    if (main && group === first) return details.length > 0
-    // An imported section can consist entirely of tags and priority.
-    return !group.rows.some(keys => keys.some(outsideBody)) || group.rows.some(keys => keys.some(visibleBodyField))
+    if (group.widget === 'subtasks' && !showTasks && !editing) return false
+    if (activityWidget(group.widget) || main && group === first) return false
+    // A record rule can hide every value without hiding the section or
+    // its menu. Only fields that live outside the body suppress a group.
+    return !group.rows.length || group.rows.some(keys => keys.some(key => !outsideBody(key) && schema.fields[key]))
   }
   function singleRelation(group: Layout[number]['groups'][number]) {
-    if (editing || main && group === first || group.widget !== 'fields' && group.widget !== 'relations') return
+    if (group.linearBlock || main && group === first || group.widget !== 'fields' && group.widget !== 'relations') return
     const keys = group.rows.flat().filter(visibleBodyField)
     if (keys.length === 1 && ['many', 'parents'].includes(schema.fields[keys[0]].relation ?? '')) return keys[0]
   }
-  function renderWidget(g: number, count: number, section?: RecordInputProps['relationSection']) {
+  // A reader's selection belongs to this tab and layout version. Editing
+  // always starts from the published columns, including for hidden headings.
+  const columns = !editing && widgetColumns?.version === layoutVersion ? widgetColumns.fields : {}
+  function analyticsTable(g: number) {
+    const widget = tab.groups[g].analytics
+    if (!widget || widget.kind !== 'table' && widget.kind !== 'list' || !Object.hasOwn(columns, widget.id)) return widget
+    return { ...widget, fields: columns[widget.id] }
+  }
+  function analyticsMenu(g: number) {
+    const widget = analyticsTable(g)
+    if (editing || !version || !widget || widget.kind !== 'table' && widget.kind !== 'list') return
+    return <AnalyticsTableMenu dark={dark} widget={widget}
+      change={fields => setWidgetColumns({ version: layoutVersion, fields: { ...columns, [widget.id]: fields } })} />
+  }
+  function renderWidget(g: number, section?: RecordInputProps['relationSection']) {
     const group = tab.groups[g]
     const standalone = !layoutTitle(tab, t) && !tab.sections && tab.groups.length === 1 && !layoutTitle(group, t) && !group.collapsed
     const table = group.rows.length === 1 && group.rows[0].length === 1 &&
@@ -354,136 +609,174 @@ export function CardLayout(props: Props) {
     if (group.hideTitle || standalone || table && !group.collapsed || relation && section) widgetTitle = ''
     else if (!widgetTitle && relation) widgetTitle = group.collapsed ? label(relation, schema.fields[relation]) : ''
     else if (!widgetTitle && (group.widget !== 'fields' || group.collapsed)) widgetTitle = t(group.widget)
+    const editWidget = editing && sectionKind(tab, group.section ?? 0) === 'ordinary' && !(main && group === first) && !isTileRow(group) && !relationBlock(group)
     const heading = widgetTitle ? { title: widgetTitle, height: metrics.sectionHeight,
       disclosure: disclosure(index + '.widget.' + g, !group.collapsed, revealWidget(group)) } : undefined
+    const analytics = analyticsTable(g)
+    const menu = sectionKind(tab, group.section ?? 0) === 'ordinary' && analyticsMenu(g)
     const tableHeading = relation && group.settings?.[relation]?.relationView === 'table'
-    const content = main && group === first ?
-      details.length > 0 && <CardSection dark={dark} height={metrics.sectionHeight} title={card('info')}
-        disclosure={disclosure('audit', schema.object !== 'Task', Array.from(invalid).some(isAuditField))}>
-        <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">{details}</div>
-      </CardSection> : group.widget === 'fields' || group.widget === 'relations' ?
-      <FieldSet layout="tile" usage="card">
+    const content = group.widget === 'fields' || group.widget === 'relations' ?
+      <FieldSet layout={group.linearBlock ? 'linear' : 'tile'} usage="card">
         <FieldLayoutGroup labelWidth={group.labelWidth}>
           {group.rows.map((keys, r) => {
             const fields = keys.filter(visibleBodyField)
+            if (fields.length === 1 && relationBlock(group)) {
+              return renderField(fields[0], { tab: index, group: g, row: r }, undefined, section ?? heading)
+            }
             return fields.length ? fieldRow(index, g, r, fields, relation ? section ?? heading : undefined) : null
           })}
+          {group.linearBlock && nextRow(index, g, true)}
         </FieldLayoutGroup>
-      </FieldSet> : group.widget === 'resources' ? <div inert={editing} className="grid min-w-0 gap-2 p-1">
-        <FieldLayoutGroup labelWidth={group.labelWidth}>
-          {taskRequests.map((name, r) => visible(name) && !tab.groups.some(item => item.rows.some(row => row.includes(name))) &&
-            renderField(name, { tab: index, group: g, row: r, resizable: false }))}
-        </FieldLayoutGroup>
+      </FieldSet> : group.widget === 'subtasks' ?
+        showTasks ? <div data-widget="tasks" className="min-w-0 p-1.25"><Activity {...props} id={row.id} widget="tasks" /></div> : null :
+      group.widget === 'resources' ? <div className="grid min-w-0 gap-2 p-1">
         {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <TaskResources dark={dark} csrfToken={csrfToken} task={{ ...row, version }}
-            writable={writable && !editing} pending={props.disabled} />
+            writable={writable} pending={props.disabled} />
         </Suspense> : <p className="text-sm text-muted">{t('saveFirst')}</p>}
-      </div> : <div inert={editing}>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
-        group.widget === 'taskContexts' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <TaskLinks dark={dark} csrfToken={csrfToken} query={contexts} pages={contextPages} row={{ ...row, version }}
-            writable={writable && !editing} pending={props.disabled} onOpen={props.onOpen} />
-        </Suspense> : group.widget === 'analytics' ? group.analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          <CardAnalyticsWidget widget={group.analytics} object={schema.object} id={row.id}
+      </div> : <div>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
+        group.widget === 'analytics' ? analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <CardAnalyticsWidget widget={analytics} object={schema.object} id={row.id}
             csrfToken={csrfToken} dark={dark} onOpen={props.onOpen} />
-        </Suspense> : group.widget === 'recordActions' ? <CardActionWidget {...props} id={row.id} /> :
-          group.widget !== 'comments' && !enabled[group.widget] ? <p className="p-2 text-sm text-muted">{t(group.widget)}</p> :
-          <Activity {...props} id={row.id} widget={group.widget} />}</div>
-    const span = group.width === 'full' ? 'col-span-full' :
-      group.width === 'half' && count >= 3 ? (count === 4 ? '@7xl:col-span-2' : '@5xl:col-span-2') : ''
-    const hasHeader = widgetTitle || tableHeading && section || main && group === first
-    return <section key={g} data-widget={group.widget} className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
-      (hasHeader ? '' : 'p-1.25 ') +
-      span + (editing && selected?.tab === index && selected.group === g ? ' ring-accent ring-1' : '')}>
-      {editing && <MoreButton aria-label={t('widget') + ' ' + (g + 1)}
-        className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!" onClick={() => open({ tab: index, group: g })} />}
-      {heading && !tableHeading ? <CardSection {...heading} dark={dark}>
-        <div className="p-1.25">{content}</div>
+        </Suspense> : group.widget === 'recordActions' && <CardActionWidget {...props} id={row.id} />}</div>
+    const key = widgetKey(tab, g)
+    const unnamedSection = !layoutTitle(sections(tab)[group.section ?? 0], t)
+    const view = <section key={key} data-widget={group.widget}
+      className={'@container/widget relative min-w-0 rounded-lg bg-surface ' +
+        (group.linearBlock && !heading ? 'min-h-control-md' : '')}>
+      {editWidget && !heading && <div className={'absolute top-0 z-10 ' + (unnamedSection ? 'end-12' : 'end-7')}>
+        {tools('widget', { tab: index, group: g }, t('widgetMenu') + ' · ' + (layoutTitle(group, t) || t(group.widget)))}
+      </div>}
+      {!heading && menu && <div className="flex justify-end">{menu}</div>}
+      {heading && !tableHeading ? <CardSection {...heading} dark={dark} actions={menu}
+        edit={editWidget ? editHeading('widget', g, widgetTitle) : undefined}>
+        {content}
       </CardSection> : content}
     </section>
+    if (!editing || group === first && main || isTileRow(group)) return view
+    const peers = widgetOrder(index, g)
+    return peers.length > 1 ? <LayoutPosition key={key} kind="widget" main={main} layout={layout}
+      location={{ tab: index, group: g }} order={peers.indexOf(g)}>{view}</LayoutPosition> : view
   }
   return <div ref={canvas} className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
     style={{ '--spacing-control-md': metrics.rowHeight + 'px' } as CSSProperties}>
     {!current.data.layout && <Alert dark={dark} tone="warning" title={t('invalidLayout')} />}
+    {related.failed && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
+      <ButtonControl appearance={action} label={t('retry')} onClick={related.retry} />
+    </div>}
     {!!preferences?.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(preferences.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void preferences.reload()} />
     </div>}
-    <DragDropProvider sensors={sensors} onCollision={pointerCollisions} onDragEnd={({ canceled, operation: { source, target, activatorEvent } }) => {
-      if (!copy || canceled || !target || !source || source.id === target.id) return
-      const next = swapFields(copy.layout, source.data.location, target.data.location, schema)
-      if (!next) return
-      if (activatorEvent instanceof KeyboardEvent) moved.current = placementId({ ...target.data.location, field: source.data.location.field })
-      change({ ...copy, layout: next })
+    {mode && !session.shared && (publish.isError || !valid) && <Alert dark={dark} tone="error"
+      title={publish.isError ? problem(publish.error) : t('layoutInvalid')} />}
+    <DragDropProvider sensors={sensors} onCollision={layoutCollisions} onDragMove={hover.onDragMove} onDragOver={hover.onDragOver}
+      onDragStart={({ operation }) => setDragging(operation.source?.data.location)}
+      onDragEnd={({ canceled, operation }, manager) => {
+        setDragging(undefined)
+        hover.reset()
+        const { source, target, activatorEvent } = operation
+        if (!copy || canceled || !source) return
+        if (source.data.position) {
+          const at = positionTarget(operation, manager)
+          if (at?.kind === 'section' && source.data.position.kind === 'section') {
+            reorderSections(source.data.position.index, at.index)
+            return
+          }
+          const next = moveLayoutPosition(copy.layout, source.data.position, at, main)
+          if (next) apply(next, index)
+          return
+        }
+        if (!target?.data.location || !source.data.location || source.id === target.id) return
+        const from: FieldLocation = source.data.location
+        const to = target.data.location
+        const next = target.data.append || target.data.insert ?
+          appendField(layout, from, to, schema, main, target.data.insert || target.data.append === 'block', capacity)
+          : target.data.free !== undefined ? dropInRow(layout, from, to, schema, target.data.free, capacity)
+            : swapFields(layout, from, to, schema)
+        if (!next) return
+        const section = layout[to.tab].groups[to.group]?.section ?? 0
+        if (target.data.free !== undefined && !target.data.append) cleanRows(next[from.tab], main && from.tab === 0)
+        if (activatorEvent instanceof KeyboardEvent) {
+          const group = sectionGroups(next[to.tab], section).find(g => next[to.tab].groups[g].rows.some(row => row.includes(from.field)))
+          if (group !== undefined) moved.current = placementId({ tab: to.tab, group, field: from.field })
+        }
+        apply(next, index, to.group === -1)
     }}>
-      {title && <CardTitleFrame layout={metrics} heading={heading}>
-        {renderField(title)}
-      </CardTitleFrame>}
-      <CardBody layout={metrics} dark={dark} label={t('tabs')} stages={canChoose && chosenPipeline && schema.pipelines
-        ? <div className="p-3" inert={editing || props.disabled}>
-          <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
+      <CardBody layout={metrics} dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} label={t('tabs')}
+        titleSlot={title ? <CardTitleFrame layout={metrics} heading={heading}
+          actions={tools('main', { tab: 0, group: 0 }, t('mainBlock'))}>
+          {renderField(title)}
+        </CardTitleFrame> : editing && <div className="relative h-0">
+          <div className="absolute end-7 top-0 z-10">{tools('main', { tab: 0, group: 0 }, t('mainBlock'))}</div>
+        </div>}
+        stages={!version && chosenPipeline ? <div inert={props.disabled}>
+          {canChoose && schema.pipelines && <div className="p-3">
+            <Choice label={pipeline('title')} dark={dark} value={chosenPipeline.key} items={schema.pipelines.map(item => item.key)}
             display={key => schema.pipelines?.find(item => item.key === key)?.label ?? key}
             change={key => props.onChange?.({ [selector]: key })} />
-        </div> : props.stages} tags={tags} editor={editor}
+          </div>}
+          {schema.fields[chosenPipeline.field] && fieldVisible(schema.fields[chosenPipeline.field], 'create') &&
+            row.ruleStates?.[chosenPipeline.field]?.visible !== false &&
+            <DraftPipelineStrip dark={dark} schema={schema} graph={chosenPipeline} />}
+        </div> : props.stages} tags={tags}
+        checklist={showChecklist && renderField(checklist, undefined, 'checklist')}
+        editor={editor} afterEditor={showDescription && mainRows(afterEditor, 'after')}
         active={activeId} select={switchTab} commentsLabel={card('comments')}
         commentsDisclosure={disclosure('comments', true, !!props.focusComments)}
         comments={showThread && <>
-          {editing && dock >= 0 && <MoreButton className="absolute end-1 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
-            aria-label={t('widget') + ' · ' + card('comments')} onClick={() => open({ tab: dock, group: 0 })} />}
-          <div className="flex min-h-0 flex-col" inert={editing}>
+          <div className="flex min-h-0 flex-col">
             <Activity {...props} id={row.id} widget="comments"
               onDiscussionDenied={denied => denyDiscussion(denied ? row.id : undefined)} />
           </div>
         </>}
-        commands={admin && current.data.layout && <div className="absolute end-0 top-0 z-10 rounded-md bg-surface">
-          {editing ? <MoreButton className="h-control-md w-7" aria-label={t('layoutOptions')} onClick={() => open({ tab: index, group: 0 })} /> :
-            <ButtonControl label={t('layout')} appearance={action} iconOnly leading={<IconLayoutDashboard />}
-              disabled={props.disabled || current.isFetching}
-              className={version && props.disabled ? 'data-disabled:opacity-100!' : undefined}
-              onClick={() => { publish.reset(); setPreview(state); change({ layout, version: current.data.version }); configure(true) }} />}
-        </div>}
-        tabs={[...pages.map(({ id, name }) => ({
+        reorderTabs={editing ? reorderTabs : undefined} tabMenu={tabMenu}
+        tabs={pages.map(({ id, name, service }) => service ? {
+          id, name, count: counts[service], surface: true,
+          content: id === activeId && <div data-widget={id} className="min-w-0 p-1.25">
+            <Activity {...props} id={row.id} widget={service} />
+          </div>,
+        } : {
           id, name,
           content: id === activeId && <>
-            {sections(tab).map((section, s) => {
-              const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
-              if (!groups.length) return null
+            {bodySections.map(({ section, s, groups }) => {
+              const editSection = editing && !(main && index === 0 && s === 0)
+              const anchor = groups[0]
               // Only a table that owns the whole section can put its commands
               // beside the section disclosure. Shared sections keep local toolbars.
-              const group = tab.groups[groups[0]]
+              const group = tab.groups[anchor]
+              const special = sectionKind(tab, s)
               const relation = groups.length === 1 && singleRelation(group)
               const table = relation && group.settings?.[relation]?.relationView === 'table'
-              const title = layoutTitle(section, t) || (section.collapsed ? t('section') + ' ' + (s + 1) : '')
-              const heading = title ? { title, height: metrics.sectionHeight,
+              const fallback = t('section') + ' ' + (s + 1)
+              const empty = groups.length === 1 && isTileRow(group) && !group.rows.length
+              const title = section.hideTitle ? '' : layoutTitle(section, t) ||
+                (table && relation ? label(relation, schema.fields[relation]) : section.collapsed || empty ? fallback : '')
+              const menu = special === 'analytics' && analyticsMenu(anchor)
+              const edit = editSection ? editHeading('section', anchor, title || fallback, !title) : undefined
+              const heading = title || table ? { title, color: section.color, height: metrics.sectionHeight, edit,
+                count: groups.some(g => tab.groups[g].widget === 'subtasks') ? counts.tasks : undefined,
                 disclosure: disclosure(index + '.section.' + s, !section.collapsed, groups.some(g => revealWidget(tab.groups[g]))) } : undefined
-              const content = <div className={'grid min-w-0 grid-cols-1 items-start gap-1.25 ' + columns[section.columns]}>
-                {groups.map(g => renderWidget(g, section.columns, relation ? heading : undefined))}
+              const content = <div className="grid min-w-0 grid-cols-1 items-start gap-1.25">
+                {groups.map(g => renderWidget(g, relation ? heading : undefined))}
+                {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
-              return <div key={s} data-layout-section={s} className="relative min-w-0">
-                {editing && <MoreButton className="absolute end-8 top-0 z-10 h-control-md w-6 rounded-md bg-surface!"
-                  aria-label={t('section') + ' ' + (s + 1)} onClick={() => open({ tab: index, group: groups[0] })} />}
-                {heading && !table ? <CardSection {...heading} dark={dark}>{content}</CardSection> : content}
+              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
+                {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center">{edit.menu}</div>}
+                {!heading && menu && <div className="flex justify-end">{menu}</div>}
+                {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
               </div>
             })}
           </>,
-        })), ...services.map(id => ({
-          id, name: t(id), surface: true,
-          content: id === activeId && <div data-widget={id} className="min-w-0 p-1.25">
-            <Activity {...props} id={row.id} widget={id} onFilesDenied={denyFiles} />
-          </div>,
-        }))]}>
-        {fields.length > 0 && <FieldSet layout="linear" usage="card">
-          <FieldLayoutGroup labelWidth={first.labelWidth}>{fields}</FieldLayoutGroup>
-        </FieldSet>}
+        })}>
+        {mainRows(fields, showDescription ? 'before' : undefined)}
+        {legacyEditor && <div style={{ paddingInline: metrics.padding }}>{legacyEditor}</div>}
       </CardBody>
+      <LayoutFieldDrag layout={layout} capacity={capacity} />
     </DragDropProvider>
+    {editing && dialog && <SectionDialog dark={dark} csrfToken={csrfToken} schema={schema} layout={layout} tab={index}
+      kind={dialog} close={() => openDialog(undefined)} add={finishSection} />}
     {creation.dialog}
-    {admin && editing && copy && location && <LayoutDialog {...props} variant={variant} version={copy.version} layout={layout} location={location}
-      templates={selectedTemplate ? templates : undefined}
-      onApply={(layout, tab) => { setPreview({}); change({ ...copy, layout }); switchTab(String(tab)); inspect(undefined) }}
-      onClose={() => inspect(undefined)} onDiscard={() => {
-        end()
-        if (publish.isError) void current.refetch()
-      }} onPublish={layout => publish.mutate(layout)}
-      busy={publish.isPending} error={publish.isError ? problem(publish.error) : undefined} />}
   </div>
 }

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import { useFieldPresentation } from '../field-presentation'
+import { CardBody } from './CardBody'
+import { CardColumnsContext, CardSizingContext, type CardColumns } from './card-columns'
 import { CardFieldSlot } from './CardFrame'
 import { assignSelf, CardPreviewBody, initialBody } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
@@ -26,35 +28,79 @@ function Card({ task = true, locale = 'ru' }: { task?: boolean; locale?: 'ru' | 
   </>
 }
 
+it('keeps fields and drafts mounted and scrolls the description independently of a separate tab column', async () => {
+  const card = (columns: CardColumns) => <CardColumnsContext value={columns}>
+    <CardBody layout={initialCardLayout} dark={false} locale="en" label="Tabs" active="orders" select={vi.fn()}
+      titleSlot={<input aria-label="Title" />} editor={<textarea aria-label="Description" data-description-text="" />}
+      commentsLabel="Comments" comments={<input aria-label="Message" />}
+      tabs={[{ id: 'orders', name: 'Orders', content: <input aria-label="Quantity" /> }]}>
+      <input aria-label="Owner" />
+    </CardBody>
+  </CardColumnsContext>
+  const { rerender } = render(card(1))
+  const inputs = screen.getAllByRole('textbox')
+  const message = screen.getByRole('textbox', { name: 'Message' })
+  const editor = screen.getByRole('textbox', { name: 'Description' })
+  const tabs = screen.getByRole('tablist')
+  await userEvent.type(message, 'Draft')
+  for (const columns of [2, 3, 2, 1] as const) {
+    rerender(card(columns))
+    for (const input of inputs) expect(input).toBeInTheDocument()
+    expect(message).toHaveValue('Draft')
+    expect(message).toHaveFocus()
+    const scroll = editor.closest('[data-card-scroll]')
+    expect(scroll).toHaveAttribute('data-scroll-group-y')
+    expect(scroll?.contains(tabs)).toBe(columns === 1)
+  }
+  await userEvent.click(screen.getByRole('button', { name: 'Comments' }))
+  expect(message).not.toBeVisible()
+  rerender(card(3))
+  expect(screen.queryByRole('button', { name: 'Comments' })).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Comments' })).toContainElement(message)
+  expect(message).toBeVisible()
+  expect(message).toHaveValue('Draft')
+  rerender(card(2))
+  expect(screen.getByRole('button', { name: 'Comments' })).toHaveAttribute('aria-expanded', 'false')
+  expect(message).not.toBeVisible()
+})
+
+it('limits columns to the regions available on this card, including a draft without a discussion', () => {
+  const setLimit = vi.fn()
+  const card = (tabs: boolean, discussion: boolean) => <CardSizingContext value={{ setLimit }}>
+    <CardColumnsContext value={3}>
+      <CardBody layout={initialCardLayout} dark={false} locale="en" label="Tabs" active="orders" select={vi.fn()}
+        commentsLabel="Comments" comments={discussion && 'Messages'}
+        tabs={tabs ? [{ id: 'orders', name: 'Orders', content: 'Open orders' }] : []} />
+    </CardColumnsContext>
+  </CardSizingContext>
+  const { rerender } = render(card(true, true))
+  expect(setLimit).toHaveBeenLastCalledWith(3)
+  rerender(card(true, false))
+  expect(setLimit).toHaveBeenLastCalledWith(2)
+  rerender(card(false, false))
+  expect(setLimit).toHaveBeenLastCalledWith(1)
+  rerender(card(false, true))
+  expect(setLimit).toHaveBeenLastCalledWith(2)
+  expect(screen.getByRole('region', { name: 'Comments' })).toHaveTextContent('Messages')
+})
+
 it('uses the available main field width without remounting an active editor', async () => {
-  let resize!: (width: number) => void
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(update: (entries: { contentRect: { width: number } }[]) => void) {
-      resize = width => update([{ contentRect: { width } }])
-    }
-    observe() {}
-    disconnect() {}
-  })
   function Editor() {
     const { layout } = useFieldPresentation()
     return <input data-layout={layout} />
   }
-  try {
-    render(<CardFieldSlot><Editor /></CardFieldSlot>)
-    const input = screen.getByRole('textbox')
-    act(() => resize(640))
-    expect(input).toHaveAttribute('data-layout', 'linear')
-    await userEvent.type(input, 'draft')
-    act(() => resize(320))
-    expect(input).toHaveAttribute('data-layout', 'tile')
-    expect(input).toHaveFocus()
-    act(() => resize(630))
-    expect(input).toHaveAttribute('data-layout', 'linear')
-    expect(input).toHaveValue('draft')
-    expect(input).toHaveFocus()
-  } finally {
-    vi.unstubAllGlobals()
-  }
+  const main = (width: number) => <div style={{ width }}><CardFieldSlot><Editor /></CardFieldSlot></div>
+  const { rerender } = render(main(640))
+  const input = screen.getByRole('textbox')
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  await userEvent.type(input, 'draft')
+  rerender(main(320))
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  expect(input).toHaveFocus()
+  rerender(main(630))
+  expect(input).toHaveAttribute('data-layout', 'linear')
+  expect(input).toHaveValue('draft')
+  expect(input).toHaveFocus()
 })
 
 it('keeps the assigned record and restores a cleared relation on Escape', async () => {
@@ -72,6 +118,7 @@ it('keeps the assigned record and restores a cleared relation on Escape', async 
 it('opens linked folders and keeps the editor mounted when collapsing comments', async () => {
   const user = userEvent.setup()
   render(<Card />)
+  expect(screen.getByRole('tab', { name: /История/ })).toHaveAccessibleDescription('2')
   await user.click(screen.getByRole('tab', { name: 'Файлы' }))
   const tree = within(screen.getByRole('treegrid'))
   for (const name of ['Клиент', 'Кофейня «Маяк»']) await user.click(tree.getByText(name))

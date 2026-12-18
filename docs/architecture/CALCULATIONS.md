@@ -66,7 +66,7 @@ The following fragment defines fields on a purchase with an existing single `cus
 }
 ```
 
-With a reciprocal collection called `purchases`, the customer can have this field.
+With a reciprocal collection called `purchases`, this field totals the customer's purchases that have a positive amount.
 
 ```json
 {
@@ -74,13 +74,27 @@ With a reciprocal collection called `purchases`, the customer can have this fiel
     "type": "rollup",
     "settings": {
       "materialized": true,
-      "calculation": {"path": "purchases.amount", "aggregate": "sum"}
+      "calculation": {
+        "path": "purchases.amount",
+        "aggregate": "sum",
+        "filter": {"field": "amount", "op": "gt", "value": "0"}
+      }
     }
   }
 }
 ```
 
-Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. The setting has no nested filter. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+
+### Filtering a Rollup
+
+The optional `settings.calculation.filter` is one [condition tree](QUERY_FILTERS_GO.md#shared-evaluation-contract) evaluated for each active member of the to-many relation. For `purchases`, `purchases.amount` and `purchases.product.price` the condition starts at each purchase. The [builder](../../mp-frontend/src/workspace/BuilderCalculation.tsx) uses that object's authorized schema and clears the condition when switching to another member object. Omit the setting to include all members. A primitive array has no member record and cannot carry this setting.
+
+Combine AND and OR groups with typed comparisons against literals or compatible fields, including membership in a member's scalar list or one role of a collection. The overall two-hop limit includes the route to the member. If one hop remains, a condition can follow a fixed single relation or check its active target using `has` with a specific UUID or `isNull`. The smart filter selector omits an entire preset if any condition depends on the viewer, the current time or another unsupported input. Each input must allow both calculation and filtering. Additional plural relations, polymorphic paths, formula operands, request context and source-card values are excluded. Both stored and virtual results must depend only on inputs tracked by the calculation graph.
+
+The [catalog](../../mp-backend/internal/core/metadata/rollup_filter.go) binds both sides of comparisons into the dependency graph so cycles and excessive expansion fail early. The [rule compiler](../../mp-backend/internal/core/expressions/rules.go) checks the predicate types before publication. Changing the predicate rebuilds affected stored results. [SQL](../../mp-backend/internal/postgres/computation_filter.go) and [draft evaluation](../../mp-backend/internal/postgres/rule_inputs.go) filter before projecting and reducing the selected values. The standalone formula program cannot express this step, so the record schema withholds it for filtered Rollups. Use the server result and the private draft preview.
+
+A virtual Rollup can still expose its [subscription sources](GO_PRESENTATION.md#shared-selection-and-invalidation). These include objects referenced only by the member condition, so changing a product's active flag can refresh a count of qualifying purchases. The server includes these dependencies only when the path, aggregate and filter settings are visible and the reader has access to every input across all rows. Hiding a source leaves access to the result under the Rollup field's own read policy.
 
 ### Storage and capture
 
@@ -148,6 +162,14 @@ Custom types use the same derived `result` attribute. For a lookup or rollup dec
 Each computed field has its **own** [read policy](../../mp-backend/internal/postgres/computation_access.go). This applies to built-in and custom result types, stored copies, projections, filters, counts and sorting. Granting access to a result can disclose information derived from its inputs. Administrators must restrict the result itself when necessary. A hidden result is omitted from values and the record schema. Never infer zero or null from omission.
 
 The record schema may include an executable `program` only when the source is shareable and the result, traversed links and all transitive inputs are readable across the relevant objects for every row. The original source is edited in metadata administration. An accessible field without a program is server-evaluated. Ordinary formulas use this server-only path so the draft and the saved value follow the same target codec. Render the returned value, avoid reconstructing its inputs and refresh it on subsequent authoritative responses. A client with a program may evaluate it locally only with complete authorized inputs. A partially loaded list cannot establish a full Rollup. Invalidate cached programs on changes to the metadata revision, user or grants.
+
+### Live card results
+
+The [browser schema](QUERY_API_GO.md#record-schema-for-editors) marks a readable calculated field with `calculated: true`, including ordinary fields with enabled formulas. This hint is independent of permission to read a program, its inputs or any particular row. The key-based integration API omits the hint.
+
+The [React card](../../mp-frontend/src/workspace/useCalculationPreview.ts) requests a preview only for a schema with calculated outputs. After 200 ms without further input it posts to the matching [validation operation](FIELD_VALUES_GO.md#browser-editor). A saved card keeps the current input in the field draft. Each change invalidates the previous preview immediately. After the pause the card asks the field to prepare the latest attributes and compare them with the saved baseline, then sends them with the record version. This keeps document serialization for previews and card rendering out of the typing path. Leaving the field cancels pending preview work. A commit uses the current input independently of that delay. A creation form sends the local changes to the draft root, any detached node IDs and the expected draft revision. Incomplete input and locally rejected edits do not trigger requests. For saved partial collections the field writes through the membership operation and waits for the authoritative update. A replacement list would risk losing unseen members.
+
+The server evaluates the proposed values using its normal calculation policies. This also covers private programs, exact decimals and related data the browser cannot evaluate from one page. Only the matching object and UUID supply calculated attributes to the display. They never enter the write queue or the draft input. A successful response replaces those outputs, including explicit nulls and omissions. Superseded attempts are cancelled. The card checks the attempt identity, metadata revision and record version or draft revision before displaying a result. Changing the input, cancelling an edit or losing access invalidates the preview. While waiting or if the check fails, the underlying authorized projection remains available. The write still performs all of its own checks.
 
 ### Private draft results
 

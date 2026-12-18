@@ -21,6 +21,10 @@
     "emptyDeals.price": {"kind":"decimal[]","data":[]}
   },
   "cases": [
+    {"filter":{"field":"title","op":"endsWith","value":"PHA"},"expected":"true"},
+    {"filter":{"field":"title","op":"endsWith","value":"Alp"},"expected":"false"},
+    {"filter":{"field":"emptyCurrency","op":"endsWith","value":"D"},"expected":"false"},
+    {"filter":{"expr":"{title}","op":"endsWith","value":"ha"},"expected":"true"},
     {"filter":{"expr":"IF(qty > 0, price / qty, 1 / 0)","op":"eq","value":"0.033333333333333333333333"},"expected":"true"},
     {"filter":{"expr":"IF(enabled, 1 / 3 * 3, privateCost)","op":"eq","value":"0.999999999999999999999999"},"expected":"true"},
     {"filter":{"expr":"IF(privateCost = 0, 1 / 0, 2 / 0)","op":"isNull"},"expected":"unknown"},

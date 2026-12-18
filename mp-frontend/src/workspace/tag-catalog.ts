@@ -1,4 +1,5 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
+import { createContext } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { quiet, useSubject } from './runtime'
@@ -13,6 +14,11 @@ export const tagCatalog = z.object({
 })
 export type TagCatalog = z.infer<typeof tagCatalog>
 export type TagOption = TagCatalog['items'][number]
+export const TagCatalogAdmin = createContext(false)
+
+export async function saveTagCatalog(csrfToken: string, version: number, items: TagOption[]) {
+  return tagCatalog.parse(await request('tags', { method: 'PUT', csrfToken, body: { version, items } }))
+}
 
 export function tagCatalogKey(subjectId?: string) {
   return ['crm', 'tags', subjectId] as const

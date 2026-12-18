@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,10 +64,18 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	if s.Assignee != "" {
 		s.Form = s.d.Nodes[s.Node].Form
 		s.Task = s.d.Nodes[s.Node].Task
+		s.Delivery = s.d.Nodes[s.Node].Delivery
+		if s.Delivery == "inline" {
+			s.Root, _ = s.frame["_root"].Data.(string)
+			if s.Root == "" {
+				s.Root = s.ID
+			}
+		}
 		if s.d.Nodes[s.Node].Kind == "approval" {
 			s.Approval = true
-			s.Form = approvalForm()
+			s.Form = approvalForm(s.Form)
 		}
+		s.loadTaskMoveForm()
 	}
 	return s, nil
 }
@@ -88,6 +97,11 @@ func (s *continuation) save(t *recordTx) error {
 }
 
 func (s *continuation) advance(t *recordTx, next string, iteration int) error {
+	// A missing edge inside an inline loop returns from the iteration.
+	// This path also runs after an answer, a child call or HTTP delivery.
+	if next == "" {
+		return s.complete(t)
+	}
 	s.Node, s.iteration, s.Status, s.Assignee, s.WakeAt, s.attempt = next, iteration, "running", "", nil, 0
 	if err := s.save(t); err != nil {
 		return err
@@ -103,6 +117,9 @@ func (s *continuation) authorize(t *recordTx) error {
 	}
 	if err := t.canStart(s.d); err != nil {
 		return err
+	}
+	if s.frame["context.purged"].Data == true && !t.decisions[s.d.Object].Admin {
+		return records.ErrForbidden
 	}
 	if s.revision != nil {
 		rev, err := recordACLRevision(t.ctx, t.Tx)
@@ -125,7 +142,8 @@ func (s *continuation) authorize(t *recordTx) error {
 // separate fenced transaction. A lost reply leaves the same delivery ID.
 type workflowDelivery struct {
 	id, destination string
-	body            []byte
+	payload         workflows.HTTPPayload
+	response        workflows.HTTPResponse
 }
 
 func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.Step, error) {
@@ -150,15 +168,14 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 			t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
 			if n := s.d.Nodes[s.Node]; n.Kind == "http" {
-				values, err := n.With.Values(s.frame, nil)
+				payload, err := n.HTTPPayload(s.frame)
 				if err != nil {
 					return err
 				}
-				raw, err := json.Marshal(values)
-				if err != nil {
-					return err
+				if n.DirectHTTP() && !r.workflowRequests.Origins.Allows(payload.Origin, payload.URL) {
+					return records.ErrForbidden
 				}
-				send = &workflowDelivery{fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), n.Destination, raw}
+				send = &workflowDelivery{id: fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), destination: n.Destination, payload: payload}
 				s.Status = "running"
 				if err := s.remember(t, "sending", "", send.id); err != nil {
 					return err
@@ -179,10 +196,12 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 	}
 	var outcome error
 	if err == nil {
-		if r.workflowHTTP == nil {
+		if send.payload.Origin != "" {
+			send.response, outcome = r.workflowRequests.Request(ctx, send.id, send.payload)
+		} else if r.workflowHTTP == nil {
 			outcome = jobs.ErrPermanent
 		} else {
-			outcome = r.workflowHTTP.SendWorkflow(ctx, p, send.destination, send.id, send.body)
+			outcome = r.workflowHTTP.SendWorkflow(ctx, p, send.destination, send.id, send.payload)
 		}
 	} else {
 		send = nil
@@ -232,10 +251,43 @@ func workflowRejection(err error) bool {
 	return errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrInvalidCredential)
 }
 
+func (s *continuation) bindHTTPResponse(t *recordTx, response workflows.HTTPResponse) error {
+	// Authorization may change during network I/O. Fence a returned value
+	// just like a record read, including when a child returns it to a caller.
+	if err := s.authorize(t); err != nil {
+		return err
+	}
+	rev, err := recordACLRevision(t.ctx, t.Tx)
+	if err != nil {
+		return err
+	}
+	frame := maps.Clone(s.frame)
+	response.Bind(frame, s.Node)
+	raw, err := json.Marshal(frame)
+	if err != nil || len(raw) > workflows.MaxBytes {
+		return records.ErrInvalid
+	}
+	s.frame, s.revision = frame, &rev
+	return nil
+}
+
 func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) error {
+	if wait, issue := s.requestTaskMoveInput(t, err); wait || issue != nil {
+		return issue
+	}
 	status, delivery := "failed", ""
 	if send != nil {
 		delivery = send.id
+		if err == nil && send.payload.Origin != "" {
+			err = s.bindHTTPResponse(t, send.response)
+			if err != nil {
+				if !workflowRejection(err) {
+					return err
+				}
+				// The peer has already responded. Never retry a rejected result.
+				err = jobs.ErrPermanent
+			}
+		}
 		if err == nil {
 			if err := s.remember(t, "delivered", "", delivery); err != nil {
 				return err
@@ -287,7 +339,7 @@ func (r *RecordRepository) RunOccurrence(ctx context.Context, j jobs.Job) (jobs.
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if d.Version == o.Version && d.Publisher == j.SubjectID && d.Trigger.Cron != "" {
+		if d.Version == o.Version && d.Publisher == j.SubjectID && d.Trigger.Scheduled() {
 			f := d.InitialFrame()
 			if err := d.Parameters.Bind(f, "input", nil); err != nil {
 				return err
@@ -296,8 +348,10 @@ func (r *RecordRepository) RunOccurrence(ctx context.Context, j jobs.Job) (jobs.
 			if _, err := t.beginProcess(d, f, launch{Key: "\x01cron:" + occurrenceID, Cause: "schedule:" + occurrenceID}); err != nil {
 				return err
 			}
-			if err := t.schedule(d, o.Due); err != nil {
-				return err
+			if d.Trigger.Cron != "" || d.Trigger.IntervalSeconds != 0 {
+				if err := t.schedule(d, o.Due); err != nil {
+					return err
+				}
 			}
 		}
 		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})

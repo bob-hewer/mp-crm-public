@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 7,
+  "RevisionVersion": 11,
   "settings": {
     "titleField": "name"
   },
@@ -12,7 +12,10 @@
       }
     },
     "description": {
-      "type": "long_text"
+      "type": "rich_text"
+    },
+    "checklist": {
+      "type": "checklist"
     },
     "status": {
       "type": "enum",
@@ -131,6 +134,9 @@
     "afterCompletion": {
       "type": "boolean"
     },
+    "stage": {
+      "type": "relation"
+    },
     "board": {
       "type": "relation"
     },
@@ -172,6 +178,9 @@
       "type": "relation"
     },
     "predecessors": {
+      "type": "relation_many"
+    },
+    "relatedTasks": {
       "type": "relation_many"
     },
     "requestedPerformers": {
@@ -251,6 +260,9 @@
     }
   },
   "relations": {
+    "stage": {
+      "targets": ["TaskStage"]
+    },
     "board": {
       "targets": [
         "TaskBoard"
@@ -289,6 +301,11 @@
       ]
     },
     "predecessors": {
+      "targets": [
+        "Task"
+      ]
+    },
+    "relatedTasks": {
       "targets": [
         "Task"
       ]

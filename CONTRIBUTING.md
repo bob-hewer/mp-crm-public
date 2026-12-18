@@ -82,6 +82,8 @@ Choose one immediate parent for each working branch. Start independent work from
 
 Before branching, check which unmerged changes the new branch will inherit and whether they belong in its eventual submission. Keep each branch focused on one task or an agreed set of changes. Develop features and fixes in working branches.
 
+Use [focused local checks](docs/TESTING.md#local-development-checks) during development. A working branch can be pushed without opening a pull request or starting CI. If the branch already has an open pull request into `main` or `develop`, updating its head triggers [pull request validation](docs/TESTING.md#pull-request-checks).
+
 ### Combining Related Working Branches
 
 For a large feature or development stage, start a combined working branch from `main`. Integrate each part into its immediate parent with a merge commit. Merges between working branches can be done locally. Repeat one level at a time until the combined branch contains the agreed changes.
@@ -230,7 +232,7 @@ Do not include temporary files, local configuration, diagnostic artifacts, secre
 
 A pull request should represent a coherent, complete set of related changes.
 
-Run the [focused local checks](docs/TESTING.md#preflight-before-a-pull-request) before opening a pull request. The complete preflight normally runs in hosted CI. Include its result in the pull request description. Draft pull requests may be opened for work in progress.
+Run the [local preflight](docs/TESTING.md#preflight-before-a-pull-request) before opening a pull request and report the checks you ran and their results in the description. Draft pull requests are welcome for work in progress. Hosted CI runs the applicable suites for pull requests into `main` and `develop`, including drafts.
 
 For pull requests into a primary branch, use `develop` for integration testing and `main` for final acceptance.
 

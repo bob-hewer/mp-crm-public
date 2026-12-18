@@ -7,8 +7,8 @@ import { ShellSearch } from './ShellSearch'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { ShellActions, ExchangeActions } from './ShellActions'
 import { avatarInitials } from '../../record-images'
-import { AccountActions, profileAction, SectionRail, ShellAction, ShellHeader, type Crumb, type ShellActionKey, type ShellContext } from './ShellChrome'
-import { ShellContent, type Results } from './ShellContent'
+import { AccountActions, profileAction, SectionRail, ShellAction, type ShellActionKey, type ShellContext } from './ShellChrome'
+import { ShellContent } from './ShellContent'
 import { CreateRecord, PreviewUserChoice } from './ShellForms'
 import { ShellViews } from './ShellViews'
 import { administrator, useShellViews, type PreviewUser } from './shell-views'
@@ -41,7 +41,7 @@ function ActionContent({ action, context }: { action: ShellActionKey; context: S
   }
 }
 
-type Destination = { current: ObjectKey; record?: string; results?: Results }
+type Destination = { current: ObjectKey; record?: string; results?: string }
 
 export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   initialLocale?: InterfaceLocale
@@ -61,17 +61,20 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   const [viewer, setViewer] = useState<PreviewUser>(administrator)
   const [profile, showProfile] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [query, setQuery] = useState('')
   const samples = useShellRecords(locale)
   const views = useShellViews(current, viewer)
   const collection = !record && !results && current !== 'calendar'
   const { records } = samples
   const selected = records.find(item => item.id === record)
   const context = { t, dark, locale, setDark, setLocale, viewer, setViewer }
+  const name = searchLabels(locale)(viewer)
 
   const show = useCallback((next: Destination) => {
+    if (next.current !== current || next.results || next.record) setQuery('')
     navigate(next)
     closeOverlay()
-  }, [closeOverlay])
+  }, [closeOverlay, current])
   const open = useCallback((row: SearchRecord) => show({ current: row.object, record: row.id }), [show])
   const showObject = (key: ObjectKey) => show({ current: key })
 
@@ -81,18 +84,12 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
     open(row)
   }
 
-  const content = <ShellContent context={context} current={current} selected={selected} results={results}
+  const content = <ShellContent context={context} current={current} selected={selected} results={results} query={query}
     samples={samples} enabled={enabled} open={open} views={views} />
-  const trail: Crumb[] = []
-  if (current !== 'calendar') {
-    trail.push({ id: 'section', label: t(section), select: () => showObject(firstObject[section]) })
-  }
-  trail.push({ id: 'object', label: t(current), select: selected || results ? () => showObject(current) : undefined })
-  if (selected) trail.push({ id: 'record', label: selected.title })
-  if (results) {
-    const scope = t(results.scope === 'others' ? 'otherResults' : 'searchResults')
-    trail.push({ id: 'results', label: [scope, results.query].filter(Boolean).join(' · ') })
-  }
+  const heading = selected?.title ?? (results ? t('searchResults') + ' · ' + results : t(current))
+  const search = <ShellSearch key={current} locale={locale} dark={dark} records={records}
+    current={collection ? current : undefined} onSearch={collection ? setQuery : undefined}
+    objectLabel={t} onSelect={open} onAll={query => show({ current, results: query })} />
 
   const groups: ShellMenuGroup[] = section === 'calendar'
     ? sourceGroups.map(group => ({
@@ -107,9 +104,10 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
         id: key, label: t(key), icon: icons[key], select: () => showObject(key),
       })),
     }]
-  const tools = (['updates', 'messages', 'help', 'trash', 'settings'] as const)
+  const tools = (['notifications', 'updates', 'messages', 'help', 'trash', 'settings'] as const)
     .filter(action => action !== 'updates' || settings.updates)
   const viewActions = <>
+    {search}
     <ExchangeActions t={t} dark={dark} onImport={() => onCommand?.('import')} onExport={() => onCommand?.('export')} />
     <ShellActions context={context} onCreate={() => setCreating(true)} createLabel={t('newRecord')} />
   </>
@@ -120,7 +118,22 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
           <ActionContent action={action} context={context} />
         </ShellAction>)}
       </SectionRail>}
-      sidebar={{ t, current, groups, setWidth: width => setSizes(previous => changeSize(previous, 'menu', width)) }}
+      sidebar={{
+        t, current, groups, setWidth: width => setSizes(previous => changeSize(previous, 'menu', width)),
+        account: {
+          name, avatar: { initials: avatarInitials(name) },
+          content: close => <>
+            <span className="truncate font-semibold text-content">{name}</span>
+            <AccountActions t={t} dark={dark} profile={<>
+              <button type="button" className={profileAction} aria-expanded={profile} onClick={() => showProfile(!profile)}>
+                <IconUser className="size-icon-md" />{t('profile')}
+              </button>
+              {profile && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
+            </>} preferences={<ActionContent context={context} action="settings" />}
+              onSignOut={() => { close(); onCommand?.('signOut') }} />
+          </>,
+        },
+      }}
       tools={
         <ShellSettings locale={locale} setLocale={setLocale} dark={dark} setDark={setDark}
           value={settings} onChange={next => {
@@ -130,21 +143,7 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
             if (next.colors !== settings.colors || next.roles !== settings.roles) setPreviewColors(next)
           }} />
       }>
-      <ShellHeader context={context} trail={trail}
-        search={<ShellSearch locale={locale} dark={dark} records={records} current={current}
-          objectLabel={t} onSelect={open} onAll={(scope, query) => show({ current, results: { scope, query } })} />}
-        notifications={<ShellAction action="notifications" t={t}>{t('emptyInbox')}</ShellAction>}
-        avatar={{ initials: avatarInitials(searchLabels(locale)(viewer)) }}
-        account={close => <>
-          <span className="truncate font-semibold text-content">{searchLabels(locale)(viewer)}</span>
-          <AccountActions t={t} dark={dark} profile={<>
-            <button type="button" className={profileAction} aria-expanded={profile} onClick={() => showProfile(!profile)}>
-              <IconUser className="size-icon-md" />{t('profile')}
-            </button>
-            {profile && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
-          </>} preferences={<ActionContent context={context} action="settings" />}
-            onSignOut={() => { close(); onCommand?.('signOut') }} />
-        </>} />
+      <h1 className="sr-only">{heading}</h1>
       {collection ? (
         <ShellViews key={current} createAction={viewActions} context={context} object={current} views={views}>{content}</ShellViews>
       ) : content}

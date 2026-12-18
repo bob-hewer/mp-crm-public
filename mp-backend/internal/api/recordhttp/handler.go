@@ -56,7 +56,7 @@ func (r Route) BrowserOnly() bool {
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_drafts", "workflow_runs", "workflow_publish", "workflow_inbox", "answer":
+		case "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "answer", "observe_record":
 			return true
 		}
 	}
@@ -134,6 +134,8 @@ func Match(path string) (Route, bool) {
 	}
 	route.Object = parts[0]
 	switch {
+	case len(parts) == 3 && records.ValidID(parts[1]) && parts[2] == "view":
+		route.workflow, route.operation, route.ID, route.Methods = true, "observe_record", parts[1], "POST"
 	case len(parts) == 3 && records.ValidID(parts[1]) && parts[2] == "validate":
 		route.operation, route.ID, route.Methods = "validate", parts[1], "POST"
 	case len(parts) == 4 && parts[1] == "drafts" && records.ValidID(parts[2]) && parts[3] == "validate":
@@ -527,10 +529,26 @@ func emptyBody(r *http.Request) bool {
 	return n == 0 && errors.Is(err, io.EOF)
 }
 
+func recordPagination(q url.Values) (limit, offset int, valid bool) {
+	read := func(key string, fallback int) (int, bool) {
+		values, found := q[key]
+		if !found {
+			return fallback, true
+		}
+		if len(values) != 1 {
+			return 0, false
+		}
+		n, err := strconv.Atoi(values[0])
+		return n, err == nil && values[0] == strconv.Itoa(n)
+	}
+	limit, validLimit := read("limit", records.DefaultPageSize)
+	offset, validOffset := read("offset", 0)
+	return limit, offset, validLimit && validOffset && limit >= 1 && limit <= records.MaxRequestRecords && offset >= 0 && offset <= 1<<31-1
+}
+
 func listOptions(q url.Values) (records.ListOptions, error) {
-	limit, validLimit := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
-	offset, validOffset := number(q, "offset", 0, 0, 1<<31-1)
-	if !validLimit || !validOffset {
+	limit, offset, valid := recordPagination(q)
+	if !valid {
 		return records.ListOptions{}, records.ErrInvalid
 	}
 	q.Del("limit")
@@ -539,7 +557,7 @@ func listOptions(q url.Values) (records.ListOptions, error) {
 	if err != nil {
 		return records.ListOptions{}, err
 	}
-	return records.ListOptions{Limit: int(limit), Offset: int(offset), ImageOptions: images}, nil
+	return records.ListOptions{Limit: limit, Offset: offset, ImageOptions: images}, nil
 }
 
 func takeRelatedFields(q url.Values) ([]string, error) {

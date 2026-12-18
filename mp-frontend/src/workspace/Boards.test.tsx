@@ -1,13 +1,15 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Analytics, Board } from './Boards'
+import { withOptionColor } from './RecordColors'
 import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
-import { shareableSettings } from './record-view-settings'
+import { publishedViewSettings, shareableSettings } from './record-view-settings'
+import { translateSchema } from './schema'
 import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -50,7 +52,7 @@ it('inherits board defaults and creates a draft only from an active allowed colu
   { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
   fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
   expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
-  expect(screen.queryByRole('button', { name: 'New record · Done' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'New record · Done' })).toBeDisabled()
   const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
   expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
 })
@@ -103,7 +105,7 @@ it('clears field-specific settings when choosing an extensible catalog and saves
     settings: { label: 'Channel', options: ['Online', 'Offline'], allowCustomOptions: true } }
   mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }), {
     schema: { ...schema, fields: { ...schema.fields, channel } }, settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
-    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'] },
+    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'], extra: ['channel'] },
   })
   await user.click(await screen.findByRole('combobox', { name: 'Group by' }))
   await user.click(await screen.findByRole('option', { name: 'Channel' }))
@@ -112,8 +114,9 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-    groupBy: 'channel', hidden: [], laneOrder: [], laneColors: [], createInOptions: ['Online'],
+    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
   }))
+  expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('extra')
 })
 
 it.each(['', 'main'])('limits automatic pipeline %j to its own stages in the view and settings', async key => {
@@ -175,6 +178,18 @@ it('uses the server totals, opens records and continues one column with unchange
   expect(JSON.parse(String(next[1].body))).toMatchObject({ columns: [{ value: 'new', cursor: 'next' }], query: criteria })
 })
 
+it('projects both endpoints when a legacy kanban card only selected one of the schedule fields', async () => {
+  const date = (key: string) => ({ ...common, type: 'date', componentOnly: true, attributes: [{ ...attribute, key, kind: 'date' }] })
+  const source = translateSchema({ ...schema, schedule: { start: 'from', end: 'until' },
+    fields: { ...schema.fields, from: date('from'), until: date('until') } }, 'en')
+  const item = { ...row, values: { ...row.values, from: '2026-03-10', until: '2026-03-12' } }
+  const { fetcher } = mount(Board, () => ({
+    scope, columns: [{ items: [item], total: 1 }, { items: [], total: 0 }, { items: [], total: 0 }],
+  }), { schema: source, options: { extra: ['until'] } })
+  expect(await screen.findByText('03/10/2026 – 03/12/2026')).toBeVisible()
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'from', 'until'])
+})
+
 it('applies the personal width and hides move affordances from readers while keeping the view settings available', async () => {
   const { open } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
     { kanbanWidth: 420, item: { object: schema.object, navigation: true, actions: ['read'] } })
@@ -182,6 +197,41 @@ it('applies the personal width and hides move affordances from readers while kee
   expect(open).toHaveBeenCalledWith(id)
   expect(screen.getByRole('region', { name: 'New' })).toHaveStyle({ width: '420px' })
   expect(screen.queryByRole('group', { name: /Move/ })).toBeNull()
+})
+
+const withParent = { ...schema, fields: { ...schema.fields, parent: {
+  ...common, type: 'relation', relation: 'one', targets: ['Deal'], settings: { label: 'Parent' },
+  attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }],
+} } }
+
+it('projects only readable related display fields on board cards without making them local fields', async () => {
+  const options = { groupBy: 'phase', hidden: ['done', null], extra: ['parent.name', 'parent.missing'] }
+  const item = { ...row, relatedValues: { 'parent.name': 'Parent deal' } }
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [item], total: 1 }] }), { schema: withParent, options })
+  expect(await screen.findByText('Parent deal')).toBeVisible()
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query).toMatchObject({
+    fields: ['name', 'phase'], relatedFields: ['parent.name'],
+  })
+})
+
+it('chooses a related board field in the same picker as local fields', async () => {
+  const user = userEvent.setup()
+  const updateSettings = vi.fn()
+  mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }] }), {
+    schema: withParent, options: { groupBy: 'phase', hidden: ['done', null], extra: ['parent'] },
+    settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
+  })
+  await user.click(await screen.findByRole('button', { name: 'Visible fields' }))
+  await user.click(await screen.findByRole('button', { name: 'Parent', pressed: true }))
+  await user.click(screen.getByRole('button', { name: 'Parent', expanded: false }))
+  const related = await screen.findByRole('menu', { name: 'Parent' })
+  await user.click(await within(related).findByRole('button', { name: 'name', pressed: false }))
+  expect(within(related).getByRole('button', { name: 'name', pressed: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: 'Parent.name', pressed: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+  expect(updateSettings).toHaveBeenCalledWith({ extra: ['parent.name'] })
 })
 
 it('restores personal lanes by option key, drops inaccessible fields, and retains server order', async () => {
@@ -227,13 +277,80 @@ it('projects color dependencies once without exposing them as card details, and 
   const flagged = { ...row, values: { ...row.values, flag: 'urgent' }, ruleStates: { name: { visible: false } } }
   const decoration = colorPlan(model, [], { mode: 'field', field: 'flag' })
   const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [flagged], total: 1 }] }),
-    { schema: model, decoration, options: { groupBy: 'phase', hidden: ['done', null],
-      laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '600' } }] } })
+    { schema: model, decoration, options: { groupBy: 'phase', hidden: ['done', null] } })
   const card = await screen.findByRole('article')
   expect(card).toHaveTextContent(id)
   expect(card).not.toHaveTextContent('Acme')
   expect(card).not.toHaveTextContent('urgent')
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'flag'])
+})
+
+it.each([true, false])('keeps the catalog marker on a neutral pipeline with colorColumns=%s', async columns => {
+  const phase = { ...schema.fields.phase, settings: {
+    optionSource: { kind: 'catalog', catalogId: id },
+    options: [{ key: 'new', label: 'New', color: '#FBEAAC' }, { key: 'done', label: 'Done', color: '#19355A' }],
+  } }
+  const model = { ...schema, fields: { ...schema.fields, phase },
+    pipelines: [{ field: 'phase', key: '', label: 'Sales', stages: ['new', 'done'], start: 'new' }] }
+  const hidden = { ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', ruleStates: { phase: { visible: false } } }
+  const { fetcher } = mount(Board, () => ({ scope, columns: [{ items: [row, hidden], total: 2 }, { items: [], total: 0 }] }),
+    { schema: model, fixedPipeline: true, options: { groupBy: 'phase', boardPipeline: '', colorColumns: columns } })
+  const lane = await screen.findByRole('region', { name: 'New' })
+  const [shown, suppressed] = within(lane).getAllByRole('article')
+  expect(shown).toHaveTextContent('New')
+  expect(shown).not.toHaveTextContent(id.slice(0, 8))
+  expect(shown).not.toHaveAttribute('style')
+  expect(suppressed).not.toHaveTextContent('New')
+  expect(suppressed.querySelector('.tag-frame')).toBeNull()
+  expect(lane.style.borderTopColor).toBe('#FBEAAC')
+  expect(lane.style.backgroundColor).toBe('')
+  expect(within(lane).queryByRole('button', { name: 'Column color · New' })).toBeNull()
+  const heading = within(lane).getByRole('heading', { name: 'New' })
+  expect(heading.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#FBEAAC')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
+})
+
+it('leaves non-stage columns neutral when their colors are disabled, even with a saved lane override', async () => {
+  const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
+  mount(Board, () => ({ scope, boardVersion: 1, columns: [{ items: [row], total: 1 }] }),
+    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: publishedViewSettings.parse({ tabs: { board: {
+      groupBy: 'phase', hidden: [null], colorColumns: false, boardOrder: 'manual',
+      laneColors: [{ key: 'new', tone: { palette: 'amber', shade: '200' } }],
+    } } }).tabs?.board })
+  const lane = await screen.findByRole('region', { name: 'New' })
+  expect(lane.style.borderTopColor).toBe('')
+  expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
+  expect(within(lane).getByRole('article')).toHaveTextContent('New')
+})
+
+it('reorders only visible columns and retains hidden keys when moving a heading', async () => {
+  const updateSettings = vi.fn()
+  const phase = { ...schema.fields.phase, settings: { options: ['First', 'Hidden', 'Last'] } }
+  mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }),
+    { schema: { ...schema, fields: { ...schema.fields, phase } }, options: { groupBy: 'phase', hidden: ['Hidden', null] }, updateSettings })
+  const lane = await screen.findByRole('region', { name: 'First' })
+  const header = within(lane).getByRole('group', { name: 'First' })
+  const handle = within(header).getByRole('button', { name: /^First$/ })
+  expect(handle).toHaveAttribute('aria-keyshortcuts', 'Shift+ArrowLeft Shift+ArrowRight')
+  fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true })
+  expect(updateSettings).toHaveBeenCalledWith({ groupBy: 'phase', laneOrder: ['Last', 'Hidden', 'First', null] })
+})
+
+it('drops both legacy column color formats without losing shared display settings', () => {
+  const view = { groupBy: 'phase', laneOrder: ['done', 'new'], colorColumns: true }
+  const laneColors = [{ key: 'new', tone: { palette: 'amber', shade: '600' } }, { key: 'done', color: 'lime' }]
+  expect(publishedViewSettings.parse({ tabs: { board: { ...view, laneColors } } })).toEqual({ tabs: { board: view } })
+})
+
+it('preserves the original catalog when coloring a string option and refuses protected or missing choices', () => {
+  const other = { key: 'done', label: 'Done', icon: 'star', active: false }
+  const list = { name: 'Stage', options: ['new', other], pipelineBound: true }
+  expect(withOptionColor(list, 'new', 'primary')).toEqual({
+    name: 'Stage', options: [{ key: 'new', label: 'new', color: 'primary' }, other],
+  })
+  expect(list.options).toEqual(['new', other])
+  expect(() => withOptionColor({ ...list, readOnly: true }, 'new', 'primary')).toThrow(expect.objectContaining({ status: 403 }))
+  expect(() => withOptionColor(list, 'gone', 'primary')).toThrow(expect.objectContaining({ status: 409 }))
 })
 
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {
@@ -336,7 +453,9 @@ it('groups on the server and uses its exact drilldown instead of sampling loaded
   expect(first[0]).toBe('/api/web/presentation/analytics')
   expect(JSON.parse(String(first[1].body))).toMatchObject({ kind: 'chart', query: criteria, groupBy: ['phase'], measures: [{ op: 'count' }] })
   expect(JSON.parse(String(detail[1].body))).toMatchObject({ kind: 'records', query: drilldown })
-  fireEvent.click(screen.getByText('Acme'))
+  fireEvent.click(screen.getByRole('cell', { name: 'Acme' }))
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('link', { name: 'Acme' }))
   await waitFor(() => expect(open).toHaveBeenCalledWith(id))
 })
 

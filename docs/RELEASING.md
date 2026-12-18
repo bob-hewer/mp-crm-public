@@ -2,22 +2,22 @@
 
 ## Application image and deployment archive
 
-From a clean source revision, build the full application with Docker BuildKit. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The Go and proxy services use the same image. Node, Vite and Go compilers stay in build stages.
+From a clean source revision, build the full application with Docker BuildKit. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The server, one-shot installer and proxy use the same image. Node, Vite and Go compilers stay in build stages.
 
 ```sh
 docker build --target production --build-arg REVISION="$(git rev-parse HEAD)" \
   --build-arg PRODUCT_VERSION="$(node -p 'require("./package.json").version')" .
 ```
 
-[Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, pins both services to the candidate digest and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
+[Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, pins all three application services to the candidate digest and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
 
 The [deployment catalog](../deploy/go-production/catalog.json) currently declares no cross-version transition. Its first eligible version is `0.1.0-alpha.3`. Releases before that boundary use an incompatible installer. Qualification requires a clean installation, restart and same-image recovery. A later version is blocked until the transition from a published source image and its failure handling can be exercised. A fresh installation does not establish upgrade compatibility.
 
 ## Go backend preview
 
-The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview on the refactoring branches. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
+The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview for applicable pull requests into `main` or `develop`. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
 
-Choose a successful run with a green `verify` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. The artifact includes the executable archive `mpcrm-linux-amd64.tar.gz`, the image archive `mpcrm-go-image-linux-amd64.tar.gz` and checksums for both in `SHA256SUMS`.
+Choose a successful run with a green `Linux amd64 backend preview` job. Download `mpcrm-go-preview-linux-amd64-<commit>` from the run's **Artifacts** section within seven days. The artifact includes the executable archive `mpcrm-linux-amd64.tar.gz`, the image archive `mpcrm-go-image-linux-amd64.tar.gz` and checksums for both in `SHA256SUMS`.
 
 The [build script](../scripts/ci/build-go-preview.sh) extracts the executable directly from the tested `mpcrm-go:preview-<commit>` image. The binary archive includes the license, the [host backup CLI](OPERATIONS.md#backup-and-recovery) and its Redis and Compose helpers. Keep the directory structure intact. CI extracts this archive and exercises recovery with the packaged scripts before publishing either artifact. The image includes CA certificates, timezone data and `rclone`. Native execution uses the [Go service settings](../mp-backend/README.md#environment-variables) and requires those runtime dependencies on the host.
 

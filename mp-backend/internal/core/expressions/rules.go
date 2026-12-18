@@ -56,6 +56,14 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 		fields, _ := c.RecordFields(object)
 		for _, field := range fields {
 			f, _, _ := c.RecordField(object, field)
+			if f.Settings["calculation"] != nil {
+				if calc, ok := c.Computation(object, field); ok && calc.Filter != nil {
+					if _, err := RollupPredicate(c, calc.Filter); err != nil {
+						issue := metadata.InvalidSetting("invalid_condition", nil, err)
+						return nil, metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer("fields", field, "settings", "calculation", "filter"), issue))
+					}
+				}
+			}
 			if string(f.Settings["archived"]) == "true" || string(f.Settings["deleted"]) == "true" {
 				continue
 			}
@@ -77,6 +85,14 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 		}
 	}
 	return plan, nil
+}
+
+// Both executors use the same member scope and type checks as publication.
+func RollupPredicate(c *metadata.Catalog, filter *metadata.RollupFilter) (*Predicate, error) {
+	if filter == nil {
+		return nil, nil
+	}
+	return BindPredicate(c, filter.Object, "", []json.RawMessage{filter.Raw})
 }
 
 func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metadata.Field, setting string, raw json.RawMessage) error {
@@ -233,7 +249,8 @@ func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 			}
 			return nil
 		}
-		if n.Op == "has" {
+		_, _, singleLink := c.DisplayLink(object, n.Field)
+		if n.Op == "has" || n.Op == "isNull" && singleLink {
 			a, err := LinkAttribute(c, object, n.Field)
 			if err != nil {
 				return err
@@ -253,6 +270,9 @@ func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 			}
 			_, target, _ := strings.Cut(n.Field, ":")
 			p.Inputs[n.Field] = Path{Object: object, Kind: "relation", Attribute: a, Target: target}
+			if n.Op == "isNull" {
+				return Validate(n.Op, "relation", "")
+			}
 			err = checkLiteral(n.Op, "relation", n.Value)
 			return err
 		}

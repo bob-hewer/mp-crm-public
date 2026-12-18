@@ -1,4 +1,4 @@
-# The release packager pins both services to the same verified image.
+# The release packager pins the client, server and installer to one image.
 name: ${COMPOSE_PROJECT_NAME:?Choose a dedicated project name}
 x-crm-image: &crm-image ${MP_CRM_IMAGE:?Provide a production image}
 
@@ -71,18 +71,33 @@ services:
       HTTP_TRUSTED_PROXY: proxy
     volumes:
       - state:/var/lib/mpcrm
+      - control:/run/mpcrm
     tmpfs:
-      - /run/mpcrm:uid=10001,gid=10001,mode=0700
       - /tmp:mode=1777
     stop_grace_period: 90s
+
+  install:
+    image: *crm-image
+    restart: 'no'
+    init: true
+    read_only: true
+    network_mode: none
+    entrypoint: ['/bin/sh', '/opt/mpcrm/initialize.sh', 'production']
+    healthcheck:
+      disable: true
+    depends_on:
+      server:
+        condition: service_started
+    volumes:
+      - control:/run/mpcrm:ro
 
   proxy:
     image: *crm-image
     restart: unless-stopped
     read_only: true
     depends_on:
-      server:
-        condition: service_started
+      install:
+        condition: service_completed_successfully
     entrypoint: ['/usr/bin/caddy']
     command: ['run', '--config', '/etc/caddy/Caddyfile']
     environment:
@@ -97,7 +112,7 @@ services:
       test:
         [
           'CMD-SHELL',
-          'wget -qO- --header="Host: $$MP_CRM_HOST" http://127.0.0.1:8080/ | grep -q ''<div id="root"''',
+          'sh /opt/mpcrm/probe-proxy.sh 127.0.0.1 8080 && wget -qO- --header="Host: $$MP_CRM_HOST" http://127.0.0.1:8080/ | grep -q ''<div id="root"''',
         ]
       interval: 10s
       timeout: 4s
@@ -107,3 +122,4 @@ volumes:
   postgres-data:
   redis-data:
   state:
+  control:

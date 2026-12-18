@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -88,25 +89,6 @@ func restoreAppearanceDefaults(values map[string]any) {
 	}
 }
 
-// Each v1 column was a single palette, with one base swatch and three
-// alternatives. The current shell owns the shade in light and dark mode.
-var legacyAccentColumns = []struct {
-	palette, base, pale, light, dark string
-}{
-	{"red", "#fb2c36", "#fee2e2", "#fca5a5", "#9f0712"},
-	{"orange", "#f97316", "#ffedd5", "#fdba74", "#9a3412"},
-	{"yellow", "#efb100", "#fef9c3", "#fde047", "#894b00"},
-	{"lime", "#84cc16", "#ecfccb", "#bef264", "#3f6212"},
-	{"green", "#00c950", "#dcfce7", "#86efac", "#016630"},
-	{"teal", "#14b8a6", "#ccfbf1", "#5eead4", "#115e59"},
-	{"cyan", "#00cddd", "#cffafe", "#67e8f9", "#155e75"},
-	{"sky", "#0ea5e9", "#e0f2fe", "#7dd3fc", "#075985"},
-	{"blue", "#3b82f6", "#dbeafe", "#93c5fd", "#1e40af"},
-	{"indigo", "#6366f1", "#e0e7ff", "#a5b4fc", "#3730a3"},
-	{"purple", "#a855f7", "#f3e8ff", "#d8b4fe", "#6b21a8"},
-	{"zinc", "#52525b", "#e4e4e7", "#a1a1aa", "#000000"},
-}
-
 func (b *presentationBuilder) accent(d *display, color string) {
 	if color == snapshotDefaults["accentColor"] {
 		d.workspace["accentColor"] = entityJSON("blue")
@@ -116,13 +98,13 @@ func (b *presentationBuilder) accent(d *display, color string) {
 	if color == "#ffffff" {
 		color = "#000000"
 	}
-	for _, column := range legacyAccentColumns {
-		if color == column.pale || color == column.light || color == column.dark {
+	for _, column := range fieldtypes.LegacyAccentColumns() {
+		if color == column.Pale || color == column.Light || color == column.Dark {
 			b.warn("legacy_ui_palette")
-		} else if color != column.base {
+		} else if color != column.Base {
 			continue
 		}
-		d.workspace["accentColor"] = entityJSON(column.palette)
+		d.workspace["accentColor"] = entityJSON(column.Palette)
 		return
 	}
 	b.warn("legacy_ui_accent")
@@ -746,19 +728,17 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			}
 			conditions := viewFilter{presentationBuilder: b, object: row.Object, allowLinks: true}
 			filter, valid := conditions.convert(list)
-			if !valid {
+			if !valid || len(filter) == 0 {
 				b.warn("legacy_filter_preset")
 				continue
-			}
-			// V1's default and the quick-filter bar both append conditions.
-			// A preset that replaced the selection now needs an explicit action.
-			if row.Incremental != nil && !*row.Incremental {
-				b.warn("legacy_filter_incremental")
 			}
 			if conditions.linked {
 				b.viewLinks[row.ID] = true
 			}
-			spec := records.ViewSpec{Name: row.Name, Scope: records.PersonalView, Filter: filter}
+			spec := records.ViewSpec{
+				Name: row.Name, Scope: records.PersonalView, Filter: filter, SmartFilter: true,
+				ReplaceFilter: row.Incremental != nil && !*row.Incremental,
+			}
 			if row.Shared {
 				spec.Scope = records.SharedView
 				row.Owner = ""

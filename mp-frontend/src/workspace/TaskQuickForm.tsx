@@ -1,0 +1,193 @@
+import { Popover } from '@base-ui/react/popover'
+import { IconCalendarShare, IconDots, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Temporal } from 'temporal-polyfill'
+import type { RecordValues } from '../records'
+import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { rangeSeparator } from '../ui/calendar-values'
+import { CardPriority } from '../ui/card/CardPriority'
+import { CardSchedule, emptySchedule, type ScheduleValue } from '../ui/card/CardSchedule'
+import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
+import { localInstant } from '../ui/card/schedule'
+import { ControlPortalContext, popupSurface } from '../ui/control-portal'
+import { Hint } from '../ui/Hint'
+import { localDateTime } from './field-display'
+import { PreferencesContext } from './preferences'
+import { useLabels } from './runtime'
+import { options, type FieldInfo } from './schema'
+import { useTagCatalog } from './tag-catalog'
+
+type Props = {
+  dark: boolean
+  values: RecordValues
+  busy: boolean
+  disabled: boolean
+  compact?: boolean
+  parentTitle?: string
+  context?: ReactNode
+  ready: boolean
+  prepare: () => void
+  available: (name: string) => boolean
+  render: (name: string, compact?: boolean) => ReactNode
+  change: (patch: RecordValues) => void
+  submit: () => void
+  discard: () => void
+  priority?: FieldInfo
+  children: ReactNode
+}
+
+const shortcuts = [['today', IconSun], ['tomorrow', IconSunrise], ['nextWeek', IconCalendarShare]] as const
+
+// Card ranges include the last day. A task stores an exclusive end instant
+// and real elapsed seconds, even across a daylight-saving transition.
+function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
+  const value = { ...emptySchedule, timeZone, allDay: values.allDay === true,
+    duration: typeof values.duration === 'number' ? values.duration : null,
+    deadline: typeof values.deadline === 'string' ? localDateTime(values.deadline, timeZone) : '' }
+  if (typeof values.start !== 'string' || typeof values.end !== 'string') return value
+  const start = Temporal.Instant.from(values.start).toZonedDateTimeISO(timeZone)
+  const end = Temporal.Instant.from(values.end).toZonedDateTimeISO(timeZone)
+  const first = start.toPlainDate()
+  const last = value.allDay ? end.toPlainDate().subtract({ days: 1 }) : end.toPlainDate()
+  value.range = first.toString() + rangeSeparator + last.toString()
+  if (value.allDay) value.duration = (first.until(last).days + 1) * 86400
+  else {
+    value.from = start.toPlainTime().toString({ smallestUnit: 'minute' })
+    value.to = end.toPlainTime().toString({ smallestUnit: end.second ? 'second' : 'minute' })
+    value.duration = end.since(start).total('seconds')
+  }
+  return value
+}
+
+export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, context, ready, prepare, available, render, change,
+  submit, discard, priority, children }: Props) {
+  const { i18n, action, primary } = useLabels(dark)
+  const text = (name: string) => i18n._('tasks.' + name)
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const card = useCardChoiceLabels(locale)
+  const { timeZone } = useContext(PreferencesContext)
+  const [expanded, expand] = useState(false)
+  const host = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const prompt = text(values.parentTaskId ? 'subtask' : 'quick')
+  useEffect(() => {
+    if (!parentTitle) return
+    // Let the action menu return focus to its trigger first.
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [parentTitle])
+  const portal = useRef<HTMLDivElement>(null)
+  const tags = useRef<HTMLDivElement>(null)
+  const [addingTag, addTag] = useState(false)
+  const showTags = !compact && available('tags')
+  const catalog = useTagCatalog(expanded && showTags && addingTag)
+  useEffect(() => {
+    if (!addingTag || !ready || !catalog.isSuccess) return
+    tags.current?.querySelector('button')?.click()
+    addTag(false)
+  }, [addingTag, ready, catalog.isSuccess])
+  function cancel() {
+    if (busy) return
+    expand(false)
+    discard()
+  }
+  useEffect(() => {
+    if (!expanded || busy) return
+    const leave = (event: Event) => {
+      if (event.target instanceof Node && !host.current?.contains(event.target)) cancel()
+    }
+    document.addEventListener('pointerdown', leave, true)
+    document.addEventListener('focusin', leave, true)
+    return () => {
+      document.removeEventListener('pointerdown', leave, true)
+      document.removeEventListener('focusin', leave, true)
+    }
+  }, [expanded, busy, discard])
+  const interval = available('start') && available('end')
+  const deadline = available('deadline')
+  const allDay = interval && available('allDay')
+  const more = ['list', 'assignee', 'taskType', 'board', 'parentTask', 'description', 'reminderMinutes'].filter(available)
+  const dates = taskDates(values, timeZone)
+  function applyDates(next: ScheduleValue) {
+    const patch: RecordValues = {}
+    if (deadline && dates.deadline !== next.deadline) {
+      patch.deadline = next.deadline ? localInstant(next.deadline.slice(0, 10), next.deadline.slice(11), timeZone).toInstant().toString() : null
+    }
+    if (interval && (dates.range !== next.range || dates.allDay !== next.allDay ||
+      dates.from !== next.from || dates.to !== next.to || dates.duration !== next.duration)) {
+      const [first, last] = next.range.split(rangeSeparator)
+      if (allDay) patch.allDay = next.allDay
+      if (first && last) {
+        const start = next.allDay ? Temporal.PlainDate.from(first).toZonedDateTime(timeZone) : localInstant(first, next.from, timeZone)
+        const end = next.allDay ? Temporal.PlainDate.from(last).add({ days: 1 }).toZonedDateTime(timeZone) : localInstant(last, next.to, timeZone)
+        patch.start = start.toInstant().toString()
+        patch.end = end.toInstant().toString()
+        if (available('duration')) patch.duration = end.since(start).total('seconds')
+      } else {
+        if (dates.range) { patch.start = null; patch.end = null }
+        if (available('duration')) patch.duration = next.duration
+      }
+    }
+    if (Object.keys(patch).length) change(patch)
+  }
+  function schedule(day: string) {
+    const today = Temporal.Now.plainDateISO(timeZone)
+    const date = today.add({ days: day === 'today' ? 0 : day === 'tomorrow' ? 1 : 8 - today.dayOfWeek }).toString()
+    applyDates({ ...dates, allDay: true, range: date + rangeSeparator + date })
+  }
+  return <div ref={host} className="min-w-0">
+    <div ref={portal} />
+    <ControlPortalContext.Provider value={portal}>
+      <form className="flex min-w-0 flex-col gap-1 rounded-lg bg-elevated/50 px-2 py-1 focus-within:inset-ring focus-within:inset-ring-accent/60"
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+            portal.current?.contains(event.target as Node)) return
+          event.preventDefault()
+          event.stopPropagation()
+          cancel()
+        }}
+        onSubmit={event => { event.preventDefault(); if (!disabled) submit() }}>
+        {parentTitle && <div className="truncate px-1 text-xs text-neutral-ink">{parentTitle}</div>}
+        <div className="flex min-w-0 items-center gap-1">
+          <div className="min-w-0 flex-1">
+            <InputControl ref={input} label={prompt} leading={<IconPlus />} placeholder={prompt} disabled={busy}
+              value={String(values.name ?? '')} onFocus={() => expand(true)} onClick={() => expand(true)}
+              appearance={{ ...action, variant: 'none' }} onValueChange={name => change({ name })} />
+          </div>
+          {expanded && priority && available('priority') && <CardPriority dark={dark} locale={locale}
+            options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
+            disabled={busy} onChange={(priority: string) => change({ priority })} />}
+        </div>
+        {expanded && context}
+        {expanded && available('stage') && render('stage')}
+        {expanded && <div className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
+          {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
+            available={{ interval, deadline, allDay }} />}
+          {allDay && shortcuts.map(([day, Icon]) =>
+            <Hint key={day} content={text(day)} trigger={<ButtonControl label={text(day)} iconOnly appearance={action}
+              leading={<Icon />} onClick={() => schedule(day)} />} />)}
+          {showTags && <div ref={tags} className="min-w-0 max-w-full">{ready ? render('tags', true) : !values.name &&
+            <ButtonControl label={card('addTag')} leading={<IconPlus />} appearance={action} iconOnly
+              onClick={() => { addTag(true); prepare() }} />}</div>}
+          <div className="ms-auto flex items-center gap-1">
+            {!compact && !!more.length && <Popover.Root onOpenChange={open => { if (open) prepare() }}>
+              <Hint content={text('quickMore')} trigger={<Popover.Trigger render={<ButtonControl label={text('quickMore')}
+                iconOnly leading={<IconDots />} appearance={action} />} />} />
+              <Popover.Portal container={portal}>
+                <Popover.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-20">
+                  <Popover.Popup aria-label={text('quickMore')}
+                    className={`grid w-[30rem] max-h-(--available-height) max-w-(--available-width) gap-2 overflow-auto rounded-lg p-2.5 sm:grid-cols-2 ${popupSurface}`}>
+                    {more.map(name => <div key={name} className={name === 'description' ? 'sm:col-span-2' : undefined}>{render(name)}</div>)}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>}
+            <ButtonControl label={text('quickAdd')} appearance={primary} type="submit" disabled={disabled}
+              iconOnly={compact} leading={compact ? <IconPlus /> : undefined} />
+          </div>
+        </div>}
+        {children}
+      </form>
+    </ControlPortalContext.Provider>
+  </div>
+}

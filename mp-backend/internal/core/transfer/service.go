@@ -60,20 +60,16 @@ func (a *Archive) Process(ctx context.Context, p access.Principal, choice Select
 	var changes ImportDefinitions
 	candidate := current
 	if len(definitions) > 0 {
-		if catalogs, exists := a.sections["catalogs"]; exists {
-			definitions["catalogs"] = catalogs
+		for _, section := range []string{"catalogs", "translations"} {
+			if raw := a.sections[section]; raw != nil {
+				definitions[section] = raw
+			}
 		}
 		changes, err = ConvertEntities(current, definitions)
 		if err != nil {
 			return Review{}, err
 		}
 		if !changes.empty() {
-			if raw := a.sections["translations"]; raw != nil {
-				definitions["translations"] = raw
-				if err = translateObjects(current, changes.Objects, definitions, true); err != nil {
-					return Review{}, err
-				}
-			}
 			if err = changes.splitCatalogs(current); err != nil {
 				return Review{}, err
 			}

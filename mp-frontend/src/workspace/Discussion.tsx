@@ -96,7 +96,9 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
   const disabled = conflict || overLimit || formatExceeded || (!text.trim() && !composer.draft.files.length)
   const button = { ...action, size: 'md' } as const
   const messages = list.data?.pages.flatMap(page => page.items).reverse() ?? []
-  return <div ref={thread} className="contents">
+  // Reserve the real composer height during the first read. Keep input,
+  // focus and submission unavailable until this thread is accessible.
+  return <div ref={thread} className="contents" inert={list.isPending} aria-hidden={list.isPending || undefined}>
     {(list.isError || conflict) && <>
       <Alert dark={dark} tone="error" title={conflict ? p('messageConflict') : problem(list.error)} />
       <ButtonControl label={conflict ? t('reload') : t('retry')} appearance={button} disabled={list.isFetching}
@@ -114,7 +116,7 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
     {overLimit && <Alert dark={dark} tone="error" title={p('commentLimit')} />}
     {formatExceeded && <Alert dark={dark} tone="error" title={p('commentFormatLimit')} />}
     {!!lookupError && <Alert dark={dark} tone="error" title={problem(lookupError)} />}
-    {list.data && !denied && <CardComments composer={composer} t={frameLabels[locale]} dark={dark}
+    {(list.data || list.isPending) && !denied && <CardComments composer={composer} t={frameLabels[locale]} dark={dark}
       date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
       sendDisabled={disabled} maxFiles={maxFiles} sendError={post.error ? problem(post.error) : undefined}
       onJump={seek} earlier={list.hasNextPage && <ButtonControl label={t('more')} appearance={button}

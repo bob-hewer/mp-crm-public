@@ -24,11 +24,12 @@ it('drops incompatible field bindings on disabled views and keeps the remaining 
 
 it('groups related field types and keeps contact channels and links out of Add field', () => {
   const keys = ['short_text', 'long_text', 'multi_phone', 'email', 'phone', 'multi_email', 'contact', 'multi_contact',
-    'relation', 'relation_many', 'parent', 'string_array', 'enum', 'multi_enum', 'url', 'multi_url']
+    'relation', 'relation_many', 'parent', 'string_array', 'checklist', 'enum', 'multi_enum', 'url', 'multi_url']
   const types = keys.map(key => ({ key, instanceOpen: true }))
-  expect(creationTypes(types, false)).toEqual(['short_text', 'string_array', 'long_text', 'email', 'multi_email',
+  expect(creationTypes(types, false)).toEqual(['short_text', 'string_array', 'checklist', 'long_text', 'email', 'multi_email',
     'phone', 'multi_phone', 'url', 'multi_url', 'enum', 'multi_enum'])
   expect(creationTypes(types, true)).toEqual(['relation', 'relation_many', 'parent'])
+  expect(creationTypes([{ key: 'checklist', instanceOpen: false }], false)).toEqual([])
 })
 
 it('offers standalone calendar dates and locks Calendar while Tasks is enabled', async () => {
@@ -49,7 +50,16 @@ it('offers standalone calendar dates and locks Calendar while Tasks is enabled',
   expect(appearance.parentElement).toHaveClass('w-fit')
   expect(appearance.children).toHaveLength(2)
   for (const segment of appearance.children) expect(segment).toHaveClass('w-control-md')
-  expect(screen.getByRole('textbox', { name: 'Описание' }).tagName).toBe('TEXTAREA')
+  expect(screen.getByRole('textbox', { name: 'Описание объекта' }).tagName).toBe('TEXTAREA')
+  const description = screen.getByRole('switch', { name: 'Описание' })
+  expect(description).not.toBeChecked()
+  fireEvent.click(description)
+  expect(description).toBeChecked()
+  const checklist = screen.getByRole('switch', { name: 'Чек-лист' })
+  expect(checklist).not.toBeChecked()
+  fireEvent.click(checklist)
+  expect(checklist).toBeChecked()
+  expect(description).toBeChecked()
   expect(screen.queryByRole('combobox', { name: 'Поле канбана' })).toBeNull()
   expect(screen.queryByRole('switch', { name: 'Канбан' })).toBeNull()
   expect(calendar).not.toBeChecked()
@@ -76,7 +86,7 @@ it('uses the catalog editor inside the Russian multienum dialog and commits only
   expect(boxes[0]).toHaveAccessibleName('Ключ поля')
   expect(boxes[1]).toHaveAccessibleName('Название поля')
   expect(boxes[2].tagName).toBe('TEXTAREA')
-  expect(dialog.getByRole('combobox', { name: 'Тип поля' })).toHaveValue('Мультисписок')
+  expect(dialog.getByRole('combobox', { name: 'Тип поля' })).toHaveTextContent('Мультисписок')
   const switches = dialog.getAllByRole('switch')
   const common = ['Обязательное поле', 'Приватное поле', 'Скрытое поле', 'Показывать в ленте']
   common.forEach((label, index) => expect(switches[index]).toHaveAccessibleName(label))

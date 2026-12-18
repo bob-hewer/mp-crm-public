@@ -90,7 +90,7 @@ func TestResolveUpsertConflictKeepsOriginalAndRejectsStaleWrite(t *testing.T) {
 	list := func(resolved bool, want int) []records.UpsertConflict {
 		t.Helper()
 		rows, err := repo.ListConflicts(ctx, admin, obj, resolved, 50, 0)
-		if err != nil || len(rows) != want {
+		if err != nil || rows == nil || len(rows) != want {
 			t.Fatal(rows, err)
 		}
 		return rows

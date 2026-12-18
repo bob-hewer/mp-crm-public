@@ -1,15 +1,132 @@
 package postgres
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/api/v1"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
+
+func TestSavedViewTagNames(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "View reader", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": key.UserID}},
+	})
+	grant := func(fields ...string) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Deal", records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", Fields: fields},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tags, err := repo.SaveTagCatalog(ctx, admin, records.TagCatalog{Items: []records.TagOption{
+		{Key: "legacy_key", Label: "Зелёный", Labels: map[string]string{"en": "Green"}, Active: true},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := fCreate(t, repo, admin, "Deal", map[string]any{"name": "Green", "tags": []any{"legacy_key"}})
+	fCreate(t, repo, admin, "Deal", map[string]any{"name": "Green"})
+	const filter = `{"op":"and","args":[{"field":"name","op":"contains","value":"Green"},{"field":"tags","op":"contains","value":"legacy_key"}]}`
+	shared, err := repo.CreateView(ctx, admin, "Deal", records.ViewSpec{
+		Name: "By tag", Scope: records.SharedView, Filter: json.RawMessage(filter),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := v1.NewRecordRouter(accounts, &recordhttp.Handler{Repository: repo.RecordRepository, Snapshot: repo.snapshot})
+	call := func(method, path, body string, status int, dest any) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, "/records/Deal/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key.Token)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status || bytes.Contains(res.Body.Bytes(), []byte("legacy_key")) {
+			t.Fatal(path, res.Code, res.Body)
+		}
+		if dest != nil {
+			if err := json.Unmarshal(res.Body.Bytes(), dest); err != nil {
+				t.Fatal(err, res.Body)
+			}
+		}
+	}
+	var list records.ViewList
+	grant("name")
+	call("GET", "views", "", 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatal("filter on an unreadable field", list)
+	}
+	grant("name", "tags")
+	call("GET", "views", "", 200, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != shared.ID || !bytes.Contains(list.Items[0].Filter, []byte("Зелёный")) {
+		t.Fatal(list)
+	}
+	var page records.QueryPage
+	call("POST", "query", `{"filter":`+string(list.Items[0].Filter)+`}`, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != first.ID {
+		t.Fatal("shared filter must be reusable by an integration", page)
+	}
+
+	const personal = `"name":"My view","scope":"personal","filter":{"field":"tags","op":"notContains","value":"GREEN"}`
+	var created, replaced records.SavedView
+	call("POST", "views", "{"+personal+"}", 201, &created)
+	if !bytes.Contains(created.Filter, []byte("Зелёный")) {
+		t.Fatal("expected base label", string(created.Filter))
+	}
+	path := "views/" + created.ID
+	call("PUT", path, `{"version":1,`+strings.Replace(personal, "GREEN", "Missing", 1)+"}", 400, nil)
+	call("PUT", path, `{"version":1,`+personal+"}", 200, &replaced)
+	if replaced.Version != 2 || !bytes.Contains(replaced.Filter, []byte("Зелёный")) {
+		t.Fatal("replacement", replaced)
+	}
+	// A tag rename changes the rendered predicate in both views. The
+	// original catalog version still works because saving a filter is read-only.
+	tags.Items[0].Label = "Лайм"
+	tags, err = repo.SaveTagCatalog(ctx, admin, tags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "views", "", 200, &list)
+	if len(list.Items) != 2 {
+		t.Fatal(list)
+	}
+	for _, v := range list.Items {
+		if !bytes.Contains(v.Filter, []byte("Лайм")) {
+			t.Fatal("saved predicate lost its tag", string(v.Filter))
+		}
+	}
+	tags.Items = []records.TagOption{}
+	if _, err := repo.SaveTagCatalog(ctx, admin, tags); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "views", "", 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatal("exposed a stale filter", list)
+	}
+	web, err := repo.Views(ctx, admin, "Deal")
+	if err != nil || len(web.Items) != 1 || !bytes.Contains(web.Items[0].Filter, []byte("legacy_key")) {
+		t.Fatal("stored browser filter changed", web, err)
+	}
+}
 
 func TestSavedViewLifecycle(t *testing.T) {
 	ctx := t.Context()
@@ -358,13 +475,23 @@ func TestShareSavedView(t *testing.T) {
 		}
 		return v
 	}
-	source := create(sender, records.ViewSpec{Name: "Mine", Scope: records.PersonalView, Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`)})
+	source := create(sender, records.ViewSpec{
+		Name: "Mine", Scope: records.PersonalView, SmartFilter: true, ReplaceFilter: true,
+		Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`),
+	})
 	source.Name = "Edited"
 	source, err = repo.ReplaceView(ctx, sender, "Deal", source.ID, 1, source.ViewSpec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{Favorites: []string{source.ID}, DefaultID: source.ID}); err != nil {
+	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{DefaultID: source.ID}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("smart filter accepted as default tab", err)
+	}
+	tab := create(sender, records.ViewSpec{Name: "Tab", Scope: records.PersonalView})
+	if _, err := repo.ReplaceView(ctx, sender, "Deal", tab.ID, tab.Version, source.ViewSpec); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("changed the kind of a saved definition", err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{Favorites: []string{source.ID}, DefaultID: tab.ID}); err != nil {
 		t.Fatal(err)
 	}
 	share := func(p iam.Principal, v records.SavedView, to string, want error) {
@@ -414,7 +541,8 @@ func TestShareSavedView(t *testing.T) {
 		t.Fatal("unexpected recipient settings", list, err)
 	}
 	received := list.Items[0]
-	if received.ID == source.ID || received.Scope != records.PersonalView || !received.Editable || received.Version != 1 || received.Name != source.Name || string(received.Filter) != string(source.Filter) {
+	if received.ID == source.ID || received.Scope != records.PersonalView || !received.Editable || received.Version != 1 ||
+		!received.SmartFilter || !received.ReplaceFilter || received.Name != source.Name || string(received.Filter) != string(source.Filter) {
 		t.Fatal("wrong personal copy", received)
 	}
 	if err := repo.DeleteView(ctx, sender, "Deal", received.ID, received.Version); !errors.Is(err, records.ErrNotFound) {
@@ -425,7 +553,11 @@ func TestShareSavedView(t *testing.T) {
 		t.Fatal(err)
 	}
 	original, err := repo.Views(ctx, sender, "Deal")
-	if err != nil || len(original.Items) != 1 || original.Items[0].Name != source.Name || original.Items[0].Version != source.Version || original.Preferences.DefaultID != source.ID {
+	if err != nil || len(original.Items) != 2 || original.Preferences.DefaultID != tab.ID ||
+		!slices.Equal(original.Preferences.Favorites, []string{source.ID}) ||
+		!slices.ContainsFunc(original.Items, func(item records.SavedView) bool {
+			return item.ID == source.ID && item.Name == source.Name && item.Version == source.Version && item.SmartFilter
+		}) {
 		t.Fatal("original changed", original, err)
 	}
 	// A reader who lost access to a filter cannot relay it to an administrator.

@@ -100,6 +100,16 @@ func decodeView(body map[string]any) (records.ViewSpec, error) {
 	for key, value := range body {
 		switch key {
 		case "name", "scope":
+		case "smartFilter", "replaceFilter":
+			flag, ok := value.(bool)
+			if !ok {
+				return v, records.ErrInvalid
+			}
+			if key == "smartFilter" {
+				v.SmartFilter = flag
+			} else {
+				v.ReplaceFilter = flag
+			}
 		case "filter", "sort":
 			query[key] = value
 		case "columns":
@@ -117,6 +127,10 @@ func decodeView(body map[string]any) (records.ViewSpec, error) {
 		default:
 			return v, records.ErrInvalid
 		}
+	}
+	// decodeQuery erases the difference between an omitted and an empty sort.
+	if _, present := query["sort"]; present && v.SmartFilter {
+		return v, records.ErrInvalid
 	}
 	q, err := decodeQuery(query, false)
 	if err != nil {

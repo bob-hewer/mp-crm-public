@@ -70,8 +70,7 @@ const TaskCell = memo(function TaskCell(props: CellProps) {
     <Hint content={title} onlyOverflow hoverable={false} trigger={
       <Button type="button" data-record-title="" aria-description={parent ? text('taskTreeKeys') : undefined}
         aria-keyshortcuts={parent ? 'ArrowLeft ArrowRight' : undefined}
-        className={`cursor-default truncate text-start hover:text-record-link hover:underline
-          focus-visible:outline-record-selection ${parent ? 'font-semibold' : ''}`}
+        className="crm-link cursor-pointer truncate text-start focus-visible:outline-record-selection"
         onKeyDown={event => {
           if (!parent || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
           // Delegate disclosure to Scheduler so its row positions stay authoritative.

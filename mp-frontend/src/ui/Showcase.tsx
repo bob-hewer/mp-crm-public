@@ -6,9 +6,10 @@ import { textClasses } from './typography'
 
 type View = { locale: InterfaceLocale; dark: boolean }
 
-export function Showcase({ title, children }: {
+export function Showcase({ title, children, fitViewport }: {
   title: (locale: InterfaceLocale) => string
   children: (view: View) => ReactNode
+  fitViewport?: boolean
 }) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
@@ -17,7 +18,7 @@ export function Showcase({ title, children }: {
   return (
     <ControlPortalContext.Provider value={portal}>
       <main lang={locale} style={style}
-        className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
+        className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'} ${fitViewport ? 'flex h-dvh flex-col' : ''}`}>
         {/* Always-mounted portals such as Toast resolve this ref on their first layout effect. */}
         <div ref={portal} />
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">

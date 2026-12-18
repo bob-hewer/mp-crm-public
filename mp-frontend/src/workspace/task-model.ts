@@ -6,19 +6,19 @@ import { fieldVisible, type Schema } from './schema'
 
 export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export type TaskObject = 'Task' | typeof taskObjects[number]
-export const taskScopes = ['inbox', 'all', 'digest']
+export const taskScopes = ['inbox', 'all', 'mine', 'today', 'week', 'overdue']
 
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
 export const taskSections = {
-  quick: ['name', 'list', 'board', 'taskType', 'assignee', 'deadline', 'tags', 'parentTask', 'description'],
+  quick: ['name', 'list', 'board', 'stage', 'taskType', 'assignee', 'deadline', 'tags', 'parentTask', 'description'],
   complete: ['outcome'],
   reopen: [],
-  organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'assignee', 'tags', 'position'],
+  organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'stage', 'assignee', 'tags', 'position'],
   schedule,
-  move: ['list', 'board', 'parentTask', 'position'],
+  move: ['list', 'board', 'stage', 'parentTask', 'position'],
   dependencies: ['predecessors'],
-  TaskList: ['name', 'folder', 'position', 'board', 'private', 'members'],
+  TaskList: ['name', 'folder', 'position', 'private', 'members'],
   TaskFolder: ['name', 'position'],
   TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources'],
   TaskType: ['name', 'board', 'personMode', 'requireOutcome'],
@@ -40,6 +40,17 @@ export function taskName(row: RecordRow) {
   return typeof row.values.name === 'string' && row.values.name || row.id
 }
 
+export function subtaskInitial(parent: Omit<RecordRow, 'version'>, listId?: string): RecordValues {
+  const values: RecordValues = { parentTaskId: parent.id }
+  for (const field of ['list', 'board', 'stage']) {
+    if (parent.ruleStates?.[field]?.visible === false) continue
+    const key = field + 'Id'
+    const id = parent.values[key] ?? (field === 'list' ? listId : undefined)
+    if (typeof id === 'string' && (field !== 'stage' || values.boardId)) values[key] = id
+  }
+  return values
+}
+
 export function editableTaskField(schema: Schema, name: string, create: boolean) {
   const field = schema.fields[name]
   if (!field || !fieldVisible(field, create ? 'create' : 'detail')) return false
@@ -51,10 +62,11 @@ export function editableTaskField(schema: Schema, name: string, create: boolean)
 // owning field. Check the same grant at drop time and during review.
 export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGrant | undefined, attribute: string) {
   if (grant?.version !== row.version || !grant.actions.includes('update')) return false
-  const field = attribute === 'parentTaskId' ? 'parentTask' : attribute === 'assigneeId' ? 'assignee' : attribute
+  const field = attribute === 'parentTaskId' ? 'parentTask' : attribute === 'assigneeId' ? 'assignee' :
+    attribute === 'stageId' ? 'stage' : attribute
   const rules = row.ruleStates?.[field]
   if (rules?.visible === false || rules?.editable === false || !editableTaskField(schema, field, false)) return false
-  if (field === 'parentTask' || field === 'predecessors') return grant.actions.includes('relate')
+  if (field === 'parentTask' || field === 'predecessors' || field === 'stage') return grant.actions.includes('relate')
   if (field === 'assignee') return grant.actions.includes('relate') || grant.actions.includes('assign')
   return true
 }

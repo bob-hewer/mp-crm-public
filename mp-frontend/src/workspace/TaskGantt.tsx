@@ -9,6 +9,7 @@ import { GanttView } from '../ui/calendar/GanttView'
 import { timelineScale } from '../ui/calendar/timeline-scale'
 import { TimelineNavigation } from '../ui/calendar/useTimelineViewport'
 import { useCalendarLabels } from '../ui/calendar/calendar-labels'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { resourcePage, type Interval } from './calendar-model'
 import { calendarAnchor, useCalendarDates, usePlanningLabels } from './planning-labels'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
@@ -136,7 +137,7 @@ export function TaskGantt(props: Props) {
         disabled={bookings.isFetching} onClick={() => void bookings.fetchNextPage()} />}
       {combined && <span role="status">{text('visibleOccupancy')}</span>}
       {lanes.entries.length > data.reservations.length && <span>{planning('unseen')}</span>}
-      {(busy || bookings.isFetching || resources.isFetching) && <span role="status">{t('loading')}</span>}
+      {(busy || bookings.isFetching || resources.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
       <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
         disabled={busy} onClick={refresh} />
     </div>

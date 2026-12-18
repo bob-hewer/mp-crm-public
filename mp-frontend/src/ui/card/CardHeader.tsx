@@ -16,7 +16,7 @@ import type { ScheduleValue } from './schedule'
 export type TaskHeaderData = {
   recordKey: string | number
   pending?: boolean
-  completion?: { checked: boolean; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
+  completion?: { checked: boolean; indicator?: 'cross'; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
   schedule?: Omit<ScheduleProps, 'dark' | 'locale' | 'compact' | 'columnWidth'>
   priority?: ReactNode
 }
@@ -26,13 +26,12 @@ export type CardHeaderProps = {
   locale: InterfaceLocale
   t: FrameLabels
   dark: boolean
-  expanded: boolean
   pending?: boolean
-  expand?: () => void
+  disableZoom?: boolean
   previous?: () => void
   next?: () => void
   close?: () => void
-  zoomLabel?: string
+  zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
 } & ({
   actions: ReactNode
@@ -68,12 +67,13 @@ export function CardHeader(props: CardHeaderProps) {
   const timing = task && (task.schedule || completion || task.priority) ? (compact: boolean) => (
     <div data-card-timing="" className={`flex min-w-0 items-center gap-1 ${compact ? 'order-last w-full' : 'flex-1'}`}
       style={{ marginBottom: layout.scheduleBelow || compact ? layout.gap : undefined }}>
-      {completion && <>
-        <div className={`w-control-sm shrink-0 ${pendingStyle}`}>
-          <CheckboxControl {...completion} label={completion.label ?? t('completeRecord')} appearance={{ ...appearance, variant: 'none' }}>{false}</CheckboxControl>
+      {completion && <div className="flex shrink-0 items-center"
+        style={{ gap: layout.scheduleBelow || compact ? 0 : layout.buttonGap }}>
+        <div className={`flex w-control-sm justify-center ${pendingStyle}`}>
+          <CheckboxControl {...completion} checkedTone={completion.indicator ? 'neutral' : undefined} label={completion.label ?? t('completeRecord')} appearance={{ ...appearance, variant: 'none' }}>{false}</CheckboxControl>
         </div>
         <span aria-hidden data-card-divider="" className="h-icon-sm w-px shrink-0 bg-divider" />
-      </>}
+      </div>}
       <div className={`min-w-0 flex-1 ${availability?.interval || availability?.deadline ? pendingStyle : ''}`}>
         {task.schedule && <CardSchedule key={task.recordKey} locale={locale} dark={dark} {...task.schedule}
           compact={compact} columnWidth={layout.scheduleColumnWidth} />}

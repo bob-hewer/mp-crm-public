@@ -7,6 +7,7 @@ import { CrmField } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { NumberControl } from '../ui/ValueControls'
 import { RecordTable } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import {
   groups, handler, queues, run, schedules, states, statistics, useJobData, useJobObjects, useRefreshJobs,
@@ -113,7 +114,7 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
         { id: 'job', header: op('id'), cell: ({ row }) => row.original.jobId
           ? <span className="font-mono text-xs">{row.original.jobId}</span> : op('queueFree') },
       ]} />}
-    {busy && <p role="status">{t('loading')}</p>}
+    {busy && <ShellLoading>{t('loading')}</ShellLoading>}
     {canManage && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}
     {canManage && selected && <OperationDialog dark={dark} title={op('newQueue')} pending={create.isPending}
       close={() => chooseGroup(undefined)}>
@@ -173,7 +174,7 @@ export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsPro
     </div>
     {canRead && error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {!canRead ? <p className="text-sm text-muted">{op('noScheduleRead')}</p> :
-      list.isPending ? <p role="status">{t('loading')}</p> : list.isSuccess &&
+      list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : list.isSuccess &&
       <RecordTable data={list.data} rowId={row => row.id} label={op('schedules')} emptyLabel={op('noSchedules')} columns={[
         { id: 'handler', header: op('handler'), cell: ({ row }) =>
           <>{handler(row.original.kind, op)}<p className="font-mono text-xs">{row.original.group} · {row.original.id}</p></> },
@@ -232,7 +233,7 @@ export function ExportEditor({ dark, csrfToken, existing, manual, close }: Dialo
   return <OperationDialog dark={dark} title={title} close={close} pending={save.isPending}>
     {save.data ? <Alert dark={dark} tone="success" title={op('scheduled')} description={save.data} /> :
       objects.isError ? <Alert dark={dark} tone="error" title={problem(objects.error)} /> :
-      objects.isPending ? <p role="status">{t('loading')}</p> : !objects.data.length ? <p>{t('denied')}</p> :
+      objects.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !objects.data.length ? <p>{t('denied')}</p> :
       <div className="grid min-w-0 gap-3" inert={save.isPending}>
         {existing && <Alert dark={dark} tone="warning" title={op('replaceHelp')} />}
         {!manual && <TimingFields dark={dark} value={settings} change={set} />}

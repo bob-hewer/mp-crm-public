@@ -125,7 +125,7 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 		return "TRUE", nil
 	}
 	plan.usesClock = plan.usesClock || root.UsesClock()
-	compiler := filterCompiler{tx: t, object: object, plan: plan, args: &plan.args, joins: make(map[string]pathSource)}
+	compiler := filterCompiler{tx: t, tagNames: t.actor.KeyID != "", object: object, plan: plan, args: &plan.args, joins: make(map[string]pathSource)}
 	stmt, err := compiler.node(root)
 	if err == nil && plan.source != nil && compiler.inputs == nil {
 		return "", records.ErrInvalid
@@ -136,6 +136,7 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 const maxQueryJoins = expressions.MaxQueryJoins
 
 type filterCompiler struct {
+	tagNames    bool // Only caller-authored v1 filters have label literals.
 	tx          *recordTx
 	object      string
 	plan        *selection
@@ -348,6 +349,8 @@ func comparisonSQL(op string, left, right operand) string {
 	switch op {
 	case "contains":
 		return "COALESCE(strpos(" + lowerQueryText(a) + "," + lowerQueryText(b) + ") > 0,FALSE)"
+	case "endsWith":
+		return "COALESCE(starts_with(reverse(" + lowerQueryText(a) + "),reverse(" + lowerQueryText(b) + ")),FALSE)"
 	case "startsWith":
 		return "COALESCE(starts_with(" + lowerQueryText(a) + "," + lowerQueryText(b) + "),FALSE)"
 	}

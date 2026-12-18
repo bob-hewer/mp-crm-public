@@ -8,6 +8,26 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+func TestTransitionKeepsDeletedObjectKeysReserved(t *testing.T) {
+	receipt := func(doc string) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, doc).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	deleted := receipt(`{"settings":{"deleted":true}}`)
+	for _, previous := range [][]byte{receipt(`{}`), receipt(`{"settings":{"archived":true}}`)} {
+		if err := CheckTransition(previous, deleted); err != nil {
+			t.Fatalf("logical deletion requires no storage migration: %v", err)
+		}
+		if issue, ok := metadata.ObjectChangeIssue(CheckTransition(deleted, previous)); !ok || issue.Object != "Payment" || issue.Code != "reserved_name" {
+			t.Fatalf("restored a deleted object: %v", issue)
+		}
+	}
+}
+
 func TestTransitionRejectsNewerAndReinterpretedDefinitions(t *testing.T) {
 	c := loadCatalog(t, "")
 	base, err := json.Marshal(c.Definitions())
@@ -46,6 +66,8 @@ func TestMigrationRequiredIdentifiesAffectedProperty(t *testing.T) {
 	for _, tc := range []struct{ before, after, field, path string }{
 		{amount, `{"fields":{"amount":{"type":"decimal"}}}`, "amount", "/fields/amount/type"},
 		{amount, `{}`, "amount", "/fields/amount"},
+		{amount, `{"settings":{"color":"emerald"},"fields":{"amount":{"type":"decimal"}}}`, "amount", "/fields/amount/type"},
+		{`{}`, `{"settings":{"color":"red","implicitName":true}}`, "", "/settings/implicitName"},
 		{`{"settings":{"legacy/key~name":1}}`, `{}`, "", "/settings/legacy~1key~0name"},
 		{`{"fields":{"stage":{"type":"enum","settings":{"options":["a","b"]}}}}`, `{"fields":{"stage":{"type":"enum","settings":{"options":["a"]}}}}`, "stage", "/fields/stage/settings/options"},
 		{`{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User","Payment"]}}}`, `{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User"]}}}`, "item", "/relations/item/targets"},
@@ -58,6 +80,47 @@ func TestMigrationRequiredIdentifiesAffectedProperty(t *testing.T) {
 				t.Fatalf("issue %+v, error %v", issue, err)
 			}
 		})
+	}
+}
+
+func TestExistingObjectSettingsChangeWithoutRewritingValues(t *testing.T) {
+	receipt := func(settings string) []byte {
+		t.Helper()
+		object := `{"settings":` + settings + `,"fields":{
+			"stage":{"type":"enum","settings":{"options":["a","b"]}},
+			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + metadata.FieldCatalogID("Task", "priority") + `"}}},
+			"from":{"type":"datetime"},"until":{"type":"datetime"},"due":{"type":"date"},
+			"seconds":{"type":"duration"},"allDay":{"type":"boolean"}
+		}}`
+		data, err := json.Marshal(loadCatalog(t, object).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	initial := receipt(`{}`)
+	for _, tc := range []struct{ name, settings string }{
+		{"appearance", `{"color":"#12Ab4C","icon":"shopping-cart","label":"Payment","pluralLabel":"Payments",
+			"description":"Customer payments","showNavigation":false,"translations":{"ru":{"label":"Платёж"}}}`},
+		{"priority and history", `{"priorityEnabled":true,"priorityField":"rank","historyEnabled":false}`},
+		{"board", `{"kanbanEnabled":true,"kanbanField":"stage","kanbanColorColumns":true,
+			"kanbanCreateInOptions":["a"],"kanbanTotalField":"stage","kanbanTotalOperation":"count"}`},
+		{"calendar and tasks", `{"calendarEnabled":true,"tasksEnabled":true,"bookingEnabled":true,
+			"scheduleStartField":"from","scheduleEndField":"until","scheduleDurationField":"seconds",
+			"scheduleAllDayField":"allDay","taskDeadlineField":"due"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configured := receipt(tc.settings)
+			if err := CheckTransition(initial, configured); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckTransition(configured, initial); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if err := CheckTransition(receipt(`{"color":"#12Ab4C"}`), receipt(`{"color":"emerald"}`)); err != nil {
+		t.Fatal(err)
 	}
 }
 

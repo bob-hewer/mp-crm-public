@@ -6,10 +6,11 @@ import type { FieldControl } from '../ui/CrmField'
 import { optionKey, optionLabel } from '../ui/catalog-model'
 import { Alert } from '../ui/feedback/Feedback'
 import { useInputLabels } from './input-labels'
+import { catalogWrite } from './catalog-updates'
 import type { RecordInputProps } from './RecordInput'
 import { RecordScalar } from './RecordScalar'
 import { quiet, useSubject } from './runtime'
-import type { FieldInfo, Schema } from './schema'
+import { catalogOf, type Schema } from './schema'
 
 const key = z.string().regex(optionKey)
 const created = z.object({
@@ -20,12 +21,6 @@ const created = z.object({
     id: z.string().optional(), order: z.int().optional(), description: z.string().optional(),
   })])).max(1000),
 })
-
-function catalogOf(field: FieldInfo) {
-  const source = field.settings?.optionSource
-  if (source && typeof source === 'object' && !Array.isArray(source) && source.kind === 'catalog' &&
-    typeof source.catalogId === 'string') return source.catalogId
-}
 
 export function writableCatalog({ mode, revision, publishing, field, row, name, allowAdd }: RecordInputProps) {
   // Only cards have a real record or server draft. The quick task dialog
@@ -43,7 +38,7 @@ export function RecordInputOptions(props: RecordInputProps & { control: FieldCon
   const [accepted, setAccepted] = useState<{ previous: unknown; result: z.infer<typeof created> }>()
   const schemas = { queryKey: ['crm', 'schema', subject] }
   const create = useMutation({
-    ...quiet, scope: { id: catalogId },
+    ...quiet, mutationKey: catalogWrite('options'), scope: { id: catalogId },
     onMutate: () => publishing?.(true),
     onSettled: () => publishing?.(false),
     mutationFn: async ({ label }: { label: string; select: (key: string) => void }) => {

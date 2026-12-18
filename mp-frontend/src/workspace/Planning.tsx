@@ -10,6 +10,7 @@ import { CrmField } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { ShellCalendar, type CalendarSetup } from '../ui/shell/ShellCalendar'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingDialog } from './BookingDialog'
 import { usePlanningResources, type ResourceScope } from './usePlanningResources'
 import { categoryOf, resourceName } from './useResourceSections'
@@ -118,7 +119,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
     </div>}
     {notice && <Alert tone={notice === 'missing' ? 'warning' : 'success'} title={t(notice)} dark={dark} />}
     {events.length < items.length && <Alert tone="warning" title={t('unseen')} dark={dark} />}
-    {loading ? <p role="status">{t('loading')}</p> : !valid
+    {loading ? <ShellLoading>{t('loading')}</ShellLoading> : !valid
       ? <p role="status">{t(ids.length > 100 ? 'limit' : byId.size ? 'choose' : 'none')}</p>
       : <ShellCalendar key={view.initialView} today={today} context={context} records={events}
           setup={{ ...view, initialView, options: { ...view.options, ...rangeOptions, timeZone,

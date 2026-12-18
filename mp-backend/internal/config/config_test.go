@@ -14,13 +14,32 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Chdir(t.TempDir())
+}
+
+func TestWorkflowHTTPOrigins(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "fixture.env", credentials)
+	if cfg, err := Load("fixture.env"); err != nil || len(cfg.WorkflowHTTPOrigins) != 0 {
+		t.Fatal("default direct access", err)
+	}
+	t.Setenv("WORKFLOW_HTTP_ORIGINS", "https://api.example.org, https://cloud.example.org")
+	cfg, err := Load("fixture.env")
+	if err != nil || len(cfg.WorkflowHTTPOrigins) != 2 || !cfg.WorkflowHTTPOrigins.Allows("https://api.example.org", "https://api.example.org/records") || cfg.WorkflowHTTPOrigins.Allows("https://api.example.org", "https://cloud.example.org/records") {
+		t.Fatal("origin selection", err)
+	}
+	for _, bad := range []string{"http://api.example.org", "https://localhost", "https://api.example.org/records", "https://api.example.org?query", "https://host@api.example.org", "https://api.example.org:8443", "https://127.0.0.1"} {
+		t.Setenv("WORKFLOW_HTTP_ORIGINS", bad)
+		if _, err := Load("fixture.env"); err == nil {
+			t.Error("accepted invalid origin", bad)
+		}
+	}
 }
 
 func writeFile(t *testing.T, path, contents string) {

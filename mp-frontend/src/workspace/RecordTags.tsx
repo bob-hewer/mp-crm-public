@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useContext } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError, type RecordProjection } from '../records'
 import type { FieldControl } from '../ui/CrmField'
-import { optionLabel } from '../ui/catalog-model'
+import { tagLabel, type CatalogOption } from '../ui/catalog-model'
 import { CardTags } from '../ui/card/CardTags'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
 import { useFieldDraft, useFieldSession } from '../ui/field-edit'
@@ -13,7 +14,9 @@ import { useInputLabels } from './input-labels'
 import type { RecordInputProps } from './RecordInput'
 import { quiet, useSubject } from './runtime'
 import { options } from './schema'
-import { storeTagCatalog, tagCatalog, tagCatalogKey, useTagCatalog, type TagCatalog } from './tag-catalog'
+import { catalogWrite } from './catalog-updates'
+import { saveTagCatalog, storeTagCatalog, tagCatalog, tagCatalogKey, TagCatalogAdmin, useTagCatalog, type TagCatalog } from './tag-catalog'
+import { useTagSearch } from './WorkspaceSearch'
 
 const created = tagCatalog.extend({ key: z.string().min(1) })
 
@@ -25,6 +28,8 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
   const client = useQueryClient()
   const subject = useSubject()
   const catalog = useTagCatalog()
+  const search = useTagSearch()
+  const admin = useContext(TagCatalogAdmin)
   const session = useFieldSession()
   const allowed = row.ruleStates?.[name]?.optionKeys
   const read = (item: RecordProjection) => {
@@ -50,7 +55,7 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
     } } : undefined,
   })
   const create = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('tags'),
     onMutate: () => publishing?.(true),
     onSettled: () => publishing?.(false),
     mutationFn: async (label: string) => {
@@ -60,6 +65,26 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
       await storeTagCatalog(client, subject, result)
       if (!current()?.some(item => item.key === result.key && item.active)) throw new RecordRequestError(409)
       return result.key
+    },
+  })
+  const edit = useMutation({
+    ...quiet, mutationKey: catalogWrite('tags'), scope: { id: 'tag-catalog' },
+    mutationFn: async ({ id, patch }: { id: string; patch: { name: string } | { color: string } }) => {
+      // Serialize quick edits against the last accepted version. Never replace
+      // the catalog from the translated, active-only choices of this field.
+      const source = client.getQueryData<TagCatalog>(tagCatalogKey(subject))
+      if (!source?.items.some(item => item.key === id)) throw new RecordRequestError(409)
+      const items = source.items.map(item => {
+        if (item.key !== id) return item
+        if ('color' in patch) return { ...item, color: patch.color }
+        return { ...item, label: patch.name, labels: { ...item.labels, [locale]: patch.name } }
+      })
+      const next = await saveTagCatalog(csrfToken, source.version, items)
+      await storeTagCatalog(client, subject, next)
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
+    onError: error => {
+      if (error instanceof RecordRequestError && error.status === 409) void catalog.refetch()
     },
   })
   function add(label: string) {
@@ -73,16 +98,21 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
       session?.finish(true)
     } })
   }
-  const choices = catalog.data?.items ?? options(field)
+  const choices: CatalogOption[] = catalog.data?.items ?? options(field)
   const available = new Set(choices.map(item => item.key))
   const canCreate = !allowed && field.settings?.allowCustomOptions !== false &&
     (mode === 'saved' || mode === 'admin' || mode === 'create' && revision !== undefined)
   return <>
-    <div className="contents" inert={create.isPending}>
+    <div className="contents" inert={create.isPending || editable && catalog.isPending}>
       <CardTags compact={compact} control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
-        options={choices.map(item => ({ id: item.key, name: optionLabel(item, locale), color: item.color, icon: item.icon,
+        onTagClick={search && (id => {
+          const item = choices.find(item => item.key === id)
+          if (item) search(id, tagLabel(item, locale))
+        })}
+        onTagEdit={admin && catalog.isSuccess ? (id, patch) => edit.mutate({ id, patch }) : undefined}
+        options={choices.map(item => ({ id: item.key, name: item.label, labels: item.labels, color: item.color, icon: item.icon,
           active: item.active && (!allowed || allowed.includes(item.key)) }))}
-        readOnly={!editable || !catalog.isSuccess} onCreate={canCreate ? add : undefined}
+        readOnly={!editable || catalog.isError} onCreate={canCreate ? add : undefined}
         onChange={next => {
           create.reset()
           change(next)
@@ -91,6 +121,8 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
         }} />
     </div>
     {catalog.isError && <Alert tone="error" dark={dark} title={labels('tagLoadError')} />}
+    {edit.isError && <Alert tone="error" dark={dark} title={labels(edit.error instanceof RecordRequestError &&
+      edit.error.status === 409 ? 'tagConflict' : 'tagEditError')} dismiss={{ label: t('close'), onClick: edit.reset }} />}
     {create.isError && <Alert tone="error" dark={dark} title={labels('tagCreateError')}
       dismiss={{ label: t('close'), onClick: create.reset }} />}
   </>

@@ -197,9 +197,20 @@ func jobQuery(r *http.Request, allowed ...string) (url.Values, error) {
 	}
 	return q, nil
 }
-func jobNumber(q url.Values, key string, def, min, max int64) (int64, error) {
+func jobNumber(q url.Values, key string, def, min, max int) (int, error) {
 	if !q.Has(key) {
 		return def, nil
+	}
+	n, err := strconv.Atoi(q.Get(key))
+	if err != nil || n < min || n > max {
+		return 0, jobs.ErrInvalid
+	}
+	return n, nil
+}
+
+func jobCursor(q url.Values, key string, min, max int64) (int64, error) {
+	if !q.Has(key) {
+		return 0, nil
 	}
 	n, err := strconv.ParseInt(q.Get(key), 10, 64)
 	if err != nil || n < min || n > max {
@@ -221,5 +232,5 @@ func jobPagination(q url.Values) (limit, offset int, err error) {
 		return 0, 0, err
 	}
 	o, err := jobNumber(q, "offset", 0, 0, 1_000_000)
-	return int(l), int(o), err
+	return l, o, err
 }

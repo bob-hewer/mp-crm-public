@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { RecordCard } from './CardFrame'
+import { useCardSize } from './card-columns'
 import { ButtonControl } from '../ActionControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import type { RichTextValue } from '../RichTextControl'
@@ -8,9 +9,10 @@ import { ControlPortalContext } from '../control-portal'
 import { MessageDialog } from '../feedback/Feedback'
 import { FieldSet } from '../field-presentation'
 import { usePreviewTheme } from '../preview-theme'
-import { assignSelf, CardPreviewBody, cardPeople, initialBody, type CardBodyValue } from './CardPreviewBody'
+import { assignSelf, CardPreviewBody, cardPeople, initialBody, initialPreviewTabs, type CardBodyValue, type PreviewTabs } from './CardPreviewBody'
 import { useCommentDraft, type CardComment } from './CardComments'
-import { CardEditor, CardStages, CardTitle, type Stage } from './CardFields'
+import { CardEditor, CardTitle } from './CardFields'
+import { StageSample, type Stage } from './StageSample'
 import { CardHeader } from './CardHeader'
 import { CardPriority, type Priority } from './CardPriority'
 import { CardSettings } from './CardSettings'
@@ -55,18 +57,21 @@ function examples(t: CardLabels) {
   })
 }
 
-export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled = false }: {
-  modal?: boolean; initialIndex?: 0 | 1 | 2; priorityEnabled?: boolean
+export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled = false, showStages = false }: {
+  modal?: boolean; initialIndex?: 0 | 1 | 2; priorityEnabled?: boolean; showStages?: boolean
 }) {
   const [locale, setLocale] = useState<InterfaceLocale>('ru')
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
   const t = useCardLabels(locale)
   const portal = useRef<HTMLDivElement>(null)
-  const [layout, setLayout] = useState({ ...initialCardLayout, modal })
+  const [layout, setLayout] = useState({ ...initialCardLayout, modal, showStages })
+  const [savedTabs, saveTabs] = useState(initialPreviewTabs)
+  const [tabDraft, editTabs] = useState<PreviewTabs>()
   const [settings, toggleSettings] = useState(() => !modal && matchMedia('(min-width: 1090px)').matches)
   const [open, setOpen] = useState(true)
-  const [expanded, setExpanded] = useState(false)
+  const [defaultExpanded, setDefaultExpanded] = useState(false)
+  const size = useCardSize()
   const [rows, setRows] = useState(() => examples(t))
   const [index, setIndex] = useState<number>(initialIndex)
   const [extraTags, addTags] = useState<CardTag[]>([])
@@ -96,7 +101,11 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
     setNotice(t(save ? 'savedRecord' : 'discardedRecord'))
   }
   function change(next: CardLayout) {
-    if (layout.modal !== next.modal || next.width !== layout.width || next === initialCardLayout) setExpanded(false)
+    if (layout.modal !== next.modal || next.width !== layout.width || next === initialCardLayout) size.select(1)
+    if (next === initialCardLayout) {
+      saveTabs(initialPreviewTabs)
+      editTabs(undefined)
+    }
     setLayout(next)
   }
   function leave(next: number | 'close') {
@@ -154,17 +163,19 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
           completion={task ? { checked: draft.complete, onCheckedChange: complete => edit({ complete }) } : undefined}
           previous={index > 0 ? () => move(index - 1) : undefined}
           next={index < rows.length - 1 ? () => move(index + 1) : undefined}
-          expanded={expanded} expand={() => setExpanded(!expanded)} close={close}
+          close={close}
           favorite={favorite} toggleFavorite={favorite => update(item => ({ ...item, favorite }))}
           schedule={draft.schedule} setSchedule={schedule => edit({ schedule })}
-          dirty={dirty} save={() => finish(true)} cancel={() => finish(false)}
+          dirty={!!tabDraft || dirty} save={tabDraft ? () => { saveTabs(tabDraft); editTabs(undefined) } : () => finish(true)}
+          cancel={tabDraft ? () => editTabs(undefined) : () => finish(false)}
           assign={() => edit({ body: assignSelf(draft.body) })} />
-        <CardTitle key={index} {...context} value={draft.title ?? title}
-          onChange={next => edit({ title: next === title ? undefined : next })}
-          priority={!layout.priorityInHeader && priority} />
         <CardPreviewBody key={samples[index]} tasks={tasks} graph={graph} layout={layout} locale={locale} dark={dark} task={task}
+          titleSlot={<CardTitle {...context} value={draft.title ?? title}
+            onChange={next => edit({ title: next === title ? undefined : next })}
+            priority={!layout.priorityInHeader && priority} />}
+          tabLayout={{ value: tabDraft ?? savedTabs, editing: !!tabDraft, change: editTabs }}
           discussion={{ messages: row.comments, composer }} value={draft.body} onChange={body => edit({ body })}
-          stages={layout.showStages && <CardStages dark={dark} t={t} value={draft.stage} onChange={stage => edit({ stage })} />}
+          stages={layout.showStages && <StageSample dark={dark} locale={locale} value={draft.stage} onChange={stage => edit({ stage })} />}
           tags={layout.showTags ? control => <CardTags control={control} locale={locale} dark={dark} value={draft.tags} onCreate={createTag}
             options={[...tags.map(id => ({ id, name: t(id) })), ...extraTags]} onChange={tags => edit({ tags })} /> : null}
           editor={layout.showEditor && <CardEditor {...context} value={draft.description ?? description}
@@ -195,10 +206,10 @@ export function CardPreview({ modal = false, initialIndex = 0, priorityEnabled =
         {!open ? (
           <div className="grid h-full place-items-center">
             <ButtonControl label={t('openCard')} appearance={{ ...defaultAppearance, dark, variant: 'solid' }}
-              onClick={() => setOpen(true)} />
+              onClick={() => { size.select(defaultExpanded ? size.last ?? 3 : 1); setOpen(true) }} />
           </div>
-        ) : <RecordCard label={t('card')} resizeLabel={t('resizeCard')} layout={layout} expanded={expanded}
-          onResize={width => change({ ...layout, width })} close={close} settings={settings ? 'open' : 'closed'} controls={controls}>
+        ) : <RecordCard label={t('card')} resizeLabel={t('resizeCard')} layout={layout} size={size}
+          defaultSize={{ expanded: defaultExpanded, change: setDefaultExpanded }} close={close} settings={settings ? 'open' : 'closed'} controls={controls}>
           {contents}
         </RecordCard>}
       </main>

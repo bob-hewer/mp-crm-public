@@ -3,7 +3,7 @@ import {
 } from '@mp-crm/fullcalendar-gantt'
 import { expect, it } from 'vitest'
 import { gridBlend, gridInterval, gridMarks } from './timeline-grid'
-import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
+import { presetFor, shiftViewport, timelineOverscan, timelineScale } from './timeline-scale'
 
 const halfHour = { years: 0, months: 0, days: 0, milliseconds: 1800000 }
 const at = (hour: number) => new Date(2026, 11, 14, hour)
@@ -142,6 +142,18 @@ it('keeps all zoom presets available and resists flickering around grid threshol
   expect(timelineScale(2, 'Day').step).toBe('Hour')
   expect(timelineScale(0.5).count).toBe(24)
   expect(timelineScale(1e6).count).toBe(5)
+})
+
+it('reserves only the missing hours for a centred zoom to the day grid in linked panes', () => {
+  for (const hours of [24, 27, 30, 36, 48, 53]) {
+    const scale = timelineScale(hours / 24)
+    const extra = timelineOverscan(scale, true)
+    const normal = timelineOverscan(scale, false)
+    expect(extra).toBeGreaterThanOrEqual(normal)
+    // Cover the transition at 54 hours, including a partial slot at either edge.
+    expect(hours + 2 * extra).toBeGreaterThanOrEqual(56)
+    if (extra > normal) expect(hours + 2 * extra).toBeLessThan(58)
+  }
 })
 
 it('counts visible intervals with hysteresis and keeps months in a multi-year view', () => {

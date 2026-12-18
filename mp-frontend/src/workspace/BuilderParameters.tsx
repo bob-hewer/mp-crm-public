@@ -13,6 +13,7 @@ import {
 export type FieldParameters = {
   dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
+  backgroundControl?: ReactNode
   optionValues?: Settings[string][]
   object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean; required?: boolean
 }
@@ -22,7 +23,7 @@ export function declaredMembers(field: FieldSummary, key: string) {
 }
 
 const defaultTypes = new Set(['short_text', 'long_text', 'rich_text', 'email', 'phone', 'url', 'boolean', 'integer',
-  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array'])
+  'decimal', 'currency', 'duration', 'date', 'datetime', 'enum', 'multi_enum', 'multi_email', 'multi_phone', 'multi_url', 'string_array', 'checklist'])
 
 function exactInteger(value: string) {
   const num = Number(value)

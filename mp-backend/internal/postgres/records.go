@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
@@ -132,16 +133,18 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
-	workflowHTTP workflows.Transport
-	draftExpiry  func(context.Context, string, records.Ref) (time.Time, error)
-	publishRoles func(context.Context) error
-	rules        records.GraphRules
-	transaction  *recordTx
-	pool         *pgxpool.Pool
-	snapshot     func() *metadata.Catalog
-	models       *atomic.Pointer[recordModel]
+	workflowHTTP     workflows.Transport
+	workflowRequests integrations.WorkflowRequests
+	draftExpiry      func(context.Context, string, records.Ref) (time.Time, error)
+	publishRoles     func(context.Context) error
+	rules            records.GraphRules
+	transaction      *recordTx
+	pool             *pgxpool.Pool
+	snapshot         func() *metadata.Catalog
+	models           *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	workflow      *recordModel
 	editorFields  map[string]map[string][]metadata.Attribute
 	editorRules   map[string]map[string]expressions.FieldRules
 	pipelines     map[string]*pipelines.Model
@@ -216,7 +219,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 			rules[object][rule.Field] = rule
 		}
 	}
-	return &recordModel{editorFields: attrs, editorRules: rules, dynamic: plan, ruleError: err, pipelines: models,
+	model := &recordModel{editorFields: attrs, editorRules: rules, dynamic: plan, ruleError: err, pipelines: models,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
 		generators:    generatorPlan(c),
@@ -225,6 +228,8 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 		projector:     records.NewProjector(c),
 		decoder:       records.NewCommandDecoder(c),
 	}
+	model.prepareWorkflowFields()
+	return model
 }
 
 // PrepareRecordModel runs under the catalog publisher's activation lock,
@@ -471,8 +476,14 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		var err error
 		ref := records.Ref{Object: object, ID: id}
 		row, err = t.readWithImages(ref, true, images)
-		if err != nil || len(relatedFields) == 0 {
+		if err != nil {
 			return err
+		}
+		if err := t.externalServiceValues(object, row); err != nil {
+			return err
+		}
+		if len(relatedFields) == 0 {
+			return t.exposeTagNames(object, row)
 		}
 		plan, err := t.displayPlan(object, relatedFields)
 		if err != nil {
@@ -483,7 +494,7 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 			return err
 		}
 		row = rows[0]
-		return nil
+		return t.exposeTagNames(object, row)
 	})
 	if err != nil {
 		return records.Row{}, err
@@ -498,7 +509,10 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
 		out, err = t.projectSelection(object, nil, options, false, false)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, out...)
 	})
 	if err != nil {
 		return nil, err

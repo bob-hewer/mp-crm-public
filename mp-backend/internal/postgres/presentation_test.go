@@ -515,6 +515,8 @@ func TestPresentationCalendar(t *testing.T) {
 	r, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Visit.json":   {Data: []byte(`{"fields":{"starts":{"type":"datetime"},"ends":{"type":"datetime"},"color":{"type":"short_text"}}}`)},
 		"definition/objects/Holiday.json": {Data: []byte(`{"fields":{"starts":{"type":"date"},"ends":{"type":"date"}}}`)},
+		"definition/objects/Leave.json": {Data: []byte(`{"fields":{"starts":{"type":"date"},"ends":{"type":"date"}},
+			"settings":{"scheduleStartField":"starts","scheduleEndField":"ends"}}`)},
 	})
 	add := func(object, start, end string) records.Row {
 		t.Helper()
@@ -572,6 +574,28 @@ func TestPresentationCalendar(t *testing.T) {
 	move = `{"object":"Holiday","id":"` + holiday.ID + `","version":1,"startField":"starts","start":"2026-03-09","endField":"ends","end":"2026-03-10"}`
 	row = viewMove(t, r, p, "calendar", move, "day", nil)
 	if row.Values["starts"] != "2026-03-09" || row.Values["ends"] != "2026-03-10" {
+		t.Fatal(row)
+	}
+
+	// Mapped civil end dates include the final day. Check overlap before
+	// paging and the move API's conversion of an exclusive one-day range.
+	lastDay := add("Leave", "2026-03-07", "2026-03-08")
+	oneDay := add("Leave", "2026-03-08", "2026-03-08")
+	add("Leave", "2026-03-09", "2026-03-09")
+	cal.Sources = []presentation.Source{{Object: "Leave", StartField: "starts", EndField: "ends",
+		Query: records.Query{Limit: 1, IncludeTotal: true}}}
+	page, err = r.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != lastDay.ID || page.Sources[0].Total == nil || *page.Sources[0].Total != 2 || page.Sources[0].NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = page.Sources[0].NextCursor
+	page, err = r.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != oneDay.ID || page.Items[0].Row.Values["ends"] != "2026-03-08" {
+		t.Fatal(page, err)
+	}
+	move = `{"object":"Leave","id":"` + oneDay.ID + `","version":1,"startField":"starts","start":"2026-03-09","endField":"ends","end":"2026-03-10"}`
+	row = viewMove(t, r, p, "calendar", move, "inclusive", nil)
+	if row.Values["starts"] != "2026-03-09" || row.Values["ends"] != "2026-03-09" {
 		t.Fatal(row)
 	}
 }
@@ -757,16 +781,27 @@ func TestPresentationPermissions(t *testing.T) {
 func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
-		"definition/objects/Company.json": {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
+		"definition/objects/Company.json": {Data: []byte(`{"fields":{
+			"limit":{"type":"integer"},"purchases":{"type":"relation_many"},
+			"activeCount":{"type":"rollup","settings":{"calculation":{"path":"purchases","aggregate":"count",
+				"filter":{"field":"product.active","op":"eq","value":true}}}}
+		},"relations":{"purchases":{"targets":["Purchase"],"inverseOf":"customer"}}}`)},
+		"definition/objects/Product.json": {Data: []byte(`{"fields":{"active":{"type":"boolean"}}}`)},
 		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
-			"day":{"type":"date"},"customer":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
+			"day":{"type":"date"},"customer":{"type":"relation"},"product":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
 			"customerLimit":{"type":"lookup","settings":{"calculation":{"path":"customer.limit","mode":"sync"}}},
 			"doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{customerLimit} * 2"}}},
 			"captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.limit","mode":"copy_once"}}}
-		},"relations":{"customer":{"targets":["Company"]}}}`)},
+		},"relations":{"customer":{"targets":["Company"]},"product":{"targets":["Product"]}}}`)},
 	})
 	customer := fCreate(t, repo, admin, "Company", map[string]any{"name": "Supplier", "limit": 2})
-	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "phase": "new"})
+	product := fCreate(t, repo, admin, "Product", map[string]any{"name": "Item", "active": false})
+	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "productId": product.ID, "phase": "new"})
+	// Creating the purchase also changes the customer's inverse relation.
+	customer, err := repo.Get(ctx, admin, "Company", customer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader, role := costActor(t, repo, admin)
 	grant := records.RoleGrant{RoleID: role, Action: "read", Scope: "all"}
 	publish := func(object string, g records.RoleGrant) {
@@ -777,6 +812,7 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	}
 	publish("Company", grant)
 	publish("Purchase", grant)
+	publish("Product", grant)
 	metric := presentation.Dataset{Kind: "metric", Object: "Purchase", Measures: []presentation.Measure{{Op: "sum", Field: "customerLimit"}}}
 	read := func(d presentation.Dataset, want ...string) presentation.DatasetPage {
 		t.Helper()
@@ -836,9 +872,44 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 		t.Fatal("calendar projection input", calendar, err)
 	}
 
+	// A display path alone brings its target into scope. The traversal
+	// field must stay out of the selected record's local values.
+	rows.Query = records.Query{Fields: []string{}, RelatedFields: []string{"customer.name", "customer.limit"}}
+	got = read(rows, "Company", "Purchase").Records.Items[0]
+	if len(got.Values) != 0 || got.RelatedValues["customer.name"] != "Supplier" || got.RelatedValues["customer.limit"] == nil {
+		t.Fatal("records widget projection", got)
+	}
+	board, err = repo.Kanban(ctx, reader, presentation.Board{
+		Object: "Purchase", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}}, Query: rows.Query,
+	})
+	if err != nil || !slices.Equal(board.Scope.Objects, []string{"Company", "Purchase"}) ||
+		len(board.Columns[0].Items) != 1 || board.Columns[0].Items[0].RelatedValues["customer.name"] != "Supplier" {
+		t.Fatal("board projection", board, err)
+	}
+
+	// Product is only referenced by the member predicate.
+	count := presentation.Dataset{Kind: "metric", Object: "Company", Measures: []presentation.Measure{{Op: "sum", Field: "activeCount"}}}
+	if got := read(count, "Company", "Product", "Purchase").Groups[0].Values[0]; got != "0" {
+		t.Fatal("inactive product counted", got)
+	}
+	if _, err := repo.Update(ctx, admin, "Product", product.ID, records.Change{Version: product.Version, Values: map[string]any{"active": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(count, "Company", "Product", "Purchase").Groups[0].Values[0]; got != "1" {
+		t.Fatal("active product not counted", got)
+	}
+
 	// A readable result does not entitle the reader to discover its inputs.
+	grant.FieldAccess = map[string]metadata.AccessLevel{"active": metadata.AccessNone}
+	publish("Product", grant)
+	if got := read(count, "Company").Groups[0].Values[0]; got != "1" {
+		t.Fatal("private predicate changed independent result access", got)
+	}
 	grant.FieldAccess = map[string]metadata.AccessLevel{"limit": metadata.AccessNone}
 	publish("Company", grant)
+	if related := read(rows, "Company", "Purchase").Records.Items[0].RelatedValues; len(related) != 1 || related["customer.name"] != "Supplier" {
+		t.Fatal("restricted display field", related)
+	}
 	if masked := read(metric, "Purchase"); masked.Groups[0].Values[0] != "3" {
 		t.Fatal("private source changed independent result access", masked)
 	}

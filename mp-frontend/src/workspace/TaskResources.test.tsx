@@ -51,10 +51,17 @@ it('reserves the resource widget for tasks and keeps the request controls togeth
     requestedPerformers: field, requestedResources: field,
   } }
   const layout = describeLayout(model)
-  expect(layout[0].groups[0].rows).toEqual([])
-  expect(layout[1].groups[0].widget).toBe('resources')
-  expect(parseLayout(layout, [], model)).toBeDefined()
-  expect(parseLayout(layout, [], { ...model, object: 'Project' })).toBeUndefined()
+  const requests = ['requestedPerformers', 'requestedResources']
+  expect(layout[0].groups.flatMap(group => group.rows)).toEqual([['@crm']])
+  const resources = layout[1]
+  expect(resources.groups).toMatchObject([
+    { widget: 'fields', rows: [requests] },
+    { widget: 'resources', rows: [] },
+  ])
+  expect(parseLayout(layout, requests, model)).toBeDefined()
+  // Isolate this tab so other task-only placements cannot cause the rejection.
+  expect(parseLayout([resources], requests, model)).toBeDefined()
+  expect(parseLayout([resources], requests, { ...model, object: 'Project' })).toBeUndefined()
 })
 
 function mount(objects: string[], assignments = async () => Response.json({ items: [] }), status = 'open') {

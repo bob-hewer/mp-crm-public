@@ -2,7 +2,7 @@ import { IconMathFunction } from '@tabler/icons-react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { ToggleControl, clearAction } from './ActionControls'
-import { SubstitutionCombobox } from './SubstitutionCombobox'
+import { SubstitutionCombobox, type SubstitutionInput } from './SubstitutionCombobox'
 import { ControlGroup } from './ControlGroup'
 import { ExpressionMenu } from './ExpressionMenu'
 import { applyExpressionEdit, useExpressionView } from './ExpressionView'
@@ -19,11 +19,13 @@ type Props = {
   clearLabel: string
   insertLabel: string
   fxLabel: string
+  template?: boolean
   filter?: {
     emptyLabel: string
     fx: boolean
     onFxChange: (active: boolean) => void
     allowFx?: boolean
+    input?: SubstitutionInput
     literal?: (control: FieldControl, inputId: string) => ReactElement
   }
 }
@@ -46,7 +48,7 @@ export function ExpressionField({ fieldType, label, dark, disabled, required, wi
 }
 
 function ExpressionControl({
-  appearance, disabled, inputId, label, value, onValueChange, fields, formulas, insertLabel, clearLabel, fxLabel, filter,
+  appearance, disabled, inputId, label, value, onValueChange, fields, formulas, insertLabel, clearLabel, fxLabel, filter, template,
 }: Props & FieldControl & { inputId: string }) {
   const [control, setControl] = useState<editor.IStandaloneCodeEditor | null>(null)
   const [hover, setHover] = useState(false)
@@ -71,7 +73,7 @@ function ExpressionControl({
     else (combo.current ?? document.getElementById(inputId))?.focus()
   }, [fx, control, draft, inputId, !!filter?.literal])
 
-  const projection = useExpressionView(fx ? control : null, value, items, appearance.dark)
+  const projection = useExpressionView(fx ? control : null, value, items, appearance.dark, template)
 
   function insert(item: ExpressionLeaf) {
     const model = control?.getModel()
@@ -79,7 +81,7 @@ function ExpressionControl({
     const selection = control.getSelection()
     if (!selection) return
     const change = expressionInsertion(model.getValue(),
-      model.getOffsetAt(selection.getStartPosition()), model.getOffsetAt(selection.getEndPosition()), item)
+      model.getOffsetAt(selection.getStartPosition()), model.getOffsetAt(selection.getEndPosition()), item, template)
     applyExpressionEdit(control, change)
     control.focus()
   }
@@ -89,7 +91,7 @@ function ExpressionControl({
       <ControlGroup label={label} appearance={appearance} disabled={disabled} growIndex={0} segmentBorders>
         {entry}
         {search}
-        {filter?.allowFx !== false && <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
+        {!template && filter?.allowFx !== false && <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
           appearance={{ ...appearance, variant: 'subtle', tone: hover && !disabled ? activeTone : 'content' }}
           activeTone={activeTone} activeVariant="subtle"
           onPointerEnter={event => setHover(event.pointerType !== 'touch')} onPointerLeave={() => setHover(false)}
@@ -110,7 +112,7 @@ function ExpressionControl({
         onPick={item => { focusAfterSwitch.current = true; onValueChange('{' + item.key + '}') }} />,
     )
     return (
-      <SubstitutionCombobox inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
+      <SubstitutionCombobox input={filter.input} inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
         fields={fields} value={value} onValueChange={onValueChange} insertLabel={insertLabel}
         clearLabel={clearLabel} emptyLabel={filter.emptyLabel} renderGroup={group} />
     )

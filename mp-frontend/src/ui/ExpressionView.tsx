@@ -44,12 +44,12 @@ export function applyExpressionEdit(control: Editor, change: ExpressionEdit) {
 // Monaco owns editing, the clipboard and undo. A separate inline layout keeps
 // the hidden source from contributing to line breaks alongside its replacement.
 export function useExpressionView(
-  control: Editor | null, source: string, items: readonly ExpressionItem[], dark: boolean,
+  control: Editor | null, source: string, items: readonly ExpressionItem[], dark: boolean, template = false,
 ) {
   const selecting = useRef(false)
   const insertedEnd = useRef<number | null>(null)
   const [{ caret, opened, editingEnd }, setCursor] = useState<Cursor>({ caret: null })
-  const { tokens: candidates, highlights } = expressionPresentation(source, items, caret === 'native' ? null : caret, editingEnd)
+  const { tokens: candidates, highlights } = expressionPresentation(source, items, caret === 'native' ? null : caret, editingEnd, template)
   const tokens = caret === 'native' ? [] : candidates
     .filter(token => !opened || token.end <= opened.start || token.start >= opened.end)
 

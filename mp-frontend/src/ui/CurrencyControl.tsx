@@ -29,7 +29,7 @@ export function CurrencyControl({ locale, unitLabel, emptyLabel, units, value, o
     <ControlGroup {...control} growIndex={1} segmentClasses={['w-14']}>
       <Field.Root className="flex w-full min-w-0 items-stretch">
         <SelectControl appearance={control.appearance} width="full" label={unitLabel} emptyLabel={emptyLabel}
-          items={units} itemLabels={labels} renderValue={unit => symbol(unit, locale)} value={value.unit}
+          items={units} itemLabels={labels} renderValue={unit => symbol(unit, locale)} value={value.unit || null}
           onValueChange={unit => { if (unit) onValueChange({ ...value, unit }) }} />
       </Field.Root>
       <InputControl {...control} className="tabular-nums" inputMode="decimal" value={value.amount} endContent={endContent}

@@ -59,7 +59,7 @@ export function useJobObjects(permission: 'read' | 'update') {
   return useQuery({
     ...quiet, queryKey: ['crm', 'catalog', subject], staleTime: Infinity,
     queryFn: async ({ signal }) => catalog.parse(await request('records', { method: 'GET' }, signal)),
-    select: data => translateCatalog(data, i18n.locale).items.filter(item => item.actions.includes('read') && item.actions.includes(permission)
+    select: data => translateCatalog(data, i18n.locale).items.filter(item => !item.serviceOnly && item.actions.includes('read') && item.actions.includes(permission)
       && (permission === 'read' || item.object !== 'User')),
   })
 }

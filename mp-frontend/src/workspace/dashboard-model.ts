@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Layout } from 'react-grid-layout'
 import { attributes } from './filter-model'
 import { columnTotal, dimensions } from './board-model'
-import { label, type Schema } from './schema'
+import { label, valueFields, type Schema } from './schema'
 import { widgetSource, summary, dashboardTitle, pipelineMetric, type PipelineMetric, type Summary } from './dashboard-source'
 export { isChart, maxDimensions, widgetKinds, reductions, summary, type Measure, type Summary } from './dashboard-source'
 
@@ -30,7 +30,8 @@ export function metricPipeline(schema: Schema, metric: PipelineMetric) {
 // Date extrema can be shown as calendar values in a metric or summary,
 // but cannot be plotted on the numeric axes of a dashboard chart.
 export function measureOptions(schema: Schema, chart = false) {
-  return Object.entries(schema.fields).flatMap(([name, field]) => {
+  return valueFields(schema).flatMap(name => {
+    const field = schema.fields[name]
     const source = columnTotal(field)
     if (!source || !source.operations.includes('min')) return []
     const temporal = source.attr.kind === 'date' || source.attr.kind === 'datetime'

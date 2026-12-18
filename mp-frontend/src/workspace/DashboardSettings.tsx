@@ -5,8 +5,8 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
-import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { MeasureSettings, SummarySettings } from './DashboardSummary'
 import { Filter } from './Filter'
@@ -15,10 +15,12 @@ import { localDateTime } from './field-display'
 import { parseFilterTime } from './filter-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext } from './preferences'
+import { VisibleColumns } from './RecordListDialogs'
+import { useRelatedFields } from './useRelationColumns'
 import { pipelineOperations, type CardAnalytics, type PipelineMetric, type WidgetSource } from './dashboard-source'
 import { cardLinks, isChart, metricPipeline, qualifyPipeline, measureOptions, validSummary, widgetKinds, type Measure, type Summary, type Widget } from './dashboard-model'
 import { schemaQuery, useLabels, useSubject } from './runtime'
-import { fieldVisible, label, options as choices, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, options as choices, type CatalogItem, type Schema } from './schema'
 
 export function useDashboardLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -72,12 +74,13 @@ export function WidgetSettings(props: EditorTarget & {
   const schema = available ? source.data : undefined
   const groups = schema ? dimensions(schema) : []
   const options = schema ? measureOptions(schema, chart) : []
-  const columns = schema ? Object.keys(schema.fields).filter(key => fieldVisible(schema.fields[key], 'list')) : []
+  const related = useRelatedFields(schema, records ? draft.fields ?? [] : [])
+  const columns = related.schema ? listFields(related.schema) : []
   const group = draft.group ?? groups[0]
   const measure: Measure = { op, field: op === 'count' ? undefined : draft.field, unit: draft.unit }
   const summary: Summary = draft.summary ?? { groupBy: draft.group ? [draft.group] : [], measures: [measure] }
   const name = schema && titleKey(schema)
-  const fields = draft.fields ?? (name ? [name] : columns.slice(0, 1))
+  const fields = draft.fields?.length && related.schema ? displayKeys(related.schema, draft.fields) : name ? [name] : columns.slice(0, 1)
   const links = schema && card ? cardLinks(schema, card) : []
   if (object === card) links.unshift({ key: '$self', title: d('currentRecord') })
   const relationField = relation ?? links[0]?.key
@@ -125,7 +128,7 @@ export function WidgetSettings(props: EditorTarget & {
       {!available || source.isError ? <>
         <Alert dark={dark} tone="warning" title={available ? problem(source.error) : t('denied')} />
         {available && <ButtonControl appearance={input} label={t('retry')} onClick={() => void source.refetch()} />}
-      </> : !schema ? <p role="status">{t('loading')}</p> : <>
+      </> : !schema ? <ShellLoading>{t('loading')}</ShellLoading> : <>
         {card && (links.length ? <Choice dark={dark} label={t('analyticsRelation')} items={links.map(item => item.key)}
           value={relationField ?? ''} display={key => links.find(item => item.key === key)?.title ?? key}
           change={chooseRelation} /> : <Alert dark={dark} tone="warning" title={t('analyticsNoRelation')} />)}
@@ -140,10 +143,8 @@ export function WidgetSettings(props: EditorTarget & {
         {single && !history && <MeasureSettings dark={dark} options={options} value={measure}
           change={({ op, field, unit }) => patch({ op, field, unit })} />}
         {kind === 'summary' && <SummarySettings dark={dark} schema={schema} value={summary} change={summary => patch({ summary })} />}
-        {records && <CrmField standalone dark={dark} label={t('fields')} widthUnits="full" fieldType="multi_enum">
-          {control => <MultiChoiceControl {...control} items={columns} itemLabels={Object.fromEntries(columns.map(key => [key, display(key)]))}
-            value={fields} emptyLabel={t('fields')} removeLabel={t('remove')} onValueChange={fields => patch({ fields })} />}
-        </CrmField>}
+        {records && <VisibleColumns inMenu={false} dark={dark} schema={schema} available={columns}
+          fields={fields} change={fields => patch({ fields })} />}
         <TextEntry dark={dark} label={t('search')} required={false} value={draft.search ?? ''} change={search => patch({ search })} />
         <ButtonControl label={t(draft.filter ? 'filterActive' : 'filter')} appearance={input} onClick={() => filter(true)} />
         {filtering && <Filter dark={dark} csrfToken={csrfToken} schema={schema} value={draft.filter} onClose={() => filter(false)}

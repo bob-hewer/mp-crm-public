@@ -123,6 +123,11 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err := catalog.validateObjectViews(name); err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		if raw := defs.Objects[name].Settings["taskFieldScopes"]; raw != nil {
+			if err := catalog.compileTaskFieldScopes(name, raw); err != nil {
+				return nil, AtObjectSource(name, prefixSourcePath("/settings/taskFieldScopes", err))
+			}
+		}
 	}
 	if err := catalog.updateDigest(); err != nil {
 		return nil, err

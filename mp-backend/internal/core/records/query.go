@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 )
 
@@ -35,12 +37,63 @@ type QuerySort struct {
 }
 
 // QuerySource identifies the open card independently of each candidate row.
-// Only a trusted draft store supplies Draft. Its body is never accepted on the wire.
+// Only a trusted draft store supplies Draft. TaskPlacement is an untrusted
+// proposal for the board picker and never supplies $source values.
 type QuerySource struct {
-	Object        string     `json:"object"`
-	ID            string     `json:"id"`
-	DraftRevision int64      `json:"draftRevision,omitempty"`
-	Draft         *DraftView `json:"-"`
+	Object        string         `json:"object"`
+	ID            string         `json:"id"`
+	DraftRevision int64          `json:"draftRevision,omitempty"`
+	Draft         *DraftView     `json:"-"`
+	TaskPlacement map[string]any `json:"taskPlacement,omitempty"`
+}
+
+// TaskBoardPlacement distinguishes an omitted link from an explicit null.
+// Only the browser's board picker accepts these unsaved assignments.
+type TaskBoardPlacement struct {
+	Changes map[string]any
+	Context Ref
+}
+
+func (q Query) BoardPlacement(target string, browser bool) (TaskBoardPlacement, error) {
+	var out TaskBoardPlacement
+	if q.Source == nil || q.Source.TaskPlacement == nil {
+		return out, nil
+	}
+	input := q.Source.TaskPlacement
+	if !browser || target != "TaskBoard" || q.Source.Object != "Task" || q.CandidateField != "board" || len(input) == 0 {
+		return out, ErrInvalid
+	}
+	out.Changes = make(map[string]any, len(input))
+	for key, value := range input {
+		switch key {
+		case "listId", "parentTaskId", "taskTypeId":
+			if id, ok := value.(string); value != nil && (!ok || !ValidID(id)) {
+				return out, ErrInvalid
+			}
+			out.Changes[key] = value
+		case "taskContext":
+			ref, ok := value.(map[string]any)
+			if !ok || len(ref) != 2 || q.Source.DraftRevision == 0 {
+				return out, ErrInvalid
+			}
+			out.Context.Object, _ = ref["object"].(string)
+			out.Context.ID, _ = ref["id"].(string)
+			if !metadata.ValidObjectKey(out.Context.Object) || !ValidID(out.Context.ID) {
+				return out, ErrInvalid
+			}
+		default:
+			return out, ErrInvalid
+		}
+	}
+	if out.Context.ID != "" {
+		if _, ok := input["listId"]; ok {
+			return out, ErrInvalid
+		}
+		if _, ok := input["parentTaskId"]; ok {
+			return out, ErrInvalid
+		}
+	}
+	return out, nil
 }
 
 // ImageOptions controls display images independently of logical value fields.
@@ -60,6 +113,7 @@ type Query struct {
 	// LiveOffset jumps to a window in a virtualized table. Normal HTTP
 	// queries accept only cursors, and the next cursor skips no extra rows.
 	LiveOffset     int             `json:"-"`
+	ID             string          `json:"id,omitempty"`
 	RelatedFields  []string        `json:"relatedFields,omitempty"`
 	CandidateField string          `json:"candidateField,omitempty"`
 	Source         *QuerySource    `json:"source,omitempty"`
@@ -82,15 +136,27 @@ type QueryPage struct {
 	Total      *int64 `json:"total,omitempty"`
 }
 
+// Browser cards search by stored key. Integration requests use a display
+// name (including any translation), never the internal option key.
+func ValidSearchTag(tag string, byName bool) bool {
+	if !byName {
+		return fieldtypes.ValidOption(tag)
+	}
+	return strings.TrimSpace(tag) != "" && utf8.ValidString(tag) && utf8.RuneCountInString(tag) <= MaxTagLabel && !strings.ContainsRune(tag, 0)
+}
+
 type Search struct {
 	IncludeAvatar *bool  `json:"includeAvatar,omitempty"`
 	IncludeCover  bool   `json:"includeCover,omitempty"`
-	Search        string `json:"search"`
+	Search        string `json:"search,omitempty"`
+	Tag           string `json:"tag,omitempty"`
+	Cursor        string `json:"cursor,omitempty"`
 	Limit         int    `json:"limit,omitempty"`
 }
 
 type SearchPage struct {
-	Items []SearchItem `json:"items"`
+	Items      []SearchItem `json:"items"`
+	NextCursor string       `json:"nextCursor,omitempty"`
 }
 type SearchItem struct {
 	Object string `json:"object"`

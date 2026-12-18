@@ -3,7 +3,8 @@ import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query
 import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
-import { fieldVisible, type RelationTable } from './schema'
+import { displayProjection, displayValues } from './display-path'
+import { displayKeys, listFields, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
 import { recordRow, RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -14,8 +15,8 @@ import { ShellCalendar, timeSlots } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarMove, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
-  loadCalendarStreams, planningObjects, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
+  calendarMove, calendarSourceKey, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
 import { Planning } from './Planning'
@@ -29,6 +30,7 @@ import { useWorkspaceState } from './workspace-state'
 type Props = Screen & {
   open: (id: string) => void
   calendarKey?: string
+  taskScope?: string
   criteria?: Criteria
   membersOf?: Source['membersOf']
   order?: RelationTable['sort']
@@ -63,24 +65,29 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
       source.durationField && !schema.fields[source.durationField].update) return []
     return [schema.object]
   }))
+  const seen = new Set<string>()
   const batches = pages.flatMap(({ items, scope }) => {
     const groups = new Map<string, [string, number][]>()
     for (const { source, row } of items) {
       const { object } = sources[source]
-      if (!writable.has(object)) continue
+      const key = object + ':' + row.id
+      if (!writable.has(object) || seen.has(key)) continue
+      seen.add(key)
       const group = groups.get(object) ?? []
       group.push([row.id, row.version])
       groups.set(object, group)
     }
-    return Array.from(groups, ([object, versions]) => ({ object, versions, scope }))
+    return Array.from(groups, ([object, versions]) => ({
+      object, versions, revision: sourcesByObject.get(object)?.revision ?? scope?.revision, acl: scope?.acl,
+    }))
   })
-  const rights = useQueries({ queries: batches.map(({ object, versions, scope }) => ({
-    ...quiet, queryKey: ['crm', 'calendar-actions', object, scope.revision, versions, scope.acl],
+  const rights = useQueries({ queries: batches.map(({ object, versions, revision, acl }) => ({
+    ...quiet, queryKey: ['crm', 'calendar-actions', object, revision, versions, acl],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const ids = versions.map(([id]) => id)
       const grants = capabilities.parse(await request('records/' + object + '/capabilities',
         { method: 'POST', csrfToken, body: { ids } }, signal))
-      if (grants.revision !== scope.revision) throw new RecordRequestError(409)
+      if (grants.revision !== revision) throw new RecordRequestError(409)
       return grants.items.filter(item => item.actions.includes('update')).map(item => [object + ':' + item.id, item.version] as const)
     },
   })) })
@@ -95,7 +102,7 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   const display = useFieldDisplay()
   const records = workspaceEntries(sources, pages, timeZone, (source, row, key) => {
     const field = schemas.find(schema => schema.object === source.object)?.fields[key]
-    return field ? display(field, row.values, key) : ''
+    return field ? display(field, displayValues(row, key, field), key) : ''
   }).map(entry => {
     const editable = !move.isPending && entry.fieldsEditable && allowed.get(entry.object + ':' + entry.recordId) === entry.version
     return { ...entry, editable, durationEditable: editable && !entry.point }
@@ -124,15 +131,16 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [dialog, show] = useState(false)
-  const active = available.filter(item => !settings.hidden?.includes(item.schema.object))
-  const sources = active.flatMap(({ schema, label, color }) => {
-    const mapping = settings.objects?.[schema.object] ?? defaultMapping(schema)
-    if (!mapping) return []
-    const source = configuredSource(schema, settings.colorByObject === false ? mapping : { ...mapping, colorField: undefined })
+  const active = available.filter(item => !settings.hidden?.includes(calendarSourceKey(item)))
+  const sources = active.flatMap(({ schema, label, color, taskScope }) => {
+    const mapping = settings.objects?.[schema.object] ?? (taskScope ? undefined : defaultMapping(schema))
+    const fields = mapping && settings.colorByObject !== false ? { ...mapping, colorField: undefined } : mapping
+    const source = taskScope ? taskCalendarSource(schema, taskScope, fields) : fields && configuredSource(schema, fields)
     return source ? [{ ...source, label, color: settings.colorByObject === false ? undefined : color }] : []
   })
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'workspace-calendar', sources, range, timeZone], enabled: !!range && !!sources.length,
+    refetchInterval: sources.every(source => source.taskScope) ? 15000 : false,
     initialPageParam: { streams: calendarStreams(sources) } as PageRequest,
     queryFn: ({ pageParam, signal }) =>
       loadCalendarStreams(sources, pageParam.streams, { ...range!, timeZone }, csrfToken, signal, pageParam.previous),
@@ -142,8 +150,9 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
   const error = result.error ?? moves.error
-  return <div className="shell-inset flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
-    {dialog && <CalendarSettings dark={dark} global sources={available} initial={settings} close={() => show(false)} apply={update} />}
+  return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
+    {dialog && <CalendarSettings dark={dark} global sources={available.filter(item => !item.taskScope)}
+      initial={settings} close={() => show(false)} apply={update} />}
     {!!failure && <div className="flex flex-wrap items-center gap-2">
       <Alert dark={dark} tone="error" title={t('saveFailed')} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={reload} />
@@ -153,7 +162,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
     </div>}
-    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
+    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
     <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
@@ -168,11 +177,13 @@ export function Calendar(props: Props) {
   const { schema, dark } = props
   const { input, primary, t } = usePlanningLabels(dark)
   const mapping = props.options?.calendar ?? defaultMapping(schema)
-  const source = mapping && configuredSource(schema, mapping)
-  const extra = props.membersOf && props.options?.extra?.filter(key => key !== mapping?.titleField &&
-    Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
+  const taskScope = props.taskScope && props.taskScope !== 'all' ? props.taskScope : undefined
+  const source = taskScope ? taskCalendarSource(schema, taskScope, mapping) : mapping && configuredSource(schema, mapping)
+  const columns = props.membersOf && props.options?.extra && new Set(listFields(schema))
+  const extra = columns && displayKeys(schema, props.options?.extra ?? []).filter(key => key !== mapping?.titleField && columns.has(key))
+  const extraFields = extra && displayProjection(extra, schema).fields
   const order = props.membersOf && props.order && calendarTerms(schema, props.order)
-  const canPlan = !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
+  const canPlan = !taskScope && !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
   const member = props.membersOf
   const calendarKey = props.calendarKey ?? (member ? ['relation', member.object, member.id, member.field, schema.object].join('.') : schema.object)
   const [planning, setPlanning] = useWorkspaceState('calendar.planning.' + calendarKey, z.boolean(),
@@ -192,7 +203,7 @@ export function Calendar(props: Props) {
           onClick={() => setPlanning(true)} />
       </div>}
       {canPlan && (planning || !mapping) ? <Planning {...props} calendarKey={calendarKey + '.planning'} /> : source
-        ? <ObjectCalendar {...props} calendarKey={calendarKey} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, order }} />
+        ? <ObjectCalendar {...props} calendarKey={calendarKey} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, extraFields, order }} />
         : <Alert dark={dark} tone="warning" title={t('missingField')} />}
     </div>
   </FieldSet>
@@ -205,10 +216,11 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'calendar', schema.revision, source, range, timeZone], enabled: !!range,
-    initialPageParam: undefined as string | undefined,
+    initialPageParam: undefined as string | number | undefined,
+    refetchInterval: source.taskScope ? 15000 : false,
     queryFn: async ({ signal, pageParam }) => {
       const current = await loadCalendar(source, { ...range!, timeZone }, csrfToken, pageParam, signal)
-      if (current.scope.revision !== schema.revision) throw new RecordRequestError(409)
+      if (current.scope && current.scope.revision !== schema.revision) throw new RecordRequestError(409)
       return current
     },
     getNextPageParam: page => page.nextCursor || undefined,
@@ -220,7 +232,7 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
   return <>
     {result.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
       className="self-start" onClick={() => void result.fetchNextPage()} />}
-    {result.isFetching && <ShellLoading overlay>{t('loading')}</ShellLoading>}
+    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />

@@ -400,10 +400,10 @@ it('keeps the root when paging linked discussion files and distinguishes missing
   expect(await queryCardTasks(record, { includeTotal: true })).toEqual({ items: [], total: 0 })
   expect(await queryCardTasks({ ...record, object: 'Task' }, {})).toEqual({ items: [] })
   expect(fetch).toHaveBeenNthCalledWith(3, '/api/web/tasks/query', expect.objectContaining({
-    body: JSON.stringify({ scope: 'context', object: record.object, id: record.id, includeTotal: true }),
+    body: JSON.stringify({ scope: 'card', object: record.object, id: record.id, includeTotal: true }),
   }))
   expect(fetch).toHaveBeenNthCalledWith(4, '/api/web/tasks/query', expect.objectContaining({
-    body: JSON.stringify({ scope: 'children', id: record.id }),
+    body: JSON.stringify({ scope: 'subtree', id: record.id }),
   }))
 })
 

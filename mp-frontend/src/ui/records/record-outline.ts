@@ -6,7 +6,7 @@ export type RecordHierarchy<T> = {
   canMove?: (record: T) => boolean
   canAccept?: (parent: T, source: T) => boolean
   completed?: (record: T) => boolean
-  countLabel: string
+  countLabel?: string
   toggleLabel: (record: T, expanded: boolean) => string
   expandAllLabel: string
   collapseAllLabel: string

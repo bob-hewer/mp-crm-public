@@ -60,18 +60,4 @@ func dropEmpty(ctx context.Context, tx pgx.Tx, name, column string) error {
 	return nil
 }
 
-// Verify and Apply use the same normalized baseline. Only Apply executes
-// the approved drops, after the remaining catalog has passed planning.
-func (b *baseline) prepareTagUpgrade(p schema.Publication, digest string) (schema.TagUpgrade, error) {
-	if !b.exists || b.digest == digest || p.CheckTransition == nil || p.PrepareColumns == nil {
-		return schema.TagUpgrade{}, nil
-	}
-	normalized, upgrade, err := b.model.PrepareTagUpgrade(b.definition, p.Definition, p.Model)
-	if err != nil {
-		return schema.TagUpgrade{}, fmt.Errorf("%w: %w", ErrInvalidModel, err)
-	}
-	b.definition = normalized
-	return upgrade, nil
-}
-
 type VerifyPurge func(context.Context, pgx.Tx, metadata.PurgeTarget) error

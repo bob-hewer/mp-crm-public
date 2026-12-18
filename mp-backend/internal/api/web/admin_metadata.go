@@ -86,7 +86,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !admin {
-			view.RestrictProtectedSetting()
+			view.RestrictAdminSettings()
 		}
 		reply(w, http.StatusOK, view)
 		return
@@ -139,7 +139,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 				reject(w, 409, "metadata_revision_conflict")
 				return
 			}
-			if !candidate.HasSameProtectedFields(active) {
+			if !candidate.HasSameAdminSettings(active) {
 				reject(w, 403, "metadata_forbidden")
 				return
 			}
@@ -149,7 +149,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		objects := make([]metadata.ManagerObjectView, 0, len(change.objects))
 		view := candidate.ManagerView()
 		if !admin {
-			view.RestrictProtectedSetting()
+			view.RestrictAdminSettings()
 		}
 		for _, item := range view.Objects {
 			if _, selected := change.objects[item.Key]; selected {

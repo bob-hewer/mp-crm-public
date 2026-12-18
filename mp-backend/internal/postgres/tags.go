@@ -74,9 +74,6 @@ func (t *recordTx) saveTags(before, after records.TagCatalog) error {
 
 func (r *RecordRepository) TagCatalog(ctx context.Context, p iam.Principal) (records.TagCatalog, error) {
 	var result records.TagCatalog
-	if p.KeyID != "" {
-		return result, records.ErrForbidden
-	}
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if _, err := t.readWithWriteScope(""); err != nil {
 			return err
@@ -90,8 +87,20 @@ func (r *RecordRepository) TagCatalog(ctx context.Context, p iam.Principal) (rec
 			if err != nil {
 				return err
 			}
-			if t.cat.AllowsResource("admin", "metadata", "read", *t.membership) ||
-				d.AllowsObject(object, "read") && d.Permits("read", metadata.AnyScope, key) && records.ReadableField(t.cat, p, object, key) {
+			allowed := d.AllowsObject(object, "read")
+			if p.KeyID == "" {
+				allowed = t.cat.AllowsResource("admin", "metadata", "read", *t.membership) ||
+					allowed && d.Permits("read", metadata.AnyScope, key) && records.ReadableField(t.cat, p, object, key)
+			} else if allowed {
+				// An API key must see the tag field in the same schema projection
+				// as discovery, including the field's underlying attribute.
+				field, err := t.describeRecordField(object, key, t.editorFields[object][key], false)
+				if err != nil {
+					return err
+				}
+				allowed = len(field.Attributes) > 0
+			}
+			if allowed {
 				result, err = t.tagCatalog()
 				return err
 			}

@@ -56,6 +56,9 @@ func (m CalendarMove) Change(cat *metadata.Catalog) (records.Change, error) {
 			return records.Change{}, records.ErrInvalid
 		}
 		if m.EndField != "" {
+			if kind == "date" && s.inclusiveDateEnd(cat) {
+				end = b.AddDate(0, 0, -1).Format(time.DateOnly)
+			}
 			values[m.EndField] = end
 		}
 		if m.DurationField != "" {

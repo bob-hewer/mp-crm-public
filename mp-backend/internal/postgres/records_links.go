@@ -86,7 +86,10 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			}
 		}
 		row, err = t.readLinkResult(anchor)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, row)
 	})
 	if err != nil {
 		return records.Row{}, err
@@ -103,7 +106,10 @@ func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
 	if !ok || localType.Relation == "" {
 		return records.ErrNotFound
 	}
-	if !records.WritableField(t.cat, t.actor, e.Anchor.Object, e.Field, false) {
+	// Scope the inverse exception to the submitted root. Hook-created
+	// nodes and other relations still go through their normal write policy.
+	inverse := g.successorDelta && e.Anchor == g.root && e.Field == "successors" && !g.isNew(e.Target)
+	if !inverse && !records.WritableField(t.cat, t.actor, e.Anchor.Object, e.Field, false) {
 		return records.ErrForbidden
 	}
 	if err := t.checkAccess(e.Anchor, "update", []string{e.Field}); err != nil {

@@ -7,6 +7,7 @@ import { CrmValue } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet, useSubject } from './runtime'
@@ -66,7 +67,7 @@ export function Audit({ dark }: OperationsProps) {
           </div>
         </form>
         {query.isError ? <Alert dark={dark} tone="error" title={problem(query.error)} /> :
-          query.isPending ? <p role="status">{t('loading')}</p> :
+          query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RecordTable label={op('audit')} emptyLabel={op('noEvents')} data={query.data.items} rowId={row => String(row.eventId)}
             columns={[
               { id: 'time', header: op('time'), cell: ({ row }) => <time dateTime={row.original.at}>{date(row.original.at)}</time> },

@@ -39,7 +39,7 @@ test('an empty relation offers records on focus and locks a selection until clea
   await expect(list.getByRole('option', { name: 'Алёна Журавлёва' })).toBeVisible()
 })
 
-test('view actions follow one relation group without moving its content and remain keyboard accessible', async ({ page }) => {
+test('a trailing clear and detached search stay keyboard accessible without moving the relation', async ({ page }) => {
   const fields = page.locator('[data-field-type="relation"]')
   const empty = fields.filter({ hasText: 'Исполнитель' })
   const filled = fields.filter({ hasText: 'Ответственный' })
@@ -59,6 +59,10 @@ test('view actions follow one relation group without moving its content and rema
   await expect(search).toHaveCSS('opacity', '1')
   await expect(otherSearch).toHaveCSS('opacity', '0')
   expect(await link.boundingBox()).toEqual(before)
+  const frame = filled.locator('.control-frame').filter({ has: page.getByRole('link') })
+  await expect(frame.getByRole('button', { name: 'Очистить' })).toBeVisible()
+  const box = (await frame.boundingBox())!
+  expect((await search.boundingBox())!.x - box.x - box.width).toBeCloseTo(4)
   await search.hover()
   await expect(clear).toHaveCSS('opacity', '1')
   await expect(filled).toHaveAttribute('data-field-mode', 'view')
@@ -71,11 +75,11 @@ test('view actions follow one relation group without moving its content and rema
   await page.keyboard.press('Tab')
   await expect(search).toBeFocused()
   await expect(search).toHaveCSS('opacity', '1')
+  await expect(filled).toHaveAttribute('data-field-mode', 'view')
+  await expect(search).toHaveCSS('--opacity-action-normal-fill', '0%')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog')).toBeVisible()
-  const actions = filled.locator('button[data-field-view]')
-  await expect(actions.first()).toHaveCSS('--opacity-action-normal-fill', '0%')
-  await expect(actions.last()).toHaveCSS('--opacity-action-normal-fill', '100%')
+  await expect(filled.locator('button[aria-haspopup="dialog"]')).toHaveCSS('--opacity-action-normal-fill', '0%')
 })
 
 test('the picker stages a single replacement and preserves the previous relation on cancel', async ({ page }) => {

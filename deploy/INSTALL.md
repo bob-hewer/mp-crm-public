@@ -1,28 +1,31 @@
 # Installing MP CRM
 
+## Interactive installation
+
+Use Linux or WSL with Bash, Python 3.10+, curl, a local Docker Engine and Compose v2.24.4 or newer. From a current source checkout run `bash deploy/install-prod.sh`. Select an empty destination outside that checkout. Choose a published release or a source build. With `--source` the wizard goes directly to branch or tag selection. Source builds require Git and Buildx.
+
+Choose a free loopback port and local access or an external HTTPS address. For HTTPS, terminate TLS on the host and forward to the displayed loopback address, preserving the public Host header. Keep the installation private until you register the first administrator in the browser.
+
+On confirmation the wizard prepares a dedicated Compose project and a private `.env` with independent database and cache passwords. For a release, it verifies the deployment archive and uses its pinned image. For a source build, it builds the production image from the selected commit and selects the production Compose file in that checkout. Both paths start the application and check the local proxy. Check external routing and TLS separately. The wizard never requests or saves CRM user credentials.
+
+To retry after an interrupted start, run the wizard again and select the same directory. It checks the saved project and image and reuses the configuration. For development, `bash deploy/install-dev.sh` prepares a checkout and optional local settings. Start development services separately with `pnpm dev`.
+
 ## Install the application archive
 
-Use a fresh directory for each installation, a dedicated Compose project name and unused loopback port. Requirements are Linux or WSL, Bash, Docker Engine with Compose v2.24.4 or newer, Python 3 and curl. Select a verified release that provides the application archive. Obtain the standalone [release.py](release.py) from its matching source revision and run `python3 release.py fetch <version> <empty-directory>`. With all three assets already downloaded, run `python3 release.py unpack <version> <assets-directory> <empty-directory>`. The installer verifies the archive checksum, release identity and image digest. It refuses to overwrite an existing installation.
+For a manual installation, run `python3 deploy/release.py list` from the current checkout. Select a published version with assets for the [current deployment protocol](../docs/RELEASING.md#application-image-and-deployment-archive). Run `python3 deploy/release.py fetch <version> <empty-directory>`. With all three assets already downloaded, run `python3 deploy/release.py unpack <version> <assets-directory> <empty-directory>`. The installer verifies the archive checksum, release identity and image digest. It refuses to overwrite an existing installation.
 
-Use the scripts below for the application archive. A development checkout has its own [setup instructions](../docs/OPERATIONS.md#installing-from-a-branch). The interactive installer and `deploy/crm.sh` belong to earlier releases and expect their original Compose files.
-
-Change to the extracted directory. Copy `.env.example` to a private `.env` and fill all seven settings. Use a unique `COMPOSE_PROJECT_NAME`, a dedicated `DB_NAME` and `DB_USER`, and independent random `DB_PASSWORD` and `REDIS_PASSWORD` values. Set `MP_CRM_HOST` to the hostname alone and `HTTP_TRUSTED_ORIGIN` to the exact browser origin. For local port 3200 these are `localhost` and `http://localhost:3200`. Add `HTTP_PORT` when choosing another local port. For external access terminate TLS on a trusted host proxy, preserve the public Host header and use the exact HTTPS origin. Restrict access during initial administrator registration.
+Change to the extracted directory. Copy `.env.example` to a private `.env` and fill all seven settings. Use a unique `COMPOSE_PROJECT_NAME`, a dedicated `DB_NAME` and `DB_USER`, and independent random `DB_PASSWORD` and `REDIS_PASSWORD` values. Set `MP_CRM_HOST` to the hostname alone and `HTTP_TRUSTED_ORIGIN` to the exact browser origin. For local port 3200 these are `localhost` and `http://localhost:3200`. Add `HTTP_PORT` when choosing another local port. For external HTTPS follow the proxy instructions above.
 
 ```sh
-docker compose pull
-bash scripts/dev/test-up.sh
-docker compose exec -T server mpcrm migrate status
+chmod 600 .env
+bash scripts/dev/test-up.sh --wait --wait-timeout 600
+docker compose ps -a
+docker compose exec -T server mpcrm status
 ```
 
-The control socket opens after the authenticated data services become ready. Wait for `required` on a new installation, then run the following commands.
+The one-shot `install` service initializes the database automatically. Expect it to exit with code 0 and the four other services to be healthy. If startup fails, inspect `docker compose logs install server db redis proxy` and `docker compose exec -T server mpcrm status`. A maintenance pause requires operator action. Keep access private while registering the first administrator in the browser.
 
-```sh
-docker compose exec -T server mpcrm migrate --start
-docker compose exec -T server mpcrm --output ndjson status
-docker compose ps
-```
-
-After `applicationState` reaches `ready`, open the configured origin, register the first administrator and sign in. Use `bash scripts/dev/test-down.sh` to stop without removing data. Restart from the same directory with `bash scripts/dev/test-up.sh`. Keep the environment file, all three volumes and separate backups of file contents. Never attach these services to a different installation. The deployment archive supports fresh installation and restart of its pinned image. Cross-version migration requires a separately qualified release path.
+Use `bash scripts/dev/test-down.sh` to stop without removing data. Restart from the same directory with the start command above. Keep the environment file, PostgreSQL, Redis and state volumes together, plus separate backups of file contents. The control volume holds local runtime files. Never attach these services to a different installation.
 
 ## Standalone backend preview
 

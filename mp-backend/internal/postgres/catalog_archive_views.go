@@ -32,7 +32,8 @@ func verifyArchiveViews(ctx context.Context, tx pgx.Tx, previous, current *metad
 		add(purge.Object, purge.Field)
 	}
 	for object, o := range current.Definitions().Objects {
-		if o.Archived() && (previous == nil || previous.HasRecordObject(object)) {
+		// Deleting from the archive must repeat the dependency checks.
+		if o.Inactive() && (previous == nil || previous.HasRecordObject(object) || o.Deleted() && !previous.ObjectDeleted(object)) {
 			add(object, "")
 		}
 		for key, f := range o.Fields {

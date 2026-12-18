@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { RecordValues } from '../records'
@@ -35,6 +36,135 @@ const office: FieldInfo = { type: 'contact', create: true, update: true, multipl
 const officeValues = { officeKind: 'email', officeValue: 'hello@example.org', officeLabel: 'Work' }
 const copy = { copy: 'Copy', copied: 'Done', failed: 'Failed' }
 
+const steps: FieldInfo = { type: 'checklist', create: true, update: true, multiple: true,
+  settings: { label: 'Steps' },
+  attributes: [
+    { key: 'stepsText', role: 'text', kind: 'text', sortable: false },
+    { key: 'stepsChecked', role: 'checked', kind: 'boolean', sortable: false },
+  ],
+}
+
+it('keeps checkmarks in a checklist draft, skips empty items and omits per-item copy', async () => {
+  const change = vi.fn()
+  const invalid = vi.fn()
+  const user = userEvent.setup()
+  const checked = { text: 'Call', checked: true }
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="steps" field={{ ...steps, settings: { ...steps.settings, maxItems: 2 } }}
+      row={{ ...row, values: { steps: [checked] } }} mode="create" onChange={change} onInvalid={invalid} />
+  </FieldSet>)
+  expect(screen.getByRole('checkbox', { name: 'Call' })).toBeChecked()
+  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+  const entry = screen.getByPlaceholderText('Add an item')
+  await user.type(entry, '    {Enter}')
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+  await user.type(entry, 'Email{Enter}')
+  expect(change).toHaveBeenLastCalledWith({ steps: [checked, { text: 'Email', checked: false }] })
+  await user.type(entry, 'Extra{Enter}')
+  expect(invalid).toHaveBeenLastCalledWith('steps', expect.any(String))
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+  await user.keyboard('{Escape}')
+  expect(invalid).toHaveBeenLastCalledWith('steps', undefined)
+  expect(entry).toHaveValue('')
+  await user.click(screen.getByRole('button', { name: 'Remove Steps 1' }))
+  expect(change).toHaveBeenLastCalledWith({ steps: [{ text: 'Email', checked: false }] })
+})
+
+it('preserves the checked state without offering mutation for a read-only checklist', () => {
+  render(<FieldSet locale="en" copy={copy}>
+    <RecordInput {...props} name="steps" field={{ ...steps, update: false }} mode="saved"
+      row={{ ...row, values: { steps: [{ text: 'Call', checked: true }] } }} />
+  </FieldSet>)
+  const item = screen.getByRole('checkbox', { name: 'Call' })
+  expect(item).toBeChecked()
+  expect(item).toBeDisabled()
+  expect(screen.getByRole('textbox')).toBeDisabled()
+  expect(screen.queryByPlaceholderText('Add an item')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+const description: FieldInfo = { type: 'rich_text', create: true, update: true, multiple: false,
+  settings: { label: 'Description' },
+  attributes: [{ key: 'body', role: 'value', kind: 'json', sortable: false }],
+}
+
+function documentValue(text: string) {
+  return { schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text }] },
+  ] } }
+}
+
+it('keeps the description editable without a caption or frame, commits on blur and isolates record changes', async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ id, version: 5, values: { body: documentValue('Saved') } }))
+  vi.stubGlobal('fetch', fetch)
+  const view = (body: RecordValues[string], version = 4, record = id) => {
+    const snapshot = { ...row, version, id: record, values: { body } }
+    return <FieldSet locale="en" copy={copy}>
+      <RecordFields object="Order" csrfToken="test" snapshot={snapshot} error="error" conflict="conflict">
+        <RecordInput {...props} name="description" field={description} row={snapshot} mode="saved" cardDescription />
+      </RecordFields>
+    </FieldSet>
+  }
+  const { rerender } = render(view(null))
+  const input = await screen.findByRole('textbox', { name: 'Description' })
+  expect(input).toHaveAttribute('contenteditable', 'true')
+  expect(input.closest('.control-frame')).toBeNull()
+  expect(screen.queryByText('Description')).toBeNull()
+  expect(screen.getByText('Write something or type / to choose a block')).toBeVisible()
+  expect(screen.queryByRole('group', { name: 'Formatting' })).toBeNull()
+  expect(screen.queryByLabelText('Move block')).toBeNull()
+  const editor = 'editor' in input && input.editor
+  if (!(editor instanceof Editor)) throw Error('Document editor missing')
+  act(() => { input.focus() })
+  expect(input.closest('.control-frame')).toBeNull()
+  expect(screen.getByRole('group', { name: 'Formatting' })).toBeVisible()
+  expect(screen.getByLabelText('Move block')).toBeInTheDocument()
+  const configure = vi.spyOn(editor, 'setOptions')
+  for (const char of 'Cancelled') act(() => { editor.commands.insertContent(char) })
+  expect(input).toHaveTextContent('Cancelled')
+  expect(configure).not.toHaveBeenCalled()
+  expect(screen.queryByText('Write something or type / to choose a block')).toBeNull()
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(await screen.findByText('Write something or type / to choose a block')).toBeVisible()
+  expect(fetch).not.toHaveBeenCalled()
+  act(() => {
+    input.focus()
+    editor.commands.insertContent('Saved')
+    input.blur()
+  })
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ version: 4, values: { body: documentValue('Saved') } })
+  act(() => {
+    input.focus()
+    editor.commands.insertContent(' again')
+  })
+  rerender(view(documentValue('Saved'), 5))
+  expect(screen.getByRole('textbox')).toBe(input)
+  expect(input).toHaveTextContent('Saved again')
+  fireEvent.keyDown(input, { key: 'Escape' })
+  rerender(view(documentValue('Other'), 1, '439d64f1-2432-4453-a3ba-911d5c9ca0cd'))
+  expect(await screen.findByRole('textbox')).toHaveTextContent('Other')
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('preserves readable formatting without exposing edits when description is locked or unsupported', async () => {
+  const marked = (type: string) => ({ schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'Locked', marks: [{ type }] }] },
+  ] } })
+  const { rerender } = render(<RecordInput {...props} name="description" field={{ ...description, update: false }}
+    row={{ ...row, values: { body: marked('bold') } }} mode="saved" cardDescription />)
+  const input = await screen.findByRole('textbox', { name: 'Description' })
+  expect(input).toHaveAttribute('contenteditable', 'false')
+  expect(input).toHaveAttribute('aria-readonly', 'true')
+  expect(input.querySelector('strong')).toHaveTextContent('Locked')
+  expect(screen.queryByRole('button')).toBeNull()
+  rerender(<RecordInput {...props} name="description" field={description}
+    row={{ ...row, values: { body: marked('link') } }} mode="saved" cardDescription />)
+  expect(screen.getByText('Locked').closest('[data-description-text]')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+})
+
 it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
@@ -60,13 +190,19 @@ it('keeps phone display blank until there are subscriber digits and restores the
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
   rerender(renderPhone('+12025550129'))
   expect(input).toHaveValue('+12025550129')
-  const compact = parseFloat(input.style.width)
+  const width = () => input.closest('[data-control-group]')!.parentElement!.style.width
+  const compact = width()
+  expect(compact).toContain('12ch')
+  expect(input.parentElement!.querySelector('[data-copy-field]')).toBe(screen.getByRole('button', { name: 'Copy' }))
   rerender(renderPhone('+12025550129', 'parentheses'))
   expect(input).toHaveValue('+1 (202) 555-0129')
-  expect(parseFloat(input.style.width)).toBeGreaterThan(compact)
+  const formatted = width()
+  expect(formatted).toContain('17ch')
+  expect(formatted).not.toBe(compact)
   await user.click(input)
   expect(screen.getByRole('combobox')).toHaveTextContent('+1')
   expect(input).toHaveValue('202 555 0129')
+  expect(width()).toBe(formatted)
   expect(change).not.toHaveBeenCalled()
 })
 
@@ -624,9 +760,11 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   const field: FieldInfo = { type: 'multi_enum', multiple: true, create: true, update: true,
     attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
   const option = (key: string, label: string, active = true) => ({ key, label, active, color: '#64748b' })
-  const items = [option('design', 'Design'), option('old', 'Retired', false)]
+  const items = [{ ...option('design', 'Design'), labels: { ru: 'Дизайн' } }, option('old', 'Retired', false)]
   let release!: () => void
   const publishing = new Promise<void>(resolve => { release = resolve })
+  let acceptFirst!: () => void
+  const firstSelection = new Promise<void>(resolve => { acceptFirst = resolve })
   const posts: object[] = []
   const patches: object[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -642,6 +780,7 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
     expect(url).toBe('/api/web/records/Order/' + id)
     expect(init.method).toBe('PATCH')
     patches.push(body)
+    if (patches.length === 3) await firstSelection
     return Response.json({ id, version: row.version + patches.length, values: body.values })
   })
   const client = new QueryClient()
@@ -656,10 +795,13 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   expect(screen.getByText('This tag is unavailable')).toBeVisible()
   expect(change).not.toHaveBeenCalled()
   await user.clear(screen.getByRole('combobox'))
-  await user.keyboard('dESIGN{Enter}')
+  await user.keyboard('  дИЗАЙН  {Enter}')
   expect(change).toHaveBeenLastCalledWith({ tags: ['design'] })
+  await user.keyboard('dESIGN{Enter}')
+  expect(change).toHaveBeenCalledTimes(1)
   expect(posts).toHaveLength(0)
-  await open()
+  expect(screen.getByRole('combobox')).toHaveFocus()
+  await user.clear(screen.getByRole('combobox'))
   await user.keyboard('  Печать  {Enter}')
   await waitFor(() => expect(change).toHaveBeenLastCalledWith({ tags: ['design', 'pechat'] }))
   expect(posts).toEqual([{ object: 'Order', id, draftRevision: 3, label: 'Печать', locale: 'en' }])
@@ -684,5 +826,17 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await user.click(screen.getByRole('button', { name: 'Remove tag Печать' }))
   await waitFor(() => expect(patches[1]).toEqual({ version: 5, values: { tags: ['old', 'ofis'] } }))
   expect(screen.getByText('Retired')).toBeVisible()
+
+  await open()
+  await user.click(await screen.findByRole('option', { name: 'Design' }))
+  await waitFor(() => expect(patches[2]).toEqual({ version: 6, values: { tags: ['old', 'ofis', 'design'] } }))
+  expect(screen.queryByRole('option', { name: 'Design' })).toBeNull()
+  await user.click(screen.getByRole('option', { name: 'Печать' }))
+  expect(screen.getByRole('button', { name: 'Remove tag Печать' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(patches).toHaveLength(3)
+  acceptFirst()
+  await waitFor(() => expect(patches[3]).toEqual({ version: 7, values: { tags: ['old', 'ofis', 'design', 'pechat'] } }))
   expect(posts).toHaveLength(2)
 })

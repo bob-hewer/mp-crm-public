@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -313,6 +314,10 @@ func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 	if err != nil || len(view.History) != 0 || len(view.Transitions) != 0 {
 		t.Fatal(view, err)
 	}
+	schema, err := r.RecordSchema(ctx, p, "Deal")
+	if err != nil || len(schema.Pipelines) != 1 || len(schema.Pipelines[0].StartActions) != 0 {
+		t.Fatal(schema.Pipelines, err)
+	}
 	if _, err := r.Analytics(ctx, p, presentation.Dataset{Object: "Deal", Kind: "metric", PipelineMetric: &presentation.PipelineMetric{Field: "stage", Operation: "transition_count"}}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("a current-stage grant must not expose visits", err)
 	}
@@ -324,6 +329,10 @@ func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 	view, err = r.Pipeline(ctx, p, ref, 0)
 	if err != nil || len(view.Transitions) != 1 || view.Transitions[0].To != "lost" {
 		t.Fatal(view, err)
+	}
+	schema, err = r.RecordSchema(ctx, p, "Deal")
+	if err != nil || len(schema.Pipelines) != 1 || !slices.Equal(schema.Pipelines[0].StartActions, []string{"lost"}) {
+		t.Fatal(schema.Pipelines, err)
 	}
 	if _, err := r.Transition(ctx, p, ref, cmd, false); err != nil {
 		t.Fatal(err)
@@ -432,16 +441,38 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 	check(1)
 }
 
+func TestPipelineNamedSingleGraph(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(pipelineDeal, `"pipeline":{"field":"stage",`, `"pipeline":{"field":"stage","key":"sale","label":"Sales",`, 1)
+	r, _, actor := recordFixture(t, pipelineFiles(spec))
+	schema, err := r.RecordSchema(ctx, actor, "Deal")
+	if err != nil || len(schema.Pipelines) != 1 || schema.Pipelines[0].Label != "Sales" || schema.Pipelines[0].Key != "sale" ||
+		schema.Pipelines[0].Selector != "" {
+		t.Fatal(schema.Pipelines, err)
+	}
+	row := fCreate(t, r, actor, "Deal", map[string]any{"name": "First sale"})
+	state, err := r.Pipeline(ctx, actor, records.Ref{Object: "Deal", ID: row.ID}, 0)
+	if err != nil || state.Pipeline != "sale" {
+		t.Fatal(state, err)
+	}
+}
+
 func TestPipelineSelectionAndHistoryMetrics(t *testing.T) {
 	ctx := t.Context()
 	spec := strings.Replace(pipelineDeal, `"fields":{`, `"fields":{"flow":{"type":"enum","settings":{"defaultValue":"sale","options":[{"key":"sale","label":"Sales"},{"key":"support","label":"Support"}]}},`, 1)
 	spec = strings.Replace(spec, `"pipeline":{"field":"stage",`, `"pipeline":{"field":"stage","selector":"flow","key":"sale",
- "alternatives":[{"key":"support","wip":1,"stages":[{"key":"work","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+ "alternatives":[{"key":"support","completeLabel":"Resolve","cancelLabel":"Decline","wip":1,"stages":[{"key":"work","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
  "transitions":[{"from":"work","to":"won"},{"from":"work","to":"lost"},{"from":"lost","to":"work"}]}],`, 1)
 	r, pool, p := recordFixture(t, pipelineFiles(spec))
 	schema, err := r.RecordSchema(ctx, p, "Deal")
 	if err != nil || len(schema.Pipelines) != 2 || schema.Pipelines[1].Start != "work" || schema.Pipelines[1].Label != "Support" || schema.Fields["flow"].Update || !schema.Fields["flow"].Create {
 		t.Fatal(schema.Pipelines, schema.Fields["flow"], err)
+	}
+	main, other := schema.Pipelines[0], schema.Pipelines[1]
+	if main.CompleteLabel != "" || main.CancelLabel != "" || !slices.Equal(main.StartActions, []string{"work", "lost"}) ||
+		other.CompleteLabel != "Resolve" || other.CancelLabel != "Decline" || other.Success != "won" || other.Failure != "lost" ||
+		!slices.Equal(other.StartActions, []string{"won", "lost"}) {
+		t.Fatal(schema.Pipelines)
 	}
 	owner := fCreate(t, r, p, "Deal", map[string]any{"name": "Sale"})
 	support := fCreate(t, r, p, "Deal", map[string]any{"name": "Help", "flow": "support"})

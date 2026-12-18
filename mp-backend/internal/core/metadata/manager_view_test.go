@@ -2,11 +2,86 @@ package metadata
 
 import (
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"mpcrm/resources"
 )
+
+func TestManagerObjectDeletion(t *testing.T) {
+	const key = "definition/objects/Payment.json"
+	const removed = `{"settings":{"deleted":true},"fields":{"amount":{"type":"integer"}}}`
+	factory := resources.Factory()
+	files := sourceFiles(map[string]string{key: `{"fields":{"amount":{"type":"integer"}}}`})
+	active, err := Load(factory, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ObjectSetting("User", "/settings/deleted").Visible || !active.ObjectSetting("Payment", "/settings/deleted").Editable {
+		t.Fatal("only installation objects support deletion")
+	}
+	if _, changed := active.Definitions().Protection["objects/Payment"].Settings["/settings/deleted"]; changed {
+		t.Fatal("synthetic protection would change existing publication digests")
+	}
+	view := active.ManagerView()
+	view.RestrictAdminSettings()
+	for _, obj := range view.Objects {
+		for _, prop := range obj.Properties {
+			if prop.Path == "/settings/deleted" && prop.Editable {
+				t.Fatal("delegated editor can delete objects")
+			}
+		}
+	}
+	for _, object := range []string{"User", "Task", "NewObject"} {
+		if _, err := active.ManagerOverrides(factory, files, map[string]json.RawMessage{object: json.RawMessage(`{"settings":{"deleted":true}}`)}); !errors.Is(err, ErrChangeForbidden) {
+			t.Errorf("deleting %s: %v", object, err)
+		}
+	}
+	override, err := active.ManagerOverrides(factory, files, map[string]json.RawMessage{"Payment": json.RawMessage(removed)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := LoadChanges(factory, files, override, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.HasSameAdminSettings(active) || next.HasRecordObject("Payment") || next.ObjectUse("Payment").Visible || next.ObjectAccess("Payment").Open ||
+		slices.Contains(next.RelationTargetCandidates(), "Payment") || next.CanPurge(PurgeTarget{Object: "Payment"}) {
+		t.Fatal("deleted object accessible, purgeable or deletion not restricted")
+	}
+	if obj := next.Definitions().Objects["Payment"]; !obj.Deleted() || obj.Fields["amount"].Type != "integer" {
+		t.Fatal("lost the original declaration")
+	}
+	if !slices.ContainsFunc(next.ManagerView().Objects, func(obj ManagerObjectView) bool {
+		return obj.Key == "Payment" && !obj.Open && !obj.AddFields && !obj.AddRelations && len(obj.Fields) == 0 &&
+			len(obj.Properties) == 1 && obj.Properties[0].Path == "/settings/deleted" && !obj.Properties[0].Editable &&
+			string(obj.Properties[0].Value) == "true"
+	}) {
+		t.Fatal("expected only a reserved key and read-only deletion status")
+	}
+	for _, replacement := range []string{`{}`, `{"settings":{"deleted":false}}`, removed} {
+		_, err := next.ManagerOverrides(factory, files, map[string]json.RawMessage{"Payment": json.RawMessage(replacement)})
+		if issue, ok := ObjectChangeIssue(err); !ok || issue.Object != "Payment" || issue.Code != "reserved_name" {
+			t.Errorf("reused a deleted key: %v", err)
+		}
+	}
+}
+
+func TestObjectDeletionDependencies(t *testing.T) {
+	const payment = "definition/objects/Payment.json"
+	for _, files := range []map[string]string{
+		{payment: `{"settings":{"deleted":true,"archived":true}}`},
+		{payment: `{"settings":{"deleted":true},"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`},
+		{payment: `{"settings":{"deleted":true}}`, "definition/objects/Invoice.json": `{"fields":{"link":{"type":"relation"}},"relations":{"link":{"targets":["Payment"]}}}`},
+	} {
+		_, err := Load(resources.Factory(), sourceFiles(files))
+		if issue, ok := ObjectChangeIssue(err); !ok || issue.Object != "Payment" || issue.Path != "/settings/deleted" {
+			t.Errorf("expected a deletion conflict: %v", err)
+		}
+	}
+}
 
 func TestManagerObjectOriginIncludesArchivedDefinitions(t *testing.T) {
 	catalog, err := Load(resources.Factory(), sourceFiles(map[string]string{
@@ -174,6 +249,45 @@ func TestManagerViewIsCallerOwnedAndDeterministic(t *testing.T) {
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("changed manager view: %v", err)
 	}
+}
+
+func TestManagerLookupThroughClosedTarget(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Artist.json": `{
+			"fields": {
+				"assignee": {"type":"relation"},
+				"responsibleName": {"type":"lookup","settings":{"calculation":{"path":"assignee.name"}}}
+			},
+			"relations": {"assignee":{"targets":["User"]}}
+		}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range c.ManagerView().Objects {
+		if object.Key != "User" {
+			continue
+		}
+		kinds := map[string]string{}
+		for _, field := range object.Fields {
+			if field.Open || len(field.Properties) != 0 {
+				t.Fatal("exposed closed user settings", field)
+			}
+			if field.CalculationKind == "" {
+				continue
+			}
+			path, err := c.CalculationPath("Artist", "assignee."+field.Key)
+			if err != nil || path.Kind != field.CalculationKind {
+				t.Fatalf("invalid lookup candidate %s: %v", field.Key, err)
+			}
+			kinds[field.Key] = field.CalculationKind
+		}
+		if kinds["name"] != "text" || kinds["login"] != "text" || kinds["userType"] != "" {
+			t.Fatalf("unexpected user calculation fields %v", kinds)
+		}
+		return
+	}
+	t.Fatal("missing user object")
 }
 
 func TestManagerScopeTargetsFollowPublishedEligibility(t *testing.T) {

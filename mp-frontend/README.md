@@ -29,20 +29,22 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/login` | Sign in by username or email with an optional remembered session. The form handles the remaining attempts, timed blocks and blocks requiring a manual reset. |
 | `/reset-password` | Follow the private link issued by an administrator to set a new password, then sign in. |
 | `/` | Go directly to `/crm` with a valid session. An unknown authenticated path offers a link to the workspace. |
-| `/crm` | Open the first visible CRM object, Home when the CRM menu is empty, or Tasks for tasks-only access. The [workspace controls](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) provide navigation, search, favorites and notifications. Open the upper-right three-dot menu for your account and **Sign out**. |
-| `/crm/tasks/:scope?` | Open Inbox by default. Choose `all`, `digest` or a list UUID for another [task scope](../docs/architecture/GO_TASKS.md#browser-workspace). Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
+| `/crm` | Open the first visible CRM object, Home when the CRM menu is empty, or Tasks for tasks-only access. The [workspace controls](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) provide navigation, search, favorites and notifications. Select your avatar at the bottom of the sidebar to open the account menu and **Sign out**. |
+| `/crm/tasks/:scope?` | Choose a [task scope](../docs/architecture/GO_TASKS.md#browser-workspace) using `inbox` (default), `all`, `mine`, `today`, `week`, `overdue`, a list UUID or `crm-<Object>`. The older `digest` route opens Inbox. Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
 | `/crm/dashboard` | Open Home to view or customize the [dashboard](../docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals). |
-| `/crm/calendar` | Open the calendar section. |
-| `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assigned task or inspect a personal run. Administrators can delegate draft management. |
+| `/crm/calendar` | Filter the calendar by scheduled CRM objects and individual task lists. |
+| `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assignment or inspect [run history](../docs/architecture/GO_WORKFLOWS.md#execution-and-recovery). Administrators can inspect runs across accounts, including automated starts, and delegate draft management. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Edit a process graph or configure its manual actions with the corresponding [grants](../docs/architecture/ACL.md#file-and-administration-permissions). |
 | `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |
 | `/crm/audit` | Administrators and delegated audit readers can browse record history by event, object and record ID. |
-| `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. This also applies to `/crm/Task`. Choose New record to allocate a private draft. |
-| `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft in the object workspace. Expand the card to fill the work area. |
-| `/crm/trash`, `/crm/trash/:object` | Open [Trash](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) from any workspace page. Select an object to review, restore or permanently delete records with the required permissions. |
+| `/crm/:object` | Load permitted [view tabs](../docs/architecture/RECORD_VIEWS.md#connected-workspace), fields and records. Service-only objects stay out of ordinary CRM lists. With task access, `/crm/Task` redirects to All tasks. Choose New record to allocate a private draft. |
+| `/crm/:object/record/:id`, `/crm/:object/draft/:id` | Open a saved card or resume a draft. In-app links preserve the originating list, calendar or card. Expand or resize the [card](../docs/architecture/RECORD_CARDS.md#panel-and-navigation) to show up to three columns as space permits. |
+| `/crm/trash`, `/crm/trash/:object` | Open [Trash](../docs/architecture/NAVIGATION.md#entry-and-route-ownership) from any workspace page. Review, restore or permanently delete records with the required permissions. The task trash is available at `/crm/trash/Task`. |
 | `/crm/settings`, `/crm/settings/new`, `/crm/settings/:object` | Open the [object manager](../docs/architecture/GO_METADATA.md#browser-object-builder), create an object, edit its definition or change supported permissions for General. Use the manager to [transfer definitions](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations. |
 
-Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. [Search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) groups matches for the current object and other objects. **All results** shows all matches in that group from the first 200 results. The notifications dialog has separate tabs for the inbox and favorites.
+Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. Administrators can open **Layout settings** from the account menu to edit the [CRM menu](../docs/architecture/NAVIGATION.md#shared-crm-menu) and [card layouts](../docs/architecture/LAYOUTS.md#editing-a-card) in place. **Cancel** and **Save** float above the avatar.
+
+[Search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) filters the current view as you type and previews up to five matches from other objects. **All results** groups up to 200 matches by object, including the current one. The notifications dialog has separate tabs for the inbox and favorites.
 
 The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) preserves the requested internal destination through sign-in and first administrator setup. Sign-in and both registration forms offer **Remember me** unchecked by default. If automatic sign-in fails after account creation, use `/login` with the new credentials. Registration is already complete.
 
@@ -61,7 +63,7 @@ The page follows the system theme by default and supports English and Russian. [
 | Foundations → [Primitives](src/ui/Primitives.stories.tsx) and [Tags](src/ui/Tags.stories.tsx) | Compare control sizes, states, grouped segments, badges, pills, icons and avatars. |
 | Foundations → [Fields](src/ui/Fields.stories.tsx) | Try tiled or linear card fields, including read-only values. Open Relations and Restricted Relations to compare navigation, tags, collections and labels without card access. |
 | Foundations → [Admin Fields](src/ui/AdminFields.stories.tsx) | Compare always-active controls in both layouts. The tiled preview also includes the Monaco expression editor and dynamic filter substitutions. |
-| Components → [Records](src/ui/records/Records.stories.tsx) | Switch between Table, List, Kanban and Gallery. Virtual Table uses 25,000 local rows for scrolling and sorting. |
+| Components → [Records](src/ui/records/Records.stories.tsx) | Switch between Table, List, Kanban and Gallery. In [Table](http://localhost:6006/?path=/story/components-records--table) and Virtual Table, choose 25, 50, 100 or 200 rows and jump to a numbered page. The compact example in Default also offers 10. Virtual Table uses 25,000 local rows. |
 | Components → [Record Card](src/ui/card/RecordCard.stories.tsx) | Open [Panel](http://localhost:6006/?path=/story/components-record-card--panel), Dialog or Company. Try tag search, the priority pill and the schedule popup. Drag the panel’s left edge or use arrow keys on its separator. |
 | Components → [Rich Text](src/ui/RichText.stories.tsx) | Type `/` at the start of a paragraph to open the Tiptap block menu. Use arrows and Enter to choose or Escape to close. |
 | Components → [Feedback](src/ui/feedback/Feedback.stories.tsx) | Try alerts, toasts, dialogs and the local validation form. Submit first, then correct a value to see the message update. |
@@ -86,7 +88,14 @@ See the [component conventions](../docs/architecture/CLIENT_RUNTIME.md#component
 
 ## Checks
 
-Run these commands in `mp-frontend/`. The Playwright install step prepares Chromium and its system dependencies.
+Run [focused local checks](../docs/TESTING.md#local-development-checks) from `mp-frontend/`. For a board change, select the affected scenarios by name.
+
+```sh
+pnpm exec vitest run src/workspace/Boards.test.tsx -t 'reorders only visible columns'
+pnpm test:e2e e2e/workspace-builder-board.spec.ts -g 'colors the board'
+```
+
+The following commands cover the full client. The Playwright install step prepares Chromium and its system dependencies.
 
 ```sh
 pnpm typecheck
@@ -102,7 +111,7 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 | Area | Browser coverage |
 | --- | --- |
 | Entry and workspace | [Registration and login](e2e/auth.spec.ts), [keyboard order](e2e/auth-focus.spec.ts) and [workspace session](e2e/workspace-session.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) and [calendar views](e2e/calendar-views.spec.ts) with local data |
-| CRM routes with controlled responses | [Record lists and cards](e2e/workspace.spec.ts), [task lists and planning](e2e/workspace-tasks.spec.ts), [sidebar search](e2e/workspace-search.spec.ts), [shared navigation](e2e/workspace-navigation.spec.ts), [calendar and booking](e2e/workspace-calendar.spec.ts) |
+| CRM routes with controlled responses | [Record lists and views](e2e/workspace-views.spec.ts), [record cards](e2e/workspace.spec.ts), [task lists and planning](e2e/workspace-tasks.spec.ts), [sidebar search](e2e/workspace-search.spec.ts), [shared navigation](e2e/workspace-navigation.spec.ts), [calendar and booking](e2e/workspace-calendar.spec.ts) |
 | Settings with controlled responses | [Object publication, pipeline board, analytics, accounts and restore](e2e/workspace-builder-board.spec.ts), [role membership](e2e/workspace-identity.spec.ts), [integrations](e2e/workspace-integrations.spec.ts), [storage assignments](e2e/workspace-storage.spec.ts), [configuration transfer](e2e/workspace-backup.spec.ts) |
 | [Automations and jobs](e2e/workspace-workflows.spec.ts) | CRM and Tasks landing pages, delegated audit and draft access, queue capacity, deferred edits, job monitoring, approvals, object actions and a checked selection with repeated preview after input edits, using controlled API responses |
 | Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |

@@ -4,7 +4,7 @@ import { avatarInitials } from '../record-images'
 import { readRelation, readRelationMembers, relationBinding } from '../relations'
 import { ButtonControl, InputControl } from './ActionControls'
 import {
-  EditableRelation, EditableRelationCollection, RelationCollection, RelationTableActions, type RelationRecord, type RelationValue,
+  EditableRelation, EditableRelationCollection, RelationCollection, RelationTableActions, RelationTableCount, type RelationRecord, type RelationValue,
 } from './RelationControl'
 import { CardSection } from './card/CardSection'
 import { RecordTable } from './records/RecordTable'
@@ -185,27 +185,39 @@ function TableSample({ t, dark, disabled, records, onCreate }: SampleProps & {
   const [values, change] = useState<RelationValue[]>(() => records.slice(0, 2))
   const [open, toggle] = useState(true)
   const [creating, create] = useState(false)
+  const [expanded, expand] = useState(false)
   const options = sampleOptions({ t, records, target: 'Artist', onCreate, presentation: 'rows' }, dark)
   const action = { ...defaultAppearance, dark, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const title = t('relation_many')
   return <div data-presentation="table" className="rounded-lg bg-surface">
     <CrmField fieldType="relation_many" label={title} hideLabel widthUnits="full" dark={dark} disabled={disabled}>
       {control => <RelationCollection {...control} {...options} presentation="rows" values={values} onValuesChange={change}
-        removeLabel={t('remove')} renderTable={({ pick, remove }) => (
-          <CardSection dark={dark} disclosure={{ open, change: toggle }} title={title}
-            actions={<div className="flex items-center gap-1">
-              <span className="text-sm text-muted">{values.length}</span>
-              {pick && <RelationTableActions appearance={action} pick={pick} addLabel={t('addRelationHint')} createLabel={t('create')}
-                create={{ open: () => create(true), pending: false }} />}
-            </div>}>
-            <RecordTable data={values} rowId={record => record.id ?? record.label} label={title} emptyLabel={t('empty')}
-              columns={[{ accessorKey: 'label', header: t('fullName') }]}
-              rowActions={remove ? { label: t('unlink'), render: record => record.id && (
-                <ButtonControl label={t('unlink') + ' ' + record.label} appearance={action} iconOnly leading={<IconUnlink />}
-                  onClick={() => remove(record)} />
-              ) } : undefined} />
+        removeLabel={t('remove')} renderTable={({ pick, remove }) => {
+          const actions = pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick} attachLabel={t('attachRelation')}
+            createLabel={t('create')} moreLabel={t('relationActions')}
+            create={{ open: () => create(true), pending: false }} />
+          const table = <RecordTable data={values} rowId={record => record.id ?? record.label} label={title} emptyLabel={t('empty')}
+            columns={[{ accessorKey: 'label', header: t('fullName') }]}
+            rowActions={remove ? { label: t('unlink'), render: record => record.id && (
+              <ButtonControl label={t('unlink') + ' ' + record.label} appearance={action} iconOnly leading={<IconUnlink />}
+                onClick={() => remove(record)} />
+            ) } : undefined} />
+          if (expanded) return <Modal open onClose={() => expand(false)} title={title}>
+            <div className="w-[94vw]">
+              <div className="flex items-center gap-1">
+                <strong>{title}</strong><span className="me-auto text-sm text-muted">{values.length}</span>
+                {actions}
+                <ButtonControl appearance={action} label={t('close')} iconOnly leading={<IconX />} onClick={() => expand(false)} />
+              </div>
+              {table}
+            </div>
+          </Modal>
+          return <CardSection dark={dark} disclosure={{ open, change: toggle }} title={title} actions={actions}
+            count={<RelationTableCount count={values.length} dark={dark} expandLabel={t('expandRelation') + ' ' + title}
+              onExpand={() => expand(true)} />}>
+            {table}
           </CardSection>
-        )} />}
+        }} />}
     </CrmField>
     <Modal open={creating} title={t('create')} onClose={() => create(false)}>
       {options.renderCreate({ initialName: '', onCancel: () => create(false), onCreated(record) {

@@ -15,7 +15,11 @@ import { buttonTone } from './button-preview'
 import { defaultAppearance } from './control-appearance'
 
 type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
-export type RelationRecord = RelationLabel & { id: string; canOpen: boolean; preview?: RecordValues }
+export type RelationRecord = RelationLabel & {
+  id: string; canOpen: boolean; preview?: RecordValues
+  /** An existing member may be readable even when its link is protected. */
+  removable?: boolean
+}
 // The server can expose the saved label without exposing a selectable identity.
 export type RelationValue = RelationRecord | (RelationLabel & { id?: never; canOpen: false })
 
@@ -26,9 +30,18 @@ export type CreateForm = (props: {
   onCancel: () => void
 }) => ReactNode
 
+export type CandidateFilterProps = {
+  object: string
+  value?: object
+  editing: boolean
+  edit: (open: boolean) => void
+  change: (filter?: object) => void
+}
+
 export type Selection = {
   records: readonly RelationRecord[]
-  onSearch?: (text: string, object: string) => void
+  onSearch?: (text: string, object: string, filter?: object) => void
+  renderFilter?: (props: CandidateFilterProps) => ReactNode
   polymorphic?: RelationObjects
   labels: Record<'create' | 'clear' | 'search' | 'filters' | 'close' | 'apply' | 'empty', string>
 }
@@ -70,7 +83,8 @@ export function RecordLabel({ record, object, dark, size }: {
   )
 }
 
-export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, onApply, onSearch, polymorphic, initialObject }: Selection & {
+export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, onApply, onSearch,
+  renderFilter, polymorphic, initialObject }: Selection & {
   value: readonly RelationRecord[]
   multiple: boolean
   required?: boolean
@@ -83,30 +97,36 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   const [selected, select] = useState(value)
   const recordKey = identityFor(polymorphic)
   const selectedKeys = new Set(selected.map(recordKey))
+  const protectedKeys = new Set(value.filter(record => record.removable === false).map(recordKey))
   function choose(record: RelationRecord) {
+    if (protectedKeys.has(recordKey(record))) return
     if (!multiple) select([record])
     else if (selectedKeys.has(recordKey(record))) select(selected.filter(item => recordKey(item) !== recordKey(record)))
     else select([...selected, record])
   }
   const [object, setObject] = useState(initialObject)
-  const [filter, setFilter] = useState<string | null>(null)
-  useEffect(() => { onSearch?.(filter ?? '', object) }, [filter, object, onSearch])
+  const [search, setSearch] = useState<string | null>(renderFilter ? '' : null)
+  // Each object tab has its own schema. All keeps only the common title search.
+  const [filters, setFilters] = useState(() => new Map<string, object | undefined>())
+  const [editing, edit] = useState(false)
+  const filter = filters.get(object)
+  useEffect(() => { onSearch?.(search ?? '', object, filter) }, [search, object, filter, onSearch])
   const [view, setView] = useState<'list' | 'create' | 'cancelled' | 'created'>('list')
   const { contains } = Combobox.useFilter()
   const candidates = filterRecords(records, object)
-  const matches = filter ? candidates.filter(record => contains(record.label, filter.trim())) : candidates
+  const matches = search ? candidates.filter(record => contains(record.label, search.trim())) : candidates
   const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
   const button = { ...row, tone: 'content' } as const
 
   if (view === 'create' && renderCreate) {
     return renderCreate({
-      initialName: filter ?? '',
+      initialName: search ?? '',
       object: object || undefined,
       onCancel: () => setView('cancelled'),
       onCreated: record => {
         choose(record)
         if (object) setObject(record.object ?? '')
-        setFilter(null)
+        setSearch(renderFilter ? '' : null)
         setView('created')
       },
     })
@@ -120,6 +140,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
         return (
           <Field.Root key={recordKey(record)}>
             <CheckboxControl appearance={row} label={type ? record.label + ', ' + type.label : record.label}
+              disabled={protectedKeys.has(recordKey(record))}
               checked={selectedKeys.has(recordKey(record))} onCheckedChange={() => choose(record)}>
               <RecordLabel record={record} object={type} dark={dark} size="xs" />
             </CheckboxControl>
@@ -132,24 +153,32 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   return (
     <div className="flex h-100 w-125 min-h-0 min-w-0 max-h-full max-w-full flex-col gap-1.25">
       <div className="flex flex-wrap items-center gap-1.25">
-        <ButtonControl label={labels.filters} leading={<IconFilter />} aria-expanded={filter !== null}
-          appearance={{ ...button, variant: filter === null ? 'subtle' : 'solid' }}
-          onClick={() => setFilter(filter === null ? '' : null)} />
+        {renderFilter
+          ? <ButtonControl label={labels.filters} leading={<IconFilter />} aria-pressed={!!filter}
+              appearance={{ ...button, variant: filter ? 'solid' : 'subtle' }} disabled={!!polymorphic && !object}
+              onClick={() => edit(true)} />
+          : <ButtonControl label={labels.filters} leading={<IconFilter />} aria-expanded={search !== null}
+              appearance={{ ...button, variant: search === null ? 'subtle' : 'solid' }}
+              onClick={() => setSearch(search === null ? '' : null)} />}
         <div className="ms-auto flex items-center gap-1.25">
           {renderCreate && <ButtonControl label={labels.create} leading={<IconPlus />} autoFocus={view === 'cancelled'}
             appearance={{ ...button, tone: 'accent', variant: 'subtle' }} onClick={() => setView('create')} />}
           <Dialog.Close render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
         </div>
       </div>
-      {filter !== null && (
+      {search !== null && (
         <CrmField label={labels.search} dark={dark} standalone hideLabel fieldType="short_text" widthUnits="full">
           {control => <InputControl {...control} leading={<IconSearch />} autoFocus
-            clear={{ label: labels.clear, onClear: () => setFilter('') }}
-            value={filter} onValueChange={setFilter} />}
+            clear={{ label: labels.clear, onClear: () => setSearch('') }}
+            value={search} onValueChange={setSearch} />}
         </CrmField>
       )}
+      {(editing || filter) && renderFilter?.({ object, value: filter, editing, edit, change(next) {
+        setFilters(previous => new Map(previous).set(object, next))
+        edit(false)
+      } })}
       {polymorphic ? (
-        <RelationObjectTabs config={polymorphic} value={object} onChange={setObject} dark={dark}>
+        <RelationObjectTabs config={polymorphic} value={object} onChange={key => { edit(false); setObject(key) }} dark={dark}>
           {results}
         </RelationObjectTabs>
       ) : results}

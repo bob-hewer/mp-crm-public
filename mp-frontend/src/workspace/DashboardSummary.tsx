@@ -88,8 +88,9 @@ export function useMeasureFormat(schema: Schema, dark: boolean) {
   }
 }
 
-export function SummaryTable<T extends Pick<Group, 'keys' | 'values'>>({ schema, dark, title, summary, groups, select }: {
+export function SummaryTable<T extends Pick<Group, 'keys' | 'values'>>({ schema, dark, title, summary, groups, select, compact }: {
   schema: Schema; dark: boolean; title: string; summary: Summary; groups: T[]
+  compact?: boolean
   select?: (group: T, title: string) => void
 }) {
   const { i18n, t } = useLabels(dark)
@@ -108,6 +109,7 @@ export function SummaryTable<T extends Pick<Group, 'keys' | 'values'>>({ schema,
     }
   })
   return <RecordTable<T> label={title} emptyLabel={t('empty')} data={groups} rowId={row => JSON.stringify(row.keys)}
+    pagination={compact ? { dark, compact } : undefined}
     columns={[...keys, ...measures]} alignEnd={measures.map(item => item.id)}
     onRowOpen={select && (row => select(row, keys.map(key => key.accessorFn(row)).join(' · ') || title))} />
 }

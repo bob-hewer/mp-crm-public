@@ -218,11 +218,12 @@ export function AddHintIcon({ appearance }: Pick<InputFrameProps, 'appearance'>)
 
 export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps & {
   addHint?: boolean
+  frameClassName?: string
   clear?: ClearEntry
 }
 
 export function InputControl({
-  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, endContent, className, addHint, clear, ...props
+  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, endContent, className, frameClassName, addHint, clear, ...props
 }: InputControlProps) {
   const { linear } = useFieldPresentation()
   const entry = useEntryClass()
@@ -231,7 +232,7 @@ export function InputControl({
     ? 'field-sizing-content min-w-segment flex-auto'
     : 'field-sizing-content min-w-0 flex-auto'
   return (
-    <InputFrame appearance={appearance} disabled={disabled} readOnly={props.readOnly} leading={leading} trailing={trailing}
+    <InputFrame appearance={appearance} frameClassName={frameClassName} disabled={disabled} readOnly={props.readOnly} leading={leading} trailing={trailing}
       leadingAction={leadingAction} trailingAction={trailingAction ?? (props.readOnly ? undefined : clearAction(clear, props.value))} startContent={startContent} endContent={endContent}>
       <Input aria-label={label} {...props} disabled={disabled}
         className={state => [

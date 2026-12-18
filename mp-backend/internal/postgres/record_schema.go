@@ -26,6 +26,13 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
+		if p.KeyID == "" && canWrite {
+			processes, err := t.viewWorkflows(object)
+			if err != nil {
+				return err
+			}
+			view.ObserveView = len(processes) > 0
+		}
 		return t.describeRelated(&view, relatedFields)
 	})
 	if err != nil {
@@ -35,7 +42,16 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 }
 
 func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
-	return t.projectSchema(object, canWrite, nil)
+	view, err := t.projectSchema(object, canWrite, nil)
+	if err != nil {
+		return records.RecordSchema{}, err
+	}
+	scopes, err := t.visibleTaskFieldScopes(object)
+	if err != nil {
+		return records.RecordSchema{}, err
+	}
+	attachTaskFieldScopes(&view, scopes)
+	return view, nil
 }
 
 func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
@@ -84,6 +100,21 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		if key == t.cat.TagField(object) {
 			view.TagField = key
 		}
+		// The browser pins the rich document outside ordinary field rows. A
+		// legacy text field with the same key retains its own presentation.
+		if t.actor.KeyID == "" && key == "description" && field.Type == "rich_text" {
+			view.DescriptionField = key
+		}
+		// Project each role only after the actual field has passed the
+		// reader's grants. Partial schemas may expose a single endpoint.
+		if field.ComponentOnly {
+			if role := t.cat.ScheduleRole(object, key); role != "" {
+				if view.Schedule == nil {
+					view.Schedule = make(map[string]string)
+				}
+				view.Schedule[role] = key
+			}
+		}
 		view.Fields[key] = field
 		if partial {
 			if field.Program != nil {
@@ -102,7 +133,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 		}
 	}
-	t.describePipelines(&view)
+	t.describePipelines(&view, canWrite)
 	if !partial && t.actor.KeyID == "" {
 		t.describeObjectViews(&view)
 	}
@@ -118,7 +149,7 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 }
 
 // Expose the public stage choices, never private transition guards or effects.
-func (t *recordTx) describePipelines(view *records.RecordSchema) {
+func (t *recordTx) describePipelines(view *records.RecordSchema, canWrite bool) {
 	m := t.pipelines[view.Object]
 	if m == nil || !t.cat.ObjectSetting(view.Object, "/settings/pipeline").Visible {
 		return
@@ -147,10 +178,25 @@ func (t *recordTx) describePipelines(view *records.RecordSchema) {
 	}
 	for _, graph := range m.Variants() {
 		label := labels[graph.Key]
-		if label == "" {
+		if m.Selector == "" {
+			// Leave an unnamed legacy pipeline localizable by the client.
+			label = graph.Label
+		} else if label == "" {
 			label = graph.Key
 		}
-		view.Pipelines = append(view.Pipelines, records.PipelineDescription{Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder, Start: graph.Start})
+		description := records.PipelineDescription{
+			Key: graph.Key, Label: label, Field: m.Field, Selector: m.Selector, Stages: graph.StageOrder,
+			Start: graph.Start, Success: graph.Success, Failure: graph.Failure,
+			CompleteLabel: graph.CompleteLabel, CancelLabel: graph.CancelLabel,
+		}
+		// A draft has no row scope yet. Preview only potential destinations,
+		// using the same permissions as the object-wide list of actions.
+		if canWrite {
+			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.AnyScope) {
+				description.StartActions = append(description.StartActions, action.To)
+			}
+		}
+		view.Pipelines = append(view.Pipelines, description)
 	}
 }
 
@@ -218,6 +264,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
 	out.Type, out.Component, out.Relation = f.Type, ft.Component, ft.Relation
+	// Browser cards can request a preview even for an ordinary column with
+	// a server-only formula. Source and dependency disclosure stay separate.
+	out.Calculated = t.actor.KeyID == "" && t.cat.HasComputation(object, key)
 	if f.Type == "rich_text" {
 		out.Document = document.Describe()
 	}
@@ -274,9 +323,10 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	if t.actor.KeyID == "" && out.Settings["allowCustomOptions"] != nil && t.cat.CustomOptionCatalog(object, key) == "" {
 		delete(out.Settings, "allowCustomOptions")
 	}
-	// The factory Task definition stays closed. Its priority picker uses
-	// the same installation choices as an ordinary priority field.
-	if t.actor.KeyID == "" && object == "Task" && key == "priority" && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
+	// Task state and priority are closed factory dictionaries. Browser
+	// controls need their choices even when their definitions cannot be edited.
+	if t.actor.KeyID == "" && ((object == "Task" && (key == "priority" || key == "status")) ||
+		(object == "TaskStage" && key == "outcome")) && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
 		out.Settings["options"] = f.Settings["options"]
 	}
 	if key == t.cat.TagField(object) {
@@ -284,7 +334,15 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		if err != nil {
 			return out, err
 		}
-		out.Settings["options"], err = json.Marshal(catalog.Items)
+		items := catalog.Items
+		if t.actor.KeyID != "" {
+			// Option values must round-trip through the same public write API.
+			items = slices.Clone(items)
+			for i := range items {
+				items[i].Key = items[i].Label
+			}
+		}
+		out.Settings["options"], err = json.Marshal(items)
 		if err != nil {
 			return out, err
 		}
@@ -317,6 +375,11 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 				out.Update = false
 			}
 			continue
+		}
+		// A restriction on the only scalar also limits its field. A single
+		// role of an existing compound field cannot hide the entire group.
+		if t.actor.KeyID == "" && use.ComponentOnly && (len(attrs) == 1 || t.cat.FieldUse(object, key).ComponentOnly) {
+			out.ComponentOnly = true
 		}
 		info := records.AttributeDescription{Key: a.Key, Role: a.Role, Kind: a.Kind}
 		if a.Kind == "result" {
@@ -356,7 +419,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 						}
 					}
 					if a.Role == "id" && metadata.QueryEnabled(f, "filter") {
-						info.Operators = []string{"has"}
+						info.Operators = []string{"has", "isNull"}
 					}
 				} else {
 					info.Sortable = !ft.Collection && elementCast[info.Kind] != "" && metadata.QueryEnabled(f, "sort")
@@ -375,7 +438,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 // of oneOf is a list, while the value to the right of contains is scalar.
 func fieldOperators(kind string) []string {
 	var supported []string
-	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "notContains", "startsWith", "oneOf", "notOneOf", "isNull"} {
+	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "notContains", "startsWith", "endsWith", "oneOf", "notOneOf", "isNull"} {
 		rhs := strings.TrimSuffix(kind, "[]")
 		switch op {
 		case "oneOf", "notOneOf":

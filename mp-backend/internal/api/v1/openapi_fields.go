@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -43,6 +44,12 @@ func scalarSchema(kind string, write bool) apiMap {
 func recordProperties(o integrations.Object, action string) apiMap {
 	out := apiMap{}
 	write := action != "read"
+	if !write && o.ServiceValues {
+		out["_service"] = apiMap{
+			"type": "object", "readOnly": true, "description": "Workflow values explicitly published for detail reads, subject to the record and field grants.",
+			"additionalProperties": apiMap{"type": []string{"string", "integer", "boolean", "null"}},
+		}
+	}
 	for key, f := range o.Fields {
 		if action == "restore" && (!f.Update || f.Relation != "") {
 			continue
@@ -60,6 +67,17 @@ func recordProperties(o integrations.Object, action string) apiMap {
 				value["x-mpcrm-targets"] = f.Targets
 			}
 			return value
+		}
+		if key == "tags" && f.Type == "multi_enum" {
+			value := apiMap{"type": "array", "maxItems": records.MaxTags, "items": schemaRef("PublicTagName")}
+			if write {
+				value = apiMap{
+					"oneOf":       []any{schemaRef("PublicTagName"), value, apiMap{"type": "null"}},
+					"description": "Replace the selection with one name or an array of names. Matching ignores case and accepts translations. A successful write creates missing tags. Send [] or null to clear.",
+				}
+			}
+			out[key] = describe(value)
+			continue
 		}
 		members := apiMap{}
 		for _, attr := range f.Attributes {
@@ -128,6 +146,35 @@ func objectSchema(template apiMap) (apiMap, apiMap) {
 	props := maps.Clone(template["properties"].(apiMap))
 	schema["properties"] = props
 	return schema, props
+}
+
+// Only the reserved tags field uses names as option keys in v1. Ordinary
+// choices retain the OptionKey constraints, including on related fields.
+func bindTagSchemas(schemas apiMap) {
+	option, properties := objectSchema(schemas["PublicTag"].(apiMap))
+	properties["key"] = schemaRef("PublicTagName")
+	option["required"] = append(slices.Clone(option["required"].([]any)), "key")
+	option["description"] = "The key equals the label. Use this name in record values and filters."
+
+	field, props := objectSchema(schemas["RecordFieldDescription"].(apiMap))
+	settings, constraints := objectSchema(props["settings"].(apiMap))
+	constraints["options"] = apiMap{"type": "array", "maxItems": records.MaxTags, "items": option}
+	props["settings"] = settings
+	props["type"] = apiMap{"const": "multi_enum"}
+	schemas["PublicTagField"] = field
+
+	record := schemas["RecordSchema"].(apiMap)["properties"].(apiMap)
+	record["tagField"].(apiMap)["description"] = "System field holding shared tag names. Its option keys equal their labels."
+	record["fields"].(apiMap)["properties"] = apiMap{"tags": schemaRef("PublicTagField")}
+	related := record["relatedFields"].(apiMap)
+	readonly := maps.Clone(related["additionalProperties"].(apiMap))
+	readonly["$ref"] = "#/components/schemas/PublicTagField"
+	related["patternProperties"] = apiMap{`\.tags$`: readonly}
+
+	filter := schemas["QueryFilter"].(apiMap)
+	filter["description"] = filter["description"].(string) + " For the system tags field use contains or notContains with a tag name."
+	values := schemas["RecordValues"].(apiMap)
+	values["description"] = values["description"].(string) + " System tags are returned as an array of names."
 }
 
 func addRecordSchemas(schemas apiMap, o integrations.Object) {
@@ -310,31 +357,79 @@ func restrictActions(props apiMap, o integrations.Object) {
 	props["action"] = apiMap{"type": "string", "enum": actions}
 }
 
-func bindActionInput(op apiMap, a workflows.Action) {
+func actionValueSchema(p workflows.Parameter) apiMap {
+	kind, multiple := strings.CutSuffix(p.Kind, "[]")
+	value := scalarSchema(kind, true)
+	switch {
+	case len(p.Columns) > 0:
+		value = actionValuesSchema(p.Columns)
+	case len(p.Options) > 0:
+		value["enum"] = p.Options
+	case p.Component == "rich_text":
+		value = schemaRef("Document")
+	case p.Component == "currency":
+		value = apiMap{
+			"type": "object", "additionalProperties": false, "required": []string{"value", "currency"},
+			"properties": apiMap{
+				"value":    apiMap{"type": "string", "maxLength": fieldtypes.MaxDecimalLength, "pattern": `^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`},
+				"currency": apiMap{"type": "string", "pattern": "^[A-Z]{3}$"},
+			},
+		}
+	case kind == "json":
+		value = apiMap{"not": apiMap{"type": "null"}}
+	case p.Component == "duration":
+		limits := records.EditorValidation().Limits.Duration
+		value["minimum"], value["maximum"] = limits.Min, limits.Max
+	case p.Component == "email" || p.Component == "multi_email":
+		value["format"] = "email"
+	case p.Component == "url" || p.Component == "multi_url":
+		value["format"] = "uri"
+		value["pattern"] = `^[Hh][Tt][Tt][Pp][Ss]?://`
+	case p.Component == "phone" || p.Component == "multi_phone":
+		value["pattern"] = `^\+[1-9][0-9]{1,14}$`
+	case p.Required && (p.Component == "short_text" || p.Component == "long_text"):
+		value["pattern"] = `\S`
+	}
+	if multiple {
+		value = apiMap{"type": "array", "items": value, "maxItems": workflows.MaxIterations}
+		if p.Required && (p.Component != "" || p.Target != "" || len(p.Columns) > 0 || len(p.Options) > 0) {
+			value["minItems"] = 1
+		}
+	}
+	if p.Target != "" {
+		value["x-mpcrm-targets"] = []string{p.Target}
+	}
+	if p.Component != "" {
+		value["x-mpcrm-type"] = p.Component
+	}
+	if !p.Required {
+		return nullable(value)
+	}
+	return value
+}
+
+func actionValuesSchema(params workflows.Parameters) apiMap {
 	fields := apiMap{}
 	var required []string
-	for name, p := range a.Parameters {
-		kind, multiple := strings.CutSuffix(p.Kind, "[]")
-		value := scalarSchema(kind, true)
-		if kind == "json" {
-			value = apiMap{"not": apiMap{"type": "null"}}
-		}
-		if multiple {
-			value = apiMap{"type": "array", "items": value, "maxItems": workflows.MaxIterations}
-		}
+	for name, p := range params {
+		fields[name] = actionValueSchema(p)
 		if p.Required {
 			required = append(required, name)
-		} else {
-			value = nullable(value)
 		}
-		fields[name] = value
 	}
 	values := apiMap{"type": "object", "properties": fields, "additionalProperties": false}
-	props := apiMap{"values": values}
-	var inputs []string
 	if len(required) > 0 {
 		slices.Sort(required)
 		values["required"] = required
+	}
+	return values
+}
+
+func bindActionInput(op apiMap, a workflows.Action) {
+	values := actionValuesSchema(a.Parameters)
+	props := apiMap{"values": values}
+	var inputs []string
+	if values["required"] != nil {
 		inputs = append(inputs, "values")
 	}
 	switch a.Scope {

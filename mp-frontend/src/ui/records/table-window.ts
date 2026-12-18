@@ -1,5 +1,5 @@
-import { useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { observeElementRect, useVirtualizer, type Range, type Rect, type VirtualItem } from '@tanstack/react-virtual'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { splitWheelAxes } from '../wheel-scroll'
 
 export type TableWindow = {
@@ -19,6 +19,8 @@ export type VirtualTable = {
   /** Minimum automatic width for a virtualized flat column set. */
   columnWidth?: number
   columnLayout?: ColumnLayout
+  /** Size columns as if this pane occupied its parent's full width. */
+  columnPane?: RefObject<HTMLElement | null>
   /** A server page starts at offset. The full row count owns the scroll extent. */
   offset?: number
   total?: number
@@ -67,13 +69,13 @@ type Entry = { id: string }
 // Distribute whole pixels in visual order. A fully sized layout puts all
 // spare space in its last field without changing the saved width.
 function columnGeometry(columns: Entry[], layout: ColumnLayout, width: number | undefined,
-  viewportWidth: number, startInset: number) {
+  viewportWidth: number, layoutWidth: number, startInset: number) {
   if (!width) return
   const styles: (CSSProperties & { width: number })[] = []
   const pinned: number[] = []
   let left = startInset
   let right = 0
-  const available = viewportWidth - startInset
+  const available = layoutWidth - startInset
   let free = available
   let automatic = 0
   for (const column of columns) {
@@ -118,7 +120,7 @@ export function useTableWindow(
   options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, startInset = 0,
 ) {
   const viewport = useRef<HTMLDivElement>(null)
-  const [viewportWidth, setViewportWidth] = useState(0)
+  const [{ viewportWidth, layoutWidth }, setWidths] = useState({ viewportWidth: 0, layoutWidth: 0 })
   const mount = useCallback((element: HTMLDivElement | null) => {
     viewport.current = element
     if (!element) return
@@ -129,16 +131,32 @@ export function useTableWindow(
     }
   }, [])
   const width = flat ? options?.columnWidth : undefined
+  const columnPane = options?.columnPane
+  const reportWidth = useRef<((rect: Rect) => void) | undefined>(undefined)
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element || !width) return
-    setViewportWidth(element.clientWidth)
+    const pane = columnPane?.current
+    const host = pane?.parentElement
+    function measure(visible: number) {
+      // Only the scroll area follows a side panel. Restore the space it
+      // occupies for column sizing, preserving the table's own insets.
+      const reserved = host && pane ? host.getBoundingClientRect().width - pane.getBoundingClientRect().width : 0
+      const layoutWidth = visible + Math.max(0, reserved)
+      setWidths(previous => previous.viewportWidth === visible && previous.layoutWidth === layoutWidth
+        ? previous : { viewportWidth: visible, layoutWidth })
+    }
+    measure(element.clientWidth)
     // A percentage-sized dialog can be a fraction of a CSS pixel wider
     // than clientWidth. Give that remainder to an automatic column.
-    const observer = new ResizeObserver(([entry]) => setViewportWidth(entry.contentRect.width))
+    const observer = new ResizeObserver(entries => {
+      const viewport = entries.find(entry => entry.target === element)
+      measure(viewport?.contentRect.width ?? element.getBoundingClientRect().width)
+    })
     observer.observe(element)
+    if (host) observer.observe(host)
     return () => observer.disconnect()
-  }, [width])
+  }, [width, columnPane])
   const pageOffset = options?.pageOnly ? options.offset : undefined
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
@@ -156,8 +174,8 @@ export function useTableWindow(
   const offset = options?.pageOnly ? 0 : options?.offset ?? 0
   const total = options?.pageOnly ? rows.length : options?.total ?? offset + rows.length
   const layout = options?.columnLayout
-  const geometry = useMemo(() => columnGeometry(columns, layout ?? {}, width, viewportWidth, startInset),
-    [columns, layout, width, viewportWidth, startInset])
+  const geometry = useMemo(() => columnGeometry(columns, layout ?? {}, width, viewportWidth, layoutWidth, startInset),
+    [columns, layout, width, viewportWidth, layoutWidth, startInset])
   const signature = geometry?.signature
   const height = options?.rowHeight ?? 41
   const rowFocus = focus?.row ? rows.findIndex(row => row.id === focus.row) : -1
@@ -167,14 +185,22 @@ export function useTableWindow(
   const directions = useRef<{ x: Direction; y: Direction }>({ x: null, y: null })
   const vertical = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
     enabled: !!options, getScrollElement: () => viewport.current, count: total,
-    estimateSize: () => height, overscan: 3, scrollMargin: margin,
+    estimateSize: () => height, overscan: options?.pageOnly && columnPane ? 5 : 3, scrollMargin: margin,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.y = axis.scrollDirection },
     rangeExtractor: range => indexes(range, directions.current.y, rowFocus < 0 ? -1 : offset + rowFocus),
   })
   const horizontal = useVirtualizer<HTMLDivElement, HTMLTableCellElement>({
     enabled: !!width, getScrollElement: () => viewport.current, count: columns.length,
-    horizontal: true, scrollMargin: startInset, estimateSize: i => geometry?.styles[i]?.width ?? 0, overscan: 1,
+    // The card temporarily covers part of the list. Keep that strip in the
+    // mounted and subscribed window, including while the dock is animating.
+    // Actual scrolling and sticky edges still use the narrower viewport.
+    observeElementRect: columnPane ? (_, notify) => {
+      reportWidth.current = notify
+      notify({ width: layoutWidth, height: 0 })
+      return () => { reportWidth.current = undefined }
+    } : observeElementRect,
+    horizontal: true, scrollMargin: startInset, estimateSize: i => geometry?.styles[i]?.width ?? 0, overscan: columnPane ? 2 : 1,
     useFlushSync: false,
     onChange: axis => { if (axis.scrollDirection) directions.current.x = axis.scrollDirection },
     rangeExtractor: range => {
@@ -183,6 +209,9 @@ export function useTableWindow(
       return [...new Set([...visible, ...geometry.pinned])].sort((a, b) => a - b)
     },
   })
+  useLayoutEffect(() => {
+    reportWidth.current?.({ width: layoutWidth, height: 0 })
+  }, [layoutWidth])
 
   const dimensions = useRef({ width, height, signature })
   useLayoutEffect(() => {

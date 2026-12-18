@@ -57,6 +57,8 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 GET requests for active records, individual relations and the trash list accept `includeAvatar` (default `true`) and `includeCover` (default `false`) as query parameters. For example, `GET /records/Invoice?limit=20&includeAvatar=false&includeCover=true` requests covers and skips avatars. Look for an optional `avatar` or `cover` beside each row's `values`. See [record images in collections](GO_IMAGES.md#record-images-in-collections) for the download contract.
 
+The [shared HTTP handler](../../mp-backend/internal/api/recordhttp/handler.go) validates pagination for active records, trash and integration conflicts before calling the repository. Supply `limit` and `offset` at most once each, as decimal digits without signs or leading zeroes. The offset defaults to 0 and can reach 2,147,483,647 on every supported integer width. Invalid parameters return HTTP 400. The trash and conflict lists allocate space as they read results, so an empty page needs no storage for the requested page size.
+
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
 The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
@@ -64,6 +66,8 @@ The browser API also supports [WebSocket updates and conflict comparison](LIVE_U
 ### Trash and restoration
 
 The [Trash section](NAVIGATION.md#entry-and-route-ownership) requests `GET /api/web/trash` once when its overview opens. The browser receives `{"items":[{"object":"Task","total":1}]}`. Counts include only trashed rows in the reader’s current scope. Omit inaccessible objects, User and objects with no matching rows. The overview loads no record contents or schemas. Opening a group obtains its current rows and capabilities independently, since membership can change after the overview loads.
+
+The [trash view](../../mp-frontend/src/workspace/Trash.tsx) checks the row’s current version and capabilities before offering restoration or permanent deletion. After a change it returns to the first page and invalidates the overview counts. For a [service-only object](GO_METADATA.md#factory-protection) it also invalidates task lists, task workspace pages, task catalogs, planning data and the global calendar. This lets a restored task reappear in its authorized views without exposing a standalone directory.
 
 Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed business record retains its UUID, physical links and values. It releases its [unique keys](GO_METADATA.md#composite-uniqueness-in-go), including one-to-one claims, when the move commits. After 100 full days in the trash a record is eligible for [automatic purge](GO_JOBS.md#trash-retention). Show `deletedAt` and the retention period. Cleanup runs daily and can be delayed by required links, concurrent work or a paused queue. Restoring and then deleting a record restarts its retention period.
 
@@ -113,6 +117,10 @@ Use these counts in the confirmation dialog, then send the normal versioned comm
 Only a restore preview accepts corrections, for example `{"action":"restore","version":5,"values":{"code":"A01"}}`. The [trash view](../../mp-frontend/src/workspace/Trash.tsx) prompts for missing required inputs on the selected record when the server identifies the field and the current schema and row expose it for editing. This form excludes relations, images and attachments. It retains entered values if another required field needs attention. Preview the corrected record again, then confirm the result and send the same version and values to the restore endpoint.
 
 The [endpoint flag](GO_METADATA.md#default-titles-and-paired-relations) applies when archiving or deleting a record. If two orders still share a project, losing one order leaves the project active. Losing the last one moves the project and any eligible project lines to the trash. The check includes active peers outside the current view. Cycles terminate and each record changes once. An atomic transition including roots and dependents is limited to 2,048 records. HTTP 409 `cascade_limit` on web or `CASCADE_LIMIT` on v1 leaves it unapplied. Reduce the selection or process dependent records first. Ordinary unlinking, merging and permanent purge do not start a cascade.
+
+The [cascade planner](../../mp-backend/internal/postgres/cascade.go) also follows a CRM record's [owning task](GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) and that task's active descendants. The ownership edge lives in `task_contexts` outside the relation catalog. Preview counts, authorization and size limits apply to the entire tree. Other tasks attached to the record, blockers, waiting tasks and ordinary associations stay outside the cascade unless they independently belong to the tree. An ordinary task with active children still requires those children to be moved or removed first.
+
+The owner cannot enter the trash while its source stays active or leave it while the source stays in the trash. A legacy root left active after its source was removed can enter the trash together with its descendants. Deleting a [task board](GO_TASKS.md#list-boards-and-backlog) separately checks the remaining boards and releases its tasks to the backlog. Those released tasks count against the transaction limit but stay active.
 
 Restore follows the recorded cause of removal within the original operation, including nested dependents. Items trashed independently remain in the trash. When several roots remove the final peers together, the server records one triggering parent for each dependent. Restoring all roots together recovers the group. Restoring one root alone follows only its recorded descendants. Restoration rechecks current constraints and permissions. If a surviving record already holds a required unique value, the entire restore rolls back. The normal retention and purge rules apply to each tombstone.
 
@@ -206,6 +214,8 @@ A draft PATCH validates the submitted logical fields using their current definit
 
 To commit the accepted graph, POST `{"revision":3}` to its `/save` endpoint. PostgreSQL rechecks authorization, required values, uniqueness, connectivity and the resulting relations in one transaction. If PostgreSQL definitely rolled back, the same draft revision remains editable and can be discarded. This includes a receipt write failure after the graph was written inside the transaction. If the connection loses the commit reply, the graph stays frozen until a retry of the same save resolves the outcome or the draft expires. A successful response contains the saved root record and closes the draft. The same owner can retry that UUID and revision after losing the response, even if Redis has since expired. The PostgreSQL receipt enforces the same access checks as a replay of a persisted record operation. Opening a draft accepts an optional `Idempotency-Key` scoped to the owner's Redis state. Other draft operations use the revision and do not accept that header.
 
+For a browser session saving a `Task` draft, `/save` also accepts `taskContext` with the originating CRM record's `object` and `id`. [Quick entry on a card](GO_TASKS.md#browser-workspace) creates a child of that record's owning task in the receipt transaction. The object must have tasks enabled. The server checks access to the source, the parent and the new child, including the permissions needed to attach a task. A missing or inaccessible target rolls back the save. The context is part of the receipt fingerprint, so a retry must include the same target.
+
 #### New records added through a relation
 
 Keep new related records in the same private root draft. A draft PATCH can add or edit a new node by UUID in `related`. Supply a link in the submitted values using the [published endpoint](GO_METADATA.md#default-titles-and-paired-relations). For example, to add a new customer to an order at revision 2, submit the following patch.
@@ -238,7 +248,7 @@ To replace a permit from a saved vehicle, submit a single `PATCH /records/Vehicl
 }
 ```
 
-For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after generating IDs. The same body is valid for v1.
+For a Ticket with a single team, multiple [system tags](FIELD_VALUES_GO.md#system-tags) and a currency field, submit the following body to `POST /api/v1/records/Ticket` after generating record IDs. The browser endpoint uses catalog keys in the tag array.
 
 ```json
 {
@@ -248,15 +258,10 @@ For example, given a Ticket with a single team, multiple tags and a currency fie
     "budgetValue": "12345.67",
     "budgetCurrency": "RUB",
     "teamId": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b",
-    "tags": [
-      {"id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a"},
-      {"id": "f74e1602-497e-40a5-b80e-36ca481afba1"}
-    ]
+    "tags": ["Mechanical", "Urgent"]
   },
   "related": [
-    {"object": "Team", "id": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b", "values": {"name": "Workshop"}},
-    {"object": "Tag", "id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a", "values": {"name": "Mechanical"}},
-    {"object": "Tag", "id": "f74e1602-497e-40a5-b80e-36ca481afba1", "values": {"name": "Urgent"}}
+    {"object": "Team", "id": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b", "values": {"name": "Workshop"}}
   ]
 }
 ```
@@ -446,7 +451,7 @@ Choose the command according to what the sender knows.
 
 The [upsert](../../mp-backend/internal/postgres/records_upsert.go) checks the active records inside the write transaction. No match leads to creation with ordinary defaults. A single ID leads to a versioned patch of the submitted values, even when several keys match that ID. The server ignores advisory matches when deciding where to write. A matching name alone cannot update a person. Normal permissions and validation apply to the selected operation. Both return HTTP 200 with the saved record. A missing key, invalid shape, failed validation or insufficient access is an error. Retain the original event until acknowledged.
 
-The server queues an authorized submission for review if keys identify different cards, a competing key is unavailable or a nonempty phone or email differs from a nonempty value on the selected card. This includes replacing a known email with an unclaimed email from a web form. A previously empty contact can be filled. An explicit null still requests clearing the field. Omit unknown contacts. No card changes when a conflict is queued. HTTP 202 returns only `{"conflictId":"c9724653-b78b-4b89-b272-1110913c3a36"}`. This acknowledges durable intake. Do not treat it as a customer ID, retry as a new submission or wait for an automatic merge. The [replay rules](#retrying-a-mutation) apply to the receipt too.
+The server queues an authorized submission for review if keys identify different cards, a competing key is unavailable or a nonempty phone or email differs from a nonempty value on the selected card. This includes replacing a known email with an unclaimed email from a web form. A previously empty contact can be filled. An explicit null still requests clearing the field. Omit unknown contacts. A queued conflict retains the original submitted tag names for review. It changes no cards and adds no tags to the shared catalog. HTTP 202 returns only `{"conflictId":"c9724653-b78b-4b89-b272-1110913c3a36"}`. This acknowledges durable intake. Do not treat it as a customer ID, retry as a new submission or wait for an automatic merge. The [replay rules](#retrying-a-mutation) apply to the receipt too.
 
 ### Reviewing integration conflicts
 
@@ -520,5 +525,7 @@ The browser can edit a partially loaded multi-relation without replacing the col
 ```
 
 Send at least one change and at most 2,048 distinct targets across the two arrays. A UUID may occur only once. The server checks the original version, the selected endpoints and the final membership in one transaction. Other participants, including participants missing from the current page, remain linked. A rejection applies no part of the change.
+
+The [task relationships](GO_TASKS.md#task-relationships) include a narrow exception for a saved task's read-only inverse `successors`. A browser session may use `POST /relations/successors/validate` and `POST /relations/successors/delta` under that task's record URL. Submit the displayed task's version and the affected task IDs. The [membership planner](../../mp-backend/internal/postgres/editor_validate.go) checks the source's readable relation and update and relate grants. It applies the corresponding changes to each selected task's writable `predecessors`, checking that task's access, including update and relate, in the same transaction. The final save also enforces scheduling rules and cycle checks. Replacing the inverse collection, editing it in a draft or writing it through a single-member or integration command remains prohibited.
 
 `POST /delta` returns the authorized source row with its new version. A single-member PUT or DELETE with a representation returns a narrower relation projection. Keep the [live page](LIVE_UPDATES.md#switching-windows-and-applying-changes) as the baseline for WebSocket changes. An HTTP acknowledgement can cover a different set of fields or arrive after a more recent edit. Supply an `Idempotency-Key` on `/delta` to retry the same submission after a lost response. Validation accepts no replay key.

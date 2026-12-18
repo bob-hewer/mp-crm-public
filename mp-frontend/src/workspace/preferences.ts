@@ -27,6 +27,11 @@ export const workspaceSnapshot = z.object({
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 
+export function canEditMetadata(snapshot?: WorkspaceSnapshot) {
+  const permissions = snapshot?.adminActions?.metadata
+  return snapshot?.canManage === true || !!permissions?.includes('read') && permissions.includes('update')
+}
+
 const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
 const cardMode = z.enum(['panel', 'expanded', 'dialog'])
 const openingPolicy = z.partialRecord(cardSource, z.strictObject({ view: cardMode.optional(), create: cardMode.optional() }))
@@ -106,10 +111,14 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       patch: Partial<PersonalSettings & PhoneDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
+        cardExpanded?: boolean
         cardSections?: WorkspaceSnapshot['personal']['values'][string]
         dashboard?: WorkspaceSnapshot['personal']['values'][string]
+        taskViews?: WorkspaceSnapshot['personal']['values'][string]
+        taskNavigation?: WorkspaceSnapshot['personal']['values'][string]
         calendar?: WorkspaceSnapshot['personal']['values'][string]
         [key: `recordViews.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
+        [key: `relatedTable.${string}`]: WorkspaceSnapshot['personal']['values'][string] | undefined
       }
       base: WorkspaceSnapshot
     }) => {

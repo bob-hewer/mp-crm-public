@@ -2,14 +2,215 @@ package postgres
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/utils/jsonutil"
 	"mpcrm/resources"
 )
+
+func TestObjectCatalogServiceOnly(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"settings":{"showNavigation":false}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), membership: &access.Membership{Administrator: true}, decisions: map[string]metadata.RecordAccess{}}
+	result, err := tx.objectCatalog(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Booking", "Occupancy", "PlanningResource", "ResourceSection", "ResourceWorkingHours", "Task", "TaskBoard", "TaskFolder", "TaskList", "TaskStage", "TaskType"}
+	var got []string
+	for _, item := range result.Items {
+		if !item.ServiceOnly {
+			continue
+		}
+		got = append(got, item.Object)
+		if item.Navigation || !slices.Contains(item.Actions, "read") || catalog.ObjectUse(item.Object).ManualRelationTarget {
+			t.Errorf("unexpected service object permissions for %s", item.Object)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected service objects in record catalog: %v", got)
+	}
+	// Service-only objects must remain reachable through both directions
+	// of the task hierarchy and dependency graph.
+	for _, path := range []struct {
+		key        string
+		collection bool
+	}{
+		{"list.name", false},
+		{"board.name", false},
+		{"stage.name", false},
+		{"parentTask.stage.name", false},
+		{"subtasks.board.name", true},
+		{"predecessors.stage.name", true},
+		{"successors.board.name", true},
+	} {
+		if _, err := catalog.QueryPath("Task", path.key, path.collection); err != nil {
+			t.Errorf("Task.%s: %v", path.key, err)
+		}
+	}
+	if _, err := catalog.CalculationPath("Task", "list.name"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDescriptionFieldFollowsEditorProjection(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"settings":{"description":"Object help"},"fields":{
+			"description":{"type":"rich_text","settings":{"label":"Description","presentation":{"layoutEditor":false}}},
+			"notes":{"type":"rich_text"}}}`)},
+		"definition/objects/Legacy.json": {Data: []byte(`{"fields":{"description":{"type":"long_text"}}}`)},
+		"definition/objects/Hidden.json": {Data: []byte(`{"fields":{"description":{"type":"rich_text","settings":{"hidden":true}}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), decisions: map[string]metadata.RecordAccess{
+		"Deal": {Admin: true}, "Legacy": {Admin: true}, "Hidden": {Admin: true}, "Task": {Admin: true},
+	}}
+	project := func(object, key string) records.RecordSchema {
+		t.Helper()
+		view, err := tx.projectSchema(object, false, []string{key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	view := project("Deal", "description")
+	if view.DescriptionField != "description" || view.Fields["description"].Document == nil || view.Fields["description"].Update {
+		t.Fatal("expected a readable, read-only rich description")
+	}
+	if task := project("Task", "description"); task.DescriptionField != "description" || task.Fields["description"].Document == nil {
+		t.Error("the factory Task must expose its rich description by default")
+	}
+	for _, v := range []records.RecordSchema{project("Deal", "notes"), project("Legacy", "description"), project("Hidden", "description")} {
+		if v.DescriptionField != "" {
+			t.Errorf("unexpected description marker on %s", v.Object)
+		}
+	}
+	tx.actor.KeyID = "api"
+	if v := project("Deal", "description"); v.DescriptionField != "" || v.Fields["description"].Type != "rich_text" {
+		t.Error("public schema must retain the ordinary field descriptor without the browser marker")
+	}
+	tx.actor.KeyID = ""
+	delete(tx.decisions, "Deal")
+	if v := project("Deal", "description"); v.DescriptionField != "" || len(v.Fields) != 0 {
+		t.Error("description escaped the field read policy")
+	}
+}
+
+func TestScheduleFieldProjection(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"fields":{
+			"from":{"type":"date"},"until":{"type":"date"},"due":{"type":"date"},"start":{"type":"datetime"}
+		},"settings":{"scheduleStartField":"from","scheduleEndField":"until","taskDeadlineField":"due"}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), decisions: map[string]metadata.RecordAccess{
+		"Deal": {Admin: true}, "Task": {Admin: true},
+	}}
+	project := func(object string, keys ...string) records.RecordSchema {
+		t.Helper()
+		view, err := tx.projectSchema(object, false, keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	task := project("Task", "name", "start", "end", "allDay", "duration", "deadline", "milestone", "reminderMinutes", "repeat")
+	if len(task.Schedule) != 5 || task.Views != nil {
+		t.Fatal("expected a full task schedule without view defaults", task.Schedule)
+	}
+	for _, field := range []string{"start", "end", "allDay", "duration", "deadline"} {
+		if task.Schedule[field] != field || !task.Fields[field].ComponentOnly {
+			t.Fatal("missing component", field)
+		}
+	}
+	for _, field := range []string{"name", "milestone", "reminderMinutes", "repeat"} {
+		if desc, ok := task.Fields[field]; !ok || desc.ComponentOnly {
+			t.Fatal("standalone field lost", field)
+		}
+	}
+	if view := project("Deal", "start", "until"); view.Fields["start"].ComponentOnly || !view.Fields["until"].ComponentOnly ||
+		!reflect.DeepEqual(view.Schedule, map[string]string{"end": "until"}) {
+		t.Fatal("exposed unrequested roles or assumed a mapping by field name", view.Schedule)
+	}
+	tx.decisions["Deal"] = metadata.RecordAccess{ObjectACL: metadata.ObjectACL{Grants: []metadata.RoleGrant{{
+		Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"from": metadata.AccessNone},
+		AttributeAccess: map[string]metadata.AccessLevel{"until": metadata.AccessNone},
+	}}}}
+	if view := project("Deal", "from", "until", "due"); len(view.Fields) != 1 || !view.Fields["due"].ComponentOnly ||
+		!reflect.DeepEqual(view.Schedule, map[string]string{"deadline": "due"}) {
+		t.Fatal("field or attribute grants disclosed a restricted role", view.Schedule)
+	}
+	if view := project("Deal", "from"); view.Schedule != nil {
+		t.Fatal("unauthorized mapping", view.Schedule)
+	}
+	tx.actor.KeyID = "api"
+	for _, view := range []records.RecordSchema{project("Task", "deadline"), project("Deal", "due")} {
+		if view.Schedule != nil || len(view.Fields) != 1 {
+			t.Fatal("unexpected public schedule", view.Schedule, view.Fields)
+		}
+		for _, field := range view.Fields {
+			if field.ComponentOnly || len(field.Attributes) != 1 || len(field.Attributes[0].Operators) == 0 {
+				t.Fatal("public API must retain the ordinary queryable field", field)
+			}
+		}
+	}
+}
+
+func TestScheduleComponentQueries(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, pipelineFiles(scheduledDeal))
+	type data = map[string]any
+	create := func(object string, values data) records.Row {
+		t.Helper()
+		return fCreate(t, repo.RecordRepository, admin, object, values)
+	}
+	parent := create("Task", data{"name": "Recording"})
+	child := create("Task", data{"name": "Vocals", "parentTaskId": parent.ID,
+		"start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z", "duration": 3600})
+	editor, err := repo.RecordSchema(ctx, admin, "Deal")
+	if err != nil || !reflect.DeepEqual(editor.Schedule, map[string]string{
+		"start": "startTime", "end": "endTime", "duration": "seconds", "allDay": "day", "deadline": "due",
+	}) || !editor.Fields["seconds"].Update {
+		t.Fatal("CRM schedule", editor.Schedule, err)
+	}
+	reader := discussionMember(t, repo, admin, "scheduler@example.com")
+	role := create("Role", data{"key": "scheduler", "name": "Scheduler", "users": []any{data{"id": reader.SubjectID}}})
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
+		"start": metadata.AccessNone, "deadline": metadata.AccessNone,
+	}}
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.EditorPage(ctx, reader, "Task", "", []string{"start", "deadline", "duration"}, "")
+	duration := page.Schema.Fields["duration"]
+	if err != nil || !reflect.DeepEqual(page.Schema.Schedule, map[string]string{"duration": "duration"}) ||
+		!duration.ComponentOnly || duration.Update || len(duration.Attributes) != 1 || !slices.Contains(duration.Attributes[0].Operators, "eq") {
+		t.Fatal("reader schedule", page.Schema.Schedule, duration, err)
+	}
+	for filter, want := range map[string]string{
+		`{"field":"duration","op":"eq","value":3600}`:              child.ID,
+		`{"expr":"SUM(subtasks.duration)","op":"eq","value":3600}`: parent.ID,
+	} {
+		result, err := repo.Query(ctx, reader, "Task", records.Query{Fields: []string{"duration"}, Filter: json.RawMessage(filter)})
+		if err != nil || len(result.Items) != 1 || result.Items[0].ID != want {
+			t.Fatal("component filter", filter, result, err)
+		}
+	}
+}
 
 func TestObjectViewDefaultsMatchReadableFields(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
@@ -108,11 +309,19 @@ func TestTaskRepeatPriority(t *testing.T) {
 			row.Values[field.Key] = "present"
 		}
 	}
+	description, err := jsonutil.ParseObject([]byte(`{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Each week"}]}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Values["description"] = description
 	for _, key := range []string{"normal", "medium", "high", "urgent", "low"} {
 		row.Values["priority"] = key
 		template, err := tx.repeatTemplate(row)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(template["description"], description) {
+			t.Fatal("repeat lost the task description document")
 		}
 		if key == "urgent" || key == "low" {
 			if _, assigned := template["priority"]; assigned {
@@ -220,5 +429,25 @@ func TestRecordImageSchema(t *testing.T) {
 	}
 	if _, ok := view.Fields["portrait"]; ok {
 		t.Error("unreadable image in record schema")
+	}
+}
+
+func TestTaskStateControlsReceiveChoices(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for object, field := range map[string]string{"Task": "status", "TaskStage": "outcome"} {
+		tx := &recordTx{recordModel: newRecordModel(c), decisions: map[string]metadata.RecordAccess{object: {Admin: true}}}
+		out, err := tx.describeRecordField(object, field, tx.editorFields[object][field], true)
+		var options []string
+		if err != nil || !out.Update || json.Unmarshal(out.Settings["options"], &options) != nil ||
+			!slices.Contains(options, "completed") || !slices.Contains(options, "open") || !slices.Contains(options, "cancelled") {
+			t.Errorf("%s.%s: editable=%v, choices=%s, error=%v", object, field, out.Update, out.Settings["options"], err)
+		}
+		delete(tx.decisions, object)
+		if out, err := tx.describeRecordField(object, field, tx.editorFields[object][field], false); err != nil || out.Settings["options"] != nil {
+			t.Fatal("unauthorized choices", err)
+		}
 	}
 }

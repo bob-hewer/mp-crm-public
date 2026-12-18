@@ -30,6 +30,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"scheduleAllDayField":   {Kind: "text"},
 	"taskDeadlineField":     {Kind: "text"},
 	"archived":              {Kind: "boolean"},
+	"deleted":               {Kind: "boolean"},
 
 	"indexes":        {Kind: "indexes"},
 	"pipeline":       {Kind: "pipeline"},
@@ -41,6 +42,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"showNavigation": {Kind: "boolean"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},
+	"implicitName":   {Kind: "boolean"},
 }
 
 func validateObjectSetting(key string, value any) error {
@@ -90,6 +92,11 @@ func installTitle(o *Object, types map[string]FieldType) {
 	}
 	f, exists := o.Fields["name"]
 	if !exists {
+		// Historically even objects with an explicit title received a name
+		// column. Only new definitions that opt out can omit that column.
+		if string(o.Settings["implicitName"]) == "false" {
+			return
+		}
 		f = Field{Type: "short_text"}
 	}
 	if f.Type == "short_text" && canTitleObject(f, types) && types["short_text"].Settings["required"].Kind == "boolean" {
@@ -171,6 +178,10 @@ func validateObjectTitle(o Object, types map[string]FieldType) error {
 	}
 	raw, ok := o.Settings["titleField"]
 	if !ok {
+		if string(o.Settings["implicitName"]) == "false" {
+			return AtSourcePath("/settings/titleField", InvalidSetting("invalid_title_field", nil,
+				fmt.Errorf("%w: a custom initial title must refer to a field", ambiguousSource)))
+		}
 		return nil
 	}
 	var key string

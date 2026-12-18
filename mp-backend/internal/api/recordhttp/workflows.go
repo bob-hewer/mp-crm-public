@@ -23,6 +23,8 @@ func matchWorkflow(path string) (Route, bool) {
 	switch path {
 	case "/admin/workflows":
 		route.operation = "workflow_drafts"
+	case "/admin/workflows/http-origins":
+		route.operation = "workflow_http_origins"
 	case "/workflow-runs":
 		route.operation = "workflow_runs"
 	case "/actions":
@@ -74,7 +76,7 @@ func matchWorkflow(path string) (Route, bool) {
 			if extra {
 				route.Methods, route.operation = "POST", "workflow_publish"
 			} else {
-				route.Methods, route.operation = "GET, PUT", "workflow_draft"
+				route.Methods, route.operation = "GET, PUT, DELETE", "workflow_draft"
 			}
 		default:
 			return Route{}, false
@@ -93,7 +95,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	keys := r.Header.Values("Idempotency-Key")
 	var requestID string
-	if path.operation == "run" || path.operation == "webhook" {
+	if path.operation == "run" || path.operation == "webhook" || path.operation == "observe_record" {
 		if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
 			return Result{}, records.ErrInvalid
 		}
@@ -103,7 +105,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	var body map[string]any
 	var err error
-	if r.Method == http.MethodGet || path.operation == "cancel" || path.operation == "retry" {
+	if r.Method == http.MethodGet || path.operation == "cancel" || path.operation == "retry" || path.operation == "observe_record" {
 		if !emptyBody(r) {
 			return Result{}, records.ErrInvalid
 		}
@@ -119,6 +121,14 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	ctx := r.Context()
 	switch path.operation {
+	case "workflow_http_origins":
+		origins, err := repo.WorkflowHTTPOrigins(ctx, p)
+		return Result{http.StatusOK, struct {
+			Origins []string `json:"origins"`
+		}{origins}}, err
+	case "observe_record":
+		err := repo.ObserveRecord(ctx, p, records.Ref{Object: path.Object, ID: path.ID}, requestID)
+		return Result{Status: http.StatusNoContent}, err
 	case "workflow_drafts", "workflow_runs":
 		for key, values := range q {
 			if len(values) != 1 || values[0] == "" || key != "limit" && key != "cursor" && key != "process" {
@@ -165,6 +175,14 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		run, err := repo.WorkflowRun(ctx, p, path.ID)
 		return Result{http.StatusOK, run}, err
 	case "workflow_draft":
+		if r.Method == http.MethodDelete {
+			revision, ok := parseVersion(body["revision"])
+			published, active := parseVersion(body["published"])
+			if len(body) != 2 || !ok || !active && body["published"] != json.Number("0") || published > revision {
+				return Result{}, records.ErrInvalid
+			}
+			return Result{Status: http.StatusNoContent}, repo.DeleteWorkflow(ctx, p, path.ID, revision, published)
+		}
 		if r.Method == http.MethodGet {
 			draft, err := repo.WorkflowDraft(ctx, p, path.ID)
 			return Result{http.StatusOK, draft}, err
@@ -178,7 +196,18 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	case "workflow_publish":
 		revision, ok := parseVersion(body["revision"])
 		active, isBool := body["active"].(bool)
-		if !ok || !isBool || len(body) != 2 {
+		if !ok || !isBool {
+			return Result{}, records.ErrInvalid
+		}
+		if raw, resume := body["resumeVersion"]; resume {
+			previous, ok := parseVersion(raw)
+			if !ok || !active || len(body) != 3 {
+				return Result{}, records.ErrInvalid
+			}
+			draft, err := repo.ResumeWorkflow(ctx, p, path.ID, revision, previous)
+			return Result{http.StatusOK, draft}, err
+		}
+		if len(body) != 2 {
 			return Result{}, records.ErrInvalid
 		}
 		draft, err := repo.PublishWorkflow(ctx, p, path.ID, revision, active)
@@ -194,7 +223,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		return Result{Status: http.StatusNoContent}, repo.RespondWorkflow(ctx, p, path.ID, path.operation, answer)
 	case "run", "preview", "webhook":
-		input, err := decodeWorkflowInput(body)
+		input, err := decodeWorkflowInput(body, p.KeyID == "")
 		if err != nil {
 			return Result{}, err
 		}
@@ -208,7 +237,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	return Result{}, records.ErrInvalid
 }
 
-func decodeWorkflowInput(body map[string]any) (workflows.Input, error) {
+func decodeWorkflowInput(body map[string]any, browser bool) (workflows.Input, error) {
 	var in workflows.Input
 	for key, v := range body {
 		switch key {
@@ -222,6 +251,20 @@ func decodeWorkflowInput(body map[string]any) (workflows.Input, error) {
 			in.IDs, ok = recordIDs(v)
 			if !ok || len(in.IDs) == 0 {
 				return in, records.ErrInvalid
+			}
+		case "inputBindings":
+			entries, ok := v.(map[string]any)
+			if !browser || !ok || len(entries) == 0 || len(entries) > 128 {
+				return in, records.ErrInvalid
+			}
+			in.InputBindings = workflows.Bindings{}
+			for name, raw := range entries {
+				spec, _ := raw.(map[string]any)
+				source, _ := spec["expression"].(string)
+				if !workflows.ValidName(name) || len(spec) != 1 || source == "" {
+					return in, records.ErrInvalid
+				}
+				in.InputBindings[name] = workflows.Binding{Expression: source}
 			}
 		case "values":
 			in.Values, _ = v.(map[string]any)
@@ -279,9 +322,49 @@ func checkWorkflowMembers(def map[string]any, typed workflows.Definition) error 
 	if trigger["webhookKey"] == "" || def["compensation"] == "" {
 		return records.ErrInvalid
 	}
+	if !completePosition(def["triggerPosition"]) {
+		return &workflows.Issue{Input: "triggerPosition"}
+	}
+	return checkWorkflowNodes(def, typed.Nodes)
+}
+
+func completePosition(value any) bool {
+	if value == nil {
+		return true
+	}
+	raw, _ := value.(map[string]any)
+	return raw["x"] != nil && raw["y"] != nil
+}
+
+func checkWorkflowNodes(def map[string]any, typed map[string]workflows.Node) error {
 	nodes, _ := def["nodes"].(map[string]any)
-	for id, node := range typed.Nodes {
+	for id, node := range typed {
 		raw, _ := nodes[id].(map[string]any)
+		if !completePosition(raw["position"]) {
+			return &workflows.Issue{Node: id, Input: "position"}
+		}
+		branches, _ := raw["branches"].([]any)
+		if len(branches) != len(node.Branches) {
+			return &workflows.Issue{Node: id, Input: "branches"}
+		}
+		for index, branch := range node.Branches {
+			body, _ := branches[index].(map[string]any)
+			if body["start"] == nil || body["nodes"] == nil {
+				return &workflows.Issue{Node: id, Input: "branches"}
+			}
+			if err := checkWorkflowNodes(body, branch.Nodes); err != nil {
+				return err
+			}
+		}
+		if node.Body != nil {
+			body, _ := raw["body"].(map[string]any)
+			if body["start"] == nil || body["nodes"] == nil {
+				return &workflows.Issue{Node: id, Input: "body"}
+			}
+			if err := checkWorkflowNodes(body, node.Body.Nodes); err != nil {
+				return err
+			}
+		}
 		for _, key := range []string{"next", "else", "process", "destination"} {
 			if raw[key] == "" {
 				return &workflows.Issue{Node: id, Input: key}

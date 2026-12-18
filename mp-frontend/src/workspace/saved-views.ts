@@ -1,0 +1,70 @@
+import { useQuery } from '@tanstack/react-query'
+import { z } from 'zod'
+import { request } from '../records'
+import { attributes, filterPresets, list, type Preset } from './filter-model'
+import { quiet, useSubject } from './runtime'
+import type { Schema } from './schema'
+
+export const view = z.object({
+  id: z.guid(), name: z.string(), version: z.int(), editable: z.boolean(), scope: z.enum(['personal', 'shared']),
+  columns: z.array(z.object({ field: z.string(), hidden: z.boolean().optional(), width: z.int().min(40).max(4096).optional(),
+    pinned: z.enum(['left', 'right']).optional() })).optional(),
+  sort: z.array(z.object({ field: z.string(), desc: z.boolean().optional() })).optional(),
+  filter: z.record(z.string(), z.json()).optional(),
+  smartFilter: z.boolean().optional(),
+  replaceFilter: z.boolean().optional(),
+})
+const views = z.object({
+  items: view.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
+  preferences: z.object({ version: z.int(), favorites: z.guid().array(), defaultId: z.guid().optional() }),
+})
+export type Saved = z.infer<typeof view>
+export type Views = z.infer<typeof views>
+
+export function useSavedViews(object: string, enabled = true) {
+  const subject = useSubject()
+  return useQuery({
+    ...quiet, enabled, queryKey: ['crm', 'views', subject, object],
+    queryFn: async ({ signal }) => views.parse(await request('records/' + object + '/views', { method: 'GET' }, signal)),
+  })
+}
+
+// Saved predicates have already passed the reader's query checks. A rollup
+// also needs static dependencies. Its member link leaves one fixed singular
+// hop, whose terminal attribute is checked by the server at publication.
+function rollupPredicate(schema: Schema) {
+  const fields = attributes(schema)
+  function input(path: unknown, op?: string) {
+    if (typeof path !== 'string' || !/^[a-z][A-Za-z0-9]{0,127}(?:\.[a-z][A-Za-z0-9]{0,127})?$/.test(path)) return false
+    const [key, linked] = path.split('.')
+    const attr = fields.get(key)
+    if (!attr || attr.kind === 'objectType') return false
+    if (linked) return !!attr.canFollow && op !== 'has'
+    if (attr.ops.includes('has')) return !!attr.canFollow && (op === 'has' || op === 'isNull')
+    return op === undefined || attr.ops.includes(op)
+  }
+  const literal = (value: unknown) => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+  function accepts(node: unknown): boolean {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return false
+    const { field, op, args, value } = node as Record<string, unknown>
+    const size = Object.keys(node).length
+    if (op === 'and' || op === 'or' || op === 'not') {
+      return size === 2 && Array.isArray(args) && args.length > 0 && (op !== 'not' || args.length === 1) && args.every(accepts)
+    }
+    if (typeof op !== 'string' || !op || !input(field, op)) return false
+    if (op === 'isNull') return size === 2
+    if (size !== 3) return false
+    if (value && typeof value === 'object' && 'field' in value) return Object.keys(value).length === 1 && input(value.field)
+    return list(op) ? Array.isArray(value) && value.length > 0 && value.every(literal) : literal(value)
+  }
+  return accepts
+}
+
+export function smartPresets(schema: Schema, items: Saved[], deterministic: boolean): Preset[] {
+  const saved = items.filter(item => item.smartFilter === true)
+  if (!saved.length) return []
+  const presets = filterPresets(schema, saved)
+  if (!deterministic) return presets
+  const accepts = rollupPredicate(schema)
+  return presets.filter(item => accepts(item.filter))
+}

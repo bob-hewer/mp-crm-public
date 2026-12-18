@@ -7,23 +7,34 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/e2e/components.html?card')
 })
 
+async function expectCardInsets(host: Locator, columns = 1) {
+  await expect(host).toHaveCSS('padding', '5px 10px')
+  const outer = (await host.boundingBox())!
+  const title = (await host.locator('[data-card-title]').boundingBox())!
+  const zoom = (await host.getByRole('button', { name: /^(Развернуть карточку|Вернуть размер карточки)$/ }).boundingBox())!
+  const close = (await host.getByRole('button', { name: 'Закрыть карточку' }).boundingBox())!
+  expect(title.x).toBe(outer.x + 10)
+  expect(title.width).toBe((outer.width - 20 - 5 * (columns - 1)) / columns)
+  expect(zoom.x).toBe(title.x)
+  expect(close.x + close.width).toBe(outer.x + outer.width - 10)
+}
+
 test('card layout follows resizing, exports dimensions without record data and resets in a dialog', async ({ page }) => {
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
+  await page.setViewportSize({ width: 1800, height: 900 })
   const canvas = page.locator('[data-card-canvas]')
   const separator = page.getByRole('separator', { name: 'Ширина боковой панели' })
   await expect(canvas).toHaveCSS('width', '640px')
   await separator.press('ArrowLeft')
-  await expect(canvas).toHaveCSS('width', '648px')
-  const box = (await separator.boundingBox())!
-  await page.mouse.move(box.x + 3, box.y + 100)
-  await page.mouse.down()
-  await page.mouse.move(box.x - 29, box.y + 100, { steps: 4 })
-  await page.mouse.up()
-  await expect(canvas).toHaveCSS('width', '680px')
+  await expect(canvas).toHaveCSS('width', '1285px')
+  await separator.press('ArrowRight')
+  await expect(canvas).toHaveCSS('width', '640px')
+  await page.getByRole('slider', { name: 'Ширина сетки, px' }).press('ArrowRight')
+  await expect(canvas).toHaveCSS('width', '641px')
   await page.getByRole('switch', { name: 'Показать четыре колонки' }).click()
   await page.getByRole('button', { name: 'Скопировать всё' }).click()
   const text = await page.evaluate(() => navigator.clipboard.readText())
-  expect(JSON.parse(text)).toMatchObject({ width: 680, columns: 4, columnWidth: 170, unitWidth: 340, grid: true, scheduleBelow: true, priorityInHeader: true, sectionHeading: 'h6' })
+  expect(JSON.parse(text)).toMatchObject({ width: 641, columns: 4, columnWidth: 160.25, unitWidth: 320.5, grid: true, scheduleBelow: true, priorityInHeader: true, sectionHeading: 'h6' })
   expect(text).not.toContain('Согласовать')
   await page.getByRole('switch', { name: 'Открывать в модалке' }).click()
   const dialog = page.getByRole('dialog', { name: 'Карточка записи' })
@@ -32,7 +43,7 @@ test('card layout follows resizing, exports dimensions without record data and r
   await expect(page.getByRole('tooltip')).toHaveCount(0)
   await page.keyboard.press('Tab')
   await expect(dialog.getByRole('button', { name: 'Развернуть карточку' })).toBeFocused()
-  await expect(canvas).toHaveCSS('width', '680px')
+  await expect(canvas).toHaveCSS('width', '641px')
   const title = page.getByRole('textbox', { name: 'Заголовок записи' })
   await title.fill('Отмена')
   await title.press('Escape')
@@ -41,12 +52,14 @@ test('card layout follows resizing, exports dimensions without record data and r
   await expect(separator).toBeVisible()
   await expect(canvas).toHaveCSS('width', '640px')
   await page.getByRole('button', { name: 'Развернуть карточку' }).click()
-  await expect(canvas).toHaveCSS('width', '1270px')
+  await expect(canvas).toHaveCSS('width', '1285px')
+  await expectCardInsets(page.locator('[data-record-panel]'), 2)
   await page.getByRole('button', { name: 'Вернуть размер карточки' }).click()
   await expect(canvas).toHaveCSS('width', '640px')
 })
 
-test('resizing keeps the 640px canvas plus 5px per side until constrained by the viewport', async ({ page }) => {
+test('resizing keeps the 640px canvas plus 10px per side until constrained by the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 })
   const panel = page.locator('[data-record-panel]')
   const canvas = page.locator('[data-card-canvas]')
   const handle = page.getByRole('separator', { name: 'Ширина боковой панели' })
@@ -54,17 +67,40 @@ test('resizing keeps the 640px canvas plus 5px per side until constrained by the
   await expect(handle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await handle.press('ArrowRight')
   await expect(canvas).toHaveCSS('width', '640px')
-  await expect(panel).toHaveCSS('width', '650px')
+  await expect(panel).toHaveCSS('width', '660px')
+  await expectCardInsets(panel)
   await page.getByRole('slider', { name: 'Внутренний отступ, px' }).press('End')
-  await expect(panel).toHaveCSS('width', '650px')
+  await expect(panel).toHaveCSS('width', '660px')
   await page.getByRole('switch', { name: 'Открывать в модалке' }).click()
   const modal = page.getByRole('dialog', { name: 'Карточка записи' })
-  await expect(modal).toHaveCSS('padding', '5px')
-  for (const width of [650, 540, 1280]) {
+  for (const width of [660, 540, 1280]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(modal).toHaveCSS('width', Math.min(650, width) + 'px')
-    await expect(canvas).toHaveCSS('width', Math.min(640, width - 10) + 'px')
+    await expect(modal).toHaveCSS('width', Math.min(660, width) + 'px')
+    await expect(canvas).toHaveCSS('width', Math.min(640, width - 20) + 'px')
+    await expectCardInsets(modal)
   }
+  const expand = modal.getByRole('button', { name: 'Развернуть карточку' })
+  await expect(expand).toBeDisabled()
+  await page.setViewportSize({ width: 1800, height: 900 })
+  const height = (await modal.boundingBox())!.height
+  await expand.click()
+  await expect(canvas).toHaveCSS('width', '1285px')
+  expect((await modal.boundingBox())!.height).toBe(height)
+  await expectCardInsets(modal, 2)
+
+  // Both edges move in a centred dialog. A 50 px pointer gap is 100 px in width.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const edge = (await modal.getByRole('separator', { name: 'Ширина боковой панели' }).boundingBox())!
+  const drag = (distance: number) => page.mouse.move(edge.x + edge.width / 2 + distance, edge.y + 120)
+  await drag(0)
+  await page.mouse.down()
+  await drag(271)
+  await expect(modal).toHaveCSS('width', '763px')
+  await drag(273)
+  await expect(modal).toHaveCSS('width', '660px')
+  expect(await canvas.evaluate(node => node.parentElement!.getAnimations().length)).toBe(0)
+  await page.mouse.up()
+  await expectCardInsets(modal)
 })
 
 test('keeps edits and favorites per record, including a two-line title and separate task controls', async ({ page }) => {
@@ -86,6 +122,8 @@ test('keeps edits and favorites per record, including a two-line title and separ
     expect(lines).toBeCloseTo(rows, 1)
     const row = (await timing.boundingBox())!
     const controls = await Promise.all([done, divider, schedule, priority].map(async el => (await el.boundingBox())!))
+    const [mark, separator] = controls
+    expect(mark.x - row.x).toBeCloseTo(separator.x - mark.x - mark.width, 0)
     let edge = row.x
     for (const box of controls) {
       expect(box.x).toBeGreaterThanOrEqual(edge)
@@ -164,7 +202,9 @@ test('shows enum pills, multi-select tags, editor tools and stage controls', asy
   await tag.fill('печать')
   await tag.press('Enter')
   await expect(page.getByRole('button', { name: 'Убрать тег Печать' })).toBeVisible()
-  await plus.click()
+  await expect(tag).toBeFocused()
+  await expect(tag).toHaveValue('')
+  await expect(page.getByRole('option', { name: 'Печать' })).toHaveCount(0)
   await tag.fill('Брендинг')
   await tag.press('Enter')
   await expect(page.getByRole('button', { name: 'Убрать тег Брендинг' })).toBeVisible()
@@ -174,11 +214,24 @@ test('shows enum pills, multi-select tags, editor tools and stage controls', asy
   await expect(tools).toBeVisible()
   await page.getByRole('tab', { name: 'Блоки' }).click()
   await expect(tools).toHaveCount(0)
+  const height = page.getByRole('slider', { name: 'Минимальная высота редактора, px' })
+  await height.press('Home')
+  const description = main.locator('[data-card-description]')
+  const editor = description.getByRole('textbox')
+  await editor.click()
+  await editor.press('Control+a')
+  await editor.press('Backspace')
+  await expect(tools).toBeVisible()
+  const placeholder = description.getByText('Напишите что-нибудь или нажмите / для выбора блока')
+  await expect(placeholder).toBeVisible()
+  const box = (await placeholder.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual((await tools.boundingBox())!.y)
   await page.getByRole('switch', { name: 'Полоса стадий' }).click()
   await expect(main.locator('[data-card-tags] + [data-card-stages]:last-child')).toBeVisible()
   const stage = page.getByRole('button', { name: 'Согласование' })
   await stage.click()
-  await expect(stage).toHaveAttribute('aria-pressed', 'true')
+  await expect(stage).toHaveAttribute('aria-current', 'step')
+  await expect(stage).toBeDisabled()
   await expect(priority).toHaveText('Средний')
 })
 
@@ -320,6 +373,7 @@ test('opening the tag editor in place preserves the chip and field positions wit
     // Wait for the header to finish its compact layout after the viewport change.
     await expect(page.locator('[data-card-schedule]')).toHaveText(width < 500 ? '' : 'Даты и напоминания')
     await expect(add).toBeVisible()
+    await add.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest' }))
     const before = await geometry()
     const origin = (await add.boundingBox())!
     await add.click()
@@ -373,7 +427,7 @@ test('favorites fill only the star at rest in either theme', async ({ page }) =>
   }
 })
 
-test('card hosts share the page background, surface blocks and list tabs without layout actions', async ({ page }) => {
+test('card hosts share the page background, surface blocks and the same pill strip with a single tab menu', async ({ page }) => {
   const card = page.locator('[data-card-canvas]')
   const list = card.getByRole('tablist', { name: 'Вкладки карточки' })
   const tab = list.getByRole('tab', { name: 'Основное' })
@@ -397,10 +451,11 @@ test('card hosts share the page background, surface blocks and list tabs without
       const host = modal ? page.getByRole('dialog', { name: 'Карточка записи' }) : page.locator('[data-record-panel]')
       await expect(host).toHaveCSS('background-color', background)
       await expect(host).toHaveCSS('border-radius', modal ? '8px' : '0px')
-      await expect(list.locator('..')).toHaveCSS('background-color', background)
-      await expect(list).toHaveCSS('height', '36px')
+      const strip = list.locator('..')
+      await expect(strip.locator('..')).toHaveCSS('background-color', background)
+      await expect(list).toHaveCSS('height', '30px')
       // Compare the rendered overlay against its page, independent of the CSS color syntax.
-      const contrast = await list.evaluate(node => {
+      const contrast = await strip.evaluate(node => {
         const ctx = document.createElement('canvas').getContext('2d')!
         function paint(element: Element) {
           ctx.fillStyle = getComputedStyle(element).backgroundColor
@@ -420,14 +475,15 @@ test('card hosts share the page background, surface blocks and list tabs without
       }
       await expect(panel).toHaveCSS('row-gap', '5px')
       await expect(card.locator('[data-card-block=comments]')).toHaveCSS('background-color', surface)
-      for (const block of [list, card.locator('[data-card-block=comments]')]) {
+      for (const block of [strip, card.locator('[data-card-block=comments]')]) {
         await expect(block).toHaveCSS('border-radius', '8px')
       }
       // The title stays pinned above the scrollable fields. They form one surface.
       await expect(card.locator('[data-card-title]')).toHaveCSS('border-radius', '8px 8px 0px 0px')
       await expect(card.locator('[data-card-block=main]')).toHaveCSS('border-radius', '0px 0px 8px 8px')
       await expect(tab).toHaveAttribute('aria-selected', 'true')
-      await expect(list.locator('..').getByRole('button')).toHaveCount(0)
+      await expect(strip.getByRole('button')).toHaveCount(1)
+      await expect(list.getByRole('button')).toHaveCount(0)
       for (const [label, count] of [['Файлы', '4'], ['Задачи', '1']]) {
         const number = list.getByRole('tab', { name: label }).getByText(count, { exact: true })
         await expect(number).toBeVisible()
@@ -462,7 +518,7 @@ test('card sections keep their expansion across tabs and follow the configured b
   await expect(panel).toHaveCSS('row-gap', '6px')
   await expect(panel.locator(':scope > section')).toHaveCount(1)
   const first = (await page.locator('[data-card-block=main]').boundingBox())!
-  const second = (await page.getByRole('tablist', { name: 'Вкладки карточки' }).boundingBox())!
+  const second = (await page.getByRole('tablist', { name: 'Вкладки карточки' }).locator('../..').boundingBox())!
   expect(second.y - first.y - first.height).toBe(6)
   await expect(page.getByRole('tab', { name: 'История изменений' })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'История изменений' })).toHaveCount(0)
@@ -478,7 +534,7 @@ test('the active pill slides and resizes, respects reduced motion and exports it
   const indicator = list.locator('[data-tab-pill]')
   const history = list.getByRole('tab', { name: 'История изменений' })
   const background = () => indicator.evaluate(node => getComputedStyle(node).backgroundColor)
-  const primary = await background()
+  const neutral = await background()
   await indicator.evaluate(node => {
     node.addEventListener('transitionrun', event => {
       if (event instanceof TransitionEvent) node.setAttribute('data-moving-' + event.propertyName, '')
@@ -490,13 +546,13 @@ test('the active pill slides and resizes, respects reduced motion and exports it
   await expect(indicator).toHaveCSS('transition-duration', '0s')
   await page.getByRole('tab', { name: 'Блоки' }).click()
   const tone = page.getByRole('radiogroup', { name: 'Активная вкладка' })
-  await tone.getByRole('radio', { name: 'Neutral' }).click()
-  await expect.poll(background).not.toBe(primary)
+  await tone.getByRole('radio', { name: 'Primary' }).click()
+  await expect.poll(background).not.toBe(neutral)
   await page.getByRole('button', { name: 'Скопировать всё' }).click()
   const saved = await page.evaluate(() => navigator.clipboard.readText())
-  expect(JSON.parse(saved)).toMatchObject({ tabTone: 'neutral', historyTab: true })
-  await tone.getByRole('radio', { name: 'Primary' }).click()
-  await expect.poll(background).toBe(primary)
+  expect(JSON.parse(saved)).toMatchObject({ tabTone: 'primary', historyTab: true })
+  await tone.getByRole('radio', { name: 'Neutral' }).click()
+  await expect.poll(background).toBe(neutral)
 })
 
 test('all section headings use bold H6 and lighten without a hover fill', async ({ page }) => {
@@ -692,6 +748,11 @@ test('task tab counts context tasks and direct children and opens the same edita
   await page.getByRole('switch', { name: 'Показывать вкладку истории' }).click()
   const list = page.getByRole('tabpanel', { name: 'Задачи' })
   await expect(list.getByRole('listitem')).toHaveCount(2)
+  const first = list.getByRole('listitem').first()
+  const line = (await first.boundingBox())!
+  const checkbox = (await first.getByRole('checkbox').boundingBox())!
+  const title = (await first.locator('[data-record-title]').boundingBox())!
+  expect(checkbox.x - line.x).toBeCloseTo(title.x - checkbox.x - checkbox.width, 0)
   await list.getByRole('checkbox').first().click()
   await list.getByRole('button', { name: 'Согласовать макет вывески' }).click()
   await expect(page.getByRole('checkbox', { name: 'Завершить' })).toBeChecked()

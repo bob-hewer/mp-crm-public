@@ -25,17 +25,32 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		if err := t.allow("Task", "read"); err != nil {
 			return err
 		}
-		plan := t.baseSelection("Task")
+		query := records.Query{
+			Fields: q.Fields, RelatedFields: q.RelatedFields,
+			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,
+		}
+		plan, err := t.querySelection("Task", &query)
+		if err != nil {
+			return err
+		}
 		plan.skipHints = true
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest":
-			required = []string{"assigneeId", "status"}
-			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID) + " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
+		case "inbox", "digest", "mine":
+			required = []string{"assigneeId"}
+			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			if q.Scope != "mine" {
+				required = append(required, "status")
+				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
+			}
 			if q.Scope == "digest" {
 				required = append(required, "deadline")
 				plan.from += " AND o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
 			}
+		case "overdue":
+			required = []string{"status", "deadline", "end"}
+			plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed') AND COALESCE(o." +
+				attr("deadline") + ",o." + attr("end") + ")<" + addArg(&plan.args, t.evaluationTime)
 		case "children", "list", "board":
 			field := map[string]string{"list": "listId", "board": "boardId", "children": "parentTaskId"}[q.Scope]
 			obj := map[string]string{"list": "TaskList", "board": "TaskBoard", "children": "Task"}[q.Scope]
@@ -48,11 +63,62 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
 				return err
 			}
+		case "subtree":
+			if err := t.readableTarget(records.Ref{Object: "Task", ID: q.ID}); err != nil {
+				return err
+			}
+			anchor := addArg(&plan.args, q.ID) + "::uuid"
+			plan.from += " AND o.id<>" + anchor + " AND " + t.inTaskTree(&plan, "SELECT "+anchor)
+		case "card", "root":
+			source := records.Ref{Object: q.Object, ID: q.ID}
+			if !t.cat.TasksEnabled(q.Object) {
+				return records.ErrInvalid
+			}
+			if err := t.taskContextAccess(source, false); err != nil {
+				return err
+			}
+			context := addArg(&plan.args, q.ID)
+			roots := "SELECT task_id FROM " + taskContexts + " WHERE crm_root AND context_id=" + context
+			if q.Scope == "root" {
+				plan.from += " AND o.id IN (" + roots + ")"
+			} else {
+				// Ordinary references from unrelated tasks do not place those
+				// tasks in the CRM record's subtask tree.
+				plan.from += " AND o.id NOT IN (" + roots + ") AND " + t.inTaskTree(&plan, roots)
+			}
 		case "context":
 			if err := t.taskContextAccess(records.Ref{Object: q.Object, ID: q.ID}, false); err != nil {
 				return err
 			}
 			plan.from += " AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND tc.context_id=" + addArg(&plan.args, q.ID) + ")"
+		}
+		if q.BoardID != "" {
+			required = append(required, "boardId")
+			if q.BoardID == "none" {
+				plan.from += " AND o." + attr("boardId") + " IS NULL"
+			} else {
+				if err := t.readableTarget(records.Ref{Object: "TaskBoard", ID: q.BoardID}); err != nil {
+					return err
+				}
+				plan.from += " AND o." + attr("boardId") + "=" + addArg(&plan.args, q.BoardID)
+			}
+		}
+		from, to, err := q.Window(t.evaluationTime)
+		if err != nil {
+			return err
+		}
+		if !to.IsZero() {
+			required = append(required, "start", "end")
+			first, last := addArg(&plan.args, from), addArg(&plan.args, to)
+			start, end := "o."+attr("start"), "o."+attr("end")
+			// A point event at the lower bound is visible, an interval
+			// ending at that instant belongs to the preceding period.
+			match := start + "<" + last + " AND (" + end + ">" + first + " OR " + start + ">=" + first + ")"
+			if q.Scope == "today" || q.Scope == "week" {
+				required = append(required, "deadline")
+				match += " OR (o." + attr("deadline") + ">=" + first + " AND o." + attr("deadline") + "<" + last + ")"
+			}
+			plan.from += " AND (" + match + ")"
 		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {
@@ -63,32 +129,22 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				plan.from += " AND " + guard
 			}
 		}
-		// Count the authorized selection even if the offset is past the last row.
-		if q.IncludeTotal {
-			var total int64
-			if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&total); err != nil {
-				return err
-			}
-			page.Total = &total
-		}
+		// Keep the workspace's offset contract while sharing the record
+		// reader's related field permissions and page byte budget.
 		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
-			plan.from += " ORDER BY o." + attr("position") + " NULLS LAST,o.id"
-		} else {
-			plan.from += " ORDER BY o.id"
+			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
-		plan.from += " LIMIT " + addArg(&plan.args, q.Limit+1) + " OFFSET " + addArg(&plan.args, q.Offset)
-		rows, err := t.loadSelection("Task", &plan, false)
+		result, err := t.pageFromSelection("Task", query, plan)
 		if err != nil {
 			return err
 		}
-		if len(rows) > q.Limit {
-			next := q.Offset + q.Limit
+		if result.NextCursor != "" {
+			next := q.Offset + len(result.Items)
 			page.NextOffset = &next
-			rows = rows[:q.Limit]
 		}
-		page.Items = rows
+		page.Items, page.Total = result.Items, result.Total
 		var assigned []string
-		for _, row := range rows {
+		for _, row := range page.Items {
 			if row.Values["assigneeId"] == p.SubjectID {
 				assigned = append(assigned, row.ID)
 			}
@@ -217,20 +273,57 @@ func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id 
 }
 
 func (t *recordTx) taskContextObject(object string) bool {
-	return metadata.ValidObjectKey(object) && t.cat.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
+	return eligibleTaskContext(t.cat, object)
+}
+
+func eligibleTaskContext(c *metadata.Catalog, object string) bool {
+	return metadata.ValidObjectKey(object) && c.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
+}
+
+func (t *recordTx) visibleTaskParent(args *[]any) string {
+	for _, a := range t.cat.Attributes("Task") {
+		if a.Key == "parentTaskId" {
+			if visible, err := t.queryVisibility("Task", a, args); err == nil {
+				return visible
+			}
+			break
+		}
+	}
+	return "FALSE"
+}
+
+// Traverse only readable tasks and visible parent links. Apply the workspace
+// filters (dates, board, etc.) afterwards so a parent outside the window
+// doesn't hide a matching child. UNION also terminates on repeated IDs.
+func (t *recordTx) inTaskTree(plan *selection, roots string) string {
+	read := t.scopeFilter("Task", t.decisions["Task"], "read", &plan.args)
+	parent := t.visibleTaskParent(&plan.args)
+	return `o.id IN (WITH RECURSIVE visible AS NOT MATERIALIZED (
+		SELECT o.id, CASE WHEN ` + parent + ` THEN o.` + attr("parentTaskId") + ` END AS parent
+		FROM ` + objectTable("Task") + ` o JOIN ` + lifecycle + ` l USING(id)
+		WHERE l.deleted_at IS NULL AND ` + read + `
+	), tree(id) AS (
+		SELECT id FROM visible WHERE id IN (` + roots + `)
+		UNION SELECT v.id FROM visible v JOIN tree ON v.parent=tree.id
+	) SELECT id FROM tree)`
 }
 
 func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
-	if !t.cat.TasksEnabled(object) || !t.cat.ObjectUse(object).ManualRelationTarget {
+	if !taskBoardObject(t.cat, object) {
 		return records.ErrInvalid
 	}
 	if err := t.allow(object, "read"); err != nil {
 		return err
 	}
-	// An explicit workspace placement is independent of the number of
-	// linked records. For new tasks use only live, readable context rows.
+	// Older imports can place a task directly in a workspace, with no
+	// record link. An explicitly linked, trashed owner is not a placement.
 	permitted := t.scopeFilter(object, t.decisions[object], "read", &plan.args)
-	plan.from += " AND (o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object) + " OR (o." + attr("importedLocation") + " IS NULL AND EXISTS (SELECT FROM " + taskContexts + " tc WHERE tc.task_id=o.id AND EXISTS (SELECT FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) WHERE o.id=tc.context_id AND l.deleted_at IS NULL AND " + permitted + "))))"
+	placement := "o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object)
+	links := "SELECT tc.task_id FROM " + taskContexts + " tc JOIN " + objectTable(object) + " o ON o.id=tc.context_id"
+	active := links + " JOIN " + lifecycle + " l ON l.id=o.id WHERE l.deleted_at IS NULL AND " + permitted
+	tree := t.inTaskTree(plan, active+" AND tc.crm_root")
+	plan.from += " AND ((" + placement + " AND (o.id NOT IN (" + links + ") OR o.id IN (" + active + ")))" +
+		" OR ((" + placement + " OR o." + attr("importedLocation") + " IS NULL) AND " + tree + "))"
 	return nil
 }
 
@@ -257,8 +350,8 @@ func (t *recordTx) checkTaskContextUpdate(task records.Ref) error {
 	return t.checkAccess(task, "update", nil)
 }
 
-// CRM contexts are keyed by both identities. A custom object never needs
-// to author a relation targeting the protected factory task object.
+// Apply an idempotent membership delta without moving the task. Owning
+// relations are managed exclusively by the CRM root synchronizer.
 func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, id string, version int64, target records.Ref, remove bool) error {
 	if !records.ValidID(id) || version < 1 {
 		return records.ErrInvalid
@@ -278,20 +371,18 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if current != version {
 			return records.ErrVersionConflict
 		}
+		link, err := t.taskContextLink(id)
+		if err != nil {
+			return err
+		}
+		if link.owner || link.imported != "" && (remove || link.target.ID != "" || target.Object != link.imported) {
+			return records.ErrForbidden
+		}
 		stmt := "INSERT INTO " + taskContexts + " (task_id,context_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
 		if remove {
 			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
 		}
-		tag, err := t.Exec(ctx, stmt, id, target.ID)
-		if err == nil && remove && tag.RowsAffected() == 0 {
-			var root bool
-			if err := t.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" WHERE task_id=$1 AND context_id=$2 AND crm_root)", id, target.ID).Scan(&root); err != nil {
-				return err
-			}
-			if root {
-				return records.ErrForbidden
-			}
-		}
+		_, err = t.Exec(ctx, stmt, id, target.ID)
 		return err
 	})
 }

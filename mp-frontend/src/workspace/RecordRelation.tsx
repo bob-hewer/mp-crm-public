@@ -1,32 +1,40 @@
+import { Button } from '@base-ui/react/button'
 import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
-import { IconArrowsMaximize, IconUnlink, IconX } from '@tabler/icons-react'
+import { IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
 import { RelationObjectSelect } from '../ui/RelationObjects'
+import type { CandidateFilterProps } from '../ui/RelationPicker'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import {
-  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions,
+  EditableRelation, EditableRelationCollection, RelationCollection, RelationControl, RelationTableActions, RelationTableCount,
   type RelationRecord, type RelationTableSlot, type RelationValue,
 } from '../ui/RelationControl'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { textClasses } from '../ui/typography'
 import { useInputLabels } from './input-labels'
+import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { expandedTable, label, relationModes, taskRequests, type RelationMode } from './schema'
+import { label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
 import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
 import { publishedViewSettings } from './record-view-settings'
-import { workspaceQuery } from './preferences'
+import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
-import { useRelationColumns } from './useRelationColumns'
+import { useRelationColumns, useRelationPreference } from './useRelationColumns'
+import { displayValues } from './display-path'
+import { taskFieldSchema } from './task-fields'
+import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
 import { useRelationSelection } from './useRelationSelection'
 import { editableColumn, useRelationCell } from './useRelationCell'
@@ -36,34 +44,73 @@ const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calen
 
 type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
-type Search = { text: string; object: string }
+type Search = { text: string; object: string; filter?: object }
 
-function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource }: Props,
-  fields?: string[], pending = false) {
-  const subject = useSubject()
+export function useRelationSearch() {
   const [query, setQuery] = useState<Search>()
   const [search, setSearch] = useState<Search>()
-  const onSearch = useCallback((text: string, object: string) => {
-    setQuery(previous => previous?.text === text && previous.object === object ? previous : { text, object })
+  const onSearch = useCallback((text: string, object: string, filter?: object) => {
+    setQuery(previous => previous?.text === text && previous.object === object && previous.filter === filter
+      ? previous : { text, object, filter })
   }, [])
   useEffect(() => {
     if (!query?.text) return setSearch(query)
     const timer = setTimeout(() => setSearch(query), 180)
     return () => clearTimeout(timer)
   }, [query])
-  const source = candidateSource ?? { object: row.object, id: row.id, draftRevision: revision }
-  const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search || query !== search ? [] :
+  return { onSearch, search: search === query ? search : undefined }
+}
+
+function useCandidates({ row, revision, csrfToken, name, field, editable, candidateIds, mode, candidateSource, taskPlacement }: Props,
+  fields?: string[], pending = false) {
+  const subject = useSubject()
+  const { onSearch, search } = useRelationSearch()
+  // A new record version can have a different candidate set even if the
+  // search text is unchanged, for example after moving a task to a list.
+  const saved = useRecordEditor()?.snapshot
+  const version = mode === 'saved' && saved?.object === row.object && saved.id === row.id ? saved.version : undefined
+  const source = candidateSource ?? {
+    object: row.object, id: row.id, draftRevision: revision,
+    taskPlacement: row.object === 'Task' && name === 'board' ? taskPlacement : undefined,
+  }
+  const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search ? [] :
     field.targets?.filter(target => !search.object || search.object === target) ?? []
   const results = useQueries({ queries: targets.map(target => ({
     ...quiet,
-    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields],
+    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields, version, search?.filter],
     queryFn: ({ signal }: { signal: AbortSignal }) => queryRecords(target, {
-      source, candidateField: name, fields, search: search?.text.trim() || undefined, limit: 100,
+      source, candidateField: name, fields, filter: search?.filter, search: search?.text.trim() || undefined, limit: 100,
     }, csrfToken, signal),
   })) })
   const items = results.flatMap(result => result.isError ? [] :
     result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)) ?? [])
   return { onSearch, items, failed: results.some(result => result.isError) }
+}
+
+function CandidateFilter({ object, source, dark, csrfToken, cardSchema, value, editing, edit, change }:
+  CandidateFilterProps & Pick<Props, 'dark' | 'csrfToken' | 'cardSchema'> & { source: string }) {
+  const { i18n, action, problem, t } = useLabels(dark)
+  const subject = useSubject()
+  const target = useQuery(schemaQuery(subject, object, i18n.locale))
+  const loadOwner = cardSchema?.object !== source && source !== object
+  const owner = useQuery({ ...schemaQuery(subject, source, i18n.locale), enabled: loadOwner })
+  const sourceSchema = cardSchema?.object === source ? cardSchema : source === object ? target.data : owner.data
+  const failure = target.isError ? target : loadOwner && owner.isError ? owner : undefined
+  if (failure || !target.data || !sourceSchema) {
+    return <div className="flex items-center gap-2">
+      {failure ? <>
+        <Alert dark={dark} tone="warning" title={problem(failure.error)} />
+        <ButtonControl label={t('reload')} appearance={action} onClick={() => void failure.refetch()} />
+      </> : <ShellLoading>{t('loading')}</ShellLoading>}
+      {value && <ButtonControl label={t('remove')} appearance={action} onClick={() => change()} />}
+      {editing && <ButtonControl label={t('cancel')} appearance={action} onClick={() => edit(false)} />}
+    </div>
+  }
+  const context = { dark, schema: target.data, sourceSchema, value }
+  return <>
+    <FilterTags {...context} active={[]} favorites={[]} edit={() => edit(true)} change={patch => change(patch.filter)} />
+    {editing && <Filter {...context} csrfToken={csrfToken} onClose={() => edit(false)} onApply={change} />}
+  </>
 }
 
 export function RecordRelation(props: Props) {
@@ -73,9 +120,11 @@ export function RecordRelation(props: Props) {
 
 function DefaultRelation(props: Props) {
   const { t } = useInputLabels()
-  const { onSearch, items, failed } = useCandidates(props)
+  const preview = props.candidatePreview
+  const { onSearch, items, failed } = useCandidates(props, preview?.fields)
   // Candidate queries without fields project the permitted title only.
-  const records = items.map(item => relationCandidate(item, Object.keys(item.values)[0], t('recordLabel')))
+  const taskLink = props.row.object === 'Task' && taskLinkFields.some(key => key === props.name)
+  const records = items.filter(item => !taskLink || item.id !== props.row.id).map(item => relationCandidate(item, preview?.title ?? Object.keys(item.values)[0], t('recordLabel'), preview?.attributes))
   return <Relation {...props} onSearch={onSearch} records={records} failed={failed} />
 }
 
@@ -148,16 +197,40 @@ function ResourceRelation(props: Props) {
   return <Relation {...props} onSearch={onSearch} records={records} failed={failed} memberLabel={memberLabel} />
 }
 
+export function useReferenceOptions(targets: readonly string[], parent: boolean, failed: boolean, relatedDrafts?: Props['relatedDrafts']) {
+  const { locale, t } = useInputLabels()
+  const target = parent ? undefined : targets[0]
+  // The workspace already owns the authorized catalog. Observe its colors
+  // without starting another request for every mounted collection.
+  const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
+  const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
+  return {
+    labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
+      close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
+    recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
+    recordHref: (record: RelationRecord) => {
+      const object = record.object ?? target
+      if (relatedDrafts?.some(child => child.id === record.id && child.object === object)) return
+      return object ? '/crm/' + object + '/record/' + record.id : undefined
+    },
+    polymorphic: parent ? {
+      locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
+      objects: targets.map(key => ({ key, label: objectInfo(key)?.label || key, palette: 'sky' as const })),
+    } : undefined,
+  }
+}
+
 function Relation(props: Props & {
-  onSearch: (text: string, object: string) => void; records: RelationRecord[]; failed: boolean
+  onSearch: (text: string, object: string, filter?: object) => void; records: RelationRecord[]; failed: boolean
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
-  const { locale, t } = useInputLabels()
+  const { t } = useInputLabels()
   const fallback = t('recordLabel')
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
+  const references = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
   const binding = relationBinding(name, { ...field, relation: parent ? 'parent' : 'one', update: editable })
   const read = (source: RecordProjection) => {
     if (multiple) {
@@ -181,21 +254,13 @@ function Relation(props: Props & {
   const values = read(row)
   const option = {
     ...control, onSearch, readOnly: !editable || !field.targets?.length,
+    renderFilter: (params: CandidateFilterProps) => <CandidateFilter {...params} object={target ?? params.object}
+      source={props.candidateSource?.object ?? row.object} cardSchema={props.cardSchema} dark={props.dark} csrfToken={props.csrfToken} />,
     // Preserve unprojected saved links after a draft reload. The picker
     // cannot select them a second time as new candidates.
     records: multiple && mode !== 'saved' ? records.filter(record =>
       !values.some(item => !item.canOpen && item.id === record.id && (!parent || item.object === record.object))) : records,
-    labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
-      close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
-    recordHref: (record: RelationRecord) => {
-      const object = record.object ?? target
-      if (props.relatedDrafts?.some(child => child.id === record.id && child.object === object)) return
-      return object ? '/crm/' + object + '/record/' + record.id : undefined
-    },
-    polymorphic: parent ? {
-      locale, objectLabel: t('objectType'), allLabel: t('allObjects'),
-      objects: (field.targets ?? []).map(key => ({ key, label: key, palette: 'sky' as const })),
-    } : undefined,
+    ...references,
   }
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
     ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
@@ -235,6 +300,10 @@ function Relation(props: Props & {
       if (!binding.id) return
       values = { [binding.id]: selected[0]?.id ?? null }
       if (parent && binding.type) values[binding.type] = selected[0]?.object ?? null
+      if (!parent && mode === 'create') {
+        const target = selected[0]
+        props.onDraftPreview?.(binding.id, { field: name, values: target?.canOpen ? target.preview : undefined })
+      }
     }
     props.onChange?.(values)
   } } : undefined })
@@ -253,6 +322,10 @@ function Relation(props: Props & {
             !!binding.id && !!row.values[binding.id]}
           onValueChange={item => change(item ? [item] : [])} />
   }
+  return <RelationNavigation onOpen={onOpen}>{content}</RelationNavigation>
+}
+
+export function RelationNavigation({ onOpen, children }: { onOpen?: Props['onOpen']; children: ReactNode }) {
   return <div onClick={event => {
     if (!onOpen || event.defaultPrevented || event.button || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey ||
         !(event.target instanceof Element)) return
@@ -260,7 +333,7 @@ function Relation(props: Props & {
     if (!anchor) return
     const match = /^\/crm\/([A-Z][A-Za-z0-9]*)\/record\/([a-f0-9-]+)$/i.exec(anchor.pathname)
     if (match) { event.preventDefault(); onOpen(match[1], match[2]) }
-  }}>{content}</div>
+  }}>{children}</div>
 }
 
 // Membership comes from the source card. Only visible, navigable members
@@ -281,7 +354,8 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const [window, show] = useState<TableWindow>()
   const object = polymorphic ? filter : field.targets?.[0] ?? ''
   const source = useQuery({ ...schemaQuery(subject, object, locale), enabled: !!object })
-  const schema = !source.isError && object ? source.data : undefined
+  const schema = useMemo(() => !source.isError && object && source.data ? taskFieldSchema(source.data, {}) : undefined,
+    [source.isError, object, source.data])
   const table = props.tables?.[object]
   const drafts = new Map(relatedDrafts?.filter(row => row.object === object).map(row => [row.id, row]))
   const version = props.mode === 'saved' ? editor?.snapshot?.version : undefined
@@ -291,14 +365,20 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     mode === 'table' || (mode === 'kanban' ? groups.length > 0 : schema.views?.calendarEnabled !== false)) : ['table']
   const mode = modes.includes(selected) ? selected : modes[0]
   const showTable = mode === 'table'
-  const preference = expanded && subject ? table?.preference : undefined
+  const personal = !!subject && showTable && !props.onTableChange && !props.relationSection?.edit
+  const preference = useRelationPreference(personal ? props.relationScope : undefined, props.name, object, expanded,
+    personal ? table?.preference : undefined)
   const workspace = useQuery({ ...workspaceQuery(subject), enabled: !!preference || !showTable })
   const catalog = useQuery({ ...catalogQuery(subject, locale), enabled: mode === 'kanban', refetchOnMount: false })
+  // An unfiltered polymorphic table has no single object color. Keep the
+  // resolved color out of the layout so a catalog refresh updates old cards.
+  const target = filter || (field.targets?.length === 1 ? field.targets[0] : undefined)
+  const catalogItem = catalog.data?.items.find(entry => entry.object === target)
   const snapshot = workspace.isError ? undefined : workspace.data
   const shared = snapshot?.workspace.values['recordViews.' + object]
   const tabs = !showTable ? publishedViewSettings.safeParse(shared).data?.tabs : undefined
-  const settings = showTable && preference && snapshot && table
-    ? expandedTable(table, snapshot.personal.values['relatedTable.' + preference]) : table
+  const settings = preference && snapshot
+    ? personalRelationTable(table ?? {}, snapshot.personal.values[preference], expanded) : table
   const selection = useRelationColumns(showTable ? schema : undefined, settings, expanded)
   const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, showTable, end: window?.end,
     members: polymorphic && filter ? values.filter(value => value.object === filter) : values })
@@ -315,6 +395,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
+  const titleColumn = selection?.columns.length && schema ? schema.titleField : 'name'
   const columns = selection?.columns.length && schema ? selection.columns.map((id, index) => ({
     id, header: label(id, selection.fields[id]), enableSorting: !!version && !edit.active && view.sortable.has(id),
     accessorFn: ({ member }: Row) => {
@@ -325,7 +406,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       if (row && row.ruleStates?.[id]?.visible === false) return ''
       if (id === schema.titleField && !drafts.has(member.id)) return member.label
       if (!row) return result?.isError ? '' : '…'
-      return display(selection.fields[id], id.includes('.') ? row.relatedValues ?? {} : row.values, id)
+      return display(selection.fields[id], displayValues(row, id, selection.fields[id]), id)
     },
   })) : [{ id: 'name', header: t('recordLabel'), enableSorting: false, accessorFn: ({ member }: Row) => member.label }]
   function memberLabel(member: RelationValue) {
@@ -349,11 +430,11 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   }
   function expandedView() {
     if (!schema || !membersOf) return null
-    if (workspace.isPending) return <p role="status">{t('loading')}</p>
+    if (workspace.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
     const group = tabs?.board?.groupBy ?? schema.views?.kanbanField ?? schema.pipelines?.[0]?.field ?? groups[0]
     if (mode === 'kanban' && groups.includes(group)) {
-      return <Board {...common} item={catalog.data?.items.find(entry => entry.object === object)}
+      return <Board {...common} editCatalog={canEditMetadata(snapshot)} item={catalogItem}
         options={{ ...tabs?.board, groupBy: group, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs?.board?.boardOrder }} />
     }
     if (mode === 'calendar' && (tabs?.calendar?.calendar || schema.views?.scheduleStartField && defaultMapping(schema))) {
@@ -361,19 +442,29 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     }
     return <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
   }
-  const section = !expanded && props.relationSection
-  const heading = <div className="flex min-w-0 flex-wrap items-center gap-1">
-    {!section && <strong className="truncate">{control.label}</strong>}
-    <span className="me-auto text-sm text-muted">{showTable && (view.pending ? '…' : view.count)}</span>
+  const section = !expanded && props.relationSection?.title ? props.relationSection : undefined
+  const count = view.pending ? '…' : view.count
+  const counter = expanded ? count : <RelationTableCount count={count} dark={dark}
+    expandLabel={t('expandRelation') + ' ' + control.label} disabled={edit.active} onExpand={() => expand(true)} />
+  const heading = <div className="flex min-w-0 flex-wrap items-center gap-1 pe-1.25">
+    {!section && (expanded || !props.hideLabel) && <strong data-field-caption="" className="relative truncate">{control.label}</strong>}
+    {!section && <span className="me-auto text-sm text-muted">{showTable && counter}</span>}
+    {!expanded && !section && props.relationSection?.edit?.menu}
     {modes.length > 1 && modes.map(key => <ButtonControl key={key} label={labels.t(key === 'kanban' ? 'board' : key)} disabled={edit.active}
       appearance={mode === key ? labels.primary : labels.action} aria-pressed={mode === key} onClick={() => select(key)} />)}
     {!edit.active && view.commands}
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
-    {!edit.active && pick && <RelationTableActions appearance={action} pick={pick} create={schema && createMember?.(schema)}
-      addLabel={t('addRelationHint')} createLabel={t('create')} />}
-    <ButtonControl appearance={action} iconOnly leading={expanded ? <IconX /> : <IconArrowsMaximize />}
-      disabled={edit.active} label={expanded ? t('close') : t('expandRelation') + ' ' + control.label} onClick={expanded ? close : () => expand(true)} />
+    {!edit.active && pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick} create={schema && createMember?.(schema)}
+      attachLabel={t('attachRelation')} createLabel={t('create')} moreLabel={t('relationActions')} />}
+    {!edit.active && schema && showTable && expanded && props.onTableChange &&
+      <RelationTableMenu dark={dark} csrfToken={csrfToken} schema={schema} expanded settings={table}
+        change={next => props.onTableChange?.(object, next)} />}
+    {!edit.active && schema && preference && subject &&
+      <PersonalRelationMenu key={preference} subject={subject} preference={preference} dark={dark}
+        csrfToken={csrfToken} schema={schema} expanded={expanded} settings={table} />}
+    {expanded && <ButtonControl appearance={action} iconOnly leading={<IconX />}
+      disabled={edit.active} label={t('close')} onClick={close} />}
   </div>
   const content = <>
     {!section && heading}
@@ -391,38 +482,42 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       }} />
     </>}
     {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
-      <Suspense fallback={<p role="status">{t('loading')}</p>}>{expandedView()}</Suspense>
+      <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>{expandedView()}</Suspense>
     </div>}
-    {showTable && <RecordTable label={control.label} emptyLabel={t(view.pending ? 'loading' : 'empty')} data={data} columns={columns}
-      sort={view.sort} onSortChange={view.orderBy}
-      footer={summary.footer}
-      renderCell={({ member }, column, value) => {
-        const key = member.object ?? object
-        const id = member.id
-        const link = column === schema?.titleField && !edit.active && onOpen && key && id && member.canOpen &&
-          !drafts.has(id) && records.get(id)?.data?.ruleStates?.[column]?.visible !== false
-        return edit.cell(member, column, link
-          ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
-          : value)
-      }}
-      rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
-      virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
-        columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
-      onRowOpen={!edit.active && (onOpen || onEditMember) ? ({ member }) => {
-        const key = member.object ?? object
-        if (!member.id || !member.canOpen || !key) return
-        if (relatedDrafts?.some(item => item.id === member.id && item.object === key)) {
-          if (schema?.object === key) onEditMember?.(schema, member.id)
-          else choose(key)
-        } else onOpen?.(key, member.id)
-      } : undefined}
-      rowActions={!edit.active && remove ? { label: t('unlink'), render: ({ member }) => member.id && member.canOpen &&
-        <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
-          onClick={() => remove(member)} /> } : undefined} />}
+    {showTable && <div data-related-table="" className="min-w-0 overflow-clip rounded-b-lg">
+      <RecordTable label={control.label} emptyLabel={view.pending ? <ShellLoading>{t('loading')}</ShellLoading> : t('empty')} data={data} columns={columns}
+        sort={view.sort} onSortChange={view.orderBy}
+        footer={summary.footer}
+        renderCell={({ member }, column, value) => {
+          const key = member.object ?? object
+          const id = member.id
+          if (column !== titleColumn || edit.active || !key || !id || !member.canOpen ||
+            records.get(id)?.data?.ruleStates?.[column]?.visible === false) return edit.cell(member, column, value)
+          // A child draft belongs to this card and has no record URL yet.
+          if (relatedDrafts?.some(item => item.id === id && item.object === key)) {
+            if (!onEditMember || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
+            return <Button className={textClasses('link', 'sm')}
+              onClick={() => schema?.object === key ? onEditMember(schema, id) : choose(key)}>{value}</Button>
+          }
+          return edit.cell(member, column, onOpen
+            ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
+            : value)
+        }}
+        rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
+        virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
+          columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
+        rowActions={remove ? {
+          label: t('relationActions'),
+          render: ({ member }) => !edit.active && member.id && member.canOpen &&
+            <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
+              onClick={() => remove(member)} />,
+        } : undefined} />
+    </div>}
   </>
   if (expanded) return <Modal open onClose={close} title={control.label}>
     <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
   </Modal>
-  const panel = <div className="grid min-w-0 grid-cols-1 gap-1">{content}</div>
-  return section ? <CardSection {...section} dark={dark} actions={heading}>{panel}</CardSection> : panel
+  const panel = <div className="group/card-section grid min-w-0 grid-cols-1 gap-1">{content}</div>
+  return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}
+    dark={dark} count={counter} actions={heading}>{panel}</CardSection> : panel
 }

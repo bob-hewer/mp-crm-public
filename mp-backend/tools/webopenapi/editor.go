@@ -83,12 +83,14 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "path", "kind", "editable"))
 	fields := array(object(obj{
 		"key": text, "open": boolean, "properties": properties, "program": obj{"type": "object"},
-		"scopeTarget": obj{"type": "string", "enum": []string{"User", "Group"}},
-		"attributes":  array(object(obj{"key": text, "role": text, "open": boolean, "kind": text, "storage": text}, "key", "role", "open")),
+		"scopeTarget":     obj{"type": "string", "enum": []string{"User", "Group"}},
+		"calculationKind": obj{"type": "string", "description": "Scalar calculation input available at this field key when its settings are closed."},
+		"attributes":      array(object(obj{"key": text, "role": text, "open": boolean, "kind": text, "storage": text}, "key", "role", "open")),
 	}, "key", "open"))
 	s["ManagerObject"] = object(obj{
 		"key": text, "open": boolean, "addFields": boolean, "addRelations": boolean, "fields": fields, "properties": properties,
-		"instance": obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
+		"instance":       obj{"type": "boolean", "description": "True for an installation-defined object. Factory objects retain their origin even with local overrides."},
+		"overrideSource": obj{"type": "object", "description": "Administrator-only editable installation overrides of an open factory object on GET. Use this document for replacement writes. Factory definitions are excluded."},
 	}, "key", "instance", "open", "addFields", "addRelations")
 	objects := array(ref("ManagerObject"))
 	catalogName := obj{"type": "string", "minLength": 1, "maxLength": 128}
@@ -109,7 +111,9 @@ func extendEditorSchemas(s map[string]obj) {
 	change["revision"], change["id"] = text, ref("RecordId")
 	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
-	settings := s["RecordFieldDescription"]["properties"].(obj)["settings"].(obj)["properties"].(obj)
+	field := s["RecordFieldDescription"]["properties"].(obj)
+	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
+	settings := field["settings"].(obj)["properties"].(obj)
 	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{
 		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
@@ -122,6 +126,18 @@ func extendEditorSchemas(s map[string]obj) {
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
+	s["RecordSchema"]["properties"].(obj)["observeView"] = obj{"type": "boolean", "description": "Signal one view when a saved record card is opened. Do not send on background refresh or prefetch."}
+	s["RecordSchema"]["properties"].(obj)["descriptionField"] = obj{"type": "string", "const": "description",
+		"description": "Authorized rich_text document for the main card block. Apply field presentation and row visibility when rendering."}
+	s["RecordSchema"]["properties"].(obj)["schedule"] = obj{
+		"type": "object", "additionalProperties": false, "minProperties": 1,
+		"description": "Schedule roles mapped to readable field keys in this projection. Check each component's row visibility and access.",
+		"properties":  obj{"start": text, "end": text, "duration": text, "allDay": text, "deadline": text},
+	}
+	s["RecordSchema"]["properties"].(obj)["taskFieldScopes"] = obj{
+		"type": "object", "additionalProperties": text,
+		"description": "Display scope by custom Task field. Missing or all applies everywhere. Other values are inbox, list:<UUID>, board:<UUID> or crm:<Object>. The read-only hidden marker replaces an unavailable target. Scope does not grant record or field access.",
+	}
 	s["RecordSchema"]["properties"].(obj)["views"] = obj{"type": "object", "additionalProperties": false, "properties": obj{
 		"historyEnabled": boolean, "priorityEnabled": boolean, "priorityField": text,
 		"calendarEnabled": boolean, "scheduleStartField": text, "scheduleEndField": text,

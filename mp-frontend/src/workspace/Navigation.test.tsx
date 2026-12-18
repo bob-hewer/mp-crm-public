@@ -1,12 +1,12 @@
 import { I18nProvider } from '@lingui/react'
 import { IconTable } from '@tabler/icons-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Navigation } from './Navigation'
+import { WorkspaceLayouts, LayoutSettings, LayoutToolbar } from './layout-commands'
 import { useNavigation } from './navigation'
 import { useWorkspacePreferences } from './preferences'
 
@@ -26,17 +26,27 @@ const snapshot = {
 function Workspace({ settings }: { settings: boolean }) {
   const preferences = useWorkspacePreferences('staff', 'csrf')
   const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
-    go: vi.fn(), label: 'Objects', admin: true })
-  if (settings) return <Navigation preferences={preferences} items={items} dark={false} />
-  return <>{menu.groups.flatMap(group => group.items.map(row =>
-    <button key={row.id} aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>))}</>
+    go: vi.fn(), label: 'Objects', enabled: true, dark: false })
+  return <WorkspaceLayouts admin csrfToken="csrf" navigation={menu.commands}>
+    {settings && <><LayoutSettings /><LayoutToolbar dark={false} /></>}
+    {menu.error && <div role="alert">{menu.error}</div>}
+    {menu.reload && <button onClick={menu.reload}>Reload</button>}
+    {menu.groups.map(group => <section key={group.id}>
+      {group.editor}{group.actions}
+      {group.items.map(row => <div key={row.id}>
+        {row.editor ?? <button aria-expanded={row.expanded} disabled={row.disabled} onClick={row.select}>{row.label}</button>}{row.actions}
+      </div>)}
+    </section>)}
+  </WorkspaceLayouts>
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-function mount(settings: boolean, admin = true, conflict = false) {
+function mount(settings: boolean, admin = true, conflict = false, stored: unknown = navigation) {
   const calls = vi.fn(async (_url: string, init: RequestInit) => {
-    if (init.method === 'GET') return Response.json({ ...snapshot, canManage: admin })
+    if (init.method === 'GET') return Response.json({ ...snapshot, canManage: admin, workspace: {
+      ...snapshot.workspace, values: { ...snapshot.workspace.values, navigation: stored },
+    } })
     if (conflict) return Response.json({ error: 'workspace_conflict' }, { status: 409 })
     const body = JSON.parse(String(init.body))
     const layer = settings ? 'workspace' : 'personal'
@@ -65,16 +75,50 @@ it('opens the current folder by default and stores a collapse only for this acco
     values: { accentColor: 'blue', sidebarFolders: { [id]: false } } })
 })
 
+it('toggles a folder immediately and saves the latest click against the acknowledged revision', async () => {
+  const calls = mount(false, false)
+  const folder = await screen.findByRole('button', { name: 'Sales' })
+  let release!: () => void
+  const saving = new Promise<void>(resolve => { release = resolve })
+  const respond = calls.getMockImplementation()!
+  calls.mockImplementationOnce(async (url, init) => {
+    await saving
+    return respond(url, init)
+  })
+  await userEvent.click(folder)
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  expect(folder).toHaveAttribute('aria-expanded', 'false')
+  expect(folder).toBeEnabled()
+  await userEvent.click(folder)
+  expect(folder).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('Order')).toBeVisible()
+  expect(calls).toHaveBeenCalledTimes(2)
+  release()
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({ revision: 8, workspaceRevision: 3,
+    values: { accentColor: 'blue', sidebarFolders: { [id]: true } } })
+})
+
+it('restores disclosure from the server on a rejected personal save', async () => {
+  const calls = mount(false, false, true)
+  await click('Sales')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your folder preference')
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(calls.mock.calls[2][1].method).toBe('GET')
+  expect(await screen.findByText('Order')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Sales' })).toBeEnabled()
+})
+
 it('saves an explicit object placement without removing an inaccessible entry or another workspace setting', async () => {
   const calls = mount(true)
-  await click('Edit · Invoice')
-  const form = within(await screen.findByRole('dialog'))
-  await userEvent.click(form.getByRole('combobox', { name: 'Folder' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Sales' }))
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  await click('Layout settings')
+  await click('More · Sales')
+  expect(screen.queryByRole('menuitem', { name: 'Move' })).toBeNull()
+  await userEvent.hover(await screen.findByRole('menuitem', { name: 'Add object' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Invoice' }))
   expect(calls).toHaveBeenCalledTimes(1)
-  await click('Save menu')
-  await screen.findByText('Menu saved')
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
   const [url, init] = calls.mock.calls[1]
   expect(url).toBe('/api/web/admin/workspace')
   expect(JSON.parse(String(init.body))).toEqual({ revision: 3, formatVersion: 1,
@@ -84,20 +128,57 @@ it('saves an explicit object placement without removing an inaccessible entry or
 
 it('keeps unsaved menu changes after a conflict and never silently overwrites the newer document', async () => {
   const calls = mount(true, true, true)
-  await click('Add folder')
-  const form = within(await screen.findByRole('dialog'))
-  await userEvent.type(form.getByRole('textbox', { name: /Menu label/ }), 'New folder')
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
-  await click('Save menu')
+  await click('Layout settings')
+  await click('Add · Objects')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add folder' }))
+  const input = await screen.findByRole('textbox', { name: 'Menu label' })
+  await userEvent.clear(input)
+  await userEvent.type(input, 'New folder{Enter}')
+  await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
-  expect(screen.getByRole('button', { name: 'Edit · New folder' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Save menu' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'More · New folder' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  await click('Reload')
+  await waitFor(() => expect(screen.queryByText('New folder')).toBeNull())
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('does not render a shared editor without the workspace grant', async () => {
   const calls = mount(true, false)
-  await screen.findByRole('alert')
-  expect(screen.queryByRole('button', { name: 'Add folder' })).toBeNull()
+  await screen.findByRole('button', { name: 'Invoice' })
+  expect(screen.queryByRole('button', { name: 'Layout settings' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Add · Objects' })).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(1)
+})
+
+it('only replaces an unknown document after explicit reset and Save', async () => {
+  const calls = mount(true, true, false, { unknown: true })
+  await click('Layout settings')
+  expect(screen.queryByRole('button', { name: 'More · Order' })).toBeNull()
+  await click('Add · Objects')
+  expect(screen.queryByRole('menuitem', { name: 'Add folder' })).toBeNull()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore default menu' }))
+  await click('Restore default menu')
+  expect(calls).toHaveBeenCalledTimes(1)
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    revision: 3, formatVersion: 1, values: { defaultCountry: 'RU' },
+  })
+})
+
+it('skips the workspace write after an inline rename has been reverted', async () => {
+  const calls = mount(true)
+  await click('Layout settings')
+  for (const [before, after] of [['Sales', 'Temporary'], ['Temporary', 'Sales']]) {
+    await click('More · ' + before)
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const input = await screen.findByRole('textbox', { name: 'Menu label' })
+    await userEvent.clear(input)
+    await userEvent.type(input, after + '{Enter}')
+  }
+  await click('Save')
+  await screen.findByRole('button', { name: 'Layout settings' })
   expect(calls).toHaveBeenCalledTimes(1)
 })

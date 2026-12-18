@@ -17,6 +17,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"mpcrm/internal/core/fieldtypes"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/iam"
 )
@@ -35,6 +36,7 @@ type Config struct {
 	HTTPAddress              string
 	HTTPTrustedOrigin        string
 	HTTPTrustedProxy         string
+	WorkflowHTTPOrigins      integrations.WorkflowOrigins
 }
 
 type PostgresConfig struct {
@@ -136,6 +138,10 @@ func Load(path string) (Config, error) {
 		cfg.SessionSlidingExpiration = false
 	default:
 		return Config{}, errors.New("SESSION_SLIDING_EXPIRATION must be true or false")
+	}
+	cfg.WorkflowHTTPOrigins, err = integrations.ParseWorkflowOrigins(value("WORKFLOW_HTTP_ORIGINS", ""))
+	if err != nil {
+		return Config{}, err
 	}
 	cfg.HTTPEnabled, err = strconv.ParseBool(value("HTTP_ENABLED", "false"))
 	if err != nil {

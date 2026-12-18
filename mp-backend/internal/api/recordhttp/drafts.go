@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -19,6 +20,7 @@ type DraftService interface {
 	Patch(context.Context, iam.Principal, records.Ref, int64, records.DraftPatch, ...string) (records.DraftView, error)
 	Discard(context.Context, iam.Principal, records.Ref, int64) error
 	Save(context.Context, iam.Principal, records.Ref, int64) (records.Row, error)
+	SaveTask(context.Context, iam.Principal, records.Ref, int64, records.Ref) (records.Row, error)
 }
 
 func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route, q url.Values) (Result, error) {
@@ -61,6 +63,17 @@ func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Pri
 			return Result{}, err
 		}
 		if route.saveDraft {
+			if raw, present := m["taskContext"]; present {
+				target, ok := raw.(map[string]any)
+				var link records.Ref
+				if len(m) != 1 || ref.Object != "Task" || p.KeyID != "" || !ok ||
+					!viewText(target, "object", &link.Object) || !metadata.ValidObjectKey(link.Object) ||
+					!viewText(target, "id", &link.ID) || !records.ValidID(link.ID) || len(target) != 0 {
+					return Result{}, records.ErrInvalid
+				}
+				row, err := h.Drafts.SaveTask(ctx, p, ref, rev, link)
+				return Result{http.StatusCreated, row}, err
+			}
 			if len(m) != 0 {
 				return Result{}, records.ErrInvalid
 			}

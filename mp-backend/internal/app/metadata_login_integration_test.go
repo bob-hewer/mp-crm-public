@@ -278,6 +278,46 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 	}
 	checkInvoice()
+	// The collection picker consumes the browser schema, including the
+	// schedule bindings on an instance object with custom scalar names.
+	const order = `{"settings":{"tasksEnabled":true,"scheduleStartField":"scheduleStart",
+		"scheduleEndField":"scheduleEnd","scheduleAllDayField":"scheduleAllDay",
+		"scheduleDurationField":"scheduleDuration","taskDeadlineField":"scheduleDeadline"},
+		"fields":{"scheduleStart":{"type":"datetime"},"scheduleEnd":{"type":"datetime"},
+		"scheduleAllDay":{"type":"boolean"},"scheduleDuration":{"type":"duration"},
+		"scheduleDeadline":{"type":"datetime"}}}`
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", order), 200, &saved)
+	// Adding the first Kanban grouping field to a populated object must
+	// keep all schedule roles and expose a usable set of columns.
+	call("POST", "/api/web/records/Order", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, nil)
+	var extended map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(order), &extended); err != nil {
+		t.Fatal(err)
+	}
+	extended["fields"]["status"] = json.RawMessage(`{"type":"enum","settings":{"label":"Progress",
+		"options":[{"key":"column1","label":"New"},{"key":"column2","label":"Done"}]}}`)
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 200, &saved)
+	checkOrderPresentation := func() {
+		t.Helper()
+		var got records.RecordSchema
+		call("GET", "/api/web/records/Order/schema", "", nil, 200, &got)
+		status := got.Fields["status"]
+		if status.Type != "enum" || status.Multiple || !bytes.Contains(status.Settings["options"], []byte("column2")) {
+			t.Fatal("missing Kanban grouping field", status)
+		}
+		if got.Revision != saved.Revision || len(got.Schedule) != 5 {
+			t.Fatal("missing order schedule", got.Revision, got.Schedule, got.Views)
+		}
+		for role, key := range map[string]string{
+			"start": "scheduleStart", "end": "scheduleEnd", "duration": "scheduleDuration",
+			"allDay": "scheduleAllDay", "deadline": "scheduleDeadline",
+		} {
+			if got.Schedule[role] != key || !got.Fields[key].ComponentOnly || len(got.Fields[key].Attributes) != 1 {
+				t.Fatal("missing order component", role, got.Schedule, got.Fields[key])
+			}
+		}
+	}
+	checkOrderPresentation()
 	// A GET is served from the accepted catalog even when an operator has
 	// started editing an instance file but has not explicitly applied it.
 	if err = os.WriteFile(path, []byte("{"), 0660); err != nil {
@@ -300,12 +340,60 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("restored session lost its durable subject")
 	}
 	restored := getView()
+	checkOrderPresentation()
 	checkProgram(restored)
 	checkInvoice()
 	if restored.Revision != saved.Revision || !hasObject(restored, "ProjectSite") {
 		t.Fatal("published manager metadata failed to survive restart")
 	}
 	readSpec()
+	// A color change on a populated object uses a single ordinary save.
+	// Neither replacing the table nor rewriting its rows is necessary.
+	siteStorage := func() (uint32, []string) {
+		t.Helper()
+		var file uint32
+		var versions []string
+		table := pgx.Identifier{migrations.Namespace, schema.ObjectTable("ProjectSite")}.Sanitize()
+		query := "SELECT pg_relation_filenode(tableoid), array_agg(xmin::text ORDER BY id) FROM " + table + " GROUP BY tableoid"
+		if err := pool.QueryRow(ctx, query).Scan(&file, &versions); err != nil {
+			t.Fatal(err)
+		}
+		return file, versions
+	}
+	file, versions := siteStorage()
+	const colored = `{"settings":{"color":"emerald"},"fields":{"title":{"type":"short_text"}}}`
+	call("POST", manager, who.CSRFToken, save(restored.Revision, "ProjectSite", colored), 200, &saved)
+	source, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertSource(t, source, 2, []byte(colored))
+	updated := getView()
+	if updated.Revision == restored.Revision || updated.Revision != saved.Revision {
+		t.Fatal("object color did not advance the published revision")
+	}
+	if !slices.ContainsFunc(updated.Objects, func(o metadata.ManagerObjectView) bool {
+		return o.Key == "ProjectSite" && slices.ContainsFunc(o.Properties, func(p metadata.ManagerProperty) bool {
+			return p.Path == "/settings/color" && string(p.Value) == `"emerald"`
+		})
+	}) {
+		t.Fatal("object manager did not return the saved color")
+	}
+	var catalog records.ObjectCatalog
+	call("GET", "/api/web/records", "", nil, 200, &catalog)
+	if catalog.Revision != saved.Revision || !slices.ContainsFunc(catalog.Items, func(item records.ObjectActions) bool {
+		return item.Object == "ProjectSite" && item.Color == "emerald"
+	}) {
+		t.Fatal("record catalog did not return the saved color")
+	}
+	var recordSchema records.RecordSchema
+	call("GET", "/api/web/records/ProjectSite/schema", "", nil, 200, &recordSchema)
+	if recordSchema.Revision != saved.Revision || recordSchema.Fields["title"].Type != "short_text" {
+		t.Fatal("record schema did not retain the title field on the new revision")
+	}
+	if after, updatedVersions := siteStorage(); after != file || !slices.Equal(updatedVersions, versions) {
+		t.Fatal("changing the object color rewrote existing records")
+	}
 	// Membership alone never grants access to the configuration manager.
 	const invitedLogin = "member@example.com"
 	key, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: uid}, invitedLogin, time.Now().Add(time.Hour))

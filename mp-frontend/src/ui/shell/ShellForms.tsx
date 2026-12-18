@@ -6,13 +6,12 @@ import { CrmField } from '../CrmField'
 import { Modal } from '../Modal'
 import { lineLayouts } from '../records/RecordLine'
 import { CheckboxControl, SwitchControl } from '../ValueControls'
-import { Hint } from '../Hint'
 import { defaultAppearance } from '../control-appearance'
 import { FieldSet } from '../field-presentation'
 import type { ShellContext } from './ShellChrome'
 import { details, searchLabels, type ObjectKey } from './search-data'
 import { sectionOf } from './shell-labels'
-import { administrator, changeKind, groupKeys, previewUsers, viewKinds, type PreviewUser, type ShellView } from './shell-views'
+import { administrator, availableKinds, changeKind, groupKeys, previewUsers, type PreviewUser, type ShellView } from './shell-views'
 
 type DialogProps = {
   context: ShellContext
@@ -21,37 +20,28 @@ type DialogProps = {
 
 type FormProps = DialogProps & {
   title: string
-  submit: 'create' | 'save' | 'saveCopy'
+  submit: 'create' | 'save' | 'saveCopy' | 'confirmRemove'
   onSubmit: () => void
-  onRemove?: () => void
   children: ReactNode
 }
 
-function ShellForm({ context: { t, dark, locale }, title, submit, onSubmit, onClose, onRemove, children }: FormProps) {
-  const [confirm, setConfirm] = useState(false)
+function ShellForm({ context: { t, dark, locale }, title, submit, onSubmit, onClose, children }: FormProps) {
   const { border, radius } = defaultAppearance
   const action = { dark, border, radius }
+  const Icon = submit === 'create' ? IconPlus : submit === 'confirmRemove' ? IconTrash : IconCheck
   return (
     <Modal open onClose={onClose} title={title}>
       <FieldSet usage="admin" locale={locale}>
         <form className="grid w-96 max-w-full gap-3 p-3" noValidate onSubmit={event => {
           event.preventDefault()
-          if (!confirm) onSubmit()
+          onSubmit()
         }}>
           <div aria-hidden className="text-base font-semibold">{title}</div>
           {children}
           <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-divider pt-3">
-            {onRemove && (
-              <Hint content={confirm ? undefined : t('removeView')} trigger={
-                <ButtonControl label={t(confirm ? 'confirmRemove' : 'removeView')} leading={<IconTrash />}
-                  className="me-auto" iconOnly={!confirm} appearance={{ ...action, variant: confirm ? 'soft' : 'ghost', tone: 'content' }}
-                  onClick={() => confirm ? onRemove() : setConfirm(true)} />
-              } />
-            )}
-            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)}
-              onClick={() => confirm ? setConfirm(false) : onClose()} />
-            {!confirm && <ButtonControl type="submit" label={t(submit)} leading={submit === 'create' ? <IconPlus /> : <IconCheck />}
-              appearance={{ ...action, variant: 'solid', tone: 'accent' }} />}
+            <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={onClose} />
+            <ButtonControl type="submit" label={t(submit)} leading={<Icon />} appearance={submit === 'confirmRemove'
+              ? { ...action, variant: 'soft', tone: 'content' } : { ...action, variant: 'solid', tone: 'accent' }} />
           </footer>
         </form>
       </FieldSet>
@@ -133,12 +123,18 @@ const sortLabels = { none: 'unsorted', title: 'name', detail: 'details', stage: 
 const groups = { none: 'ungrouped', stage: 'status', owner: 'owner' } as const
 const sortKeys = ['none', 'title', 'detail', 'stage', 'owner', 'amount'] as const
 
-export function ViewEditor({ context, initial, object, mode, onSave, onRemove, onClose }: DialogProps & {
+export function RemoveView({ context, name, onRemove, onClose }: DialogProps & { name: string; onRemove: () => void }) {
+  return <ShellForm context={context} title={context.t('removeView')} submit="confirmRemove" onSubmit={onRemove} onClose={onClose}>
+    <p className="wrap-anywhere">{name}</p>
+  </ShellForm>
+}
+
+export function ViewEditor({ context, initial, object, mode, onSave, canPublish, onClose }: DialogProps & {
   initial: ShellView
   object: ObjectKey
-  mode: 'add' | 'edit' | 'copy'
+  mode: 'edit' | 'copy'
   onSave: (view: ShellView) => void
-  onRemove?: () => void
+  canPublish: boolean
 }) {
   const { t, dark } = context
   const [draft, setDraft] = useState(initial)
@@ -153,13 +149,12 @@ export function ViewEditor({ context, initial, object, mode, onSave, onRemove, o
     if (nameIssue(name)) return
     onSave({ ...draft, name: draft.name?.trim(), recipients: draft.scope === 'shared' ? [] : draft.recipients })
   }
+  const title = <TextEntry context={context} label={t('viewName')} name value={name} submitted={submitted} change={name => update({ name })} />
   return (
-    <ShellForm context={context} title={t(mode === 'add' ? 'addView' : 'viewSettings')}
-      submit={mode === 'copy' ? 'saveCopy' : mode === 'add' ? 'create' : 'save'}
-      onSubmit={save} onRemove={onRemove} onClose={onClose}>
-      <TextEntry context={context} label={t('viewName')} name value={name} submitted={submitted} change={name => update({ name })} />
+    <ShellForm context={context} title={t('viewSettings')} submit={mode === 'copy' ? 'saveCopy' : 'save'} onSubmit={save} onClose={onClose}>
+      {title}
       <div className="grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">
-        <Choice context={context} label={t('viewType')} value={draft.kind} options={viewKinds} display={t}
+        <Choice context={context} label={t('viewType')} value={draft.kind} options={availableKinds(object)} display={t}
           change={kind => setDraft(changeKind(draft, kind))} />
         {draft.kind === 'list' || draft.kind === 'kanban' ? (
           <Choice context={context} label={t('group')} value={draft.group}
@@ -188,7 +183,7 @@ export function ViewEditor({ context, initial, object, mode, onSave, onRemove, o
         {sort && <Choice context={context} label={t('direction')} value={sort.desc ? 'desc' : 'asc'} options={['asc', 'desc']}
           display={t} change={direction => update({ sort: [{ ...sort, desc: direction === 'desc' }] })} />}
       </div>
-      {mode === 'add' && draft.owner === administrator && (
+      {canPublish && (
         <Choice context={context} label={t('access')} value={draft.scope} options={['personal', 'shared']}
           display={value => t(value === 'personal' ? 'privateView' : 'sharedView')} change={scope => update({ scope })} />
       )}

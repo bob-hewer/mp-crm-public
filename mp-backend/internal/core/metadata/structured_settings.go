@@ -83,7 +83,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"visibilityRule":     objectShape(members{"visible": predicate}),
 		"fieldFormula":       objectShape(members{"enabled": boolean, "expression": source}, "enabled", "expression"),
 		LookupCalculation:    objectShape(members{"path": nonempty, "mode": lookupMode}, "path"),
-		RollupCalculation:    objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max")}, "path", "aggregate"),
+		RollupCalculation:    objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max"), "filter": condition}, "path", "aggregate"),
 		"expressionTemplate": objectShape(members{"tags": keyedArrayShape(tag, 0, 48, "id"), "source": text, "archivePrevious": text, "start": integer, "timeZone": text}),
 	}
 }()

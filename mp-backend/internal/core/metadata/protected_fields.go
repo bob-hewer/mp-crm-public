@@ -2,12 +2,23 @@ package metadata
 
 import "maps"
 
-// HasSameProtectedFields compares effective settings, including new and
-// removed fields. Explicit false and an omitted setting are equivalent.
-// Ordinary business objects without protected fields can be added freely.
-func (c *Catalog) HasSameProtectedFields(prior *Catalog) bool {
+// HasSameAdminSettings compares effective deletion, protection and service
+// field policies, including new and removed members. A private service field
+// still requires administrator approval when publishExternal is false.
+func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 	if c == nil || prior == nil {
 		return false
+	}
+	if !maps.Equal(c.taskFieldScopes, prior.taskFieldScopes) {
+		return false
+	}
+	if !maps.EqualFunc(c.serviceFields, prior.serviceFields, func(a, b map[string]bool) bool { return maps.Equal(a, b) }) {
+		return false
+	}
+	for key, object := range c.definitions.Objects {
+		if object.Deleted() != prior.ObjectDeleted(key) {
+			return false
+		}
 	}
 	for object, index := range prior.recordFields {
 		if !maps.Equal(index.protected, c.recordFields[object].protected) {
@@ -22,24 +33,33 @@ func (c *Catalog) HasSameProtectedFields(prior *Catalog) bool {
 	return true
 }
 
-// RestrictProtectedSetting makes the existing property read-only for a
-// delegated editor, both on existing fields and on new field templates.
-// Manager views are caller-owned copies. No extra per-field flag is sent.
-func (v *ManagerView) RestrictProtectedSetting() {
-	restrict := func(props []ManagerProperty) {
+// RestrictAdminSettings makes administrator-only properties read-only for
+// delegated editors. Manager views are caller-owned copies.
+func (v *ManagerView) RestrictAdminSettings() {
+	restrict := func(props []ManagerProperty, path string) {
 		for i := range props {
-			if props[i].Path == "/settings/protected" {
+			if props[i].Path == path {
 				props[i].Editable = false
 				return
 			}
 		}
 	}
-	for _, obj := range v.Objects {
+	for i := range v.Objects {
+		obj := &v.Objects[i]
+		obj.OverrideSource = nil
+		for j := range obj.Properties {
+			property := &obj.Properties[j]
+			if property.Path == "/settings/taskFieldScopes" {
+				property.Value = nil
+				property.Editable = false
+			}
+		}
+		restrict(obj.Properties, "/settings/deleted")
 		for _, field := range obj.Fields {
-			restrict(field.Properties)
+			restrict(field.Properties, "/settings/protected")
 		}
 	}
 	for _, typ := range v.FieldTypes {
-		restrict(typ.Properties)
+		restrict(typ.Properties, "/settings/protected")
 	}
 }

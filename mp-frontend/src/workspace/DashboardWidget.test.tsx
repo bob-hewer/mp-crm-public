@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { FieldSet } from '../ui/field-presentation'
@@ -11,11 +12,12 @@ import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
 import { PreferencesContext, resolvePreferences, useWorkspacePreferences } from './preferences'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
-import type { Schema } from './schema'
+import { translateSchema, type Schema } from './schema'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Deal'] }
 const criteria = { search: 'Acme', filter: { field: 'name', op: 'contains', value: 'A' } }
+const refreshDenied = 'Access denied or the item is no longer available · Refresh'
 const base: Widget = {
   id: 'm', kind: 'metric', object: 'Deal', title: 'Deals', op: 'count', x: 0, y: 0, w: 4, h: 3,
 }
@@ -43,19 +45,43 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+function showDashboard(client: QueryClient, onRender = () => {}) {
+  function Host() {
+    const preferences = useWorkspacePreferences(id, 'csrf')
+    return <Dashboard dark={false} csrfToken="csrf" items={[]} open={vi.fn()} preferences={preferences} />
+  }
+  return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <WorkspaceStorageContext value={workspaceStorage(id)}>
+      <Profiler id="dashboard" onRender={onRender}><Host /></Profiler>
+    </WorkspaceStorageContext>
+  </QueryClientProvider></I18nProvider>)
+}
+
+it.each(['cached', 'pending'])('places widgets at their measured position from the first render with %s preferences', async state => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1788)
+  const client = new QueryClient()
+  const tabs = [{ id: 'home', title: 'Overview', widgets: [{ ...base, x: 8 }] }]
+  const snapshot = { canManage: false, personal: { revision: 1, values: {} },
+    workspace: { revision: 1, formatVersion: 1, values: { dashboard: { tabs, startTab: 'home' } } } }
+  if (state === 'cached') client.setQueryData(['web', 'workspace', id], snapshot)
+  else vi.stubGlobal('fetch', async () => Response.json(snapshot))
+  const positions = new Set<string>()
+  showDashboard(client, () => {
+    const tile = document.querySelector<HTMLElement>('.react-grid-item')
+    if (tile) positions.add(tile.style.transform)
+  })
+  expect(await screen.findByRole('heading', { name: 'Deals' })).toBeVisible()
+  // The ninth column starts at 1200 px with 12 px gaps in a 1788 px grid.
+  expect([...positions]).toEqual([expect.stringMatching(/^translate\(1200px,/)])
+})
+
 it('restores a dashboard tab by ID and falls back to the start tab when it is removed', async () => {
   function show(names: string[]) {
     const client = new QueryClient()
     const tabs = names.map(title => ({ id: title, title, widgets: [] }))
     client.setQueryData(['web', 'workspace', id], { canManage: false, personal: { revision: 1, values: {} },
       workspace: { revision: 1, formatVersion: 1, values: { dashboard: { tabs, startTab: 'Overview' } } } })
-    function Host() {
-      const preferences = useWorkspacePreferences(id, 'csrf')
-      return <Dashboard dark={false} csrfToken="csrf" items={[]} open={vi.fn()} preferences={preferences} />
-    }
-    return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-      <WorkspaceStorageContext value={workspaceStorage(id)}><Host /></WorkspaceStorageContext>
-    </QueryClientProvider></I18nProvider>)
+    return showDashboard(client)
   }
   const first = show(['Overview', 'Studio'])
   fireEvent.click(await screen.findByRole('tab', { name: 'Studio' }))
@@ -103,7 +129,7 @@ it('keeps the incomplete-history warning on an empty stage chart', async () => {
 })
 
 type Body = { kind: string; query: { cursor?: string }; before?: number }
-function mount(widgets: Widget[], response: (body: Body) => object) {
+function mount(widgets: Widget[], response: (body: Body) => object, source = schema) {
   class Socket {
     constructor() { sockets.push(this) }
     send = vi.fn()
@@ -122,7 +148,7 @@ function mount(widgets: Widget[], response: (body: Body) => object) {
   const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext value={{ ...resolvePreferences(), timeZone: 'America/New_York' }}>
       <FieldSet locale="en"><DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
-        <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={schema} open={open} csrfToken="token" dark />
+        <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={source} open={open} csrfToken="token" dark />
       )}</DatasetSubscriptions></FieldSet>
     </PreferencesContext>
   </QueryClientProvider></I18nProvider>)
@@ -233,19 +259,63 @@ it('keeps negative values readable without representing them as positive donut a
   expect(screen.getByRole('button', { name: /New.*-2.9/ })).toBeVisible()
 })
 
+it.each(['list', 'table'] as const)('displays a %s widget with only a related field and no local projection', async kind => {
+  const source: Schema = { ...schema, fields: { ...schema.fields, parent: {
+    ...common, type: 'relation', relation: 'one', targets: ['Deal'], settings: { label: 'Parent' },
+    attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }],
+  } } }
+  const item = { id, version: 1, values: {}, relatedValues: { 'parent.name': 'Parent deal' } }
+  const { bodies } = mount([{ ...base, kind, fields: ['parent.name'] }],
+    () => ({ records: { items: [item], total: 1 } }), source)
+  expect(await screen.findByText('Parent deal')).toBeVisible()
+  if (kind === 'table') {
+    expect(screen.getByText('Parent.name')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Parent deal' })).toBeNull()
+  }
+  expect(bodies()[0].query).toMatchObject({ fields: [], relatedFields: ['parent.name'] })
+})
+
+it.each(['list', 'table'] as const)('renders one schedule in a %s widget and omits restricted components', async kind => {
+  const source = translateSchema({ ...schema, schedule: { start: 'day', end: 'finish' }, fields: { ...schema.fields,
+    day: { ...schema.fields.day, componentOnly: true },
+    finish: { ...schema.fields.finish, componentOnly: true, type: 'date', attributes: [{ ...attribute, key: 'finish', kind: 'date' }] },
+  } }, 'en')
+  const item = { ...row, values: { ...row.values, day: '2026-03-10', finish: '2026-03-12' }, ruleStates: { finish: { visible: false } } }
+  const { bodies } = mount([{ ...base, kind, fields: ['name', 'day', 'finish'] }],
+    () => ({ records: { items: [item], total: 1 } }), source)
+  expect(await screen.findByText(/03\/10\/2026/)).toBeVisible()
+  expect(screen.queryByText(/03\/12\/2026/)).toBeNull()
+  if (kind === 'table') expect(screen.getByText('Schedule')).toBeVisible()
+  expect(bodies()[0].query.fields).toEqual(['name', 'day', 'finish'])
+})
+
 it.each(['list', 'table'] as const)('pages a projected %s and omits the values hidden on a row by field rules', async kind => {
   const { bodies, open } = mount([{ ...base, kind, fields: ['name', 'phase'] }], body =>
     ({ records: body.query.cursor
       ? { items: [{ id: '68ac0685-964c-4461-a66c-adb50c649ea3', version: 1, values: { name: 'Acme North' } }] }
-      : { items: [{ ...row, ruleStates: { phase: { visible: false } } }], nextCursor: 'next' } }))
+      : { items: [{ ...row, ruleStates: { phase: { visible: false } } }], total: 2, nextCursor: 'next' } }))
   await screen.findByText('Acme')
   expect(screen.queryByText('New')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  const table = kind === 'table'
+  if (table) {
+    expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 2')
+    fireEvent.click(screen.getByRole('cell', { name: 'Acme' }))
+    expect(open).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: 'Acme' })).toHaveAttribute('href', '/crm/Deal/record/' + id)
+    expect(bodies()[0].query).toMatchObject({ limit: 10, includeTotal: true })
+  }
+  fireEvent.click(screen.getByRole('button', { name: table ? 'Next page' : 'Load more' }))
   await screen.findByText('Acme North')
+  if (table) {
+    expect(screen.queryByText('Acme')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }))
+    await screen.findByText('Acme')
+  }
   fireEvent.click(screen.getByText('Acme'))
   expect(open).toHaveBeenCalledWith(id)
   expect(bodies()[1]).toEqual({ object: 'Deal', kind: 'records', query: {
-    ...criteria, cursor: 'next', fields: ['name', 'phase'], includeAvatar: false, limit: 50,
+    ...criteria, cursor: 'next', fields: ['name', 'phase'], includeAvatar: false, limit: table ? 10 : 50,
+    ...table && { includeTotal: true },
   } })
 })
 
@@ -264,7 +334,7 @@ it('isolates a refused source, follows one object once and pages activity via a 
   fireEvent.click(changed)
   expect(open).toHaveBeenCalledWith(id)
   allowed = true
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: refreshDenied }))
   await screen.findByText('173')
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
   await screen.findByText('Created')
@@ -298,7 +368,7 @@ it('drops an open drilldown after losing access and reloads the authorized selec
   expect(screen.getByText(/Access denied/)).toBeVisible()
   allowed = true
   count = 2
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  fireEvent.click(screen.getByRole('button', { name: refreshDenied }))
   await screen.findByText('2')
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(bodies().at(-1)).toMatchObject({ kind: 'metric', query: criteria })
@@ -314,7 +384,7 @@ it('discards pages with different ACL revisions and restarts the drilldown from 
   })
   fireEvent.click(await screen.findByText('2'))
   fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'The data has changed. Check the latest version before trying again. · Refresh' }))
   await waitFor(() => expect(bodies().at(-1).query.cursor).toBeUndefined())
   expect(screen.queryByText('Acme')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
@@ -333,7 +403,7 @@ it('retires revoked subscriptions, drops displayed rows and resubscribes after a
   expect(screen.queryByText('Acme')).toBeNull()
   await waitFor(() => expect(retired.close).toHaveBeenCalled())
   allowed = true
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  fireEvent.click(screen.getByRole('button', { name: refreshDenied }))
   await screen.findByText('Acme')
   await waitFor(() => expect(sockets).toHaveLength(2))
   const before = bodies().length

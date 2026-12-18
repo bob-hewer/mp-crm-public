@@ -5,7 +5,7 @@ import { parsePhoneNumber, type Country } from 'react-phone-number-input'
 import { InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { contactTypes, type ContactValue } from './contact-value'
-import { ControlGroup } from './ControlGroup'
+import { FieldGroup } from './ControlGroup'
 import type { FieldControl } from './CrmField'
 import { useFieldPresentation } from './field-presentation'
 import { PhoneControl } from './PhoneControl'
@@ -65,18 +65,18 @@ export function Contact({
   if (linear) return (
     <div className="min-w-0 overflow-x-auto">
       <div className="w-max min-w-full">
-        <ControlGroup appearance={appearance} disabled={disabled} label={label} growIndex={0}>
+        <FieldGroup appearance={appearance} disabled={disabled} label={label} growIndex={0}>
           {entry}{kind}{note}
-        </ControlGroup>
+        </FieldGroup>
       </div>
     </div>
   )
   return (
-    <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
-      <ControlGroup appearance={appearance} label={label} growIndex={0}>
+    <FieldGroup orientation="vertical" disabled={disabled} appearance={appearance}>
+      <FieldGroup appearance={appearance} label={label} growIndex={0}>
         {entry}{kind}
-      </ControlGroup>
+      </FieldGroup>
       {note}
-    </ControlGroup>
+    </FieldGroup>
   )
 }

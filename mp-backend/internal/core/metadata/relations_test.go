@@ -17,13 +17,22 @@ func TestSelfRelationBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		field, opposite string
-		reversed        bool
-	}{{"follows", "followers", false}, {"followers", "follows", true}} {
-		b, ok := c.RelationBinding("Contact", test.field)
-		want := RelationBinding{OwnerObject: "Contact", OwnerField: "follows", OwnerCardinality: "many", TargetObject: "Contact", InverseField: test.opposite, Reversed: test.reversed}
+		object, field, owner, opposite string
+		reversed                       bool
+	}{
+		{"Contact", "follows", "follows", "followers", false},
+		{"Contact", "followers", "follows", "follows", true},
+		{"Task", "predecessors", "predecessors", "successors", false},
+		{"Task", "successors", "predecessors", "predecessors", true},
+		{"Task", "relatedTasks", "relatedTasks", "", false},
+	} {
+		b, ok := c.RelationBinding(test.object, test.field)
+		want := RelationBinding{OwnerObject: test.object, OwnerField: test.owner, OwnerCardinality: "many", TargetObject: test.object, InverseField: test.opposite, Reversed: test.reversed}
 		if !ok || b != want {
 			t.Fatalf("%s = %+v want %+v", test.field, b, want)
+		}
+		if test.object == "Task" && (c.FieldAccess("Task", test.field).Open || !c.FieldUse("Task", test.field).Visible) {
+			t.Fatalf("task relation %s must be visible and protected", test.field)
 		}
 	}
 	if _, ok := c.RelationBinding("Contact", "name"); ok {

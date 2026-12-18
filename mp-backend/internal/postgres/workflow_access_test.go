@@ -77,6 +77,50 @@ func TestWorkflowActionDelegation(t *testing.T) {
 	}
 }
 
+func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json":        {Data: []byte(`{}`)},
+		"definition/objects/PrivateMemo.json": {Data: []byte(`{}`)},
+	})
+	queue, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, queue}
+	reviewer := discussionMember(t, r, p, "assignment@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": reviewer.SubjectID}}})
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	note := fCreate(t, r, p, "Note", map[string]any{"name": "Visible"})
+	memo := fCreate(t, r, p, "PrivateMemo", map[string]any{"name": "Restricted"})
+	if _, err := f.Get(ctx, reviewer, "PrivateMemo", memo.ID); err == nil {
+		t.Fatal("reader unexpectedly sees the private note")
+	}
+	f.publish("assign", fmt.Sprintf(`{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"note","nodes":{
+	"note":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"memo"},
+	"memo":{"kind":"read","object":"PrivateMemo","id":{"literal":%q},"fields":["name"],"next":"ask"},
+	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}"},"next":"done","else":"done"},
+	"done":{"kind":"end"}}}`, memo.ID, reviewer.SubjectID))
+	run, err := f.StartWorkflow(ctx, p, "assign", "run", wf.Input{ID: note.ID}, "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if task := f.run(run.ID).Task; task.Template || task.Title != "Review Visible" || task.Description != "Details Restricted" {
+		t.Fatal("initiator", task)
+	}
+	inbox, err := f.WorkflowInbox(ctx, reviewer)
+	if err != nil || len(inbox) != 1 || inbox[0].Task.Template || inbox[0].Task.Title != "Review Visible" || inbox[0].Task.Description != "Details …" {
+		t.Fatal("assignee", inbox, err)
+	}
+	if detail, err := f.WorkflowRun(ctx, reviewer, run.ID); err != nil || detail.Task != inbox[0].Task {
+		t.Fatal("detail projection", detail, err)
+	}
+}
+
 func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
@@ -86,13 +130,17 @@ func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	}
 	f := workflowFixture{t, r.RecordRepository, pool, p, q}
 	actor := discussionMember(t, r, p, "reviewer@example.com")
-	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": actor.SubjectID}}})
-	row := fCreate(t, r, p, "Note", map[string]any{"name": "Review"})
+	other := discussionMember(t, r, p, "other@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": actor.SubjectID}, map[string]any{"id": other.SubjectID}}})
+	row := fCreate(t, r, p, "Note", map[string]any{"name": "Original note"})
 	draft := f.publish("review", `{"label":"Review","object":"Note","scope":"record","placements":["button"],"button":{"label":"Check","icon":"check","variant":"solid","position":-2},"trigger":{"pipeline":true},"start":"confirm","nodes":{
-	"confirm":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"title":"Sign","description":"Review the note","approve":"Accept","reject":"Return"},"next":"done","else":"done"},
+	"confirm":{"kind":"approval","label":"Review signature","assignee":{"ref":"context.actor"},"task":{"title":"Sign","description":"Review the note","approve":"Accept","reject":"Return"},"next":"done","else":"done"},
 	"done":{"kind":"end"}}}`)
 	draft.Definition.Button.Label = "Draft only"
 	draft.Definition.Label = "Draft"
+	updated := draft.Definition.Nodes["confirm"]
+	updated.Label = "Unpublished approval"
+	draft.Definition.Nodes["confirm"] = updated
 	draft.Definition.Object = "Task"
 	draft.Definition.Trigger.Pipeline = false
 	if _, err := f.SaveWorkflow(ctx, p, "review", draft); err != nil {
@@ -126,14 +174,39 @@ func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	if err != nil || len(inbox) != 1 || !inbox[0].Approval || inbox[0].Task.Title != "Sign" || inbox[0].Task.Approve != "Accept" || inbox[0].Task.Reject != "Return" {
 		t.Fatal(inbox, err)
 	}
-	if run, err := f.WorkflowRun(ctx, actor, receipt.ID); err != nil || !run.Approval || run.Task != inbox[0].Task || run.Task.Description != "Review the note" {
-		t.Fatal(run, err)
+	if item := inbox[0]; item.ProcessLabel != "Review" || item.NodeLabel != "Review signature" || item.NodeKind != "approval" || item.RecordLabel != "Original note" {
+		t.Fatal("inbox must use the published captions and a readable record title", item)
 	}
-	if page, err := f.WorkflowRuns(ctx, p, "review", "", 10); err != nil || len(page.Items) != 0 {
+	if run, err := f.WorkflowRun(ctx, actor, receipt.ID); err != nil || !run.CanControl || !run.Approval || run.Task != inbox[0].Task || run.Task.Description != "Review the note" {
+		t.Fatal(run, err)
+	} else if run.ProcessLabel != "Review" || run.NodeLabel != "Review signature" || run.RecordLabel != "Original note" ||
+		len(run.History) == 0 || run.History[0].NodeLabel != "Review signature" || run.History[0].NodeKind != "approval" {
+		t.Fatal("run must use its pinned node labels", run)
+	}
+	page, err := f.WorkflowRuns(ctx, p, "review", "", 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ActorLabel == "" || page.Items[0].ID != receipt.ID {
+		t.Fatal("administrator history", page, err)
+	}
+	if run, err := f.WorkflowRun(ctx, p, receipt.ID); err != nil || run.ActorLabel != page.Items[0].ActorLabel ||
+		run.NodeLabel != "Review signature" || run.RecordLabel != "Original note" || len(run.History) == 0 ||
+		run.Assignee != "" || run.Form != nil || run.Task != (wf.Task{}) || run.Approval || run.CanControl || run.Result != nil {
+		t.Fatal("administrator must only see the public progress of someone else's run", run, err)
+	}
+	for _, action := range []string{"cancel", "retry", "answer"} {
+		if err := f.RespondWorkflow(ctx, p, receipt.ID, action, wf.Answer{}); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("administrator controlled another user's run", action, err)
+		}
+	}
+	if _, err := f.WorkflowRun(ctx, other, receipt.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("a reader could open another user's run", err)
+	}
+	if page, err := f.WorkflowRuns(ctx, other, "review", "", 10); err != nil || len(page.Items) != 0 {
 		t.Fatal("another account's run was listed", page, err)
 	}
 	if page, err := f.WorkflowRuns(ctx, actor, "review", "", 10); err != nil || len(page.Items) != 1 || page.Items[0].ID != receipt.ID {
 		t.Fatal(page, err)
+	} else if item := page.Items[0]; item.NodeKind != "approval" || item.ProcessLabel != "Review" || item.NodeLabel != "Review signature" {
+		t.Fatal("history list must use pinned labels", item)
 	}
 	next, err := f.StartWorkflow(ctx, actor, "review", "run", wf.Input{ID: row.ID}, "followup")
 	if err != nil {
@@ -144,6 +217,32 @@ func TestWorkflowHistoryFollowsCurrentReadAccess(t *testing.T) {
 	}
 	if page, err := f.WorkflowRuns(ctx, actor, "", next.ID, 1); err != nil || len(page.Items) != 1 || page.Items[0].ID != receipt.ID || page.NextCursor != "" {
 		t.Fatal(page, err)
+	}
+	if page, err := f.WorkflowRuns(ctx, p, "review", next.ID, 1); err != nil || len(page.Items) != 1 || page.Items[0].ID != receipt.ID || page.NextCursor != "" {
+		t.Fatal("administrator cursor", page, err)
+	}
+	grant.Fields = []string{}
+	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	if hidden, err := f.WorkflowRun(ctx, actor, receipt.ID); err != nil || hidden.RecordLabel != "" || hidden.ProcessLabel != "Review" {
+		t.Fatal("run leaked a hidden title", hidden, err)
+	}
+	if hidden, err := f.WorkflowInbox(ctx, actor); err != nil || len(hidden) != 1 || hidden[0].RecordLabel != "" {
+		t.Fatal("inbox leaked a hidden title", hidden, err)
+	}
+	f.publish("echo", `{"label":"Echo","object":"Note","scope":"object","placements":["button"],"parameters":{"note":{"kind":"text","required":true}},"start":"done","nodes":{
+	"done":{"kind":"end","result":{"ref":"input.note"}}}}`)
+	echo, err := f.StartWorkflow(ctx, actor, "echo", "run", wf.Input{Values: map[string]any{"note": "Private text"}}, "echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if run, err := f.WorkflowRun(ctx, actor, echo.ID); err != nil || run.Result != "Private text" {
+		t.Fatal("initiator lost the returned value", run, err)
+	}
+	if run, err := f.WorkflowRun(ctx, p, echo.ID); err != nil || run.Status != "completed" || run.Result != nil {
+		t.Fatal("administrator saw private output", run, err)
 	}
 	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
 		t.Fatal(err)
@@ -183,7 +282,7 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	f.publish("order", fmt.Sprintf(`{"label":"Approve order","object":"Note","scope":"record","trigger":{"webhookKey":%q},
  "start":"confirm","nodes":{
   "confirm":{"kind":"approval","assignee":{"literal":%q},"next":"write","else":"end"},
-  "write":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},"version":{"literal":1},"values":{"name":{"literal":"Confirmed"}}}],"next":"end"},
+  "write":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},"version":{"ref":"context.version"},"values":{"name":{"literal":"Confirmed"}}}],"next":"end"},
   "end":{"kind":"end"}}}`, key.ID, p.SubjectID))
 	input := wf.Input{ID: row.ID}
 	if _, err := f.StartWorkflow(ctx, p, "order", "webhook", input, "hook"); !errors.Is(err, records.ErrNotFound) {
@@ -192,6 +291,15 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	receipt, err := f.StartWorkflow(ctx, api, "order", "webhook", input, "hook")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if page, err := f.WorkflowRuns(ctx, p, "order", "", 10); err != nil || len(page.Items) != 1 || page.Items[0].ActorLabel != "Orders" {
+		t.Fatal("administrator must see the integration's display name", page, err)
+	}
+	if run, err := f.WorkflowRun(ctx, p, receipt.ID); err != nil || run.CanControl || run.ActorLabel != "Orders" {
+		t.Fatal("administrator must not control an integration run", run, err)
+	}
+	if _, err := f.WorkflowRuns(ctx, api, "", "", 10); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("integration reached browser history", err)
 	}
 	rotated, err := accounts.RotateRecordKey(ctx, p, key.ID)
 	if err != nil {
@@ -211,7 +319,9 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run, err := f.WorkflowRun(ctx, live, receipt.ID); err != nil || run.Approval || !run.Form["approved"].Required {
+	if run, err := f.WorkflowRun(ctx, live, receipt.ID); err != nil || run.Approval || !run.Form["approved"].Required ||
+		run.ProcessLabel != "" || run.ActorLabel != "" || run.CanControl || run.RecordLabel != "" || run.NodeKind != "" || run.NodeLabel != "" ||
+		len(run.History) == 0 || run.History[0].NodeKind != "" || run.History[0].NodeLabel != "" {
 		t.Fatal("unexpected integration approval projection", run, err)
 	}
 	if _, err := f.StartWorkflow(ctx, live, "order", "webhook", input, "hook"); !errors.Is(err, records.ErrForbidden) {

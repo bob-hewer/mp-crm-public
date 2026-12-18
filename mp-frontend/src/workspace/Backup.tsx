@@ -15,6 +15,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BackupWarnings, mergeWarnings, warningReport } from './BackupWarnings'
 import { TextEntry } from './BuilderFields'
 import { quiet, useLabels, type Screen } from './runtime'
@@ -231,7 +232,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     replace(mappings.map((row, i) => i === index ? { ...row, ...patch } : row))
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto p-(--shell-gutter)'} aria-label={b('title')}>
+    <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)'} aria-label={b('title')}>
       <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-4">
         {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
         {!receipt && <header className="grid gap-2">
@@ -310,7 +311,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
           </>}
         </>}
         {result && <div ref={summary}>
-          <Alert dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
+          <Alert inline dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
             description={<span className="grid gap-1">
               {!receipt && <span>{b('previewHint')}</span>}
               {!complete && <span>{result.selected.map(sectionName).join(', ')}</span>}
@@ -347,7 +348,9 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
             { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
           ]} />}
         <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
-          {busy && !receipt && <span role="status">{apply.isPending ? b('applying') : preview.isPending ? b('previewing') : t('loading')}</span>}
+          {busy && !receipt && (apply.isPending || preview.isPending
+            ? <span role="status">{b(apply.isPending ? 'applying' : 'previewing')}</span>
+            : <ShellLoading>{t('loading')}</ShellLoading>)}
           {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
           {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
             onClick={embedded?.onReset ?? (() => changeFiles([]))} />

@@ -40,11 +40,15 @@ func (t *recordTx) allowUpsert(object string) error {
 
 // Resolve the complete keys in the transaction that persists the graph.
 // The graph still owns validation, row permissions and the final read.
-func (r *RecordRepository) Upsert(ctx context.Context, p access.Principal, object string, values map[string]any) (records.UpsertResult, error) {
+func (r *RecordRepository) Upsert(ctx context.Context, p access.Principal, object string, submitted map[string]any) (records.UpsertResult, error) {
 	var result records.UpsertResult
 	var retried bool
 	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
 		if err := t.allowUpsert(object); err != nil {
+			return err
+		}
+		values, tags, err := t.prepareTagNames(object, submitted, true)
+		if err != nil {
 			return err
 		}
 		matches, err := t.duplicateMatches(object, values, "", true)
@@ -74,7 +78,7 @@ func (r *RecordRepository) Upsert(ctx context.Context, p access.Principal, objec
 			} else {
 				ref.ID = matches[0].ID
 			}
-			row, err := t.saveUpsert(ref, targets[ref.ID], values)
+			row, err := t.saveUpsert(ref, targets[ref.ID], values, tags)
 			if err == nil {
 				result = records.UpsertResult{Row: &row}
 				return nil
@@ -94,7 +98,7 @@ func (r *RecordRepository) Upsert(ctx context.Context, p access.Principal, objec
 		if err := t.checkConflictAccess(object, values, targets); err != nil {
 			return err
 		}
-		raw, err := json.Marshal(values)
+		raw, err := json.Marshal(submitted)
 		if err != nil {
 			return records.ErrInvalid
 		}
@@ -174,20 +178,25 @@ func (t *recordTx) checkConflictAccess(object string, values map[string]any, tar
 
 // A uniqueness violation aborts its PostgreSQL transaction. Roll back the
 // graph, including identity allocation, before storing the original input.
-func (t *recordTx) saveUpsert(ref records.Ref, version int64, values map[string]any) (records.Row, error) {
+func (t *recordTx) saveUpsert(ref records.Ref, version int64, values map[string]any, tags *records.TagCatalog) (records.Row, error) {
 	var row records.Row
 	child := *t
 	child.history = t.cloneHistory()
 	err := pgx.BeginFunc(t.ctx, t.Tx, func(sp pgx.Tx) error {
 		child.Tx = sp
-		pinned := RecordRepository{transaction: &child}
+		if tags != nil {
+			if err := child.saveTags(*child.tags, *tags); err != nil {
+				return err
+			}
+		}
 		var err error
-		row, err = pinned.save(t.ctx, t.actor, ref, records.Change{Values: values, Version: version})
+		row, err = child.saveChange(ref, records.Change{Values: values, Version: version})
 		return err
 	})
 	// Publish the in-memory effects only after RELEASE SAVEPOINT succeeds.
 	// The outer transaction flushes the journal once, together with the receipt.
 	if err == nil {
+		t.tags = child.tags
 		t.history = child.history
 		t.afterCommit = child.afterCommit
 		t.pendingRoles = child.pendingRoles

@@ -345,3 +345,44 @@ func TestAttachmentTreeDepthAndInverseEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentTreeTaskOnlyShowsOwnFiles(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	if _, err := db.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := mirroredUploadStore(t, db, t.TempDir())
+	service := storage.Attachments{Files: files, Claims: repo}
+	create := func(name string, parent *records.Ref) records.Ref {
+		t.Helper()
+		values := map[string]any{"name": name}
+		if parent != nil {
+			values["parentTaskId"] = parent.ID
+		}
+		task := records.Ref{Object: "Task", ID: fCreate(t, repo, p, "Task", values).ID}
+		target := storage.Target{Object: task.Object, RecordID: task.ID, Field: storage.CommentField, Name: name + ".txt"}
+		file, err := service.Stage(ctx, p, target, bytes.NewBufferString(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := records.CommentInput{ID: records.NewID(), Attachments: []string{file.ID}}
+		if _, err := repo.PostComment(ctx, p, task, in); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	parent := create("parent", nil)
+	child := create("child", &parent)
+	for _, task := range []records.Ref{parent, child} {
+		page, err := repo.AttachmentTree(ctx, p, task, records.AttachmentTreeQuery{IncludeTotal: true})
+		if err != nil || page.MaxDepth != 0 || page.Total == nil || *page.Total != 1 || len(page.Items) != 1 || page.Items[0].Kind != "comments" {
+			t.Fatal("only the task's own comments folder", page, err)
+		}
+	}
+	path := []records.AttachmentTreeHop{{Object: child.Object, ID: child.ID, Field: "subtasks"}}
+	if _, err := repo.AttachmentTree(ctx, p, parent, records.AttachmentTreeQuery{Path: path}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("must not follow a task edge", err)
+	}
+}

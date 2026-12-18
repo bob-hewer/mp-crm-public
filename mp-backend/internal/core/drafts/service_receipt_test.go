@@ -51,7 +51,7 @@ type receiptBackend struct {
 	failureErr error
 }
 
-func (b *receiptBackend) ReplayDraft(_ context.Context, _ access.Principal, _ records.Ref, _ int64, m records.Mutation) (records.MutationResponse, Outcome, error) {
+func (b *receiptBackend) ReplayDraft(_ context.Context, _ access.Principal, _ records.Ref, _ int64, _ records.Ref, m records.Mutation) (records.MutationResponse, Outcome, error) {
 	b.calls++
 	if b.receipt.Status != 0 {
 		return b.receipt, Committed, nil

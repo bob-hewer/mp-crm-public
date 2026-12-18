@@ -10,6 +10,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TextEntry } from './BuilderFields'
 import { catalog, recordSchema } from './schema'
 import { quiet, type Screen, useCapabilities, useLabels, useSubject } from './runtime'
@@ -61,7 +62,7 @@ export function Memberships(props: Props) {
       <div className="grid w-[30rem] max-w-full grid-cols-1 gap-3 p-3">
         <h2 className="font-semibold">{title}</h2>
         {result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
-          result.isPending ? <p role="status">{t('loading')}</p> : !object ? <Alert tone="warning" dark={dark} title={t('denied')} /> :
+          result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !object ? <Alert tone="warning" dark={dark} title={t('denied')} /> :
             <Tabs.Root value={object} onValueChange={value => { if (!busy) select(value) }}
               className="@container grid min-w-0 grid-cols-1 gap-3">
               <ViewTabList label={title} variant="pill" dark={dark}>
@@ -98,13 +99,13 @@ function Assignments({ id, dark, csrfToken, object, editable, field, target, inv
       await request('records/' + object + '/schema', { method: 'GET' }, signal)),
   })
   if (schema.isError) return <Alert tone="error" dark={dark} title={problem(schema.error)} />
-  if (!schema.data) return <p role="status">{t('loading')}</p>
+  if (!schema.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const link = schema.data.fields[field]
   if (!link || link.targets && !link.targets.includes(target)) return <Alert tone="warning" dark={dark} title={t('denied')} />
   const List = inverse ? AssignmentList : MemberList
   return <div className="grid min-w-0 gap-2">
     <TextEntry dark={dark} label={i18n._('identity.search')} required={false} value={input} change={type} disabled={saving} />
-    {input.trim() !== search ? <p role="status">{t('loading')}</p> :
+    {input.trim() !== search ? <ShellLoading>{t('loading')}</ShellLoading> :
       <List id={id} dark={dark} csrfToken={csrfToken} schema={schema.data} target={target} field={field}
         search={search} canChange={editable && link.update} />}
   </div>
@@ -143,7 +144,7 @@ function AssignmentList(props: Screen & Binding) {
     <Alert dark={dark} tone="error" title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={input} onClick={() => void result.refetch()} />
   </div>
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   return <div className="grid max-h-[50dvh] grid-cols-1 gap-2 overflow-auto">
     {modify.isError && <Alert dark={dark} tone="error" title={problem(modify.error)} />}
     {!result.data.pages[0].items.length && <p>{text('none')}</p>}
@@ -216,7 +217,7 @@ function MemberList(props: Screen & Binding) {
     <Alert dark={dark} tone="error" title={problem(current.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void current.refetch()} />
   </div>
-  if (!row) return <p role="status">{t('loading')}</p>
+  if (!row) return <ShellLoading>{t('loading')}</ShellLoading>
   if (!members) return <Alert dark={dark} tone="warning" title={t('denied')} />
   const available = candidates.data?.pages.flatMap(page => page.items.filter(item => !linked.has(item.id))) ?? []
   const matching = members.filter(item => item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
@@ -243,7 +244,7 @@ function MemberList(props: Screen & Binding) {
       {candidates.isError ? <>
         <Alert dark={dark} tone="error" title={problem(candidates.error)} />
         <ButtonControl label={t('retry')} appearance={action} onClick={() => void candidates.refetch()} />
-      </> : candidates.isPending ? <p role="status">{t('loading')}</p> : <>
+      </> : candidates.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
         {(available.length > 0 || !candidates.hasNextPage) && <RecordList readOnly label={i18n._('identity.matches')}
           emptyLabel={text('none')} data={available} rowId={item => item.id}>
           {item => {

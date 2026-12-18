@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"mpcrm/internal/core/records"
 )
 
 func openAPI(t *testing.T) map[string]any {
@@ -80,6 +82,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1/expressions/functions":         {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/schema":                  {"get": {"200", "RecordSchema", ""}},
 		"/api/v1/records":                       {"get": {"200", "ObjectCatalog", ""}},
+		"/api/v1/tags":                          {"get": {"200", "PublicTagCatalog", ""}},
 		collection + "/duplicates":              {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
 		collection + "/merge":                   {"post": {"200", "MergeResult", "MergeCommand"}},
 		collection + "/upsert":                  {"post": {"200", "Record", "UpsertCommand"}},
@@ -101,7 +104,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/views/{id}":              {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
 		collection + "/views/preferences":       {"put": {"200", "ViewPreferences", "ViewPreferences"}},
 		collection + "/query":                   {"post": {"200", "QueryPage", "RecordQuery"}},
-		"/api/v1/search":                        {"post": {"200", "SearchPage", "RecordSearch"}},
+		"/api/v1/search":                        {"post": {"200", "SearchPage", "PublicRecordSearch"}},
 		"/api/v1/attachments":                   {"post": {"201", "Attachment", "binary"}},
 		"/api/v1/attachments/{id}":              {"get": {"200", "FileBytes", ""}, "delete": {"204", "", ""}},
 		"/api/v1/attachments/{id}/info":         {"get": {"200", "Attachment", ""}},
@@ -211,6 +214,22 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 
 }
 
+func TestOpenAPISmartFilters(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	constraints := []any{map[string]any{"$ref": "#/components/schemas/SmartFilterConstraints"}}
+	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["allOf"], constraints) {
+			t.Errorf("%s missing smart filter constraints", name)
+		}
+		for _, key := range []string{"smartFilter", "replaceFilter"} {
+			if flag := objectAt(t, schema, "properties", key); flag["type"] != "boolean" || flag["default"] != false {
+				t.Errorf("unexpected %s.%s flag %v", name, key, flag)
+			}
+		}
+	}
+}
+
 func TestOpenAPIWorkflowContracts(t *testing.T) {
 	doc := openAPI(t)
 	key := objectAt(t, doc, "components", "parameters", "WorkflowRequestKey")
@@ -218,6 +237,15 @@ func TestOpenAPIWorkflowContracts(t *testing.T) {
 		t.Fatal(key)
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
+	if params := objectAt(t, schemas, "WorkflowParameter", "properties"); len(params) != 2 || params["kind"] == nil || params["required"] == nil {
+		t.Fatal("integration summaries should contain only the binding kind and required flag", params)
+	}
+	run := objectAt(t, schemas, "WorkflowRun", "properties")
+	for _, name := range []string{"result", "root", "task", "approval", "delivery", "taskMove"} {
+		if run[name] != nil {
+			t.Errorf("browser-only property %s in API key run schema", name)
+		}
+	}
 	input := objectAt(t, schemas, "WorkflowInput")
 	ids := objectAt(t, input, "properties", "ids")
 	if ids["maxItems"] != float64(200) || ids["uniqueItems"] != true || input["additionalProperties"] != false ||
@@ -301,7 +329,7 @@ func TestOpenAPITypedComparisons(t *testing.T) {
 		t.Fatalf("invalid expression contract: %v", expression)
 	}
 	condition := objectAt(t, schemas, "QueryExpressionComparison")
-	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith"}) {
+	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "endsWith"}) {
 		t.Fatal("expression comparison operators")
 	}
 	variants, ok := objectAt(t, schemas, "QueryFilter")["oneOf"].([]any)
@@ -314,6 +342,35 @@ func TestOpenAPITypedComparisons(t *testing.T) {
 		}
 	}
 	t.Fatal("expression comparison is unreachable from query filter")
+}
+
+func TestPublicTagContract(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	for name, required := range map[string][]any{
+		"PublicTagCatalog": {"items"},
+		"PublicTag":        {"label", "color", "active"},
+		"PublicTagSearch":  {"tag"},
+	} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["required"], required) || schema["additionalProperties"] != false {
+			t.Fatal(name, schema)
+		}
+	}
+	root := objectAt(t, schemas, "PublicTagCatalog", "properties")
+	items := objectAt(t, root, "items")
+	option := objectAt(t, schemas, "PublicTag", "properties")
+	if len(root) != 1 || items["maxItems"] != float64(records.MaxTags) || objectAt(t, items, "items")["$ref"] != "#/components/schemas/PublicTag" ||
+		option["key"] != nil || option["id"] != nil || objectAt(t, option, "label")["$ref"] != "#/components/schemas/PublicTagName" ||
+		objectAt(t, schemas, "PublicTagName")["maxLength"] != float64(records.MaxTagLabel) ||
+		objectAt(t, option, "description")["maxLength"] != float64(records.MaxTagDescription) {
+		t.Fatal(items, option)
+	}
+	search := objectAt(t, schemas, "PublicTagSearch", "properties")
+	if !reflect.DeepEqual(objectAt(t, schemas, "PublicRecordSearch")["oneOf"], []any{schemaRef("RecordSearch"), schemaRef("PublicTagSearch")}) ||
+		objectAt(t, search, "tag")["$ref"] != "#/components/schemas/PublicTagName" || search["cursor"] == nil || search["search"] != nil ||
+		objectAt(t, schemas, "SearchPage", "properties")["nextCursor"] == nil {
+		t.Fatal("expected separate text and paginated tag searches")
+	}
 }
 
 func TestExpressionFunctionContract(t *testing.T) {
@@ -367,6 +424,9 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 		if objectAt(t, schemas, name, "properties", "ruleStates", "additionalProperties")["$ref"] != "#/components/schemas/RuleState" {
 			t.Errorf("%s has no rule states", name)
 		}
+	}
+	if objectAt(t, schemas, "RuleState", "properties", "requiresOutcome")["type"] != "boolean" {
+		t.Error("missing task completion hint")
 	}
 	access := objectAt(t, schemas, "RelationAccess", "additionalProperties")
 	if !reflect.DeepEqual(access["required"], []any{"canOpen"}) || objectAt(t, access, "properties", "canOpen")["type"] != "boolean" {

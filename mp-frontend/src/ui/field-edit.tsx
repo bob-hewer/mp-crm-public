@@ -16,6 +16,7 @@ type RecordEditor = {
   paused?: boolean
   checkingAccess?: boolean
   preview: (change: RelationPreview) => () => void
+  previewValues?: (read: () => RecordValues | undefined) => () => void
   error: string
   conflict: string
   diagnostics: (row: RecordRow) => void
@@ -39,6 +40,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   onPendingChange?: (pending: boolean) => void
   onSaved?: () => void
   onFailure?: (reason: unknown) => void
+  previewValues?: RecordEditor['previewValues']
 } & ({ snapshot: RecordRow; id?: never; version?: never; children: ReactNode | ((row: RecordRow) => ReactNode) }
   | { snapshot?: never; id: string; version: number; children: ReactNode })
 
@@ -101,7 +103,7 @@ export function RecordFields(props: FieldProps) {
   return (
     <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
       address: { object, id, fieldLabel: props.fieldLabel },
-      diagnostics, track, failure, paused: props.paused || props.access === 'checking',
+      diagnostics, track, failure, previewValues: props.previewValues, paused: props.paused || props.access === 'checking',
       checkingAccess: !props.paused && props.access === 'checking' }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
@@ -152,6 +154,13 @@ type FieldSession = {
 const Session = createContext<FieldSession | null>(null)
 export function useFieldSession() {
   return useContext(Session)
+}
+
+// Card controls also appear in administrative dialogs and primitive previews.
+export function useCardField() {
+  const session = useFieldSession()
+  const { admin } = useFieldPresentation()
+  return !!session && !admin
 }
 
 // Collections with partially visible members must write only the changes
@@ -217,6 +226,12 @@ export function useFieldDraft<T>(
   }, [snapshot, version])
   const prepareNow = useRef(prepare)
   useLayoutEffect(() => { prepareNow.current = prepare }, [prepare])
+  const releasePreview = useRef<(() => void) | undefined>(undefined)
+  function clearPreview() {
+    releasePreview.current?.()
+    releasePreview.current = undefined
+  }
+  useLayoutEffect(() => clearPreview, [])
 
   function setValue(next: SetStateAction<T>) {
     const input = typeof next === 'function' ? (next as (value: T) => T)(current.current) : next
@@ -225,6 +240,18 @@ export function useFieldDraft<T>(
     current.current = input
     setDraft(input)
     local?.onChange(input)
+    // Keep unsaved input out of the accepted snapshot and the PATCH queue.
+    // Membership deltas cannot be represented by replacing a partial list.
+    clearPreview()
+    if (!admin && !local && record?.previewValues && options?.field && typeof writer === 'function') {
+      const original = baseline.current
+      releasePreview.current = record.previewValues(() => {
+        const prepared = prepare?.(input)
+        if (prepared && 'issue' in prepared) return
+        const values = writer(prepared ? prepared.value : input)
+        if (hashKey([values]) !== hashKey([writer(original)])) return values
+      })
+    }
     let draft = input
     const change: Change = {
       field: options?.field,
@@ -235,12 +262,14 @@ export function useFieldDraft<T>(
         return { warning: result.warning }
       }),
       cancel() {
+        clearPreview()
         dirty.current = false
         current.current = baseline.current
         setDraft(baseline.current)
         local?.onChange(baseline.current)
       },
       save(record) {
+        clearPreview()
         // Only a commit promotes unfinished collection input to a saved row.
         if (!Object.is(draft, input) && Object.is(current.current, input)) {
           current.current = draft

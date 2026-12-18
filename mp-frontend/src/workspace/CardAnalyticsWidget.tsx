@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Alert } from '../ui/feedback/Feedback'
 import { ButtonControl } from '../ui/ActionControls'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { DashboardWidget } from './DashboardWidget'
 import { cardLinks } from './dashboard-model'
 import type { CardAnalytics } from './dashboard-source'
@@ -17,7 +18,7 @@ export default function CardAnalyticsWidget({ dark, csrfToken, widget, object, i
     <Alert dark={dark} tone="warning" title={problem(source.error)} />
     <ButtonControl appearance={input} label={t('retry')} onClick={() => void source.refetch()} />
   </>
-  if (!source.data) return <p role="status">{t('loading')}</p>
+  if (!source.data) return <ShellLoading>{t('loading')}</ShellLoading>
   // The target may have changed since publication. Never drop the card
   // predicate or substitute another relation when the original disappears.
   const link = cardLinks(source.data, object).find(item => item.key === widget.relationField)

@@ -1,1 +1,0 @@
-"""MP CRM server tests."""

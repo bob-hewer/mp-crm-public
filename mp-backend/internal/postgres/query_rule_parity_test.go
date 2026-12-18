@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -27,6 +28,12 @@ func TestCandidateRuleParity(t *testing.T) {
 		{"nested_count_and_member", `{"op":"and","args":[` + count + `,{"op":"or","args":[` + missing + `,` + has + `]}]}`, true},
 		{"member_and_count", has + "," + count, true},
 		{"count_and_member", count + "," + has, true},
+		{"empty_collection", `{"field":"members","op":"isNull"}`, false},
+		{"nonempty_and_member", `{"op":"not","args":[{"field":"members","op":"isNull"}]},` + has, true},
+		{"single_and_member", `{"op":"not","args":[{"field":"owner:Person","op":"isNull"}]},{"field":"owner:Person","op":"has","value":"` + personID + `"}`, true},
+		{"mismatched_single", `{"field":"owner:Company","op":"isNull"}`, false},
+		{"mismatched_single_negated", `{"op":"not","args":[{"field":"owner:Company","op":"isNull"}]}`, false},
+		{"mismatched_single_not_has", `{"op":"not","args":[{"field":"owner:Company","op":"has","value":"` + personID + `"}]}`, false},
 		{"wrong_type_is_not_blank", missing, false},
 		{"wrong_type_is_not_present", notMissing, false},
 		{"wrong_type_is_not_empty", noChildren, false},
@@ -189,6 +196,21 @@ func TestCandidateRuleTraversesIdentityWithoutDisplayName(t *testing.T) {
 			if _, exposed := page.Items[0].Values["customerName"]; exposed {
 				t.Fatal("returned hidden relation label")
 			}
+			// A readable relation field can still point at an active row that
+			// the current reader cannot see. Neither polarity may match it.
+			if err := repo.publishACL(ctx, admin, "Company", records.ObjectACL{Grants: []records.RoleGrant{
+				{RoleID: role, Action: "read", Scope: "own"},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			key := strings.TrimSuffix(tc.path, ".limit")
+			for _, text := range []string{key + " isNull", "not " + key + " isNull", "not " + key + ` has "` + company.ID + `"`} {
+				result, err := repo.Query(ctx, actor, "Offer", records.Query{FilterText: text})
+				if err != nil || len(result.Items) != 0 {
+					t.Errorf("hidden target matched %s: %v %v", text, result.Items, err)
+				}
+			}
+			grant("Company")
 			save := func() (records.Row, error) {
 				return repo.Update(ctx, actor, "Purchase", purchase.ID, records.Change{Version: purchase.Version, Values: map[string]any{"offerId": offer.ID}})
 			}
@@ -220,7 +242,7 @@ func TestCandidateRuleTraversesIdentityWithoutDisplayName(t *testing.T) {
 func TestCandidateRuleArchivedTarget(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Batch.json":    {Data: []byte(`{"fields":{"offer":{"type":"relation","settings":{"filters":{"Offer":[{"field":"customer.name","op":"isNull"}]}}}},"relations":{"offer":{"targets":["Offer"]}}}`)},
+		"definition/objects/Batch.json":    {Data: []byte(`{"fields":{"offer":{"type":"relation","settings":{"filters":{"Offer":[{"field":"customer.name","op":"isNull"},{"field":"customer","op":"isNull"}]}}}},"relations":{"offer":{"targets":["Offer"]}}}`)},
 		"definition/objects/Offer.json":    {Data: []byte(`{"fields":{"customer":{"type":"relation"}},"relations":{"customer":{"targets":["Customer"]}}}`)},
 		"definition/objects/Customer.json": {Data: []byte(`{}`)},
 	})

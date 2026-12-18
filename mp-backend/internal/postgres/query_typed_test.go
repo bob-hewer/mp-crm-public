@@ -68,6 +68,9 @@ func TestTypedQuery(t *testing.T) {
 		`members:Item.caption contains "Item red"`,
 		`members:Batch has "` + z + `"`,
 		`owner:Item has "` + one + `"`,
+		`not owner:Item isNull`,
+		`not members:Batch isNull`,
+		`not items.caption isNull`,
 		`{"expr":"SUM({members:Item.level})","op":"eq","value":"4"}`,
 	} {
 		check(raw, nil)
@@ -123,6 +126,10 @@ func TestQueryTupleMembersAndInverseUnique(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{`summary.name = "size"`, batch.ID},
 		{`summary.name isNull`, empty.ID},
+		{`summary isNull`, empty.ID},
+		{`not summary isNull`, batch.ID},
+		{`linesUnit isNull`, empty.ID},
+		{`not linesCount isNull`, batch.ID},
 		{`summary.batch.linesUnit contains "blue"`, batch.ID},
 		{`linesUnit contains "red"`, batch.ID},
 		{`linesCount notContains 2`, empty.ID},

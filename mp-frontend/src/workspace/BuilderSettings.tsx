@@ -1,11 +1,12 @@
+import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  caption, compileFields, newField, objectValue,
-  priorityCatalog, scheduleFieldMatches, setting, withSetting,
-  type Definition, type DraftField, type Manager, type ObjectSummary, type Settings,
+  captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
+  priorityCatalog, scheduleFieldMatches, setting, titleName, translation, withSetting, withTranslation,
+  type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
 
 const schedule = [
@@ -23,21 +24,25 @@ type Props = {
   item?: ObjectSummary
   draft: Definition
   fields: DraftField[]
+  submittedFields?: DraftField[]
   catalogs: Manager['optionCatalogs']
   allowed: Set<string>
   object: string
   name: string
   checked: boolean
   keyIssue?: string
+  firstTitle: NewTitle
+  titleIssue?: string
+  setTitle: (value: NewTitle) => void
   setKey: (value: string) => void
   setName: (value: string) => void
   update: (next: Definition) => void
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, object, name, checked, keyIssue,
-  setKey, setName, update, addFields }: Props) {
-  const { action, b } = useBuilderLabels(dark)
+export function BuilderSettings({ dark, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
+  firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
+  const { action, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
   const can = (key: string) => !item || setting(item, key)?.editable === true
   const text = (key: string) => typeof settings[key] === 'string' ? settings[key] : ''
@@ -52,16 +57,56 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
     if (key === '$none') return b('unbound')
     const label = definition.fields[key]?.settings?.label
     const field = item?.fields?.find(field => field.key === key)
-    const value = typeof label === 'string' ? label : field ? caption(field) : key
+    const value = field && item ? fieldCaption(item, field, locale, draft) : typeof label === 'string' ? label : key
     return value !== key ? value + ' · ' + key : key
   }
-  const titles = setting(item, 'titleField')?.declaration?.choices ?? ['name']
-  const title = text('titleField') || String(setting(item, 'titleField')?.value ?? 'name')
+  const titleSetting = setting(item, 'titleField')
+  const title = text('titleField') || String(titleSetting?.value ?? 'name')
+  const titles = [
+    ...(titleSetting?.declaration?.choices ?? []).filter(key => {
+      const settings = draft.fields?.[key]?.settings
+      return !settings?.deleted && !settings?.archived
+    }),
+    ...fields.filter(field => ['short_text', 'long_text', 'email', 'phone'].includes(field.type)).map(field => field.key),
+  ]
+  const [editedPlural, setEditedPlural] = useState<string>()
+  const plural = editedPlural ?? translation(settings, locale).pluralLabel
+  const pluralTarget = captionTarget(item, locale, 'pluralLabel')
   const tasks = settings.tasksEnabled === true
   const hasDates = active.some(([, field]) => field.type === 'date' || field.type === 'datetime')
   const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
   const start = definition.fields[text('scheduleStartField')]?.type
   const canCreate = !item || item.addFields
+  function cardToggle({ key, type }: typeof primaryCardFields[number]) {
+    const pending = fields.find(field => field.key === key)
+    const published = item?.fields?.find(field => field.key === key)
+    const field = pending ?? draft.fields?.[key]
+    const options = field?.settings
+    const presentation = objectValue(options?.presentation)
+    const active = field?.type === type && !options?.archived && !options?.deleted && !options?.hidden
+    // The factory Task projects its fixed fields outside the editable overrides.
+    const fixed = !field && item?.key === 'Task' && !!published && !published.open
+    const available = canCreate && allowed.has(type)
+    if (!active && !fixed && !available) return null
+    const canAdd = available && !published && !field && (!!item || firstTitle.key !== key)
+    const canChange = active && (pending ? !submittedFields?.some(field => field.key === key) :
+      published?.open && setting(published, 'presentation')?.editable)
+    function toggle(enabled: boolean) {
+      if (canAdd && enabled) {
+        return addFields([...fields, { ...newField(), type, key, label: b(key), automaticName: key,
+          settings: { presentation: { layoutEditor: false } } }])
+      }
+      if (!field || !canChange) return
+      // Only a switch-created addition can be cancelled before publication.
+      // Preserve manually configured fields, stored values, rules and grants.
+      if (pending?.automaticName === key) return addFields(fields.filter(field => field !== pending))
+      const settings = { ...options, presentation: { ...presentation, create: enabled, compact: enabled, detail: enabled } }
+      if (pending) return addFields(fields.map(field => field === pending ? { ...field, settings } : field))
+      update({ ...draft, fields: { ...draft.fields, [key]: { ...field, settings } } })
+    }
+    return <Toggle key={key} dark={dark} label={b(key)} change={toggle} disabled={!canAdd && !canChange}
+      checked={fixed || active && (presentation.create !== false || presentation.compact !== false)} />
+  }
   function toggleSchedule(task: boolean, enabled: boolean) {
     const patch: Settings = task ? { tasksEnabled: enabled } : { calendarEnabled: enabled }
     if (task) patch.calendarEnabled = true
@@ -69,13 +114,15 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       // New schedule fields are ordinary pending fields. Avoid claiming any
       // existing field by name alone, including archived or hidden members.
       const taken = new Set([...Object.keys(definition.fields), ...item?.fields?.map(field => field.key) ?? []])
+      if (!item) taken.add(firstTitle.key)
       const added: DraftField[] = []
       for (const [binding, base, type] of schedule) {
         if (!can(binding) || settings[binding] || !allowed.has(type)) continue
         let key: string = base
         for (let n = 2; taken.has(key); n++) key = base + n
         taken.add(key)
-        added.push({ ...newField(), type, key, label: b(binding), settings: type === 'boolean' ? { defaultValue: false } : {} })
+        added.push({ ...newField(), type, key, label: b(binding), automaticName: base,
+          settings: type === 'boolean' ? { defaultValue: false } : {} })
         patch[binding] = key
       }
       if (patch.scheduleStartField) addFields([...fields, ...added])
@@ -96,9 +143,10 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
     // An unrelated field named priority can have a different catalog or
     // even be a pipeline. Never retype it or replace its stored selections.
     const taken = new Set([...Object.keys(definition.fields), ...item?.fields?.map(field => field.key) ?? []])
+    if (!item) taken.add(firstTitle.key)
     let key = 'priority'
     for (let n = 2; taken.has(key); n++) key = 'priority' + n
-    addFields([...fields, { ...newField(), type: 'enum', key, label: b('priorityEnabled'),
+    addFields([...fields, { ...newField(), type: 'enum', key, label: b('priorityEnabled'), automaticName: 'priority',
       catalog: priorityId, settings: { defaultValue: 'normal' } }])
     set({ priorityEnabled: true, priorityField: key })
   }
@@ -107,13 +155,19 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} framed /> :
         <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}
           issue={checked && keyIssue ? b(keyIssue) : undefined} />}
-      <TextEntry dark={dark} label={b('singularLabel')} value={name} change={setName} disabled={!can('label')}
+      <TextEntry dark={dark} label={b('singularLabel')} value={name} change={setName}
+        disabled={!can('label') || captionTarget(item, locale, 'label') === 'readonly'}
         issue={checked && !name.trim() ? b('missingName') : undefined} />
-      <TextEntry dark={dark} label={b('pluralLabel')} value={text('pluralLabel')} required={false} disabled={!can('pluralLabel')}
-        change={pluralLabel => set({ pluralLabel })} />
+      <TextEntry dark={dark} label={b('pluralLabel')} value={typeof plural === 'string' ? plural : text('pluralLabel')}
+        required={false} disabled={!can('pluralLabel') || pluralTarget === 'readonly'} change={pluralLabel => {
+          if (pluralTarget === 'translation') {
+            setEditedPlural(pluralLabel)
+            update({ ...draft, settings: withTranslation(settings, locale, 'pluralLabel', pluralLabel) })
+          } else set({ pluralLabel })
+        }} />
     </div>
-    <div className="grid min-w-0 gap-2.5 @min-[34rem]:grid-cols-[3fr_1fr_2fr]">
-      {can('description') && <Description dark={dark} label={b('description')} value={text('description')}
+    <div className={`grid min-w-0 gap-2.5 ${item ? '@min-[34rem]:grid-cols-[3fr_1fr_2fr]' : '@min-[34rem]:grid-cols-[3fr_1fr]'}`}>
+      {can('description') && <Description dark={dark} label={b('objectDescription')} value={text('description')}
         change={description => set({ description })} />}
       {(can('color') || can('icon')) && <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('colorIcon')}>
         {control => <div className="flex w-fit">
@@ -121,13 +175,21 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
             onChange={({ color, icon }) => set({ ...(can('color') && { color }), ...(can('icon') && { icon }) })} />
         </div>}
       </CrmField>}
-      {can('titleField') && <Choice dark={dark} label={b('titleField')} items={[...new Set([...titles, title,
-        ...fields.filter(field => ['short_text', 'long_text', 'email', 'phone'].includes(field.type)).map(field => field.key)])]} value={title}
+      {item && can('titleField') && <Choice dark={dark} label={b('titleField')} items={titles} value={titles.includes(title) ? title : ''}
         display={fieldLabel} change={titleField => set({ titleField })} />}
     </div>
+    {!item && <div className="grid min-w-0 gap-2.5 @min-[34rem]:grid-cols-2">
+      <TextEntry dark={dark} label={b('titleKey')} value={firstTitle.key} description={b('invalidField')}
+        issue={checked && titleIssue && titleIssue !== 'missingName' ? b(titleIssue) : undefined}
+        change={key => setTitle({ ...firstTitle, key })} />
+      <TextEntry dark={dark} label={b('titleLabel')} value={titleName(firstTitle, locale)}
+        issue={checked && titleIssue === 'missingName' ? b(titleIssue) : undefined}
+        change={label => setTitle({ ...firstTitle, label })} />
+    </div>}
     <div className={columns}>
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
+      {primaryCardFields.map(cardToggle)}
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={value => toggleSchedule(false, value)} />}
@@ -158,15 +220,6 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
       {!start && !hasDates && canCreate && allowed.has('datetime') && <ButtonControl label={b('createSchedule')}
         appearance={action} onClick={() => toggleSchedule(false, true)} />}
       {!start && <p className="text-sm text-muted">{b('noSchedule')}</p>}
-    </div>}
-    {!item && <div className={columns}>
-      <TextEntry dark={dark} label={b('titleLabel')} required={false}
-        value={String(draft.fields?.name?.settings?.label ?? '')} change={value => {
-          const next = { ...draft.fields }
-          if (value) next.name = { type: 'short_text', settings: { label: value } }
-          else delete next.name
-          update({ ...draft, fields: next })
-        }} />
     </div>}
   </section>
 }

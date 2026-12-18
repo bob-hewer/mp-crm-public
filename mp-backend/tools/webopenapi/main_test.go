@@ -81,6 +81,13 @@ func TestWebContract(t *testing.T) {
 		}
 	})
 	t.Run("shared tags", func(t *testing.T) {
+		search := op("/search", "post")
+		if !strings.Contains(dump(search["requestBody"]), "TagSearch") || !strings.Contains(dump(search["requestBody"]), "RecordSearch") ||
+			schemas["PublicTagCatalog"] != nil || schemas["PublicTagSearch"] != nil || schemas["PublicTagName"] != nil ||
+			dump(schemas["TagSearch"]["properties"].(obj)["tag"]) != dump(ref("OptionKey")) ||
+			schemas["TagSearch"]["properties"].(obj)["cursor"] == nil || schemas["SearchPage"]["properties"].(obj)["nextCursor"] == nil {
+			t.Fatal("missing tag search or continuation", search)
+		}
 		for _, tc := range []struct{ method, body, result string }{
 			{"get", "", "TagCatalog"}, {"post", "CreateTag", "CreatedTag"}, {"put", "TagCatalogChange", "TagCatalog"},
 		} {
@@ -274,12 +281,16 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing presentation contract for %s", endpoint.path)
 		}
 	}
-	for _, name := range []string{"BoardQuery", "CalendarQuery", "DatasetQuery"} {
-		schema := dump(schemas[name])
-		if strings.Count(schema, "#/components/schemas/RecordQuery") != strings.Count(schema, `"relatedFields":false`) {
-			t.Errorf("%s must exclude relatedFields on each embedded query", name)
+	checkProjection := func(query any, related bool) {
+		t.Helper()
+		wire := dump(query)
+		if !strings.Contains(wire, "#/components/schemas/RecordQuery") || strings.Contains(wire, `"relatedFields":false`) == related {
+			t.Errorf("expected related fields support %t for %s", related, wire)
 		}
 	}
+	checkProjection(schemas["BoardQuery"]["properties"].(obj)["query"], true)
+	source := schemas["CalendarQuery"]["properties"].(obj)["sources"].(obj)["items"].(obj)
+	checkProjection(source["properties"].(obj)["query"], false)
 	if dump(schemas["DatasetQuery"]["not"]) != `{"required":["membersOf","recordId"]}` {
 		t.Fatal("recordId and membersOf must be mutually exclusive")
 	}
@@ -298,6 +309,7 @@ func TestWebContract(t *testing.T) {
 		}
 		source, ok := props["membersOf"].(obj)
 		kind := props["kind"].(obj)["const"]
+		checkProjection(props["query"], kind == "records")
 		if ok != (kind == "metric" || kind == "records") {
 			t.Fatal("only metric and records accept membersOf", props)
 		}
@@ -417,10 +429,24 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
 		t.Fatal("incorrect workflow transport")
 	}
-	// Browser workflow projections add only the published UI instructions.
+	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
-		"WorkflowRun": {"task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}}, "WorkflowAction": {"button": ref("WorkflowButton")},
-		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}},
+		"WorkflowEntry": {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowRun": {"task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
+			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},
+			"actorLabel": obj{"type": "string"}, "canControl": obj{"type": "boolean"},
+			"taskMove": obj{"type": "object", "additionalProperties": false, "required": []string{"field"}, "properties": obj{
+				"field": obj{"type": "string", "enum": []string{"outcome", "taskTypeId", "listId", "stageId", "resourceId"}}, "boardId": ref("RecordId")}}},
+		"WorkflowInput": {"inputBindings": obj{
+			"type": "object", "minProperties": 1, "maxProperties": 128, "propertyNames": ref("WorkflowKey"),
+			"additionalProperties": obj{"type": "object", "additionalProperties": false, "required": []string{"expression"},
+				"properties": obj{"expression": obj{"type": "string", "minLength": 1}}},
+		}},
+		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}},
+		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}, "target": obj{"type": "string"},
+			"component": obj{"type": "string", "enum": []string{"currency", "duration", "email", "long_text", "multi_email", "multi_phone", "multi_url", "phone", "rich_text", "short_text", "string_array", "url"}},
+			"options":   obj{"type": "array", "maxItems": 100, "uniqueItems": true, "items": obj{"type": "string", "maxLength": 200}},
+			"columns":   obj{"type": "object", "maxProperties": 4, "propertyNames": ref("WorkflowKey"), "additionalProperties": ref("WorkflowParameter")}},
 	} {
 		var expected obj
 		if err := json.Unmarshal([]byte(dump(public.Components.Schemas[name])), &expected); err != nil {
@@ -437,7 +463,7 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("inconsistent workflow projection %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowIssue", "WorkflowInput", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+	for _, name := range []string{"WorkflowIssue", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Errorf("inconsistent workflow schema %s", name)
 		}
@@ -536,6 +562,36 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing editor contract")
 	}
 	delete(editor["properties"].(obj), "validation")
+	if field, ok := editor["properties"].(obj)["descriptionField"].(obj); !ok || field["const"] != "description" {
+		t.Fatal("missing browser description field")
+	}
+	delete(editor["properties"].(obj), "descriptionField")
+	schedule := editor["properties"].(obj)["schedule"].(obj)
+	if schedule["additionalProperties"] != false || schedule["minProperties"] != 1 {
+		t.Fatal("expected a nonempty schedule mapping")
+	}
+	for _, key := range []string{"start", "end", "duration", "allDay", "deadline"} {
+		if field := schedule["properties"].(obj)[key].(obj); field["type"] != "string" {
+			t.Errorf("missing schedule field key for %s", key)
+		}
+	}
+	if schemas["RecordFieldDescription"]["properties"].(obj)["componentOnly"].(obj)["type"] != "boolean" ||
+		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["componentOnly"] != nil {
+		t.Fatal("componentOnly must be browser-only")
+	}
+	delete(editor["properties"].(obj), "schedule")
+	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||
+		!strings.Contains(dump(schemas["ManagerObject"]), `"overrideSource"`) {
+		t.Fatal("missing task field authoring contract")
+	}
+	delete(editor["properties"].(obj), "taskFieldScopes")
+	if field, ok := editor["properties"].(obj)["observeView"].(obj); !ok || field["type"] != "boolean" {
+		t.Fatal("missing card view signal")
+	}
+	delete(editor["properties"].(obj), "observeView")
+	if view := op("/records/{object}/{id}/view", "post"); !strings.Contains(dump(view["parameters"]), "Idempotency-Key") || dump(view["security"]) != `[{"csrf":[],"session":[]}]` {
+		t.Fatal(view)
+	}
 	views, ok := editor["properties"].(obj)["views"].(obj)
 	if !ok {
 		t.Fatal("missing browser view defaults")

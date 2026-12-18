@@ -1,9 +1,10 @@
 import { Graph as LayoutGraph, layout } from '@dagrejs/dagre'
 import {
-  Background, Handle, MarkerType, Position, ReactFlow, type Node, type NodeProps,
+  Background, BaseEdge, Handle, MarkerType, Position, ReactFlow, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useId, useState } from 'react'
+import { useDiagramEdge } from './diagram-edge'
 import { GraphControls } from './GraphControls'
 import { stageIcons } from './PipelineSettings'
 import { canLink, terminal, type Graph, type Stage } from './pipeline-editor'
@@ -21,6 +22,11 @@ type StageNode = Node<{ kind: Stage['kind']; name: string; color?: string }, 'st
 
 const width = 186
 const height = 56
+function Transition(props: EdgeProps) {
+  const [path] = useDiagramEdge(props, width, height)
+  return <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} />
+}
+const edgeTypes = { transition: Transition }
 const nodeTypes = {
   stage: ({ data, selected }: NodeProps<StageNode>) => {
     const Icon = stageIcons[data.kind]
@@ -44,7 +50,7 @@ function diagram({ graph, name, color }: Props) {
     const reopen = terminal(origin)
     if (!reopen) shape.setEdge(from, to, {})
     const ink = reopen ? 'var(--color-muted)' : 'var(--color-record-selection)'
-    return [{ id: String(index), source: from, target: to, ariaLabel: name(from) + ' → ' + name(to),
+    return [{ id: String(index), type: 'transition', source: from, target: to, ariaLabel: name(from) + ' → ' + name(to),
       markerEnd: { type: MarkerType.ArrowClosed, color: ink }, style: { stroke: ink, strokeWidth: 2, strokeDasharray: reopen ? '5 4' : undefined } }]
   })
   layout(shape)
@@ -61,7 +67,7 @@ function Diagram(props: Props & { reset: () => void }) {
   const id = useId()
   const [{ nodes, edges }] = useState(() => diagram(props))
   return <ReactFlow id={id} defaultNodes={nodes} defaultEdges={edges} fitView minZoom={0.25} maxZoom={2}
-    nodeTypes={nodeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null}
+    nodeTypes={nodeTypes} edgeTypes={edgeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null}
     onNodeClick={(_, node) => stage(node.id)} onEdgeClick={(_, item) => edge(Number(item.id))}
     isValidConnection={({ source, target }) => graph.transitions.length < 2000 && canLink(graph, source, target)}
     onConnect={({ source, target }) => edge(undefined, source, target)}>

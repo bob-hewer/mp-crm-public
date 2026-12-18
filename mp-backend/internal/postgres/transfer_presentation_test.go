@@ -63,6 +63,7 @@ func TestLegacyPresentation(t *testing.T) {
 	}
 	views, err := repo.Views(ctx, admin, "Batch")
 	if err != nil || len(views.Items) != 1 || len(views.Preferences.Favorites) != 1 || views.Preferences.Favorites[0] != view ||
+		!views.Items[0].SmartFilter || views.Items[0].ReplaceFilter ||
 		!strings.Contains(string(views.Items[0].Filter), admin.SubjectID) || strings.Contains(string(views.Items[0].Filter), originalAdmin) {
 		t.Fatal(err, views)
 	}

@@ -62,6 +62,10 @@ func TestEvaluateCondition(t *testing.T) {
 		"other":          {Kind: "integer"},
 		"hidden":         {Kind: "integer", Inaccessible: true},
 		"tags":           {Kind: "relation", Data: []string{"16cfba19-13f1-4524-9264-0b79d2694e55"}},
+		"children":       {Kind: "relation", Data: []string{}},
+		"labels":         {Kind: "text[]", Data: []any{}},
+		"blank":          {Kind: "text[]", Data: []any{nil}},
+		"secret":         {Kind: "relation", Inaccessible: true},
 	}
 	resolve := func(path string) (Value, error) {
 		v, ok := values[path]
@@ -86,6 +90,9 @@ func TestEvaluateCondition(t *testing.T) {
 		{`hidden != 3 and active = false`, False},
 		{`active = true or missing = 1`, True},
 		{`tags has "16cfba19-13f1-4524-9264-0b79d2694e55"`, True},
+		{`not tags isNull and children isNull and labels isNull`, True},
+		{`blank isNull`, False},
+		{`not secret isNull`, Unknown},
 	} {
 		n, err := Parse(nil, tc.text)
 		if err != nil {

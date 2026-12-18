@@ -86,6 +86,13 @@ func TestSystemFieldVisibilityPreservesStorage(t *testing.T) {
 	for _, key := range []string{"createdAt", "updatedAt", "createdBy", "updatedBy"} {
 		delete(previous.Protection["field-types/"+key].Settings, "/key")
 	}
+	// Prior to the compound schedule these were individually displayed.
+	fields := previous.Protection["objects/Task"].Fields
+	for _, key := range []string{"start", "end", "allDay", "duration", "deadline"} {
+		policy := fields[key]
+		policy.Use = nil
+		fields[key] = policy
+	}
 	for _, obj := range previous.Objects {
 		obj.Fields["tags"].Settings["presentation"] = json.RawMessage(`{"list":false,"layoutEditor":false,"copyable":false}`)
 	}

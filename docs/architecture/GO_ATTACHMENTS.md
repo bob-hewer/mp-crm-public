@@ -75,6 +75,8 @@ Send `{}` for the first page. An order with an image, receipts, a readable discu
 
 Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
 
+When the URL root is a `Task`, the [repository](../../mp-backend/internal/postgres/attachment_tree.go) returns `maxDepth: 0`. The top level includes only that task's own readable file fields and discussion. The [count](../../mp-backend/internal/postgres/attachment_total.go) uses the same boundary. A parent, subtask, dependency or other linked record cannot contribute files through a task relation. A nonempty `path` returns 400. To see the files of a subtask, request that task as the root.
+
 The [file tree](../../mp-frontend/src/workspace/Activity.tsx) resolves folder captions from the localized schema of the record at the end of the current path. It reads a related schema only when that record is expanded. If the field has no caption, use the tree label, the localized catalog name of a single relation target when available, then the field key. Only the tree response determines which folders exist. Navigation continues to use the original keys.
 
 Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
@@ -142,7 +144,7 @@ A file item supplies the original file name, the size in bytes and the attachmen
 ### Limits and access
 
 - `limit` defaults to 50 and accepts 1 through 200. `offset` defaults to zero and accepts 0 through 2147483647. When `nextOffset` is present, pass it as `offset` for the same path and field. Its absence ends that folder. Each page uses a fresh database snapshot. Refresh a changed branch from the beginning.
-- The root is at depth zero. Only hops to other records count. Four hops allow customer → order → invoice → payment → receipt. The last record still shows its file fields and any readable discussion folder. Its relation folders are omitted. Records already on the path cannot reappear as children.
+- The root is at depth zero. Only hops to other records count. Follow the returned `maxDepth`. For roots other than tasks, four hops allow customer → order → invoice → payment → receipt. The last record still shows its file fields and any readable discussion folder. Its relation folders are omitted. Records already on the path cannot reappear as children.
 - A file read grant and read access to the root are required. The server rechecks each edge, the relation identity attributes, the linked row and the requested field in one transaction. Each related object type contributes its row predicate to the membership query before pagination. Closed records yield no item or count. The [label and avatar permission](RECORDS.md#relation-labels-and-navigation) alone never opens an attachment branch. Download checks current access again.
 - An empty page returns `"items":[]`. Unknown properties, invalid IDs, query parameters, out-of-range pagination and excessive depth return 400. Treat 403 or 404 as a reason to clear that branch and any cached previews. A removed edge, inaccessible field or attempt to revisit an ancestor can invalidate an earlier path.
 

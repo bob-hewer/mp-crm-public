@@ -33,6 +33,17 @@ func TestPipelineGraphPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if m.Key != "main" || m.Select("") != m || m.Select("main") != m || m.VisitKey(m.Key) != "" {
+		t.Fatal("unnamed primary must keep its historical identity")
+	}
+	named, err := check(strings.Replace(definition, `"field":"phase"`, `"field":"phase","key":"sales","label":"Sales"`, 1))
+	if err != nil || named.Key != "sales" || named.Label != "Sales" || named.Select("") != named || named.VisitKey(named.Key) != "" {
+		t.Fatal(named, err)
+	}
+	actions, err := check(strings.Replace(definition, `"field":"phase"`, `"field":"phase","completeLabel":" Win ","cancelLabel":"Decline"`, 1))
+	if err != nil || actions.CompleteLabel != "Win" || actions.CancelLabel != "Decline" || actions.Success != "b" || actions.Failure != "c" {
+		t.Fatal(actions, err)
+	}
 	if m.Start != "a" || m.Transitions[0].Kind != "complete" || m.Transitions[1].Kind != "cancel" || m.Transitions[2].Kind != "reopen" {
 		t.Fatal(m)
 	}
@@ -40,6 +51,10 @@ func TestPipelineGraphPublication(t *testing.T) {
 		t.Fatal("role check")
 	}
 	for _, pair := range [][2]string{
+		{`"field":"phase"`, `"field":"phase","key":"not valid","label":"Name"`},
+		{`"field":"phase"`, `"field":"phase","key":"sale","label":"  "`},
+		{`"field":"phase"`, `"field":"phase","completeLabel":" "`},
+		{`"field":"phase"`, `"field":"phase","cancelLabel":"` + strings.Repeat("x", 121) + `"`},
 		{`"key":"b"`, `"key":"z"`},
 		{`"key":"b"`, `"key":"a"`},
 		{`"kind":"start"`, `"kind":"normal"`},

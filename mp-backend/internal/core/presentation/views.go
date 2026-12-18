@@ -147,7 +147,8 @@ func (d Dataset) Validate() error {
 	if d.RecordID != "" && (!records.ValidID(d.RecordID) || d.MembersOf != nil) {
 		return records.ErrInvalid
 	}
-	if d.Before != 0 && d.Kind != "activity" || q.CountOnly || q.CandidateField != "" || q.Source != nil {
+	if d.Before != 0 && d.Kind != "activity" || q.RelatedFields != nil && d.Kind != "records" ||
+		q.CountOnly || q.CandidateField != "" || q.Source != nil {
 		return records.ErrInvalid
 	}
 	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !m.valid()) {

@@ -24,6 +24,8 @@ type UseAccess struct {
 	Visible    bool `json:"visible"`
 	Filterable bool `json:"filterable"`
 	Calculable bool `json:"calculable"`
+	// ComponentOnly restricts standalone display, never access to the value.
+	ComponentOnly bool `json:"componentOnly,omitempty"`
 }
 
 // ObjectUseAccess describes independent ways an object can be used by CRM features.
@@ -31,6 +33,7 @@ type ObjectUseAccess struct {
 	ManualRelationTarget bool `json:"manualRelationTarget"`
 	Visible              bool `json:"visible"`
 	Navigation           bool `json:"navigation"`
+	ServiceOnly          bool `json:"serviceOnly,omitempty"`
 	Relatable            bool `json:"relatable"`
 	Filterable           bool `json:"filterable"`
 	Calculable           bool `json:"calculable"`
@@ -117,7 +120,12 @@ func (a SettingAccess) intersect(b SettingAccess) SettingAccess {
 	return SettingAccess{a.Visible && b.Visible, a.Editable && b.Editable}
 }
 func (a UseAccess) intersect(b UseAccess) UseAccess {
-	return UseAccess{a.Visible && b.Visible, a.Filterable && b.Filterable, a.Calculable && b.Calculable}
+	return UseAccess{
+		Visible:       a.Visible && b.Visible,
+		Filterable:    a.Filterable && b.Filterable,
+		Calculable:    a.Calculable && b.Calculable,
+		ComponentOnly: a.ComponentOnly || b.ComponentOnly,
+	}
 }
 
 // A configured parent limits all its descendants. An exact leaf can be
@@ -162,11 +170,15 @@ func nodeAccess(p ManagerProtection) ManagerAccess {
 	return ManagerAccess{p.Visible, p.Visible && p.Open}
 }
 func (c *Catalog) ObjectAccess(object string) ManagerAccess {
-	return nodeAccess(c.definitions.Protection["objects/"+object])
+	access := nodeAccess(c.definitions.Protection["objects/"+object])
+	if c.ObjectDeleted(object) {
+		access.Open = false
+	}
+	return access
 }
 func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
 	f, ok := c.definitions.Objects[object].Fields[field]
-	if !ok {
+	if !ok || f.Settings["workflowService"] != nil {
 		return ManagerAccess{}
 	}
 	p := c.definitions.Protection["objects/"+object]
@@ -198,6 +210,18 @@ func nodeSetting(p ManagerProtection, path string) SettingAccess {
 	return wholeProperty(p.Settings, path, nil)
 }
 func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
+	if path == "/settings/showNavigation" && c.objectPolicy(object).ServiceOnly {
+		return SettingAccess{}
+	}
+	if c.ObjectDeleted(object) {
+		return SettingAccess{Visible: path == "/settings/deleted" && c.ObjectAccess(object).Visible}
+	}
+	if path == "/settings/deleted" {
+		if !c.InstanceObject(object) {
+			return SettingAccess{}
+		}
+		path = "/settings/archived"
+	}
 	if !validProperty("object", FieldType{}, pointerParts(path)) {
 		return SettingAccess{}
 	}
@@ -239,13 +263,21 @@ func (c *Catalog) FieldUse(object, field string) UseAccess {
 	// Scope declarations and stored program types still bind to the
 	// archived object's policy. Availability is checked at the object gate.
 	o := c.objectPolicy(object)
-	a := typeUse.intersect(UseAccess{o.Visible, o.Filterable, o.Calculable})
+	a := typeUse.intersect(UseAccess{Visible: o.Visible, Filterable: o.Filterable, Calculable: o.Calculable})
 	if restriction := d.Protection["objects/"+object].Fields[field].Use; restriction != nil {
 		a = a.intersect(*restriction)
 	}
+	// The factory defines Task's components. Other objects opt in by binding
+	// existing fields to schedule roles, which can change on publication.
+	if object != "Task" && c.ScheduleRole(object, field) != "" {
+		a.ComponentOnly = true
+	}
 	// Hiding a record field must leave its manager settings and internal
 	// calculation inputs available under their own policies.
-	if string(f.Settings["hidden"]) == "true" {
+	if f.Settings["workflowService"] != nil {
+		a.Filterable, a.Calculable = false, false
+		a.Visible = a.Visible && c.workflowSteps
+	} else if string(f.Settings["hidden"]) == "true" {
 		a.Visible = false
 	}
 	return a
@@ -307,11 +339,16 @@ func (c *Catalog) AttributeUse(object, key string) UseAccess {
 }
 
 func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
-	if c.definitions.Objects[key].Archived() {
+	if c.definitions.Objects[key].Inactive() {
 		return ObjectUseAccess{}
 	}
 	use := c.objectPolicy(key)
-	if string(c.definitions.Objects[key].Settings["showNavigation"]) == "false" {
+	if use.ServiceOnly {
+		// Dedicated screens keep their factory links, but an instance cannot
+		// introduce a new path into a service through a custom relation.
+		use.ManualRelationTarget = false
+		use.Navigation = false
+	} else if string(c.definitions.Objects[key].Settings["showNavigation"]) == "false" {
 		use.Navigation = false
 	}
 	return use

@@ -1,0 +1,100 @@
+import { expect, it } from 'vitest'
+import type { RecordValues } from '../records'
+import { changeDates, changeDuration, editSchedule, readSchedule } from '../ui/card/schedule'
+import { cardSchedule, type ScheduleSource } from './card-schedule'
+
+function field(key: string, type: string) {
+  return { type, multiple: false, componentOnly: true, create: true, update: true,
+    attributes: [{ key, role: 'value', kind: type, sortable: true }] }
+}
+
+function task(values: RecordValues): ScheduleSource {
+  return {
+    schema: { object: 'Task', revision: 'r', maxHops: 2,
+      schedule: { start: 'start', end: 'end', allDay: 'allDay', deadline: 'deadline', duration: 'duration' },
+      fields: {
+        start: field('start', 'datetime'), end: field('end', 'datetime'), allDay: field('allDay', 'boolean'),
+        duration: field('duration', 'integer'), deadline: field('deadline', 'datetime'), milestone: field('milestone', 'boolean'),
+      },
+    },
+    row: { object: 'Task', id: 'one', values: {
+      start: null, end: null, duration: null, deadline: null, allDay: false, milestone: false, ...values,
+    } },
+    grants: ['update'], draft: false,
+  }
+}
+
+it('preserves fractional starts, deadline seconds and second-precision durations', () => {
+  const dates = cardSchedule(task({
+    start: '2026-03-08T06:30:15.250Z', end: '2026-03-08T07:30:15.250Z', duration: 3600,
+    deadline: '2026-03-09T08:30:20Z',
+  }), 'America/New_York')!
+  expect(dates.value).toMatchObject({ from: '01:30:15.25', to: '03:30:15.25', deadline: '2026-03-09 04:30:20' })
+  const draft = changeDuration(editSchedule(dates.value), '00:02:00:10')
+  expect(dates.changes(readSchedule(draft)!)).toEqual({ duration: 7210, end: '2026-03-08T08:30:25.25Z' })
+  expect(dates.changes({ ...dates.value, deadline: '2026-03-10 04:30:20' })).toEqual({ deadline: '2026-03-10T08:30:20Z' })
+})
+
+it('converts an inclusive all-day range to exclusive instants using actual elapsed seconds', () => {
+  const dates = cardSchedule(task({
+    start: '2026-03-08T05:00:00Z', end: '2026-03-09T04:00:00Z', allDay: true, duration: 82800,
+  }), 'America/New_York')!
+  expect(dates.value).toMatchObject({ range: '2026-03-08 – 2026-03-08', allDay: true, duration: 86400 })
+  expect(dates.changes(readSchedule(editSchedule(dates.value))!)).toEqual({})
+  const longer = readSchedule(changeDuration(editSchedule(dates.value), '2'))!
+  expect(dates.changes(longer)).toEqual({ end: '2026-03-10T04:00:00Z', duration: 169200 })
+  const timed = readSchedule(changeDates(editSchedule(dates.value), { allDay: false }))!
+  expect(dates.changes(timed)).toEqual({
+    start: '2026-03-08T13:00:00Z', end: '2026-03-08T14:00:00Z', allDay: false, duration: 3600,
+  })
+})
+
+it('keeps partially scheduled tasks partial and moves both ends of a milestone together', () => {
+  const partial = cardSchedule(task({ end: '2026-03-09T09:30:13Z' }), 'UTC')!
+  expect(partial.value.endpoints).toMatchObject({ start: '', end: '2026-03-09 09:30:13' })
+  expect(partial.changes({ ...partial.value, deadline: '2026-03-10 09:00' })).toEqual({ deadline: '2026-03-10T09:00:00Z' })
+  expect(partial.changes({ ...partial.value, endpoints: { ...partial.value.endpoints, start: '2026-03-09 08:30' } }))
+    .toEqual({ start: '2026-03-09T08:30:00Z', duration: 3613 })
+  const point = cardSchedule(task({
+    start: '2026-03-08T09:00:00Z', end: '2026-03-08T09:00:00Z', duration: 0, milestone: true,
+  }), 'UTC')!
+  expect(point.available).toMatchObject({ start: true, end: false, duration: false })
+  expect(point.changes({ ...point.value, endpoints: { start: '2026-03-09 10:00' } }))
+    .toEqual({ start: '2026-03-09T10:00:00Z', end: '2026-03-09T10:00:00Z' })
+})
+
+it('uses only explicit CRM bindings and respects each visible and editable component', () => {
+  const source = task({ arrival: '2026-04-04', dueOn: '2026-04-07', deadline: '2026-04-08T10:00:00Z' })
+  delete source.schema.schedule
+  expect(cardSchedule(source, 'UTC')).toBeUndefined()
+  source.schema.object = source.row.object = 'Order'
+  expect(cardSchedule(source, 'UTC')).toBeUndefined()
+  source.schema.schedule = { end: 'arrival', deadline: 'dueOn' }
+  source.schema.fields.arrival = field('arrival', 'date')
+  source.schema.fields.dueOn = field('dueOn', 'date')
+  source.row.ruleStates = { arrival: { editable: false } }
+  const result = cardSchedule(source, 'Pacific/Auckland')!
+  expect(result.available).toMatchObject({ interval: false, deadline: true })
+  expect(result.value).toMatchObject({ endpoints: { end: '2026-04-04' }, deadline: '2026-04-07', deadlineDate: true })
+  expect(result.changes({ ...result.value, deadline: '2026-04-10' })).toEqual({ dueOn: '2026-04-10' })
+  source.row.ruleStates.arrival = { visible: false }
+  expect(cardSchedule(source, 'UTC')!.parts).toEqual({ deadline: 'dueOn' })
+})
+
+it('keeps UTC calendar days and CRM restrictions when editing the synchronized task', () => {
+  const source = task({ departure: '2026-04-03', arrival: '2026-04-05' })
+  source.schema.object = source.row.object = 'Order'
+  source.schema.schedule = { start: 'departure', end: 'arrival' }
+  source.schema.fields.departure = field('departure', 'date')
+  source.schema.fields.arrival = field('arrival', 'date')
+  const root = task({ start: '2026-04-03T00:00:00Z', end: '2026-04-06T00:00:00Z', allDay: true })
+  const result = cardSchedule(root, 'America/Los_Angeles', source)!
+  expect(result.available.allDay).toBe(false)
+  expect(result.value.range).toBe('2026-04-03 – 2026-04-05')
+  expect(result.changes(readSchedule(changeDuration(editSchedule(result.value), '4'))!))
+    .toMatchObject({ end: '2026-04-07T00:00:00Z' })
+  source.row.ruleStates = { departure: { visible: false }, arrival: { editable: false } }
+  const limited = cardSchedule(root, 'America/Los_Angeles', source)!
+  expect(limited.parts.start).toBeUndefined()
+  expect(limited.available.end).toBe(false)
+})

@@ -7,6 +7,12 @@ import { insertAfter, type Direction } from './record-outline'
 // default activation rules for checkboxes, editors and other row actions.
 export const recordPointer = PointerSensor.configure({
   preventActivation(event, source) {
+    // dnd-kit accepts every descendant of a handle by default. The column
+    // header also contains independent actions, including the color picker.
+    if (source.type === 'lane' && event.target instanceof Element) {
+      const control = event.target.closest('button, a, input, select, textarea, label, [role=button], [role=menu], [contenteditable=true]')
+      return !!control && control !== source.handle && !!source.handle?.contains(control)
+    }
     if (event.target instanceof Element && event.target.closest('[data-record-title]')) return false
     return PointerSensor.defaults.preventActivation?.(event, source) ?? false
   },
@@ -58,7 +64,9 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   columns: readonly Column[]
   rowId: (record: T) => string
   onMove: (record: T, column: Column, index: number) => void
+  onMoveColumn?: (from: number, to: number) => void
   automaticIndex?: (record: T, column: Column) => number
+  lockColumn?: boolean
   sensors?: ComponentProps<typeof DragDropProvider>['sensors']
   preview: (record: T, keyboard: boolean) => ReactNode
   children: (column: Column, records: T[], active: boolean) => ReactNode
@@ -115,7 +123,7 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number):
 // Each group is a column. Boards and lists share pointer tracking,
 // keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
-  columns, label, className, onMove, rowId, sensors, preview, children, automaticIndex,
+  columns, label, className, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
@@ -125,8 +133,12 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   const recordById = (id: string) => columns.flatMap(column => column.records).find(record => rowId(record) === id)
   const dragged = activeId !== undefined ? recordById(activeId) : undefined
   const slot = drag?.slot
-  const previewSlot = automaticIndex && dragged !== undefined &&
-    columns.some(column => column.id === slot?.column && column.records.includes(dragged)) ? undefined : slot
+  function accepts(column: Column, row: T) {
+    if (lockColumn) return column.records.includes(row)
+    return !automaticIndex || !column.records.includes(row)
+  }
+  const previewSlot = dragged !== undefined && slot && columns.some(column => column.id === slot.column && accepts(column, dragged))
+    ? slot : undefined
   const update = useCallback((slot?: Slot) => setDrag(previous => {
     if (!previous || previous.slot?.column === slot?.column && previous.slot?.index === slot?.index) return previous
     return { id: previous.id, slot }
@@ -156,7 +168,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   return (
     <DragDropProvider sensors={sensors ?? boardSensors} onCollision={pointerCollisions}
       onDragStart={({ operation: { source, activatorEvent } }, manager) => {
-        if (!isSortable(source)) return
+        if (!isSortable(source) || source.type === 'lane') return
         if (activatorEvent instanceof KeyboardEvent) {
           keyboardId.current = String(source.id)
           source.element?.scrollIntoView({ block: 'nearest', inline: 'start' })
@@ -165,11 +177,13 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         setDrag({ id: String(source.id), slot: { column: String(source.group), index: source.index } })
       }}
       onDragMove={({ operation, to }) => {
-        if (!viewport.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
+        if (operation.source?.type === 'lane' || !viewport.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
         pointer.current = to
         update(insertionSlot(viewport.current, String(operation.source?.id), to.x, to.y))
       }}
       onDragOver={event => {
+        // Column handles use dnd-kit's sortable group and its optimistic order.
+        if (event.operation.source?.type === 'lane') return
         // React owns the preview so moves to empty columns and cancellation
         // use the same path as reordering a non-empty column.
         event.preventDefault()
@@ -182,6 +196,10 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         pointer.current = null
         setDrag(undefined)
         if (canceled || !source) return
+        if (isSortable(source) && source.type === 'lane') {
+          onMoveColumn?.(source.initialIndex, source.index)
+          return
+        }
         const id = String(source.id)
         const record = recordById(id)
         // The last pointer move may still be queued when the button is released.
@@ -190,7 +208,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
           : drag?.slot
         if (!slot || record === undefined) return
         const destination = columns.find(column => column.id === slot.column)
-        if (!destination || destination.records[slot.index] === record || automaticIndex && destination.records.includes(record)) return
+        if (!destination || destination.records[slot.index] === record || !accepts(destination, record)) return
         if (activatorEvent instanceof KeyboardEvent && target?.element instanceof HTMLButtonElement && !isSortable(target)) {
           // A collapsed destination hides the row when the drop completes.
           target.element.focus({ preventScroll: true })
@@ -207,7 +225,9 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
           return children(column, records, active)
         })}
       </section>
-      <DragOverlay dropAnimation={null}>
+      {/* Only records have a custom preview. Let dnd-kit lift the whole
+          column and move its placeholder instead of dragging an empty overlay. */}
+      <DragOverlay disabled={source => source?.type === 'lane'} dropAnimation={null}>
         {source => {
           if (dragged === undefined) return null
           return <div inert>{preview(dragged, source.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)}</div>

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { stageDeployment } from './deployment-files.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
+import { deploymentProtocolFloor } from './upgrade-drill.mjs';
 
 const project = 'bob-hewer/mp-crm-public';
 const releases = (version) => ({
@@ -56,13 +57,18 @@ sys.stdout.buffer.write((base / file).read_bytes())
     join(temp, 'list.json'),
     JSON.stringify([
       ...versions.map(releases),
+      releases('0.1.0-alpha.1'),
+      releases('0.1.0-alpha.2'),
+      releases(deploymentProtocolFloor),
       { ...releases('3.0.0'), draft: true },
       { ...releases('4.0.0'), assets: [] },
     ]),
   );
   assert.equal(
     command('list').stdout,
-    '2.0.0-rc.10\tpreview\n2.0.0-rc.2\tpreview\n1.0.10\tstable\n1.0.9\tstable\n0.11.0\tbeta\n',
+    '2.0.0-rc.10\tpreview\n2.0.0-rc.2\tpreview\n1.0.10\tstable\n1.0.9\tstable\n0.11.0\tbeta\n' +
+      deploymentProtocolFloor +
+      '\tpreview\n',
   );
 
   const version = '0.11.0';
@@ -155,11 +161,27 @@ sys.stdout.buffer.write((base / file).read_bytes())
   );
   assert.deepEqual(Object.keys(config.services).sort(), [
     'db',
+    'install',
     'proxy',
     'redis',
     'server',
   ]);
-  const { proxy, server } = config.services;
+  const { proxy, server, install } = config.services;
+  assert.equal(install.image, candidate);
+  assert.equal(install.restart, 'no');
+  assert.equal(install.network_mode, 'none');
+  assert.equal(install.depends_on.server.condition, 'service_started');
+  assert.equal(
+    proxy.depends_on.install.condition,
+    'service_completed_successfully',
+  );
+  assert.equal(install.volumes.length, 1);
+  assert.equal(install.volumes[0].target, '/run/mpcrm');
+  assert.equal(install.volumes[0].read_only, true);
+  assert.equal(
+    install.volumes[0].source,
+    server.volumes.find((v) => v.target === '/run/mpcrm').source,
+  );
   assert.equal(proxy.image, candidate);
   assert.equal(server.image, candidate);
   assert.equal(

@@ -227,6 +227,10 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 var errUnavailablePath = errors.New("relation target unavailable for this path")
 
 func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, error) {
+	return in.resolveFiltered(ref, path, nil)
+}
+
+func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, filter *expressions.Predicate) (any, error) {
 	for _, step := range path.Steps {
 		refs, err := in.links(ref, step.Link.Field)
 		if err != nil {
@@ -263,9 +267,10 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 		if path.Kind == "relation" {
 			ids := make([]string, 0, len(refs))
 			for _, r := range refs {
-				if path.Target == "" || r.Object == path.Target {
-					ids = append(ids, r.ID)
+				if path.Target != "" && r.Object != path.Target {
+					return nil, errUnavailablePath
 				}
+				ids = append(ids, r.ID)
 			}
 			return ids, nil
 		}
@@ -273,6 +278,15 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 		for _, r := range refs {
 			if path.Target != "" && r.Object != path.Target {
 				continue
+			}
+			if filter != nil {
+				match, err := in.match(r, records.Ref{}, filter)
+				if err != nil {
+					return nil, err
+				}
+				if !match {
+					continue
+				}
 			}
 			if path.Projection == nil {
 				list = append(list, r.ID)
@@ -318,8 +332,13 @@ func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (b
 // Only invalidWhen can use a conclusive violation when an operand is
 // inaccessible. Never substitute a hidden value, including null, for it.
 func (in *ruleInputs) matchInputs(ref, owner records.Ref, p *expressions.Predicate, private *bool) (bool, error) {
+	result, err := in.evaluateInputs(ref, owner, p, private)
+	return result == expressions.True, err
+}
+
+func (in *ruleInputs) evaluateInputs(ref, owner records.Ref, p *expressions.Predicate, private *bool) (expressions.Truth, error) {
 	if p == nil {
-		return true, nil
+		return expressions.True, nil
 	}
 	inputs := make(map[string]expressions.Value, len(p.Inputs))
 	for _, name := range slices.Sorted(maps.Keys(p.Inputs)) {
@@ -339,18 +358,17 @@ func (in *ruleInputs) matchInputs(ref, owner records.Ref, p *expressions.Predica
 			continue
 		}
 		if err != nil {
-			return false, err
+			return expressions.Unknown, err
 		}
 		inputs[name] = expressions.Value{Kind: path.Kind, Data: data}
 	}
-	result, err := in.t.environment().Evaluate(p.Tree, func(key string) (expressions.Value, error) {
+	return in.t.environment().Evaluate(p.Tree, func(key string) (expressions.Value, error) {
 		data, ok := inputs[key]
 		if !ok {
 			return data, records.ErrInvalid
 		}
 		return data, nil
 	})
-	return result == expressions.True, err
 }
 
 // An ACL may hide another role in the tuple. Read the selected role from

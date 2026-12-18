@@ -70,15 +70,14 @@ export function branchIndicator<T>(
   const { completed: isDone } = hierarchy
   const completed = isDone && node.children.filter(child => isDone(child.record)).length
   const count = completed === undefined ? node.children.length : `${completed}/${node.children.length}`
-  return (
-    <Hint content={hierarchy.countLabel} trigger={
-      <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
-        onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
-        <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
-        <IconSubtask aria-hidden className="size-icon-sm" />{count}
-      </Button>
-    } />
-  )
+  const button = <Button type="button" aria-expanded={expanded} aria-label={`${hierarchy.toggleLabel(node.record, expanded)} · ${count}`}
+    onClick={() => toggle([node.id], expanded)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md pe-1 text-xs text-muted tabular-nums hover:bg-record-link/10 hover:text-record-link">
+    <span className="inline-flex w-icon-sm justify-center">
+      <IconChevronDown aria-hidden className={`size-icon-2xs motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
+    </span>
+    <IconSubtask aria-hidden className="size-icon-sm" />{count}
+  </Button>
+  return hierarchy.countLabel ? <Hint content={hierarchy.countLabel} trigger={button} /> : button
 }
 
 export function SortableOutline<T>({
@@ -105,6 +104,7 @@ export function SortableOutline<T>({
     const lane = column?.querySelector<HTMLElement>('[data-items]')
     if (!lane) return {}
     const group = grouping && column?.dataset.column
+    if (group !== source.group && !grouping?.onMove) return {}
     const offset = y - lane.getBoundingClientRect().top
     if (offset < 0 || (group && collapsedGroups.has(group))) return { slot: { group, index: 0 } }
     const slotTop = lane.querySelector<HTMLElement>(':scope > [data-drop-slot]')?.offsetTop
@@ -150,7 +150,7 @@ export function SortableOutline<T>({
   function step(direction: Direction, shift: boolean) {
     if (!source) return
     setHover(previous => {
-      if (grouping && !shift && (direction === 'up' || direction === 'down')) {
+      if (grouping?.onMove && !shift && (direction === 'up' || direction === 'down')) {
         const current = columns.findIndex(column => column.id === (previous.slot?.group ?? source.group))
         const next = columns[current + (direction === 'up' ? -1 : 1)]
         return next ? { slot: { group: next.id, index: 0 } } : previous
@@ -208,7 +208,10 @@ export function SortableOutline<T>({
           if (grouping && slot.group !== undefined) {
             const column = columns.find(item => item.id === slot.group)
             if (!column) return
-            if (source.group !== slot.group) grouping.onMove(source.record, column.records[0])
+            if (source.group !== slot.group) {
+              if (!grouping.onMove) return
+              grouping.onMove(source.record, column.records[0])
+            }
             if (keyboardId.current && collapsedGroups.has(slot.group)) {
               // The temporary slot disappears on drop. Leave focus on the closed group.
               list.current?.querySelector<HTMLButtonElement>(`[data-column="${CSS.escape(slot.group)}"] button`)?.focus()

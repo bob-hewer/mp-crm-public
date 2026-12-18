@@ -72,7 +72,7 @@ func TestRestoreArchiveBookingSources(t *testing.T) {
 	f := publishedFactoryFixture(t)
 	ctx := t.Context()
 	type obj = map[string]any
-	admin, order, linked, other := records.NewID(), records.NewID(), records.NewID(), records.NewID()
+	admin, order, root, linked, other := records.NewID(), records.NewID(), records.NewID(), records.NewID(), records.NewID()
 	row := func(id string, values, relations obj) obj {
 		values["record_id"] = id
 		return obj{"identity": obj{"id": id, "version": 1, "created_by_user_id": admin}, "values": values, "relations": relations}
@@ -91,7 +91,10 @@ func TestRestoreArchiveBookingSources(t *testing.T) {
 		"entity:Order":   entity("Order", false),
 		"entity:Invoice": entity("Invoice", true),
 		"records:Order":  obj{order: row(order, obj{"name": "Session"}, obj{})},
+		"collaboration":  obj{"mp_crm_task_root/1": obj{"object_key": "Order", "record_id": order, "task_id": root}},
 		"records:Task": obj{
+			root: row(root, obj{"name": "Session", "isCrmRoot": true}, obj{}),
+			// A direct reference to the same order does not place the task in its CRM backlog.
 			linked: row(linked, obj{"name": "Booking"}, obj{
 				"contexts": []obj{{"source_id": linked, "target_object_id": "Order", "target_id": order}},
 			}),
@@ -113,8 +116,12 @@ func TestRestoreArchiveBookingSources(t *testing.T) {
 		t.Fatal(err, done.WarningDetails)
 	}
 	f.launch(t)
+	contexts, err := f.repo.TaskContexts(ctx, f.actor, linked, 0)
+	if err != nil || len(contexts.Items) != 1 || contexts.Items[0].ID != order || !contexts.Multiple {
+		t.Fatal("expected an ordinary reference to the order", contexts, err)
+	}
 	page, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Order"})
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != linked {
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != root {
 		t.Fatal(page, err)
 	}
 	if _, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Invoice"}); !errors.Is(err, records.ErrInvalid) {

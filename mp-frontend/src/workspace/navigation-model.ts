@@ -1,18 +1,21 @@
 import { z } from 'zod'
-import { objectKey, type CatalogItem } from './schema'
+import { catalogColor, objectKey, type CatalogItem } from './schema'
 
 const label = z.string().trim().min(1)
 const root = { id: z.guid(), parentId: z.null(), label }
 const parentId = z.guid().nullable()
 const entry = z.discriminatedUnion('kind', [
   z.strictObject({ ...root, kind: z.literal('section') }),
-  z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: z.string().regex(/^#[0-9a-f]{6}$/i) }),
+  z.strictObject({ ...root, kind: z.literal('folder'), icon: z.string(), color: catalogColor }),
   z.strictObject({ ...root, kind: z.literal('link'), parentId, target: z.string() }),
+  z.strictObject({ id: z.guid(), kind: z.literal('separator'), parentId }),
   z.strictObject({ id: z.string(), kind: z.literal('object'), parentId, objectKey, label: label.optional(), hidden: z.literal(true).optional() }),
 ])
 export type NavigationEntry = z.infer<typeof entry>
+const canHaveParent = (child: NavigationEntry) =>
+  child.kind === 'link' || child.kind === 'object' || child.kind === 'separator'
 export const canNest = (parent: NavigationEntry, child: NavigationEntry) =>
-  parent.kind === 'folder' && (child.kind === 'link' || child.kind === 'object')
+  parent.kind === 'folder' && canHaveParent(child)
 export const navigationDocument = entry.array().refine(rows => {
   const byId = new Map(rows.map(row => [row.id, row]))
   if (byId.size !== rows.length) return false
@@ -35,14 +38,37 @@ export function buildEntries(rows: NavigationEntry[], items: CatalogItem[]) {
   return entries
 }
 
+function moveSection(entries: NavigationEntry[], start: number, before?: string) {
+  // Only root entries follow section boundaries. Folder children can be stored
+  // anywhere in the array and must travel together in their own sibling order.
+  const roots = new Set([entries[start].id])
+  for (let i = start + 1; i < entries.length; i++) {
+    const item = entries[i]
+    if (item.kind === 'section') break
+    if (item.parentId === null) roots.add(item.id)
+  }
+  const group: NavigationEntry[] = []
+  const next: NavigationEntry[] = []
+  for (const item of entries) {
+    if (roots.has(item.parentId ?? item.id)) group.push(item)
+    else next.push(item)
+  }
+  const index = before === undefined ? next.length : next.findIndex(item => item.kind === 'section' && item.id === before)
+  if (index < 0) return entries
+  next.splice(index, 0, ...group)
+  return next
+}
+
 export function moveEntry(entries: NavigationEntry[], id: string, parentId: string | null, before?: string) {
-  const row = entries.find(item => item.id === id)
+  const source = entries.findIndex(item => item.id === id)
+  const row = entries[source]
   if (!row) return entries
-  if (parentId && !entries.some(parent => parent.id === parentId && canNest(parent, row))) return entries
+  if (parentId !== null && !entries.some(parent => parent.id === parentId && canNest(parent, row))) return entries
+  if (row.kind === 'section') return moveSection(entries, source, before)
   const next = entries.filter(item => item.id !== id)
   const index = before ? next.findIndex(item => item.id === before && item.parentId === parentId) : next.length
   if (index < 0) return entries
-  next.splice(index, 0, row.kind === 'object' || row.kind === 'link' ? { ...row, parentId } : row)
+  next.splice(index, 0, canHaveParent(row) ? { ...row, parentId } : row)
   return next
 }
 

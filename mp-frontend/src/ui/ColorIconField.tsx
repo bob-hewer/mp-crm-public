@@ -3,7 +3,7 @@ import { setupI18n } from '@lingui/core'
 import { useLingui } from '@lingui/react'
 import { IconCheck, IconPlus, IconSearch } from '@tabler/icons-react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import en from '../../resources/i18n/en/color-icon.json'
 import ru from '../../resources/i18n/ru/color-icon.json'
 import { ButtonControl, InputControl } from './ActionControls'
@@ -29,13 +29,14 @@ export function colorIconLabels(locale: string) {
   return (key: keyof typeof en) => i18n._(key)
 }
 
-type Picker = { dark: boolean; value?: string; select: (next?: string) => void; t: ReturnType<typeof colorIconLabels> }
+export type CatalogColor = typeof catalogColors[number]
+type Picker<T> = { dark: boolean; value?: string; select: (next: T) => void; t: ReturnType<typeof colorIconLabels> }
 
 function ColorSquare() {
   return <span aria-hidden className="size-full rounded-sm bg-current" />
 }
 
-function Palette({ dark, value, select, t }: Picker) {
+function Palette({ dark, value, select, t }: Picker<CatalogColor>) {
   return <div role="group" aria-label={t('palette')} className="grid gap-0.5">
     {catalogColors.map(name => <ButtonControl key={name} label={t(name)} aria-pressed={name === value}
       appearance={{ ...defaultAppearance, dark, tone: 'accent', variant: 'ghost', fontSize: 'sm' }}
@@ -49,7 +50,7 @@ function Palette({ dark, value, select, t }: Picker) {
 const names = ['', ...catalogIconNames]
 const cell = 40
 
-function IconPicker({ dark, value, select, t }: Picker) {
+function IconPicker({ dark, value, select, t }: Picker<string | undefined>) {
   const id = useId()
   const viewport = useRef<HTMLDivElement>(null)
   const [columns, setColumns] = useState(8)
@@ -144,19 +145,27 @@ function IconPicker({ dark, value, select, t }: Picker) {
   </>
 }
 
-function Segment({ kind, dark, disabled, value, select, t, content, accent }: Picker & {
-  kind: 'color' | 'icon'; disabled: boolean; content: ReactNode; accent?: string
-}) {
+type SegmentProps = { disabled: boolean; content?: ReactNode; accent?: string; trigger?: ReactElement; label?: string } & (
+  | Picker<CatalogColor> & { kind: 'color' }
+  | Picker<string | undefined> & { kind: 'icon' }
+)
+
+function Segment({ kind, dark, disabled, value, select, t, content, accent, trigger, label: triggerLabel }: SegmentProps) {
   const portal = useContext(ControlPortalContext)
   const [open, show] = useState(false)
   const swatch = kind === 'color'
-  const label = t(kind)
-  const PickerBody = swatch ? Palette : IconPicker
+  const label = triggerLabel ?? t(kind)
+  function choose<T>(onSelect: (next: T) => void) {
+    return (next: T) => {
+      if (!disabled) onSelect(next)
+      show(false)
+    }
+  }
   const size = swatch ? 'w-52 max-w-(--available-width) max-h-(--available-height) overflow-auto overscroll-contain p-1' :
     'flex size-[min(22rem,var(--available-width),var(--available-height))] flex-col gap-2 p-2'
   return <Popover.Root open={open && !disabled} onOpenChange={show}>
     <Hint content={value ? label + ' · ' + value : label} trigger={
-      <Popover.Trigger disabled={disabled} render={
+      <Popover.Trigger {...triggerLabel && { 'aria-label': triggerLabel }} disabled={disabled} render={trigger ??
         <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="w-full! p-0!"
           appearance={{ ...defaultAppearance, dark, variant: 'subtle', tone: accent ? 'accent' : 'content' }}
           style={{ '--color-control-accent': accent } as CSSProperties} />
@@ -167,10 +176,9 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent }: Pi
         collisionAvoidance={{ side: 'flip', align: 'flip', fallbackAxisSide: 'none' }} className="z-30">
         <Popover.Popup aria-label={label} className={`rounded-lg outline-none ${popupSurface} ${size}`}>
           <GroupSegment.Provider value={null}>
-            <PickerBody dark={dark} value={value} t={t} select={next => {
-              if (!disabled) select(next)
-              show(false)
-            }} />
+            {kind === 'color'
+              ? <Palette dark={dark} value={value} t={t} select={choose(select)} />
+              : <IconPicker dark={dark} value={value} t={t} select={choose(select)} />}
           </GroupSegment.Provider>
         </Popover.Popup>
       </Popover.Positioner>
@@ -178,11 +186,30 @@ function Segment({ kind, dark, disabled, value, select, t, content, accent }: Pi
   </Popover.Root>
 }
 
-export function ColorIconField({ dark, label, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {
+function usePickerLabels() {
   const { i18n } = useLingui()
   const locale = useFieldPresentation().locale ?? i18n.locale
-  const t = useMemo(() => colorIconLabels(locale), [locale])
-  const props = { dark, disabled: useControlDisabled(disabled), t }
+  return useMemo(() => colorIconLabels(locale), [locale])
+}
+
+export function ColorPicker({ dark, value, onChange, trigger, disabled }: {
+  dark: boolean; value?: string; disabled?: boolean; trigger: ReactElement; onChange: (color: CatalogColor) => void
+}) {
+  const t = usePickerLabels()
+  const inactive = useControlDisabled(disabled)
+  return <Segment kind="color" dark={dark} t={t} value={value} disabled={inactive} trigger={trigger} select={onChange} />
+}
+
+export function IconPickerButton({ disabled, ...props }: {
+  dark: boolean; label: string; value?: string; disabled?: boolean; trigger: ReactElement; select: (next: string | undefined) => void
+}) {
+  const t = usePickerLabels()
+  const inactive = useControlDisabled(disabled)
+  return <Segment {...props} kind="icon" t={t} disabled={inactive} />
+}
+
+export function ColorIconField({ dark, label, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {
+  const props = { dark, disabled: useControlDisabled(disabled), t: usePickerLabels() }
   const glyph = icon ? <CatalogIcon name={icon} /> : <IconPlus />
   const accent = colorAccent(color)
   const swatch = {

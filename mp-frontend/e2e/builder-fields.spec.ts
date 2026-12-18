@@ -1,4 +1,7 @@
 import { expect, test } from './iam'
+import { saveDeal, savedDealEntry } from './object-save'
+import type { Layout } from '../src/workspace/schema'
+import type { Definition } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -9,6 +12,328 @@ test.beforeEach(async ({ iam, page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
+})
+
+test('Task fields use admin overrides and attach custom fields to one list or board', async ({ page }) => {
+  const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
+  const board = '7edf48d1-ec71-4383-8120-c0a2004ead72'
+  const existing = { type: 'short_text', settings: { label: 'Client brief' } }
+  const property = { path: '/settings/required', editable: true }
+  const item = { key: 'Task', instance: false, open: true, addFields: true, addRelations: true,
+    overrideSource: { fields: { brief: existing }, settings: { taskFieldScopes: { brief: 'inbox' } } },
+    properties: [{ path: '/settings/taskFieldScopes', editable: true, value: { brief: 'inbox' } }],
+    fields: [{ key: 'name', open: false, properties: [{ path: '/type', editable: false, value: 'short_text' }] },
+      { key: 'brief', open: true, properties: [
+        { path: '/type', editable: false, value: existing.type },
+        { path: '/settings/label', editable: true, value: existing.settings.label }, property,
+      ] }] }
+  const posted: unknown[] = []
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[posted.length], relationTargets: [], objects: [item],
+      fieldTypes: [{ key: 'short_text', instanceOpen: true, properties: [property] }],
+    } })
+    const body = route.request().postDataJSON()
+    posted.push(body)
+    item.overrideSource = body.objects.Task
+    item.properties[0].value = item.overrideSource.settings.taskFieldScopes
+    return route.fulfill({ json: { revision: versions[posted.length] } })
+  })
+  await page.route('**/admin/configuration/export', () => { throw Error('Factory objects cannot be exported') })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
+    { object: 'Deal', navigation: true, tasksEnabled: true, label: 'Sales', actions: ['read'] },
+  ] } }))
+  await page.route('**/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Production' } }],
+  } }))
+  await page.route('**/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: board, version: 1, values: { name: 'Review', listId: list, listName: 'Production' } }],
+  } }))
+  await page.goto('/crm/settings/Task')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Client brief', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  const mode = dialog.getByRole('combobox', { name: 'Field availability' })
+  const target = dialog.getByRole('combobox', { name: 'Task list' })
+  await expect(target).toHaveValue('Inbox')
+  await target.click()
+  await expect(page.getByRole('option', { name: 'Sales' })).toBeVisible()
+  await page.getByRole('option', { name: 'Production' }).click()
+  const refresh = page.waitForResponse(response => response.url().endsWith('/admin/metadata') && response.request().method() === 'GET')
+  await apply.click()
+  await refresh
+  const first = { revision, objects: { Task: { settings: { taskFieldScopes: { brief: 'list:' + list } }, fields: { brief: existing } } } }
+  expect(posted).toEqual([first])
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add field' }).click()
+  await dialog.getByRole('textbox', { name: 'Field name' }).fill('Take')
+  await dialog.getByRole('textbox', { name: 'Field key' }).fill('take')
+  await mode.click()
+  await page.getByRole('option', { name: 'Board', exact: true }).click()
+  await expect(apply).toBeDisabled()
+  await dialog.getByRole('combobox', { name: 'Board', exact: true }).click()
+  await page.getByRole('option', { name: 'Production · Review' }).click()
+  const required = dialog.getByRole('switch', { name: 'Required' })
+  await required.click()
+  await expect(apply).toBeDisabled()
+  await expect(dialog.getByText('A required field must be available to all tasks.')).toBeVisible()
+  await required.click()
+  await apply.click()
+  await expect.poll(() => posted).toEqual([first, { revision: versions[1], objects: { Task: {
+    settings: { taskFieldScopes: { brief: 'list:' + list, take: 'board:' + board } },
+    fields: { brief: existing, take: { type: 'short_text', settings: { label: 'Take' } } },
+  } } }])
+})
+
+test('rollup filters stay with the collection when editing its path', async ({ page }) => {
+  const calculation = { path: 'lines', aggregate: 'count' }
+  const total = { type: 'rollup', settings: { label: 'Line count', calculation } }
+  const fields = { total, lines: { type: 'relation_many' }, invoices: { type: 'relation_many' } }
+  const relations = { lines: { targets: ['Line'] }, invoices: { targets: ['Invoice'] } }
+  const object = { open: true, instance: true, addFields: true, addRelations: true }
+  const deal = { ...object, key: 'Deal', fields: [
+    { key: 'total', open: true, properties: [
+      { path: '/type', editable: false, value: total.type },
+      { path: '/settings/label', editable: true, value: total.settings.label },
+      { path: '/settings/calculation', editable: true, declaration: { shape: { properties: {
+        path: {}, aggregate: {}, filter: { kind: 'document' },
+      } } } },
+    ] },
+    ...Object.entries(relations).map(([key, value]) => ({ key, open: true, properties: [
+      { path: '/type', editable: false, value: 'relation_many' }, { path: '/relation', editable: true, value },
+      { path: '/settings/label', editable: true, value: key === 'lines' ? 'Order lines' : 'Invoices' },
+    ] })),
+  ] }
+  const targets = ['Line', 'Invoice']
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, fieldTypes: [{ key: 'date', instanceOpen: true, composition: { component: 'date',
+      attributes: [{ suffix: '', role: 'value', kind: 'date', storage: 'column' }] } }],
+    relationTargets: targets, objects: [deal, ...targets.map(key => ({ ...object, key, fields: [
+      { key: 'paid', open: true, properties: [
+        { path: '/type', editable: false, value: 'date' },
+        { path: '/settings/label', editable: true, value: 'Payment date' },
+      ] },
+    ] }))],
+  } }))
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { fields, relations } }, records: [],
+  } }))
+  for (const key of targets) {
+    await page.route('**/records/' + key + '/schema', route => route.fulfill({ json: {
+      object: key, revision, maxHops: 2, fields: {
+        checklist: { type: 'checklist', create: true, update: true, multiple: true,
+          attributes: ['text', 'checked'].map(role => ({ key: 'checklist' + role, role, kind: role === 'text' ? 'text' : 'boolean',
+            sortable: false, operators: ['contains', 'notContains'] })) },
+        paid: { type: 'date', create: true, update: true, multiple: false, settings: { label: key + ' payment' },
+          attributes: [{ key: 'paid', role: 'value', kind: 'date', sortable: true, operators: ['isNull'] }] },
+      },
+    } }))
+  }
+  await page.route('**/records/Invoice/views', route => route.fulfill({ json: {
+    items: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', scope: 'personal', version: 1, editable: true,
+      name: 'Today', smartFilter: true, filter: { field: 'paid', op: 'eq', value: { context: 'today' } } }],
+    preferences: { version: 0, favorites: [] }, canCreateShared: false, canCreatePersonal: true,
+  } }))
+  await page.route('**/records/Line/views', route => route.fulfill({ json: {
+    items: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', scope: 'personal', version: 1, editable: true,
+      name: 'Unpaid', smartFilter: true, filter: { field: 'paid', op: 'isNull' } }],
+    preferences: { version: 0, favorites: [] }, canCreateShared: false, canCreatePersonal: true,
+  } }))
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  const field = page.getByRole('cell', { name: 'Line count', exact: true })
+  await field.click()
+  const open = page.getByRole('button', { name: 'Filter records for aggregation', exact: true })
+  const apply = page.getByRole('button', { name: 'Apply', exact: true })
+  const confirm = page.getByRole('button', { name: 'Apply changes' })
+  await expect(page.getByRole('textbox', { name: 'Calculation path' })).toHaveCount(0)
+  const relation = page.getByRole('combobox', { name: 'Target relation' })
+  const value = page.getByRole('combobox', { name: 'Object field' })
+  const aggregate = page.getByRole('combobox', { name: 'Aggregation' })
+  await expect(relation).toHaveText('Order lines')
+  await expect(value).toHaveText('')
+  await expect(aggregate).toHaveText('Record count')
+  const tag = page.getByText('Line payment · Empty', { exact: true })
+  await open.click()
+  await expect(page.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+  const presets = page.getByRole('combobox', { name: 'Smart filters' })
+  await presets.click()
+  await page.getByRole('option', { name: 'Unpaid' }).click()
+  await expect(presets).toHaveText('Unpaid')
+  await apply.click()
+  await expect(tag).toBeVisible()
+  await value.click()
+  await expect(page.getByRole('option', { name: 'Related records' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Payment date' }).click()
+  await expect(tag).toBeVisible()
+  await aggregate.click()
+  await expect(page.getByRole('option', { name: 'Sum' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Maximum' }).click()
+  await relation.click()
+  await page.getByRole('option', { name: 'Invoices' }).click()
+  await expect(aggregate).toHaveText('Record count')
+  await expect(open).toBeEnabled()
+  await expect(page.getByText('Invoice payment · Empty')).toHaveCount(0)
+  await open.click()
+  await presets.click()
+  await expect(page.getByText('No compatible smart filters.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Today' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Clear', exact: true }).click()
+  await relation.click()
+  await page.getByRole('option', { name: 'Order lines' }).click()
+  await expect(open).toBeEnabled()
+  await expect(tag).toHaveCount(0)
+  await open.click()
+  await apply.click()
+  await open.click()
+  await page.getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect(tag).toHaveCount(0)
+  await open.click()
+  await apply.click()
+  await value.click()
+  await page.getByRole('option', { name: 'Payment date' }).click()
+  await aggregate.click()
+  await page.getByRole('option', { name: 'Maximum' }).click()
+  const saved = await saveDeal(page, { tab: 'Fields', change: () => confirm.click() })
+  expect(saved.fields.total.settings.calculation).toEqual({
+    path: 'lines.paid', aggregate: 'max', filter: { op: 'isNull', field: 'paid' },
+  })
+})
+
+test('lookup selects related fields by their localized names', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const object = { open: true, instance: true, addFields: true, addRelations: true }
+  const link = (key: string, target: string, label: string) => ({ key, open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/relation', editable: true, value: { targets: [target] } },
+    { path: '/settings/label', editable: true, value: label },
+  ] })
+  const text = (key: string, label: string) => ({ key, open: true, properties: [
+    { path: '/type', editable: false, value: 'short_text' },
+    { path: '/settings/label', editable: true, value: label },
+  ], attributes: [{ key, role: 'value', kind: 'text', storage: 'column', open: true }] })
+  const deal = { ...object, key: 'Deal', fields: [link('artist', 'Artist', 'Artist'), link('assignee', 'User', 'Assignee')], properties: [
+    { path: '/settings/translations', editable: true, value: { ru: { fields: { artist: 'Артист', assignee: 'Ответственный' } } } },
+  ] }
+  const artist = { ...object, key: 'Artist', fields: [text('alias', 'Псевдоним'), link('manager', 'Person', 'Менеджер')] }
+  const person = { ...object, key: 'Person', fields: [text('surname', 'Фамилия'), text('phone', 'Телефон')] }
+  const user = { key: 'User', open: false, addFields: false, addRelations: false, fields: [
+    { key: 'login', open: false, calculationKind: 'text' },
+    { key: 'name', open: false, calculationKind: 'text' },
+    { key: 'userType', open: false },
+  ] }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
+    fieldTypes: [{ key: 'short_text', instanceOpen: true }, ...['lookup', 'rollup'].map(key => ({
+      key, instanceOpen: true, properties: [{ path: '/settings/calculation', editable: true }],
+    }))],
+  } }))
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: {
+      fields: { artist: { type: 'relation' }, assignee: { type: 'relation' } },
+      relations: { artist: { targets: ['Artist'] }, assignee: { targets: ['User'] } },
+    } }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить поле' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
+  await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Телефон менеджера')
+  await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('managerPhone')
+  await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
+  await expect(page.getByRole('option', { name: /Роллап/ })).toBeVisible()
+  await page.getByRole('option', { name: /Лукап/ }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Путь вычисления' })).toHaveCount(0)
+  await expect(dialog.getByRole('combobox', { name: 'Операция агрегации' })).toHaveCount(0)
+  await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
+  await page.getByRole('option', { name: 'Ответственный', exact: true }).click()
+  const value = dialog.getByRole('combobox', { name: 'Поле объекта' })
+  await value.click()
+  await expect(page.getByRole('option')).toHaveText(['Логин', 'Имя'])
+  await page.getByRole('option', { name: 'Имя', exact: true }).click()
+  await expect(value).toHaveText('Имя')
+  await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
+  await page.getByRole('option', { name: 'Артист.Менеджер' }).click()
+  await dialog.getByRole('combobox', { name: 'Поле объекта' }).click()
+  await page.getByRole('option', { name: 'Телефон', exact: true }).click()
+  await dialog.getByRole('combobox', { name: 'Режим лукапа' }).click()
+  await page.getByRole('option', { name: 'Скопировать один раз' }).click()
+  const saved = await saveDeal(page, { ru: true, tab: 'Поля',
+    change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
+  expect(saved.fields.managerPhone.settings).toMatchObject({
+    materialized: true, calculation: { path: 'artist.manager.phone', mode: 'copy_once' },
+  })
+})
+
+test('relation settings add a table to the shared card layout in all sizes', async ({ page }) => {
+  const field = { type: 'relation_many', settings: { label: 'Contacts' } }
+  const relation = { targets: ['Contact'] }
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    fields: [{ key: 'contacts', open: true, properties: [
+      { path: '/type', editable: false, value: field.type },
+      { path: '/settings/label', editable: true, value: field.settings.label },
+      { path: '/relation', editable: false, value: relation },
+    ] }] }
+  await page.route('**/api/web/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { revision, relationTargets: ['Contact'], objects: [item], fieldTypes: [] } })
+  })
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { fields: { contacts: field }, relations: { contacts: relation } } },
+    records: [],
+  } }))
+  const schema = { object: 'Deal', revision, maxHops: 2, fields: {
+    contacts: { ...field, ...relation, relation: 'many', multiple: true, create: true, update: true, attributes: [] },
+  } }
+  await page.route('**/records/Deal/schema', route => route.fulfill({ json: schema }))
+  const summary: Layout[number] = { title: 'Overview', sections: [{ title: 'Links', columns: 1 }], groups: [
+    { title: 'Quick links', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields',
+      rows: [['contacts']], settings: { contacts: { relationView: 'tags' } } },
+  ] }
+  let compact: Layout = [summary]
+  let version = 5
+  await page.route('**/records/Deal/layouts/*', route => {
+    const request = route.request()
+    expect(request.url()).toMatch(/\/layouts\/compact$/)
+    if (request.method() === 'GET') return route.fulfill({ json: { schema, layout: {
+      revision, version, content: compact, fields: ['contacts'],
+    } } })
+    expect(request.method()).toBe('PUT')
+    const body = request.postDataJSON()
+    expect(body).toMatchObject({ version: 5, revision, fields: ['contacts'] })
+    compact = body.content
+    version++
+    return route.fulfill({ json: { ...body, version } })
+  })
+  async function openSettings() {
+    await page.goto('/crm/settings/Deal')
+    await page.getByRole('tab', { name: 'Relations', exact: true }).click()
+    await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
+  }
+  const table = page.getByRole('switch', { name: 'Related table in a separate section' })
+  await openSettings()
+  await expect(table).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: /Compact card|Full card/ })).toHaveCount(0)
+  await table.click()
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('tab', { name: 'Relations', selected: true })).toBeVisible()
+  expect(version).toBe(6)
+  expect(compact[0].groups[0]).toEqual(summary.groups[0])
+  expect(compact[0].sections).toEqual([...summary.sections!, { title: 'Contacts', columns: 1 }])
+  expect(compact[0].groups[1]).toMatchObject({ widget: 'relations', rows: [['contacts']], section: 1,
+    settings: { contacts: { relationView: 'table' } } })
+  await page.getByRole('cell', { name: 'Contacts', exact: true }).click()
+  await expect(table).toBeChecked()
+  await openSettings()
+  await expect(table).toBeChecked()
 })
 
 test('shared options support reordering, localized edits and Enter in the persistent entry row', async ({ page }) => {
@@ -109,22 +434,29 @@ test('saved date and rich text defaults use the administrative calendar and docu
       { path: '/settings/label', editable: false, value: label },
       { path: '/settings/defaultValue', editable: true },
     ] })) }
-  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], objects: [item], fieldTypes: [['date', 'date'], ['rich_text', 'json']].map(([key, kind]) => ({
-      key, instanceOpen: true, composition: { attributes: [{ kind, role: 'value', suffix: '', storage: 'column' }] },
-    })),
-  } }))
   const paragraph = (text: string) => ({ schemaVersion: 1, doc: { type: 'doc', content: [
     { type: 'paragraph', content: [{ type: 'text', text }] },
   ] } })
+  let fields = {
+    due: { type: 'date', settings: { label: 'Due date', defaultValue: '2026-12-15' } },
+    notes: { type: 'rich_text', settings: { label: 'Notes', defaultValue: paragraph('Draft') } },
+  }
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  let writes = 0
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[writes], relationTargets: [], objects: [item], fieldTypes: [['date', 'date'], ['rich_text', 'json']].map(([key, kind]) => ({
+        key, instanceOpen: true, composition: { attributes: [{ kind, role: 'value', suffix: '', storage: 'column' }] },
+      })),
+    } })
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(versions[writes])
+    fields = body.objects.Deal.fields
+    return route.fulfill({ json: { revision: versions[++writes] } })
+  })
   await page.route('**/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' }, fields: {
-      due: { type: 'date', settings: { label: 'Due date', defaultValue: '2026-12-15' } },
-      notes: { type: 'rich_text', settings: { label: 'Notes', defaultValue: paragraph('Draft') } },
-    } } }, records: [],
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { settings: { label: 'Deals' }, fields } }, records: [],
   } }))
-  await page.route('**/admin/metadata/preview', route =>
-    route.fulfill({ json: { revision, candidate: 'b'.repeat(64), objects: [item] } }))
   await page.goto('/crm/settings/Deal')
   await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('cell', { name: 'Due date', exact: true }).click()
@@ -138,7 +470,11 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await dialog.getByRole('button', { name: 'Try field' }).click()
   await expect(dialog.getByRole('textbox', { name: 'Due date' })).toHaveValue('12/24/2026')
   await expect(dialog.locator('[data-field-usage=card]')).toHaveCount(0)
+  const refresh = page.waitForResponse('**/configuration/export')
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await refresh
+  expect(writes).toBe(1)
+  expect(fields.due.settings.defaultValue).toBe('2026-12-24')
   await page.getByRole('cell', { name: 'Notes', exact: true }).click()
   const notes = page.getByRole('dialog', { name: 'Notes' })
   const editor = notes.getByRole('textbox', { name: 'Default value' })
@@ -146,14 +482,95 @@ test('saved date and rich text defaults use the administrative calendar and docu
   await editor.press('End')
   await editor.pressSequentially(' content')
   await notes.getByRole('button', { name: 'Apply changes' }).click()
-  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  const fields = (await review).postDataJSON().objects.Deal.fields
+  await expect.poll(() => writes).toBe(2)
+  await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   expect(fields.due.settings.defaultValue).toBe('2026-12-24')
   expect(fields.notes.settings.defaultValue).toEqual(paragraph('Draft content'))
 })
 
-test('finds a field type by its description and tries local choices without changing the default', async ({ page }) => {
+test('creates the record description only through object settings', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes: [{ key: 'rich_text', instanceOpen: true,
+      composition: { attributes: [{ kind: 'json', role: 'value', suffix: '', storage: 'column' }] } }],
+  } }))
+  await page.goto('/crm/settings')
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  await input('Singular name').fill('Deal')
+  await input('Object key').fill('Deal')
+  await input('Object description').fill('Help for administrators')
+  const description = page.getByRole('switch', { name: 'Description', exact: true })
+  await expect(description).not.toBeChecked()
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('button', { name: 'Add field' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add field' })
+  await input('Field name').fill('Notes')
+  await input('Field key').fill('description')
+  const apply = dialog.getByRole('button', { name: 'Apply changes' })
+  await apply.click()
+  await expect(dialog.getByText(/Enable Description in object settings/)).toBeVisible()
+  await input('Field key').fill('notes')
+  await apply.click()
+  await expect(page.getByRole('button', { name: 'Notes · notes' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await description.click()
+  await expect(description).toBeChecked()
+  const { fields, settings } = await saveDeal(page)
+  expect(settings.description).toBe('Help for administrators')
+  expect(fields.notes.type).toBe('rich_text')
+  expect(fields.description).toEqual({ type: 'rich_text', settings: {
+    label: 'Description', presentation: { layoutEditor: false },
+  } })
+  await expect(description).toBeChecked()
+  await description.click()
+  await expect(description).not.toBeChecked()
+})
+
+test('autosaves the primary checklist switch and reuses the same field after hiding it', async ({ page }) => {
+  const preparation = { type: 'checklist', settings: { label: 'Preparation', defaultValue: [{ text: 'Call', checked: false }] } }
+  let document: Definition = { settings: { label: 'Deal' }, fields: { preparation } }
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
+  let writes = 0
+  let release!: () => void
+  const firstWrite = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[writes], relationTargets: [], objects: [savedDealEntry(document)],
+      fieldTypes: [{ key: 'checklist', instanceOpen: true }],
+    } })
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(versions[writes])
+    document = body.objects.Deal
+    writes++
+    if (writes === 1) await firstWrite
+    return route.fulfill({ json: { revision: versions[writes] } })
+  })
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: document }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const toggle = page.getByRole('switch', { name: 'Checklist', exact: true })
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  for (const [index, enabled] of [true, false, true].entries()) {
+    const refreshed = page.waitForResponse('**/admin/configuration/export')
+    await toggle.click()
+    if (!index) {
+      await expect(toggle).toBeDisabled()
+      release()
+    }
+    await refreshed
+    await expect(toggle).toBeEnabled()
+    await expect(toggle).toBeChecked({ checked: enabled })
+    const presentation = writes === 1 ? { layoutEditor: false } :
+      { layoutEditor: false, create: enabled, compact: enabled, detail: enabled }
+    expect(document.fields).toEqual({ preparation, checklist: { type: 'checklist', settings: { label: 'Checklist', presentation } } })
+  }
+  expect(writes).toBe(3)
+})
+
+test('selects a field type from the available options and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],
     fieldTypes: ['short_text', 'enum', 'multi_enum', 'contact', 'multi_contact'].map(key => ({
@@ -161,10 +578,6 @@ test('finds a field type by its description and tries local choices without chan
       properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
       composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
     })),
-  } }))
-  await page.route('**/api/web/admin/metadata/preview', route => route.fulfill({ json: {
-    revision, candidate: 'b'.repeat(64),
-    objects: [{ key: 'Deal', open: true, addFields: true, addRelations: true, fields: [{ key: 'priority', open: true }] }],
   } }))
   await page.goto('/crm/settings')
   const input = (name: string) => page.getByRole('textbox', { name, exact: true })
@@ -177,15 +590,11 @@ test('finds a field type by its description and tries local choices without chan
   const dialog = page.getByRole('dialog', { name: 'Add field' })
   await input('Field name').fill('Priority')
   await input('Field key').fill('priority')
-  await box('Field type').fill('contact')
-  await expect(page.getByRole('option')).toHaveCount(0)
-  await box('Field type').fill('multi_enum')
-  await expect(page.getByRole('option')).toHaveCount(1)
-  await box('Field type').fill('one option')
-  await expect(page.getByRole('option')).toHaveCount(1)
-  await expect(page.getByRole('option')).toContainText('Choose one option')
-  await box('Field type').press('Enter')
-  await expect(box('Field type')).toHaveValue('Enum')
+  await expect(box('Field type')).toHaveJSProperty('tagName', 'BUTTON')
+  await box('Field type').click()
+  await expect(page.getByRole('option')).toHaveText(['Short text', 'Enum', 'Multienum'])
+  await page.getByRole('option', { name: 'Enum', exact: true }).click()
+  await expect(box('Field type')).toHaveText('Enum')
   await input('Description').fill('Delivery priority')
   for (const [key, value] of [['normal', 'Normal'], ['high', 'High']]) {
     await dialog.getByRole('textbox', { name: 'Option key' }).last().fill(key)
@@ -204,13 +613,164 @@ test('finds a field type by its description and tries local choices without chan
   await expect(page.locator('[data-field-usage=card]')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Apply changes' }).click()
   await expect(page.getByRole('button', { name: 'Priority · priority' })).toBeVisible()
-  const review = page.waitForRequest('**/api/web/admin/metadata/preview')
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  expect((await review).postDataJSON().objects.Deal.fields.priority).toEqual({ type: 'enum', settings: {
+  const { fields } = await saveDeal(page)
+  expect(fields.priority).toEqual({ type: 'enum', settings: {
     label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
     options: ['Normal', 'High'].map((label, order) => ({
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),
   } })
-  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeVisible()
+})
+
+test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
+    key, instanceOpen: true,
+    properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
+      .map(name => ({ path: '/settings/' + name, editable: true, ...(name === 'editability' &&
+        { declaration: { choices: ['editable', 'read_only'] } }) })),
+  }))
+  const settings = (label: string, pluralLabel: string) => ({
+    label, pluralLabel, translations: { ru: { label, pluralLabel } },
+  })
+  const objects: Record<string, Definition> = {
+    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
+    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
+  }
+  let saves = 0
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.route('**/admin/configuration/export', route => {
+    const [key] = route.request().postDataJSON().objects
+    return route.fulfill({ json: { format: 'mpcrm.configuration', version: 1, records: [], objects: { [key]: objects[key] } } })
+  })
+  await page.route('**/admin/metadata', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON()
+      expect(body.revision).toBe(versions[saves])
+      Object.assign(objects, body.objects)
+      return route.fulfill({ json: { revision: versions[++saves] } })
+    }
+    return route.fulfill({ json: {
+      revision: versions[saves], fieldTypes: types, relationTargets: Object.keys(objects),
+      objects: Object.entries(objects).map(([key, doc]) => ({
+        key, open: true, instance: true, addFields: true, addRelations: true,
+        properties: Object.entries(doc.settings!).map(([name, value]) => ({ path: '/settings/' + name, editable: true, value })),
+        fields: Object.entries(doc.fields!).map(([key, field]) => ({
+          key, open: true, properties: [
+            { path: '/type', editable: false, value: field.type },
+            { path: '/settings/label', editable: true, value: field.settings?.label },
+            { path: '/relation', editable: true, value: doc.relations?.[key] },
+          ],
+        })),
+      })),
+    } })
+  })
+  await page.route('**/records/*/schema', route => route.fulfill({ json: {
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {},
+  } }))
+  const dialog = page.getByRole('dialog', { name: /^(Добавить|Изменить) связь$/ })
+  const left = dialog.getByRole('region', { name: 'Текущий объект' })
+  const right = dialog.getByRole('region', { name: 'Целевой объект' })
+  const middle = dialog.getByRole('region', { name: 'Связь', exact: true })
+  const key = 'Ключ поля'
+  const name = 'Название поля'
+  const cascade = 'Каскадное удаление'
+  const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить связь' }).click()
+  await dialog.getByRole('combobox', { name: 'Связанный объект' }).click()
+  await page.getByRole('option', { name: 'Контакты', exact: true }).click()
+  await expect(left.getByRole('textbox', { name: key })).toHaveValue('contact2')
+  await expect(left.getByRole('textbox', { name })).toHaveValue('Контакт')
+  await expect(right.getByRole('textbox', { name: key })).toHaveValue('invoices')
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Счета')
+  expect((await dialog.boundingBox())!.width).toBe(980)
+  expect((await left.boundingBox())!.x).toBeLessThan((await middle.boundingBox())!.x)
+  expect((await middle.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await right.getByRole('textbox', { name }).fill('Документы')
+  await dialog.getByRole('combobox', { name: 'Тип связи' }).click()
+  await page.getByRole('option', { name: 'Многие ко многим' }).click()
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
+  await expect(left.getByRole('textbox', { name: key })).toHaveValue('contacts')
+  await expect(left.getByRole('textbox', { name })).toHaveValue('Контакты')
+  await left.getByRole('switch', { name: cascade }).click()
+  await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
+  await apply.click()
+  await expect(save).toHaveCount(0)
+  await expect(page.getByRole('cell', { name: 'Контакты', exact: true })).toBeVisible()
+  expect(saves).toBe(1)
+  await page.getByRole('cell', { name: 'Контакты', exact: true }).click()
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
+  await right.getByRole('textbox', { name }).fill('Отмена')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(saves).toBe(1)
+  expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
+  expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
+  expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
+    invoices: { type: 'relation_many', settings: { label: 'Документы' } } })
+  await page.goto('/crm/settings/Contact')
+  await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+  await page.getByRole('cell', { name: 'Документы', exact: true }).click()
+  await expect(left.getByRole('heading', { name: 'Контакты' })).toBeVisible()
+  await expect(right.getByRole('heading', { name: 'Счета' })).toBeVisible()
+  await expect(right.getByRole('switch', { name: cascade })).toBeChecked()
+  await expect(dialog.getByRole('textbox', { name: key })).toHaveCount(0)
+  await right.getByRole('switch', { name: cascade }).click()
+  await left.getByRole('switch', { name: cascade }).click()
+  await right.getByRole('textbox', { name }).fill('Получатели')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await expect.poll(async () => (await middle.boundingBox())!.y < (await left.boundingBox())!.y).toBe(true)
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await apply.click()
+  await expect(save).toHaveCount(0)
+  await expect.poll(() => saves).toBe(2)
+  expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
+  expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
+  expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
+})
+
+test('currency fields open with an empty unit and save a selected default', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const currency = { key: 'currency', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true }],
+    composition: { component: 'currency', attributes: [
+      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
+      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
+    ] } }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, currency],
+    objects: [{ key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, fields: [] }],
+  } }))
+  await page.route('**/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: { fields: {} } }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить поле' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
+  await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
+  await page.getByRole('option', { name: /^Валюта/ }).click()
+  const unit = dialog.getByRole('combobox', { name: 'Валюта' })
+  await expect(unit).toHaveText('')
+  await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Сумма')
+  await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('amount')
+  await unit.click()
+  await page.getByRole('option', { name: /EUR/ }).click()
+  await dialog.getByRole('textbox', { name: 'Значение по умолчанию' }).fill('12,70')
+  const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [currency],
+    change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
+  expect(saved.fields.amount).toEqual({ type: 'currency',
+    settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
+  await page.getByRole('cell', { name: 'Сумма', exact: true }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Значение по умолчанию' })).toHaveValue('12.70')
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта' })).toHaveText('€')
 })

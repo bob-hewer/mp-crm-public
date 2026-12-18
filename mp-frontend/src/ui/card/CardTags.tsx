@@ -1,25 +1,83 @@
 import { Combobox } from '@base-ui/react/combobox'
-import { IconPlus } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { ContextMenu } from '@base-ui/react/context-menu'
+import { IconPencil, IconPlus } from '@tabler/icons-react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
-import { ComboboxEntry, ComboboxPopup, itemClasses } from '../ChoiceControls'
+import { CatalogColorMenu } from '../CatalogColorMenu'
+import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses, popup } from '../ChoiceControls'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { RelationCollection, type RelationRecord } from '../RelationControl'
 import { CatalogIcon } from '../CatalogIcon'
 import { Tag } from '../Tag'
+import { tagLabel, type CatalogOption } from '../catalog-model'
 import { defaultAppearance } from '../control-appearance'
+import { ControlPortalContext } from '../control-portal'
 import { useCardChoiceLabels } from './card-choice-messages'
 
-export type CardTag = { id: string; name: string; color?: string; icon?: string; active?: boolean }
+export type CardTag = { id: string; name: string; labels?: CatalogOption['labels']; color?: string; icon?: string; active?: boolean }
 type Choice = RelationRecord | { id: null; label: string }
-
-function record({ id, name }: CardTag): RelationRecord {
-  return { id, label: name, canOpen: true }
+type TagActions = {
+  onTagClick?: (id: string) => void
+  onTagEdit?: (id: string, patch: { name: string } | { color: string }) => void
 }
 
-export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false }: {
+// Match the catalog's Unicode simple case folding, including both lowercase sigmas.
+function tagMatcher(query: string, partial = false) {
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(partial ? literal : '^' + literal + '$', 'iu')
+  return (tag: CardTag) => [tag.name, tag.labels?.ru, tag.labels?.en].some(text => text && pattern.test(text.trim()))
+}
+
+function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, options, t }: TagActions & {
+  id: string; label: string; color?: string; dark: boolean; locale: InterfaceLocale; options: CardTag[]; t: ReturnType<typeof useCardChoiceLabels>
+}) {
+  const [edit, rename] = useState<{ original: string; value: string }>()
+  const name = edit?.value.trim()
+  const matches = useMemo(() => name ? tagMatcher(name) : undefined, [name])
+  const input = useRef<HTMLInputElement>(null)
+  const portal = useContext(ControlPortalContext)
+  const trigger = <button type="button" data-field-view="" className="truncate cursor-pointer before:absolute before:inset-0 before:rounded-full"
+    onClick={() => onTagClick?.(id)}>{label}</button>
+  if (!onTagEdit) return trigger
+  const duplicate = !!matches && options.some(tag => tag.id !== id && matches(tag))
+  const row = menuItemClasses() + ' outline-none'
+  return <ContextMenu.Root>
+    {edit ? <Hint pinned tone="danger" content={duplicate ? t('duplicateTag') : undefined} trigger={
+      <input ref={input} autoFocus data-field-view="" data-field-enter="" aria-label={t('tagName')} value={edit.value}
+        aria-invalid={duplicate || undefined} onChange={event => rename({ ...edit, value: event.currentTarget.value })}
+        className="field-sizing-content min-w-[1ch] max-w-full cursor-text bg-transparent p-0 text-inherit outline-none"
+        onFocus={event => event.currentTarget.select()}
+        onBlur={() => {
+          if (duplicate) return
+          rename(undefined)
+          // A catalog update in another tab must not turn an untouched name into a write.
+          if (name && name !== edit.original && name !== label) onTagEdit(id, { name })
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') rename(undefined)
+          else if (!duplicate) event.currentTarget.blur()
+        }} />
+    } /> : <ContextMenu.Trigger render={trigger} />}
+    <ContextMenu.Portal container={portal}>
+      <ContextMenu.Positioner className="z-30" collisionPadding={8}>
+        <ContextMenu.Popup data-field-view="" data-field-enter="" className={popup + ' outline-none'} finalFocus={() => input.current ?? true}>
+          <ContextMenu.Item className={row} onClick={() => rename({ original: label, value: label })}>
+            <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
+          </ContextMenu.Item>
+          <CatalogColorMenu dark={dark} label={t('tagColor')} locale={locale} value={color}
+            select={next => onTagEdit(id, { color: next })} />
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
+    </ContextMenu.Portal>
+  </ContextMenu.Root>
+}
+
+export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false, onTagClick, onTagEdit }: TagActions & {
   value: string[]
   onChange: (ids: string[]) => void
   options: CardTag[]
@@ -31,6 +89,9 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   compact?: boolean
 }) {
   const t = useCardChoiceLabels(locale)
+  function record({ id, name, labels }: CardTag): RelationRecord {
+    return { id, label: tagLabel({ label: name, labels }, locale), canOpen: true }
+  }
   const byId = new Map(options.map(tag => [tag.id, tag]))
   const records = options.filter(tag => tag.active !== false).map(record)
   // Keep historical keys when changing other tags, even while the catalog reloads.
@@ -41,6 +102,8 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     return name ? <CatalogIcon name={name} /> : undefined
   }
   const [input, setInput] = useState<string | null>(null)
+  const query = input?.trim() ?? ''
+  const search = useMemo(() => query ? { exact: tagMatcher(query), partial: tagMatcher(query, true) } : undefined, [query])
   const addButton = useRef<HTMLButtonElement>(null)
   const editor = useRef<HTMLInputElement>(null)
   const restoreFocus = useRef(false)
@@ -65,26 +128,34 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
         label={t('addTag')} className={compact ? 'w-control-sm!' : 'w-control-md!'} onClick={() => setInput('')} />
     } />
 
-    const name = input.trim()
-    const normalize = (text: string) => text.trim().toLocaleLowerCase(locale)
-    const query = normalize(name)
-    const exact = records.find(tag => normalize(tag.label) === query)
+    const match = search && options.find(search.exact)
+    const exact = match && records.find(tag => tag.id === match.id)
     const linked = exact && !candidates.includes(exact)
-    const unavailable = !exact && options.some(tag => normalize(tag.name) === query)
+    const unavailable = !!match && !exact
     // Enter links an exact match or creates the typed name. Partial matches
     // remain available by arrow key or click below the first option.
-    const choices: Choice[] = candidates.filter(tag => tag !== exact && normalize(tag.label).includes(query))
-    if (name && !exact && !unavailable && onCreate) choices.unshift({ id: null, label: name })
+    const choices: Choice[] = candidates.filter(tag => {
+      if (!search) return true
+      const option = byId.get(tag.id)
+      return tag !== exact && option && search.partial(option)
+    })
+    if (query && !exact && !unavailable && onCreate) choices.unshift({ id: null, label: query })
     if (exact && !linked) choices.unshift(exact)
 
-    function choose(choice: Choice | null) {
+    function choose(choice: Choice | null, details: Combobox.Root.ChangeEventDetails) {
       if (!choice) return
-      if (choice.id === null) {
-        // The preview owns local options. The workspace selects the key only
-        // after the shared catalog has accepted the name.
-        const created = onCreate?.(choice.label)
-        if (created) add(record(created))
-      } else add(choice)
+      if (choice.id !== null) {
+        // The collection owns the selection. Skip the combobox's single-value
+        // fill and close so the next tag can be picked in the same input.
+        details.cancel()
+        add(choice)
+        setInput('')
+        return
+      }
+      // The preview owns local options. The workspace selects the key only
+      // after the shared catalog has accepted the name.
+      const created = onCreate?.(choice.label)
+      if (created) add(record(created))
       close(true)
     }
 
@@ -125,6 +196,8 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
 
   const pills = {
     label: t('tags'), appearance, presentation: 'pills' as const, compact,
+    renderMemberLabel: onTagClick || onTagEdit ? (id: string, label: string) =>
+      <TagLabel id={id} label={label} color={accent(id)} t={t} options={options} locale={locale} dark={dark} onTagClick={onTagClick} onTagEdit={onTagEdit} /> : undefined,
     removeLabel: (name: string) => t('removeTag', { name }),
     renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => (
       // The card reserves the editor slot across wraps. On one line the

@@ -33,11 +33,14 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 			return err
 		}
 		// Revoked access must also hide references from preferences.
-		visible := viewIDs(list.Items)
+		visible := viewChoices(list.Items)
 		if !visible[prefs.DefaultID] {
 			prefs.DefaultID = ""
 		}
-		prefs.Favorites = slices.DeleteFunc(prefs.Favorites, func(id string) bool { return !visible[id] })
+		prefs.Favorites = slices.DeleteFunc(prefs.Favorites, func(id string) bool {
+			_, ok := visible[id]
+			return !ok
+		})
 		list.Preferences = prefs
 		return nil
 	})
@@ -47,10 +50,11 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 	return list, nil
 }
 
-func viewIDs(items []records.SavedView) map[string]bool {
+// Every visible definition is eligible for favorites. Only tabs can be a default.
+func viewChoices(items []records.SavedView) map[string]bool {
 	ids := make(map[string]bool, len(items))
 	for _, item := range items {
-		ids[item.ID] = true
+		ids[item.ID] = !item.SmartFilter
 	}
 	return ids
 }
@@ -61,7 +65,7 @@ func (t *recordTx) canEditSharedView(object string, spec records.ViewSpec) bool 
 	if t.decisions[object].Admin {
 		return true
 	}
-	if len(spec.Filter) == 0 || len(spec.Sort) != 0 || len(spec.Columns) != 0 {
+	if !spec.FilterOnly() {
 		return false
 	}
 	_, human := humanPrincipal(t.actor)
@@ -96,7 +100,24 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 	if err != nil {
 		return nil, err
 	}
-	return t.visibleViews(object, items)
+	items, err = t.visibleViews(object, items)
+	if err != nil || t.actor.KeyID == "" {
+		return items, err
+	}
+	visible := items[:0]
+	for _, view := range items {
+		view.Filter, err = t.viewTagFilter(object, view.Filter, true)
+		if errors.Is(err, records.ErrInvalid) {
+			// A deleted tag has no public name. Hide the whole stale view
+			// instead of weakening a predicate or disclosing the stored key.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		visible = append(visible, view)
+	}
+	return visible, nil
 }
 
 func (r *RecordRepository) CreateView(ctx context.Context, p iam.Principal, object string, spec records.ViewSpec) (records.SavedView, error) {
@@ -110,15 +131,24 @@ func (r *RecordRepository) ReplaceView(ctx context.Context, p iam.Principal, obj
 	return r.saveView(ctx, p, object, id, version, spec)
 }
 
+func encodeViewSpec(spec records.ViewSpec) ([]byte, error) {
+	data, err := json.Marshal(spec)
+	if err != nil || len(data) > 65536 {
+		return nil, records.ErrInvalid
+	}
+	return data, nil
+}
+
 // Scope and ownership are immutable. Creating a shared copy is a separate
 // operation, so editing another administrator's view cannot privatize it.
 func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object, id string, version int64, spec records.ViewSpec) (records.SavedView, error) {
-	view := records.SavedView{ID: id, Version: version, ViewSpec: spec, Editable: true}
-	data, err := json.Marshal(spec)
-	if err != nil || len(data) > 65536 {
-		return records.SavedView{}, records.ErrInvalid
+	input, err := encodeViewSpec(spec)
+	if err != nil {
+		return records.SavedView{}, err
 	}
+	var view records.SavedView
 	err = r.runMutation(ctx, p, object, func(t *recordTx) error {
+		view = records.SavedView{ID: id, Version: version, ViewSpec: spec, Editable: true}
 		write, err := t.readWithWriteScope(object)
 		if err != nil {
 			return err
@@ -127,11 +157,11 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 			return records.ErrForbidden
 		}
 		if id != "" {
-			shared, err := t.lockView(object, id, version)
+			kind, err := t.lockView(object, id, version)
 			if err != nil {
 				return err
 			}
-			if shared != (spec.Scope == records.SharedView) {
+			if kind.shared != (spec.Scope == records.SharedView) || kind.smartFilter != spec.SmartFilter {
 				return records.ErrInvalid
 			}
 		}
@@ -141,6 +171,23 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		}
 		if len(valid) == 0 {
 			return records.ErrInvalid
+		}
+		data := input
+		if t.actor.KeyID != "" && len(spec.Filter) > 0 {
+			stored := spec
+			stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
+			if err != nil {
+				return err
+			}
+			data, err = encodeViewSpec(stored)
+			if err != nil {
+				return err
+			}
+			// Echo the canonical label even when the input used a translation.
+			view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
+			if err != nil {
+				return err
+			}
 		}
 		if id != "" {
 			return t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version)
@@ -183,11 +230,11 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 		if err := t.allow(object, "read"); err != nil {
 			return err
 		}
-		shared, err := t.lockView(object, id, version)
+		kind, err := t.lockView(object, id, version)
 		if err != nil {
 			return err
 		}
-		if shared {
+		if kind.shared {
 			return records.ErrForbidden
 		}
 		source, err := t.listViews(object, true, []string{id})
@@ -221,28 +268,34 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 	})
 }
 
-func (t *recordTx) lockView(object, id string, version int64) (bool, error) {
-	var shared bool
+type viewKind struct {
+	shared, smartFilter bool
+}
+
+func (t *recordTx) lockView(object, id string, version int64) (viewKind, error) {
+	var kind viewKind
 	var current int64
-	err := t.QueryRow(t.ctx, "SELECT owner_id IS NULL,version FROM "+savedViews+" WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE", object, id, t.actor.SubjectID).Scan(&shared, &current)
+	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false)
+ FROM `+savedViews+` WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE`,
+		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter)
 	if err != nil {
-		return false, err
+		return viewKind{}, err
 	}
-	if shared && !t.decisions[object].Admin {
+	if kind.shared && !t.decisions[object].Admin {
 		// Check the locked definition too. A replacement could otherwise
 		// remove columns or overwrite a filter hidden by field or row ACLs.
 		items, err := t.listViews(object, true, []string{id})
 		if err != nil {
-			return false, err
+			return viewKind{}, err
 		}
 		if len(items) != 1 || !items[0].Editable {
-			return false, records.ErrForbidden
+			return viewKind{}, records.ErrForbidden
 		}
 	}
 	if version != current {
-		return false, records.ErrVersionConflict
+		return viewKind{}, records.ErrVersionConflict
 	}
-	return shared, nil
+	return kind, nil
 }
 
 func (r *RecordRepository) DeleteView(ctx context.Context, p iam.Principal, object, id string, version int64) error {
@@ -293,12 +346,12 @@ func (r *RecordRepository) SetViewPreferences(ctx context.Context, p iam.Princip
 			if err != nil {
 				return err
 			}
-			visible := viewIDs(items)
+			visible := viewChoices(items)
 			if prefs.DefaultID != "" && !visible[prefs.DefaultID] {
 				return records.ErrInvalid
 			}
 			for _, id := range prefs.Favorites {
-				if !visible[id] {
+				if _, ok := visible[id]; !ok {
 					return records.ErrInvalid
 				}
 			}

@@ -26,7 +26,7 @@ export const recordRow = recordImages.extend({
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({
     visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),
-    optionKeys: z.array(z.string()).optional(),
+    optionKeys: z.array(z.string()).optional(), requiresOutcome: z.boolean().optional(),
   })).optional(),
   relationAccess: z.record(z.string(), recordImages.extend({ canOpen: z.boolean() })).optional(),
 })
@@ -81,14 +81,23 @@ export function recordNeedsReload(reason: unknown) {
 
 type ImageOptions = { includeAvatar?: boolean; includeCover?: boolean }
 
+export type TaskPlacement = {
+  listId?: string | null
+  parentTaskId?: string | null
+  taskTypeId?: string | null
+  taskContext?: { object: string; id: string }
+}
+
 type PageQuery = ImageOptions & {
+  filter?: object
+  id?: string
   fields?: readonly string[]
   relatedFields?: readonly string[]
   limit?: number
   cursor?: string
   search?: string
   includeTotal?: boolean
-  source?: { object: string; id: string; draftRevision?: number }
+  source?: { object: string; id: string; draftRevision?: number; taskPlacement?: TaskPlacement }
   candidateField?: string
 }
 
@@ -99,6 +108,7 @@ export const page = z.object({
 })
 const results = z.object({
   items: z.array(z.object({ object: record.shape.object, row: recordRow })),
+  nextCursor: z.string().optional(),
 })
 
 type RequestOptions =
@@ -178,6 +188,17 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
   return { ...result, items: result.items.map(row => ({ ...row, object })) }
 }
 
+// Fetch the editor's projection through the regular permission-aware query.
+// Never fall back to a full record or accept another row on a stale selection.
+export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal) {
+  if (!fields.length) throw new RecordRequestError(403)
+  const { items } = await queryRecords(object, {
+    id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false,
+  }, csrfToken, signal)
+  if (items.length !== 1 || items[0].id !== id) throw new RecordRequestError(404)
+  return items[0]
+}
+
 const offsetPage = z.object({
   nextOffset: z.int().positive().optional(),
   total: z.int().nonnegative().optional(),
@@ -208,18 +229,27 @@ export async function queryAttachmentTree(root: CardSource, query: AttachmentQue
 
 export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
   const id = record.shape.id.parse(root.id)
-  const scope = root.object === 'Task' ? { scope: 'children', id } : { scope: 'context', object: record.shape.object.parse(root.object), id }
+  const scope = root.object === 'Task' ? { scope: 'subtree', id } : { scope: 'card', object: record.shape.object.parse(root.object), id }
   const response = await request('tasks/query', {
     method: 'POST', body: { ...scope, ...query }, csrfToken: root.csrfToken,
   }, signal)
   return taskPage.parse(response)
 }
 
+type SearchQuery = ImageOptions & { limit?: number } & (
+  | { search: string; tag?: never; cursor?: never }
+  | { tag: string; cursor?: string; search?: never }
+)
+
+export async function searchRecordPage(query: SearchQuery, csrfToken: string, signal?: AbortSignal) {
+  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
+  return { ...result, items: result.items.map(({ object, row }) => ({ ...row, object })) }
+}
+
 export async function searchRecords(
   query: ImageOptions & { search: string; limit?: number }, csrfToken: string, signal?: AbortSignal,
 ) {
-  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
-  return result.items.map(({ object, row }) => ({ ...row, object }))
+  return (await searchRecordPage(query, csrfToken, signal)).items
 }
 
 const memberChange = z.object({ object: record.shape.object, id: record.shape.id, add: z.boolean() })

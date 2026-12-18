@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
     "titleField": "name"
   },
@@ -9,6 +9,18 @@
       "type": "short_text",
       "settings": {
         "required": true
+      }
+    },
+    "list": {
+      "type": "relation",
+      "settings": {
+        "editability": "read_only_after_create"
+      }
+    },
+    "crmObject": {
+      "type": "short_text",
+      "settings": {
+        "editability": "read_only_after_create"
       }
     },
     "wipLimit": {
@@ -26,6 +38,12 @@
     }
   },
   "relations": {
+    "list": {
+      "targets": [
+        "TaskList"
+      ],
+      "cascadeDelete": true
+    },
     "resources": {
       "targets": [
         "PlanningResource"

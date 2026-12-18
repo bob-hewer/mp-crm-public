@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { IconGripVertical, IconStarFilled } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { GridLayout, noCompactor, useContainerWidth } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import { z } from 'zod'
@@ -13,9 +13,12 @@ import { MoreButton } from '../ui/MoreButton'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
 import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSettings'
 import { DashboardWidget } from './DashboardWidget'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
+import { VisibleColumns } from './RecordListDialogs'
+import { titleKey } from './board-model'
 import {
   dashboard, resolveDashboard, setWidget, updateGeometry,
   type DashboardDocument, type Widget,
@@ -23,7 +26,7 @@ import {
 import type { WorkspaceSnapshot } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { schemaQuery, useSubject } from './runtime'
-import type { CatalogItem } from './schema'
+import { displayKeys, listFields, type CatalogItem, type Schema } from './schema'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = {
@@ -41,11 +44,16 @@ export function Dashboard(props: Props) {
   const [savedTab, rememberTab] = useWorkspaceState('dashboard.tab', z.string(), '')
   const [editor, edit] = useState<Editor>()
   const [dialog, show] = useState<Dialog>()
-  const { containerRef, width, mounted } = useContainerWidth()
+  const { containerRef, width, mounted, measureWidth } = useContainerWidth({ measureBeforeMount: true })
   useDraftGuard(!!editor || save.isPending)
   const data = read.data
+  // Preferences can arrive after the initial mount. Measure before the first
+  // paint so the grid never animates from its fallback width.
+  useLayoutEffect(() => {
+    if (data && !mounted) measureWidth()
+  }, [data, mounted, measureWidth])
   const close = () => show(undefined)
-  if (!data) return read.isPending ? <p role="status">{t('loading')}</p> : <>
+  if (!data) return read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
     <Alert dark={dark} tone="error" title={problem(read.error)} />
     <ButtonControl label={t('retry')} appearance={input} onClick={() => void read.refetch()} />
   </>
@@ -101,11 +109,25 @@ export function Dashboard(props: Props) {
   const { tabs, startTab } = value
   const tab = tabs.find(item => item.id === picked) ?? tabs.find(item => item.id === startTab)!
   const { widgets } = tab
-  const update = (patch: Partial<DashboardDocument>) => {
-    if (editor && !pending) edit({ ...editor, value: { ...editor.value, ...patch } })
+  const update = (patch: Partial<DashboardDocument>, draft = editor) => {
+    if (draft && !pending) edit({ ...draft, value: { ...draft.value, ...patch } })
   }
-  const replace = (next: Widget[]) => {
-    if (next !== widgets) update({ tabs: tabs.map(item => item === tab ? { ...tab, widgets: next } : item) })
+  const replace = (next: Widget[], draft = editor) => {
+    if (next !== widgets) update({ tabs: tabs.map(item => item === tab ? { ...tab, widgets: next } : item) }, draft)
+  }
+  const columnOptions = (widget: Widget, schema?: Schema) => {
+    if (!schema || (widget.kind !== 'table' && widget.kind !== 'list')) return []
+    const available = listFields(schema)
+    if (!available.length) return []
+    const title = titleKey(schema)
+    const fields = widget.fields?.length ? displayKeys(schema, widget.fields) : title ? [title] : []
+    const content = <VisibleColumns dark={dark} schema={schema} available={available} fields={fields} disabled={pending}
+      change={fields => {
+        // A quick change outside the editor must never change the shared layout.
+        const draft: Editor = editor ?? { layer: 'personal', base: data, value, picked: tab.id }
+        replace(setWidget(widgets, { ...widget, fields }), draft)
+      }} />
+    return [{ id: 'fields', content }]
   }
   const moveTab = (id: string, index: number) => {
     const from = tabs.findIndex(item => item.id === id)
@@ -141,16 +163,18 @@ export function Dashboard(props: Props) {
     // the full-width drag handle, even when the heading is visually hidden.
     const sideMenu = widget.hideTitle && !editing
     return <div key={widget.id} className={`flex min-h-0 min-w-0 overflow-hidden rounded-lg border border-divider bg-surface ${sideMenu ? 'flex-row-reverse' : 'flex-col'}`}>
-      <header className={sideMenu ? 'flex shrink-0 items-start pe-1 pt-1' : 'flex shrink-0 items-center gap-1 px-2 py-1'}>
-        <h2 className={editing && !compact ? 'dashboard-grip flex min-w-0 flex-1 cursor-move items-center gap-1 font-semibold' : 'min-w-0 flex-1 font-semibold'}>
-          {editing && !compact && <IconGripVertical aria-hidden className="size-icon-sm shrink-0" />}
-          <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
-        </h2>
-        <ActionMenu label={label} appearance={action} items={options} trigger={<MoreButton aria-label={label} />} />
-      </header>
-      <Source {...props} widget={widget} />
+      <Source {...props} widget={widget} header={schema =>
+        <header className={sideMenu ? 'flex shrink-0 items-start pe-1 pt-1' : 'flex shrink-0 items-center gap-1 px-2 py-1'}>
+          <h2 className={editing && !compact ? 'dashboard-grip flex min-w-0 flex-1 cursor-move items-center gap-1 font-semibold' : 'min-w-0 flex-1 font-semibold'}>
+            {editing && !compact && <IconGripVertical aria-hidden className="size-icon-sm shrink-0" />}
+            <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
+          </h2>
+          <ActionMenu label={label} appearance={action} items={[...columnOptions(widget, schema), ...options]}
+            trigger={<MoreButton aria-label={label} />} />
+        </header>} />
     </div>
   }
+  const expanded = dialog?.kind === 'expand' ? widgets.find(widget => widget.id === dialog.widget.id) : undefined
   const headers = <ViewTabList label={d('title')} reveal={tab.id} data-shell="views"
     add={editing ? { label: d('addTab'), disabled: tabs.length >= 50, onClick: () => show({ kind: 'addTab' }) } : undefined}>
     {tabs.map((item, index) => {
@@ -162,7 +186,7 @@ export function Dashboard(props: Props) {
   </ViewTabList>
   return <Tabs.Root value={tab.id} onValueChange={key => pick(String(key))} className="@container flex min-h-0 flex-1 flex-col">
     {editing ? <SortableViewTabs moveTab={moveTab}>{headers}</SortableViewTabs> : headers}
-    {editor && <div className="flex flex-wrap items-center justify-end gap-2 px-(--shell-gutter) py-1">
+    {editor && <div className="flex flex-wrap items-center justify-end gap-2 shell-inset-x py-1">
       <span className="me-auto text-sm text-muted">{editor.layer === 'workspace' && personal !== undefined ?
         d('personalHint') : d(editor.layer === 'workspace' ? 'shared' : 'personal')}</span>
       <ButtonControl appearance={input} label={t('cancel')} disabled={pending} onClick={() => { edit(undefined); save.reset() }} />
@@ -171,7 +195,7 @@ export function Dashboard(props: Props) {
     </div>}
     {error}
     <DatasetSubscriptions csrfToken={csrfToken} mode="periodic">
-      <section className="min-h-0 flex-1 overflow-auto shell-inset">
+      <section className="min-h-0 flex-1 overflow-auto shell-inset shell-inset-top">
         <div ref={containerRef}>
           {!widgets.length ? <>
             <p className="p-6 text-center text-muted">{d('empty')}</p>
@@ -189,13 +213,18 @@ export function Dashboard(props: Props) {
             </GridLayout>)}
         </div>
       </section>
-      {dialog?.kind === 'expand' && <Modal open onClose={close} title={dialog.widget.title}>
+      {expanded && <Modal open onClose={close} title={expanded.title}>
         <div className="flex h-[92dvh] w-[94dvw] flex-col">
-          <header className="flex items-center justify-between p-2">
-            <h2 className="font-semibold"><span className={dialog.widget.hideTitle ? 'sr-only' : undefined}>{dialog.widget.title}</span></h2>
-            <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
-          </header>
-          <Source {...props} widget={dialog.widget} />
+          <Source {...props} widget={expanded} header={schema => {
+            const options = columnOptions(expanded, schema)
+            const label = t('more') + ' · ' + expanded.title
+            return <header className="flex items-center gap-1 p-2">
+              <h2 className="flex-1 font-semibold"><span className={expanded.hideTitle ? 'sr-only' : undefined}>{expanded.title}</span></h2>
+              {options.length > 0 && <ActionMenu label={label} appearance={action} items={options}
+                trigger={<MoreButton aria-label={label} />} />}
+              <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
+            </header>
+          }} />
         </div>
       </Modal>}
     </DatasetSubscriptions>
@@ -230,17 +259,23 @@ export function Dashboard(props: Props) {
   </Tabs.Root>
 }
 
-function Source({ items, dark, csrfToken, widget, open }: Props & { widget: Widget }) {
+function Source({ items, dark, csrfToken, widget, open, header }: Props & {
+  widget: Widget
+  header: (schema?: Schema) => ReactNode
+}) {
   const { t, i18n, input, problem } = useDashboardLabels(dark)
   const allowed = items.some(item => item.object === widget.object && item.actions.includes('read'))
   const result = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), enabled: allowed })
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
-    {!allowed ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
-      result.isError ? <>
-        <Alert dark={dark} tone="warning" title={problem(result.error)} />
-        <ButtonControl appearance={input} label={t('retry')} onClick={() => void result.refetch()} />
-      </> : !result.data ? <p role="status">{t('loading')}</p> :
-      <DashboardWidget dark={dark} csrfToken={csrfToken} schema={result.data} widget={widget}
-        criteria={{ filter: widget.filter, search: widget.search }} open={id => open(widget.object, id)} />}
-  </div>
+  return <>
+    {header(allowed && result.isSuccess ? result.data : undefined)}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
+      {!allowed ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
+        result.isError ? <>
+          <Alert dark={dark} tone="warning" title={problem(result.error)} />
+          <ButtonControl appearance={input} label={t('retry')} onClick={() => void result.refetch()} />
+        </> : !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+        <DashboardWidget dark={dark} csrfToken={csrfToken} schema={result.data} widget={widget}
+          criteria={{ filter: widget.filter, search: widget.search }} open={id => open(widget.object, id)} />}
+    </div>
+  </>
 }

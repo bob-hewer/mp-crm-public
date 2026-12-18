@@ -91,6 +91,110 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 	return f
 }
 
+func TestTaskFieldScopeManager(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	actor := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, _ string, _ access.Principal, _ ...metadata.RetypeConfirmation) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	task := func(view metadata.ManagerView) metadata.ManagerObjectView {
+		t.Helper()
+		for _, object := range view.Objects {
+			if object.Key == "Task" {
+				return object
+			}
+		}
+		t.Fatal("missing Task")
+		return metadata.ManagerObjectView{}
+	}
+	view, err := f.service.View(ctx)
+	if err != nil || string(task(view).OverrideSource) != "{}" || !task(view).AddFields || !task(view).AddRelations || task(view).Instance {
+		t.Fatal("initial factory manager", task(view), err)
+	}
+	for _, invalid := range []string{
+		`{"settings":{"taskFieldScopes":{"status":"all"}}}`,
+		`{"settings":{"taskFieldScopes":{"missing":"inbox"}}}`,
+		`{"fields":{"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"board:not-a-uuid"}}}`,
+		`{"fields":{"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"hidden"}}}`,
+		`{"fields":{"note":{"type":"short_text","settings":{"required":true}}},"settings":{"taskFieldScopes":{"note":"inbox"}}}`,
+		`{"fields":{"note":{"type":"short_text","settings":{"rules":{"required":[{"field":"name","op":"eq","value":"Test"}]}}},"settings":{"taskFieldScopes":{"note":"inbox"}}}`,
+	} {
+		if _, err := f.service.PreviewObjects(ctx, f.base, map[string]json.RawMessage{"Task": json.RawMessage(invalid)}); err == nil {
+			t.Fatal("accepted invalid task scope", invalid)
+		}
+	}
+	doc := json.RawMessage(`{"fields":{"name":{"type":"integer"},"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"inbox"}}}`)
+	revision, err := f.service.SubmitAs(ctx, actor, f.base, map[string]json.RawMessage{"Task": doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = f.service.View(ctx)
+	if err != nil || revision != view.Revision {
+		t.Fatal(view.Revision, err)
+	}
+	item := task(view)
+	if len(item.Properties) != 1 || item.Properties[0].Path != "/settings/taskFieldScopes" ||
+		!item.Properties[0].Editable || string(item.Properties[0].Value) != `{"note":"inbox"}` {
+		t.Fatal("unexpected object settings", item.Properties)
+	}
+	if !bytes.Contains(item.OverrideSource, []byte(`"note"`)) || bytes.Contains(item.OverrideSource, []byte(`"name"`)) {
+		t.Fatal("expected only local source", string(item.OverrideSource))
+	}
+	c := f.service.Snapshot()
+	if c.FieldAccess("Task", "name").Open || !c.FieldAccess("Task", "note").Open ||
+		c.Definitions().Objects["Task"].Fields["name"].Type != "short_text" || !c.ObjectUse("Task").ServiceOnly {
+		t.Fatal("factory protection changed")
+	}
+	replacement := bytes.Replace(item.OverrideSource, []byte(`"inbox"`), []byte(`"all"`), 1)
+	next, err := f.service.PreviewObjects(ctx, revision, map[string]json.RawMessage{"Task": replacement})
+	if err != nil || next.TaskFieldScopes()["note"] != "all" || next.Definitions().Objects["Task"].Fields["note"].Type != "short_text" || next.HasSameAdminSettings(c) {
+		t.Fatal("replacement lost a custom field or bypassed scope protection", err)
+	}
+	view.RestrictAdminSettings()
+	if restricted := task(view); restricted.OverrideSource != nil || restricted.Properties[0].Editable || restricted.Properties[0].Value != nil {
+		t.Fatal("private task scope leaked to delegated manager")
+	}
+}
+
+func TestManagerReservesNewDescriptionForRichText(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	user := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, _ string, _ access.Principal, _ ...metadata.RetypeConfirmation) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	legacy := json.RawMessage(`{"fields":{"description":{"type":"long_text"}}}`)
+	for _, object := range []string{"Lead", "NewObject"} {
+		docs := map[string]json.RawMessage{object: legacy}
+		_, err := f.service.SubmitAs(ctx, user, f.base, docs)
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if !errors.Is(err, metadata.ErrInvalidChange) || !ok || issue.Object != object || issue.Code != "reserved_name" || issue.Path != "/fields/description/type" || f.accepted != f.base {
+			t.Fatalf("%s: expected a rejected new description, got %+v (%v)", object, issue, err)
+		}
+		if _, err := f.service.PreviewObjects(ctx, f.base, docs); !errors.Is(err, metadata.ErrInvalidChange) {
+			t.Errorf("%s: preview accepted a reserved key: %v", object, err)
+		}
+	}
+	// Install a pre-existing text field outside browser authoring.
+	f.db.Apply = func(_ context.Context, next *metadata.Catalog, _ bool, _ string) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	base, err := f.service.Submit(ctx, f.base, map[string]json.RawMessage{"Lead": legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.SubmitAs(ctx, user, base, map[string]json.RawMessage{
+		"Lead":      json.RawMessage(`{"fields":{"description":{"type":"long_text","settings":{"label":"Notes"}}}}`),
+		"NewObject": json.RawMessage(`{"fields":{"description":{"type":"rich_text"}}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSubmitCatalogAsUsesIndependentVersionedSource(t *testing.T) {
 	f := newSubmitRecoveryFixture(t)
 	ctx := t.Context()

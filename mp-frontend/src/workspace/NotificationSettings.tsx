@@ -6,6 +6,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { SwitchControl } from '../ui/ValueControls'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { usePersonalLabels } from './Personal'
 import { categories } from './personal-data'
 import { PreferencesContext, type NotificationPreferences } from './preferences'
@@ -70,7 +71,7 @@ function Device({ dark, csrfToken }: Pick<Props, 'dark' | 'csrfToken'>) {
     onSettled: async () => { await client.invalidateQueries({ queryKey }) },
   })
   if (!supported()) return <Alert dark={dark} tone="info" title={t('unsupported')} />
-  if (result.isPending) return <p role="status">{t('loading')}</p>
+  if (result.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   const error = result.error ?? action.error
   const denied = Notification.permission === 'denied' || error instanceof PermissionDenied
   const issue = error instanceof RecordRequestError && error.code === 'push_conflict' ? t('conflict') :

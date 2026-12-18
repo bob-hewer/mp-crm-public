@@ -132,7 +132,7 @@ func (c *Catalog) allowsObjectModule(object string, actor access.Membership) boo
 	switch object {
 	case "User", "Role", "Group":
 		return true
-	case "Task", "TaskFolder", "TaskList", "TaskBoard", "TaskType",
+	case "Task", "TaskFolder", "TaskList", "TaskBoard", "TaskType", "TaskStage",
 		"PlanningResource", "ResourceSection", "ResourceWorkingHours", "Booking", "Occupancy":
 		module = "tasks"
 	}

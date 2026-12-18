@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Compile with the ordinary query policy, but never execute the selection.
@@ -68,6 +70,70 @@ func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 	var refs []records.Ref
 	v.collectLinks(root, &refs)
 	return refs, nil
+}
+
+// Only called on a checked view. Edit the original structured filter so that
+// formulas, parameters and number literals survive without AST expansion.
+func (t *recordTx) viewTagFilter(object string, filter json.RawMessage, toNames bool) (json.RawMessage, error) {
+	if len(filter) == 0 {
+		return filter, nil
+	}
+	root, err := jsonutil.ParseObject(filter)
+	if err != nil {
+		return nil, records.ErrInvalid
+	}
+	changed := false
+	var visit func(map[string]any) error
+	visit = func(node map[string]any) error {
+		args, _ := node["args"].([]any)
+		for _, raw := range args {
+			child, _ := raw.(map[string]any)
+			if err := visit(child); err != nil {
+				return err
+			}
+		}
+		value, literal := node["value"].(string)
+		if !literal || node["op"] != "contains" && node["op"] != "notContains" {
+			return nil
+		}
+		field, _ := node["field"].(string)
+		path, err := expressions.ResolveCollection(t.cat, object, field)
+		if err != nil || path.Attribute.Field != t.cat.TagField(path.Object) {
+			return nil
+		}
+		catalog, err := t.tagCatalog()
+		if err != nil {
+			return err
+		}
+		changed = true
+		if toNames {
+			for _, item := range catalog.Items {
+				if item.Key == value {
+					node["value"] = item.Label
+					return nil
+				}
+			}
+		} else if item, ok := catalog.FindLabel(value); ok {
+			node["value"] = item.Key
+			return nil
+		}
+		return records.ErrInvalid
+	}
+	if err := visit(root); err != nil {
+		return nil, err
+	}
+	if !changed {
+		return filter, nil
+	}
+	data, err := json.Marshal(root)
+	if err != nil {
+		return nil, err
+	}
+	// A translated filter must still fit the limits of a query.
+	if _, err := expressions.Parse(data, ""); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // The predicate alone can safely test an unknown UUID. Publishing it as a

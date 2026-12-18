@@ -117,7 +117,13 @@ func (c Calendar) Start(loc *time.Location) time.Time {
 	return startOfDay(c.From, loc)
 }
 
-func (c Calendar) PageQuery(i int, loc *time.Location, allDay bool) (records.Query, error) {
+// A date-only object schedule stores the last occupied day. Other field
+// pairs retain the calendar's ordinary exclusive end.
+func (s Source) inclusiveDateEnd(cat *metadata.Catalog) bool {
+	return cat.ScheduleRole(s.Object, s.StartField) == "start" && cat.ScheduleRole(s.Object, s.EndField) == "end"
+}
+
+func (c Calendar) PageQuery(i int, loc *time.Location, allDay bool, cat *metadata.Catalog) (records.Query, error) {
 	s := c.Sources[i]
 	from, to := c.From, c.To
 	if !allDay {
@@ -142,12 +148,16 @@ func (c Calendar) PageQuery(i int, loc *time.Location, allDay bool) (records.Que
 	}
 	lower := map[string]any{"field": s.StartField, "op": "gte", "value": from}
 	if s.EndField != "" {
+		endOp := "gt"
+		if allDay && s.inclusiveDateEnd(cat) {
+			endOp = "gte"
+		}
 		lower = map[string]any{"op": "or", "args": []any{
 			// A generic record patch can precede this mapping. An empty
 			// or inverted interval cannot overlap the requested range.
 			map[string]any{"op": "and", "args": []any{
-				map[string]any{"field": s.EndField, "op": "gt", "value": from},
-				map[string]any{"field": s.EndField, "op": "gt", "value": map[string]any{"field": s.StartField}},
+				map[string]any{"field": s.EndField, "op": endOp, "value": from},
+				map[string]any{"field": s.EndField, "op": endOp, "value": map[string]any{"field": s.StartField}},
 			}},
 			map[string]any{"op": "and", "args": []any{map[string]any{"field": s.EndField, "op": "isNull"}, lower}},
 		}}

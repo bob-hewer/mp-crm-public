@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"math"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
@@ -10,29 +11,87 @@ import (
 )
 
 type Query struct {
-	Scope        string `json:"scope"`
-	Object       string `json:"object,omitempty"`
-	ID           string `json:"id,omitempty"`
-	Limit        int    `json:"limit,omitempty"`
-	Offset       int    `json:"offset,omitempty"`
-	IncludeTotal bool   `json:"includeTotal,omitempty"`
+	Fields        []string `json:"fields,omitempty"`
+	RelatedFields []string `json:"relatedFields,omitempty"`
+	Scope         string   `json:"scope"`
+	Object        string   `json:"object,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	BoardID       string   `json:"boardId,omitempty"`
+	TimeZone      string   `json:"timeZone,omitempty"`
+	WeekStart     string   `json:"weekStart,omitempty"`
+	From          string   `json:"from,omitempty"`
+	To            string   `json:"to,omitempty"`
+	Limit         int      `json:"limit,omitempty"`
+	Offset        int      `json:"offset,omitempty"`
+	IncludeTotal  bool     `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {
-	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords {
+	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
+		len(q.Fields) > 1000 || !records.ValidRelatedFields(q.RelatedFields) {
+		return false
+	}
+	if q.BoardID != "" && (q.Scope == "board" || q.BoardID != "none" && !records.ValidID(q.BoardID)) {
+		return false
+	}
+	if _, _, err := q.Window(time.Time{}); err != nil {
 		return false
 	}
 	switch q.Scope {
-	case "inbox", "all", "digest":
+	case "inbox", "all", "digest", "mine", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
-	case "list", "children", "board":
+	case "list", "children", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
 	case "crm":
 		return q.ID == "" && metadata.ValidObjectKey(q.Object)
-	case "context":
+	case "context", "card", "root":
 		return records.ValidID(q.ID) && metadata.ValidObjectKey(q.Object)
 	}
 	return false
+}
+
+// Window returns the half-open schedule range. Civil days follow the caller's
+// time zone, including weeks with a daylight-saving transition.
+func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
+	var zero time.Time
+	if q.Scope != "today" && q.Scope != "week" {
+		if q.TimeZone != "" || q.WeekStart != "" {
+			return zero, zero, records.ErrInvalid
+		}
+		if q.From == "" && q.To == "" {
+			return zero, zero, nil
+		}
+		from, err := time.Parse(time.RFC3339, q.From)
+		to, endErr := time.Parse(time.RFC3339, q.To)
+		if err != nil || endErr != nil || !from.Before(to) {
+			return zero, zero, records.ErrInvalid
+		}
+		return from, to, nil
+	}
+	if q.From != "" || q.To != "" || q.TimeZone == "Local" || len(q.TimeZone) > 128 || q.Scope == "today" && q.WeekStart != "" {
+		return zero, zero, records.ErrInvalid
+	}
+	zone, err := time.LoadLocation(q.TimeZone)
+	if err != nil {
+		return zero, zero, records.ErrInvalid
+	}
+	local := now.In(zone)
+	days, offset := 1, 0
+	if q.Scope == "week" {
+		days = 7
+		switch q.WeekStart {
+		case "", "monday":
+			offset = (int(local.Weekday()) + 6) % 7
+		case "sunday":
+			offset = int(local.Weekday())
+		case "today":
+		default:
+			return zero, zero, records.ErrInvalid
+		}
+	}
+	year, month, day := local.Date()
+	start := time.Date(year, month, day-offset, 0, 0, 0, 0, zone)
+	return start, time.Date(year, month, day-offset+days, 0, 0, 0, 0, zone), nil
 }
 
 type Edit struct {
@@ -78,8 +137,10 @@ type Context struct {
 }
 
 type ContextPage struct {
+	Multiple   bool              `json:"multiple,omitempty"`
 	Items      []Context         `json:"items"`
 	NextOffset *int              `json:"nextOffset,omitempty"`
 	CanAttach  bool              `json:"canAttach,omitempty"`
+	Scope      string            `json:"scope,omitempty"`
 	Templates  map[string]string `json:"templates,omitempty"`
 }

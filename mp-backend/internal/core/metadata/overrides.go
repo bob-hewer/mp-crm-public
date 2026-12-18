@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/utils/jsonutil"
 )
 
@@ -82,6 +83,15 @@ func filterObjectDocument(base, patch document, d Definitions, object string, ad
 				return nil, nil, err
 			}
 			changes = difference(prior, merged, false)
+		}
+		// This constructor-only property must survive reload of an instance
+		// scalar. Manager requests are checked before reaching the loader.
+		if settings, ok := changes["settings"].(document); ok && settings["hidden"] == true && initial == nil {
+			submitted, _ := fld["settings"].(document)
+			service, _ := submitted["workflowService"].(document)
+			if _, explicit := service["publishExternal"].(bool); explicit {
+				settings["workflowService"] = service
+			}
 		}
 		delete(fields, name)
 		delete(relations, name)
@@ -176,6 +186,9 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 	for _, k := range slices.Sorted(maps.Keys(submitted.Settings)) {
 		raw := submitted.Settings[k]
 		if factoryObject {
+			if k == "deleted" {
+				return AtSourcePath("/settings/deleted", ErrChangeForbidden)
+			}
 			if _, standard := baseObjectSettings[k]; !standard && before.Settings[k] == nil {
 				_, declared := d.Protection["objects/"+object].Settings["/settings/"+escapePointer(k)]
 				if !declared {
@@ -252,6 +265,11 @@ func ObjectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) 
 // ManagerOverrides resolves submitted group identities against the active
 // revision, independently of any unaccepted changes on disk.
 func (c *Catalog) ManagerOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	for _, key := range slices.Sorted(maps.Keys(objects)) {
+		if c.ObjectDeleted(key) {
+			return nil, AtObjectSource(key, InvalidSetting("reserved_name", nil, ErrInvalidChange))
+		}
+	}
 	return objectOverrides(factory, custom, objects, c)
 }
 
@@ -262,6 +280,9 @@ func objectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage, 
 	}
 	out := map[string]json.RawMessage{}
 	for object, raw := range objects {
+		if active != nil && candidate.Objects[object].Deleted() && !active.ObjectSetting(object, "/settings/deleted").Editable {
+			return nil, AtObjectSource(object, AtSourcePath("/settings/deleted", ErrChangeForbidden))
+		}
 		out[object], err = encodeOverride(object, candidate.overrides[object], raw, active)
 		if err != nil {
 			return nil, err
@@ -270,12 +291,25 @@ func objectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage, 
 	return out, nil
 }
 
+// NormalizeObjectColor applies the palette to the object's own appearance.
+// Choice lists, field defaults and nested configuration keep their own colors.
+func NormalizeObjectColor(doc map[string]any) bool {
+	settings, _ := doc["settings"].(document)
+	color, _ := settings["color"].(string)
+	if key := fieldtypes.ObjectPaletteColor(color); key != color {
+		settings["color"] = key
+		return true
+	}
+	return false
+}
+
 // Preserve the input bytes when the author supplied an already minimal
 // document. New instance objects retain their structure and formatting.
 func encodeOverride(object string, d document, input json.RawMessage, active *Catalog) (json.RawMessage, error) {
 	if d == nil {
 		return nil, nil
 	}
+	NormalizeObjectColor(d)
 	if err := fillIndexGroupIDs(object, d, active); err != nil {
 		return nil, AtObjectSource(object, err)
 	}

@@ -12,6 +12,7 @@ import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { buttonPalettes } from '../ui/order-theme'
 import { PaletteChoice } from '../ui/shell/ShellPalettes'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
@@ -80,7 +81,7 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
   if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
-  </div> : <p role="status">{t('loading')}</p>
+  </div> : <ShellLoading>{t('loading')}</ShellLoading>
   // Keep the proposed value through the request and a rejected revision.
   // A deleted override must fall through to the current workspace default.
   const pending = (save.isPending || save.isError) && save.variables.layer === 'personal' ? save.variables.patch : {}

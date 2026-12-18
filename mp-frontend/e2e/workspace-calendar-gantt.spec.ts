@@ -42,11 +42,23 @@ test('Gantt previews a real list move, applies the approved versions once and sh
         return send({ items: [{ id: list, version: 1, values: { name: 'Production' } }] })
       case 'POST records/Task/capabilities':
         return send({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
-      case 'POST tasks/query':
-        expect(request.postDataJSON()).toMatchObject({ scope: 'list', id: list })
-        if (request.postDataJSON().offset) return send({ items: [{ id: person, version: 1, values: { name: 'Needs dates' } }] })
-        expect(request.postDataJSON().includeTotal).toBe(true)
+      case 'POST tasks/query': {
+        const query = request.postDataJSON()
+        expect(query).toMatchObject({ scope: 'list', id: list })
+        if (!query.fields.includes('start')) {
+          expect(query).toMatchObject({ fields: ['name'], offset: 0 })
+          expect(query.includeTotal).toBeUndefined()
+          return send({ items: [{ ...row, values: { name: values.name } }] })
+        }
+        expect(query.fields).toEqual(['name', 'start', 'end'])
+        if (query.offset) {
+          expect(query.offset).toBe(1)
+          expect(query.includeTotal).toBeUndefined()
+          return send({ items: [{ id: person, version: 1, values: { name: 'Needs dates' } }] })
+        }
+        expect(query.includeTotal).toBe(true)
         return send({ items: [row], total: 2, nextOffset: 1 })
+      }
       case 'POST tasks/preview':
         expect(key).toBeUndefined()
         expect(request.postDataJSON()).toEqual(expected)
@@ -82,7 +94,10 @@ test('Gantt previews a real list move, applies the approved versions once and sh
     }
   })
   await page.goto('/crm/tasks/' + list)
-  await page.getByRole('tab', { name: 'Gantt', exact: true }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Gantt', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Gantt', exact: true })).toHaveAttribute('aria-selected', 'true')
   const bar = page.locator('.calendar-timeline-lane .calendar-event').filter({ hasText: 'Design review' })
   await expect(bar).toBeVisible()
   await expect(page.getByText('Tasks loaded · 1 / 2')).toBeVisible()
@@ -121,8 +136,11 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(initial.x + step, 0)
   expect(previews).toBe(2)
   expect(row.version).toBe(4)
-  const combined = page.getByRole('tab', { name: 'Gantt and resources' })
-  await combined.click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Gantt and resources', exact: true }).click()
+  const combined = page.getByRole('tab', { name: 'Gantt and resources', exact: true })
+  await expect(combined).toHaveAttribute('aria-selected', 'true')
   const pane = page.getByRole('region', { name: 'Resources' })
   await expect(pane.getByText('Studio operator')).toBeVisible()
   await expect(pane.getByText('Sound designer')).toBeVisible()
@@ -137,4 +155,8 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   await expect(dialog).toHaveCount(0)
   expect(previews).toBe(2)
   expect(row.version).toBe(4)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()
+  await expect(combined).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Gantt', exact: true })).toHaveAttribute('aria-selected', 'true')
 })

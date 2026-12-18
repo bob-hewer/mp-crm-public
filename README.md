@@ -12,9 +12,10 @@
 - [Features](#features)
 - [Project Status](#project-status)
 - [Quick start](#quick-start)
+  - [Production installation](#production-installation)
   - [Development setup](#development-setup)
   - [Storybook](#storybook)
-  - [Application image and backend preview](#application-image-and-backend-preview)
+  - [Standalone backend preview](#standalone-backend-preview)
 - [Disposable test stands](#disposable-test-stands)
 - [Technology Stack](#technology-stack)
 - [Documentation](#documentation)
@@ -47,7 +48,7 @@ The Go backend exposes the following capabilities through its APIs. The links de
 | --- | --- |
 | [Data modeling](docs/architecture/GO_METADATA.md) | Define objects, typed fields, options, relations and indexes. Extend the factory definitions with instance-specific files. |
 | [Records](docs/architecture/RECORDS.md) | Create and edit records, work on related records in a draft, preview changes and submit a group of edits together. |
-| [Browser editors](docs/architecture/LAYOUTS.md) | Load a versioned layout with the field definitions it needs. [Check edits](docs/architecture/FIELD_VALUES_GO.md#browser-editor) to a record, a private draft or a relation before saving. |
+| [Browser editors](docs/architecture/LAYOUTS.md) | Arrange fields and related tables on the card. Write rich descriptions, track checklist items and [preview calculations](docs/architecture/CALCULATIONS.md#live-card-results) while editing. [Check edits](docs/architecture/FIELD_VALUES_GO.md#browser-editor) to a record, a private draft or a relation before saving. |
 | [Queries](docs/architecture/QUERY_API_GO.md) | Select fields, filter, sort and page through records. Read related values, calculations, lookups and rollups. |
 | [Live records](docs/architecture/LIVE_UPDATES.md#live-pages) | Receive a saved card or a window of table rows over WebSocket. Change visible fields and rows on the same connection. |
 | [Access control](docs/architecture/ACL.md) | Assign roles, restrict rows and individual fields, and control access to protected values for users and integrations. |
@@ -62,15 +63,27 @@ The Go backend exposes the following capabilities through its APIs. The links de
 
 ## Project Status
 
-This branch is under active development. The [connected application](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) signs you in automatically after first administrator setup or registration by invitation. You can choose **Remember me** on either registration form or at sign-in. Open the three-dot menu in the upper right to see your account or sign out. The application syncs explicit language and theme choices after sign-in.
+This branch is under active development. The [connected application](docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) signs you in automatically after first administrator setup or registration by invitation. You can choose **Remember me** on either registration form or at sign-in. Open the account button at the bottom of the sidebar to see your profile or sign out. Administrators can use **Layout settings** there to edit the [shared CRM menu](docs/architecture/NAVIGATION.md#shared-crm-menu) and [record cards](docs/architecture/LAYOUTS.md#editing-a-card) in place. The application syncs explicit language and theme choices after sign-in.
 
-The [component catalog](mp-frontend/README.md#component-previews) includes a configurable workspace, tiled and linear CRM fields, tables, lists, kanban boards and a gallery. The [live record components](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) support WebSocket updates and queued edits. The [workspace](docs/architecture/NAVIGATION.md) connects tables, cards, drafts, saved views, trash, import, export and personal search to Go. The available board, calendar, Gantt and summary views depend on the object schema. The object editor covers a subset of the metadata API. Full workflow and policy authoring remain in development.
+The [workspace](docs/architecture/NAVIGATION.md) connects tables, cards, drafts, saved views, trash, import, export and personal search to Go. [Live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) support WebSocket updates and queued edits. Open a table record from its title or double-click a supported cell to edit it in place. To group records by a single-select field, choose **Add → Kanban** in the tab menu. You can [define the field there](docs/architecture/RECORD_VIEWS.md#kanban) if you have permission to edit the object.
 
-Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems.
+[Tasks](docs/architecture/GO_TASKS.md#browser-workspace) use the same card editor as other records. A list can own several boards. Built-in filters such as **Today** can group tasks by weekday or assignee without moving them between boards. The [workflow editor](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) supports loops, parallel branches, subprocesses and human decisions. You can save an unfinished graph and validate it at publication.
+
+The [component catalog](mp-frontend/README.md#component-previews) provides interactive examples with local data. The object and policy editors cover a subset of the administration API.
+
+Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems. Check the [integration changes](CHANGELOG.md#breaking-changes-and-upgrade-notes) before updating clients that use tags, task descriptions or pipelines.
 
 The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. No cross-version upgrade or rollback path has been qualified for this stack. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
 ## Quick start
+
+### Production installation
+
+Run this command in an interactive terminal and follow the [installer prompts](deploy/INSTALL.md#interactive-installation).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
+```
 
 ### Development setup
 
@@ -92,7 +105,7 @@ Expect `install` to exit with code 0, the other five services to be healthy and 
 
 Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Registration takes you directly to the workspace. No administrator password ships with the application.
 
-React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
+Keep this [local test build](docs/DEVELOPMENT.md#reusing-the-test-build) running for everyday work. React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. For startup after a host reboot, configure [automatic restart](docs/DEVELOPMENT.md#automatic-restart). Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 
 ### Storybook
 
@@ -106,17 +119,15 @@ pnpm storybook
 
 Open [Storybook](http://localhost:6006). Start with **Workspace → Shell** for navigation and palettes, **Foundations → Fields** for editing, or **Components → Records → Virtual Table** for a 25,000-row example. Changes to example records stay in the preview.
 
-### Application image and backend preview
+### Standalone backend preview
 
-The [production build](docs/RELEASING.md#application-image-and-deployment-archive) packages Go, compiled React and Caddy into one image. The [deployment archive](deploy/INSTALL.md#install-the-application-archive) uses that image for two services. Caddy serves the client and forwards API traffic to Go. The release workflow checks a fresh installation from the archive before publication. Use these instructions only for releases that include the application archive.
-
-For backend work, [GitHub Actions](.github/workflows/go-backend.yml) also builds a standalone container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run and follow the [preview installation guide](deploy/INSTALL.md#standalone-backend-preview). Both production and standalone installations wait for an explicit first migration.
+For backend work, [GitHub Actions](.github/workflows/go-backend.yml) also builds a standalone container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run and follow the [preview installation guide](deploy/INSTALL.md#standalone-backend-preview). The standalone preview requires an explicit first migration.
 
 Use the [operator CLI](docs/architecture/GO_CLI.md) to inspect application state, apply migrations, pause traffic and workers, clear reconstructible caches and resume service. Follow [backup and recovery](docs/OPERATIONS.md#backup-and-recovery) to preserve the database, Redis drafts, files and installation keys together.
 
 ## Disposable test stands
 
-With the development prerequisites and Python 3 available for the test probes, run the following from the repository root.
+For a temporary feature demonstration, follow the [isolated stand instructions](docs/DEVELOPMENT.md#disposable-test-stands). For an automated installation check, run the following from the repository root with the development prerequisites and Python 3 available.
 
 ```bash
 bash scripts/dev/test-go-container.sh --fresh-install
@@ -156,7 +167,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | [Go backend](mp-backend/README.md) and [React client](mp-frontend/README.md) | Component-specific builds, configuration and checks |
 | [Client runtime](docs/architecture/CLIENT_RUNTIME.md) | Connected routes, component conventions, editing and live data |
 | [CLI reference](docs/architecture/GO_CLI.md) | Commands, states, output and exit codes |
-| [Operations](docs/OPERATIONS.md) | Installation, diagnostics, maintenance and recovery |
+| [Installation](deploy/INSTALL.md) and [Operations](docs/OPERATIONS.md) | Interactive and manual installation, diagnostics, maintenance and recovery |
 | [Testing](docs/TESTING.md) | Focused checks, CI jobs and performance measurements |
 | [Releasing](docs/RELEASING.md) and [changelog](CHANGELOG.md) | Preview artifacts, release policy and version history |
 

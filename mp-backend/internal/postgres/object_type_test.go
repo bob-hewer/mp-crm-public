@@ -63,6 +63,17 @@ func TestObjectTypeFilter(t *testing.T) {
 	check(`linksParentTypes contains Project`, nil, a.ID)
 	check(`linksParentTypes notContains "Project"`, nil, b.ID, none.ID)
 	check(`parentType isNull`, nil, none.ID)
+	check(`parent:Order isNull`, nil, none.ID)
+	check(`links:Project isNull`, nil, b.ID, none.ID)
+	check(`linksParentTypes isNull`, nil, b.ID, none.ID)
+	view, err := repo.CreateView(ctx, p, "Activity", records.ViewSpec{
+		Name: "Unassigned", Scope: records.PersonalView, SmartFilter: true,
+		Filter: json.RawMessage(`{"op":"and","args":[{"field":"parent:Order","op":"isNull"},{"field":"links:Project","op":"isNull"}]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(string(view.Filter), nil, none.ID)
 	check(`parentType = $source.parentType`, source, a.ID)
 	check(`parentType oneOf $source.linksParentTypes`, source, b.ID)
 	check(`linksParentTypes contains $source.parentParentType`, &records.QuerySource{Object: "Activity", ID: b.ID}, a.ID)
@@ -127,6 +138,10 @@ func TestObjectTypeVisibility(t *testing.T) {
 		field := view.Fields[key]
 		if slices.Contains(field.Targets, "Payment") {
 			t.Fatal(field)
+		}
+		id := slices.IndexFunc(field.Attributes, func(a records.AttributeDescription) bool { return a.Role == "id" })
+		if id < 0 || !slices.Equal(field.Attributes[id].Operators, []string{"has", "isNull"}) {
+			t.Errorf("missing link operators: %+v", field)
 		}
 		i := slices.IndexFunc(field.Attributes, func(a records.AttributeDescription) bool { return a.Role == "type" })
 		if i < 0 || !slices.Contains(field.Attributes[i].Operators, op) || !slices.Equal(field.Attributes[i].FilterTargets, field.Targets) || len(field.Attributes[i].FilterTargets) != 2 {

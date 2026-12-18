@@ -227,7 +227,7 @@ func TestJobAdministrationUsesCurrentGrantAndHidesInternalData(t *testing.T) {
 	if w := send("GET", "/admin/jobs/runs", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"canCancel":true`) || strings.Contains(w.Body.String(), "subjectId") {
 		t.Fatal("cancellation projection", w.Code, w.Body.String())
 	}
-	for _, query := range []string{"?limit=101", "?group=bulk&group=storage", "?payload=true", "?state=unknown"} {
+	for _, query := range []string{"?limit=101", "?limit=4294967297", "?offset=4294967296", "?group=bulk&group=storage", "?payload=true", "?state=unknown"} {
 		if got := send("GET", "/admin/jobs/runs"+query, "").Code; got != 400 {
 			t.Fatal(query, got)
 		}
@@ -419,7 +419,7 @@ func TestStreamedImportsEnforceSizeAndAccessBeforeBody(t *testing.T) {
 	if w = request(target, rejectBodyRead{t}, (100<<20)+1); w.Code != 413 {
 		t.Fatal("known oversized upload", w.Code)
 	}
-	for _, p := range []string{"/jobs/imports", "/jobs/imports?object=Note&group=storage", "/jobs/imports?object=Note&batchSize=0", "/jobs/imports?object=Note&object=User"} {
+	for _, p := range []string{"/jobs/imports", "/jobs/imports?object=Note&group=storage", "/jobs/imports?object=Note&batchSize=0", "/jobs/imports?object=Note&batchSize=4294967297", "/jobs/imports?object=Note&object=User"} {
 		if w = request(p, rejectBodyRead{t}, -1); w.Code != 400 {
 			t.Fatal(p, w.Code)
 		}

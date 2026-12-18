@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 import { z } from 'zod'
 import { lineLayouts } from '../records/RecordLine'
+import { viewAfterRemoval } from '../ViewTabs'
 import type { ObjectKey } from './search-data'
-import { sectionOf } from './shell-labels'
+import { hasSchedule, sectionOf } from './shell-labels'
 
 export const previewUsers = ['contact1', 'contact2', 'contact3'] as const
 export type PreviewUser = typeof previewUsers[number]
 export const administrator = previewUsers[0]
-export const viewKinds = ['table', 'list', 'kanban', 'calendar'] as const
+const viewKinds = ['table', 'list', 'kanban', 'calendar'] as const
 export const groupKeys = ['none', 'stage', 'owner'] as const
 
 const user = z.enum(previewUsers)
@@ -51,9 +52,14 @@ export function changeKind(view: ShellView, kind: ShellView['kind']): ShellView 
   return { ...view, kind, group: kind === 'kanban' ? 'stage' : 'none' }
 }
 
+export function availableKinds(object: ObjectKey) {
+  return viewKinds.filter(kind => kind !== 'calendar' || hasSchedule(object))
+}
+
 export function availableViews(library: Library, object: ObjectKey, viewer: PreviewUser) {
-  const local = library.views.filter(view => view.object === object)
-  const defaults = viewKinds.map(kind => {
+  const kinds = availableKinds(object)
+  const local = library.views.filter(view => view.object === object && kinds.includes(view.kind))
+  const defaults = kinds.map(kind => {
     const id = viewer + '-' + kind
     return local.find(view => view.id === id) ?? newView(object, viewer, kind, id)
   })
@@ -108,12 +114,7 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     persist({ ...library, views, selected: { ...library.selected, [key]: id } })
   }
 
-  function moveTab(id: string, index: number) {
-    const from = tabs.findIndex(tab => tab.id === id)
-    if (from < 0 || from === index || !Number.isInteger(index) || index < 0 || index >= tabs.length) return
-    const ids = tabs.map(tab => tab.id)
-    ids.splice(from, 1)
-    ids.splice(index, 0, id)
+  function reorderTabs(ids: string[]) {
     persist({
       ...library,
       selected: { ...library.selected, [key]: active.id },
@@ -130,14 +131,23 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
     })
   }
 
-  function save(view: ShellView) {
+  function store(view: ShellView) {
     if (view.owner !== viewer || (view.scope === 'shared' && viewer !== administrator)) return
-    if (view.id === active.id && (view.sort.length || view.kind !== active.kind)) clearOrder()
     const exists = library.views.some(item => item.object === object && item.id === view.id)
     const views = exists
       ? library.views.map(item => item.object === object && item.id === view.id ? view : item)
       : [...library.views, view]
     select(view.id, views)
+  }
+
+  function save(view: ShellView) {
+    if (view.id === active.id && (view.sort.length || view.kind !== active.kind)) clearOrder()
+    store(view)
+  }
+
+  // Renaming must preserve both the saved sort and the viewer's manual order.
+  function rename(name?: string) {
+    store({ ...active, name })
   }
 
   function onSort(sort: ShellView['sort']) {
@@ -150,9 +160,11 @@ export function useShellViews(object: ObjectKey, viewer: PreviewUser) {
 
   const sort = temporary?.key === key && temporary.id === active.id ? temporary.sort : order ? [] : active.sort
   const view = sort === active.sort ? active : { ...active, sort }
-  const remove = canEdit && !viewKinds.some(kind => active.id === viewer + '-' + kind)
-    ? () => select(tabs[0].id === active.id ? tabs[1].id : tabs[0].id,
+  const custom = canEdit && !viewKinds.some(kind => active.id === viewer + '-' + kind)
+  const canPublish = custom && viewer === administrator
+  const remove = custom
+    ? () => select(viewAfterRemoval(tabs.map(tab => tab.id), active.id),
       library.views.filter(item => item.id !== active.id || item.object !== object))
     : undefined
-  return { tabs, view, select, moveTab, save, remove, onSort, canEdit, order, onReorder }
+  return { tabs, view, select, reorderTabs, save, rename, remove, onSort, canEdit, canPublish, order, onReorder }
 }

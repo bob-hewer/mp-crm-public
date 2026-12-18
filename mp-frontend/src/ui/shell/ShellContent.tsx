@@ -14,11 +14,9 @@ import { textClasses } from '../typography'
 import { ShellCalendar } from './ShellCalendar'
 import type { ShellContext } from './ShellChrome'
 import { details, filterRecords, type ObjectKey, type SearchRecord } from './search-data'
-import { sectionOf, sources, type CalendarSource } from './shell-labels'
+import { hasSchedule, sectionOf, sources, type CalendarSource } from './shell-labels'
 import { stages, type Row, type Stage, type useShellRecords } from './shell-records'
 import { viewSort, type useShellViews } from './shell-views'
-
-export type Results = { scope: 'current' | 'others'; query: string }
 
 const stageKeys = Object.keys(stages) as Stage[]
 const rowId = (row: Row) => row.id
@@ -35,19 +33,19 @@ function person(name: string) {
 }
 
 // Side data belongs only to the sample rows, never to the live record adapter.
-export function ShellContent({ context, current, samples, enabled, selected, results, open, views }: {
+export function ShellContent({ context, current, samples, enabled, selected, results, query, open, views }: {
   context: ShellContext
   current: ObjectKey
   samples: ReturnType<typeof useShellRecords>
   enabled: readonly CalendarSource[]
   selected?: SearchRecord
-  results?: Results
+  results?: string
+  query: string
   open: (row: SearchRecord) => void
   views: ReturnType<typeof useShellViews>
 }) {
   const { t, dark, locale } = context
   const [checked, setChecked] = useState<Set<string>>(new Set())
-  const others = results?.scope === 'others'
   const calendar = current === 'calendar' && !results
   const { records, originals, today, assign } = samples
   const active = selected || results || calendar ? undefined : views.view
@@ -57,7 +55,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const badge = (stage: Stage) => <Tag label={t(stage)} shape="badge" appearance={{
       dark, border: defaultAppearance.border, variant: 'soft', tone: buttonTone(dark, stages[stage]),
     }} />
-    const rows = records.filter(record => others ? record.object !== current : record.object === current)
+    const rows = records.filter(record => results || record.object === current)
       .filter(record => !calendar || enabled.includes(source(record)))
     if (order) {
       const positions = new Map(order.map((id, index) => [id, index]))
@@ -74,16 +72,17 @@ export function ShellContent({ context, current, samples, enabled, selected, res
         return 0
       })
     }
-    const data = filterRecords(rows, results?.query ?? active?.filter ?? '')
+    // The quick query narrows the active preset without changing its saved filter.
+    const data = filterRecords(rows, results ?? [active?.filter, query].join(' '))
     const columns: Array<RecordColumns<Row>[number]> = [
-      { accessorKey: 'title', header: t(!others && current === 'contacts' ? 'person' : 'name'), cell: ({ row }) => (
-        <Button className="cursor-pointer font-semibold hover:text-record-link hover:underline" onClick={() => open(row.original)}>
+      { accessorKey: 'title', header: t(!results && current === 'contacts' ? 'person' : 'name'), cell: ({ row }) => (
+        <Button className="cursor-pointer crm-link" onClick={() => open(row.original)}>
           {row.original.title}
         </Button>
       ) },
-      { accessorKey: 'detail', header: t(others ? 'details' : details[current]) },
+      { accessorKey: 'detail', header: t(results ? 'details' : details[current]) },
     ]
-    if (others) {
+    if (results) {
       columns.push({ id: 'object', header: t('object'), accessorFn: row => t(row.object) })
     } else if (current === 'deals') {
       columns.push(
@@ -93,7 +92,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
       )
     }
     return { data, columns, badge, amount, rows }
-  }, [active, calendar, current, dark, enabled, locale, open, order, others, records, results, t])
+  }, [active, calendar, current, dark, enabled, locale, open, order, query, records, results, t])
 
   const label = results ? t('searchResults') : t(current)
   const emptyLabel = t('noResults')
@@ -140,9 +139,10 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     const summary = (items: readonly Row[]) => current === 'deals' && amount(items.reduce((sum, row) => sum + row.amount, 0))
 
     const date = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })
+    const scheduled = hasSchedule(current)
     const showDone = sectionOf(current) === 'tasks' && active.showDone
     if (active.kind === 'list') return (
-      <RecordList label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
+      <RecordList onRowOpen={open} label={label} data={data} emptyLabel={emptyLabel} rowId={rowId} moveLabel={moveLabel} onReorder={reorder}
         hierarchy={active.hierarchical ? {
           parentId: row => row.parentId, allRecords: rows, maxDepth: 4,
           canAccept: row => row.stage !== 'won',
@@ -159,7 +159,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
           <RecordLine layout={active.layout} branch={branch} title={row.title} reference={<>№ {row.index + 1}</>} detail={row.detail}
             status={active.group !== 'stage' && badge(row.stage)}
             person={!byOwner && current !== 'team' && (active.layout === 'singleLine' ? person(row.owner) : row.owner)}
-            amount={current === 'deals' && amount(row.amount)} date={<time>{date.format(row.date)}</time>}
+            amount={current === 'deals' && amount(row.amount)} date={scheduled && <time>{date.format(row.date)}</time>}
             onOpen={() => open(row)} selection={{
               dark, label: t('select') + ' ' + row.title, checked: checked.has(row.id),
               onChange: value => setChecked(previous => {
@@ -189,7 +189,7 @@ export function ShellContent({ context, current, samples, enabled, selected, res
           <RecordCard title={row.title} subtitle={row.detail} onOpen={() => open(row)} reference={t(current)}
             summary={<>
               {current === 'deals' && <span className={textClasses('h6')}>{amount(row.amount)}</span>}
-              <time>{date.format(row.date)}</time>
+              {scheduled && <time>{date.format(row.date)}</time>}
             </>}
             footer={byOwner ? badge(row.stage) : person(row.owner)} />
         )}
@@ -197,7 +197,8 @@ export function ShellContent({ context, current, samples, enabled, selected, res
     )
   }
   return (
-    <div key={current + (active?.id ?? results?.scope ?? '')} className="min-h-0 flex-1 overflow-auto shell-inset">
+    <div key={current + (active?.id ?? results ?? '')}
+      className="min-h-0 flex-1 overflow-auto shell-inset shell-inset-top">
       {content()}
     </div>
   )

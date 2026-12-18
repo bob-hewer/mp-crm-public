@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
 import { Hint } from '../ui/Hint'
 import { MessageDialog } from '../ui/feedback/Feedback'
@@ -9,12 +9,16 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { FieldDialogFrame, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
+import { pairedField, related } from './builder-relations'
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
 import { BuilderRules } from './BuilderRules'
+import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relation, relationType, setting, typeOf, type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, primaryCardFields, relationType, setting, typeOf,
+  captionTarget, taskScopeProblem, withTaskFieldScope, withFieldTranslation,
+  type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
 
 type Props = {
@@ -28,6 +32,9 @@ type Props = {
   draft: Definition
   update?: (next: Definition) => void
   editCatalog?: (id: string, options: CatalogOption[]) => void
+  renderRelation?: (field: FieldSummary, close: () => void) => ReactNode
+  paired?: Set<string>
+  backgroundControl?: ReactNode
 }
 
 const typeLabels = new Set<string>(fieldKinds)
@@ -35,12 +42,6 @@ function typeCaption(type: string, b: (key: string) => string) {
   if (type === 'createdAt' || type === 'updatedAt') return b('datetime')
   if (type === 'createdBy' || type === 'updatedBy') return b('relation')
   return typeLabels.has(type) ? b(type) : type || '—'
-}
-const relationPath = '/relation'
-
-function related(field: FieldSummary, draft: Definition) {
-  const prop = field.properties?.find(p => p.path === relationPath)
-  return relation.safeParse(draft.relations?.[field.key] ?? prop?.value).data
 }
 
 function visibleValues(field: FieldSummary, draft: Definition) {
@@ -53,7 +54,8 @@ function visibleValues(field: FieldSummary, draft: Definition) {
   return { ...field, properties }
 }
 
-export function PublishedFields({ relations = false, ...props }: Props & { relations?: boolean }) {
+export function PublishedFields(props: Props) {
+  const relations = !!props.renderRelation
   const { item, draft, dark } = props
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [query, search] = useState('')
@@ -62,11 +64,18 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
   const [removing, confirm] = useState<FieldSummary>()
   const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
     .filter(f => !setting(f, 'deleted')?.value && !draft.fields?.[f.key]?.settings?.deleted)
+    .map(field => ({ ...field, displayName: fieldCaption(item, field, i18n.locale, draft) }))
   const pipeline = objectValue(draft.settings?.pipeline)
   const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
     pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
+  for (const { key, type } of primaryCardFields) {
+    const field = draft.fields?.[key]
+    if (field?.type === type && !field.settings?.archived) locked.add(key)
+  }
   function allowed(field: FieldSummary, property: 'archived' | 'deleted') {
     const link = related(field, draft)
+    if (link && (props.paired?.has(field.key) ||
+      pairedField(item.key, field, props.objects.find(obj => obj.key === link.targets[0])))) return false
     return props.update && field.open && !!draft.fields?.[field.key] && !locked.has(field.key) &&
       !setting(field, 'systemManaged')?.value && !link?.inverseOf && !link?.cascadeDelete && setting(field, property)?.editable
   }
@@ -75,13 +84,15 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
     if (!original || !allowed(field, property)) return
     const settings = { ...original.settings, [property]: !setting(field, property)?.value }
     if (property === 'deleted') delete settings.archived
-    props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } } })
+    const removeScope = settings[property] && item.key === 'Task' && !!draft.settings?.taskFieldScopes
+    props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } },
+      ...removeScope && { settings: withTaskFieldScope(draft.settings ?? {}, field.key) } })
   }
   function actions(field: FieldSummary) {
     const archive = b(setting(field, 'archived')?.value ? 'restoreField' : 'archiveField')
     const Archive = setting(field, 'archived')?.value ? IconArchiveOff : IconArchive
     const appearance = { ...action, variant: 'ghost' } as const
-    return <div className="flex justify-end gap-1">
+    return <div className="flex min-h-control-md justify-end gap-1">
       {allowed(field, 'archived') && <Hint content={archive} trigger={
         <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
           onClick={() => mark(field, 'archived')} />} />}
@@ -111,22 +122,26 @@ export function PublishedFields({ relations = false, ...props }: Props & { relat
     {removing && <MessageDialog open dark={dark} tone="warning" title={b('deleteField') + ' · ' + caption(removing)}
       description={b('deleteFieldInfo')} cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
       confirm={{ label: b('deleteField'), onClick: () => { mark(removing, 'deleted'); confirm(undefined) } }} />}
-    {selected && <FieldDialog {...props} field={selected} close={() => select(undefined)} />}
+    {selected && (props.renderRelation ? props.renderRelation(selected, () => select(undefined)) :
+      <FieldDialog {...props} field={selected} close={() => select(undefined)} />)}
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
-  const [settings, configure] = useState({ ...original?.settings })
-  const [endpoint, setEndpoint] = useState(related(field, draft))
+  const [settings, configure] = useState(() => ({ ...original?.settings }))
   // Only an authored field or the generated title supports an override.
   // Never synthesize a writable definition for audit or closed fields.
   const editable = Boolean(update && field.open && (original || key === 'name' && type === 'short_text'))
+  const scoped = editable && item.key === 'Task' && setting(item, 'taskFieldScopes')?.editable
+  const originalScope = objectValue(draft.settings?.taskFieldScopes)[key]
+  const [scope, setScope] = useState(typeof originalScope === 'string' ? originalScope : 'all')
+  const activeScope = settings.hidden === true || settings.archived === true ? 'all' : scope
+  const scopeIssue = scoped ? taskScopeProblem(activeScope, settings) : undefined
   const allows = (name: string) => editable && setting(field, name)?.editable
-  const canCascade = editable && draft.relations?.[key] && field.properties?.some(p => p.path === relationPath && p.editable)
   const pipeline = draft.settings?.pipeline
   const stage = pipeline && typeof pipeline === 'object' && !Array.isArray(pipeline) && (pipeline.field === key || pipeline.selector === key)
   const numbers = ['minLength', 'maxLength', 'minItems', 'maxItems'].filter(allows)
@@ -140,7 +155,8 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     return !/^\d+$/.test(limits[name]) || !Number.isSafeInteger(number) ||
       number < (constraints?.minimum ?? 0) || number > (constraints?.maximum ?? Number.MAX_SAFE_INTEGER)
   }
-  const label = typeof settings.label === 'string' ? settings.label : caption(field)
+  const [label, rename] = useState(() => caption(field))
+  const labelTarget = captionTarget(item, i18n.locale, key, true)
   const descriptor = fieldTypes.find(item => item.key === type)
   const choice = type === 'enum' || type === 'multi_enum'
   const sourceId = objectValue(settings.optionSource).catalogId
@@ -150,7 +166,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   const options = edits ?? catalogOptions(Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options ?? [])
   const optionValues = choice ? options.map(option => ({ ...option, label: optionLabel(option, i18n.locale) })) : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
-  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
+  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues, backgroundControl,
     stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   function configured() {
     const next = { ...settings }
@@ -162,24 +178,32 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
     return next
   }
   function save() {
-    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings)) return
+    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings) || scopeIssue) return
     const next = configured()
+    let objectSettings = draft.settings
+    if (label !== caption(field)) {
+      if (labelTarget === 'translation') {
+        objectSettings = withFieldTranslation(draft.settings ?? {}, i18n.locale, key, label.trim())
+      } else next.label = label.trim()
+    }
     if (edits && catalogId) editCatalog?.(catalogId, edits)
+    if (scoped && activeScope !== (originalScope ?? 'all')) objectSettings = withTaskFieldScope(objectSettings ?? {}, key, activeScope)
     if (edits && !catalogId) next.options = edits
     const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
-    const relations = canCascade && endpoint ? { ...draft.relations, [key]: endpoint } : draft.relations
-    update({ ...draft, fields, ...(relations && { relations }) })
+    update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }) })
     close()
   }
   return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
-    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings)}>
+    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
-        {allows('label') ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={v => changed('label', v)}
+        {allows('label') && labelTarget !== 'readonly' ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={rename}
           issue={!label.trim() ? b('missingName') : undefined} /> :
           <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
         <CrmValue fieldType="text" widthUnits="full" label={b('type')} value={typeCaption(type, b)} framed />
       </FieldBasics>
+      {scoped && settings.hidden !== true && settings.archived !== true &&
+        <TaskFieldScope dark={dark} csrfToken={csrfToken} value={scope} issue={scopeIssue} change={setScope} />}
       {choice && editable && <FieldCatalog dark={dark} objects={objects} catalogs={catalogs} id={catalogId}
         options={options} onBlocked={setBlocked} update={setEdits}
         readOnly={!!stage || (catalogId ? !editCatalog : !allows('options'))} />}
@@ -192,16 +216,12 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
         {choice && allows('allowCustomOptions') && !stage && <Toggle label={b('allowCustomOptions')} dark={dark}
           disabled={catalogs[catalogId]?.readOnly || catalogs[catalogId]?.pipelineBound} checked={settings.allowCustomOptions === true}
           change={value => changed('allowCustomOptions', value)} />}
-        {endpoint && <CrmValue widthUnits="full" fieldType="text" label={b('targets')} value={endpoint.targets.join(', ')} framed />}
-        {endpoint?.inverseOf && <CrmValue widthUnits="full" fieldType="text" label={b('inverse')} value={endpoint.inverseOf} framed />}
-        {canCascade && endpoint && <Toggle dark={dark} label={b('cascade')} checked={endpoint.cascadeDelete === true}
-          change={cascadeDelete => setEndpoint({ ...endpoint, cascadeDelete })} />}
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters {...parameters} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
-        field={field} settings={settings} update={configure} targets={endpoint?.targets} />}
+        field={field} settings={settings} update={configure} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
-        descriptor={descriptor} targets={endpoint?.targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
+        descriptor={descriptor} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
   </FieldDialogFrame>
 }

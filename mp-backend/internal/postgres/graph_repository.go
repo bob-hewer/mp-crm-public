@@ -198,6 +198,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.syncCRMTasks(); err != nil {
 		return nil, err
 	}
+	if err := g.syncTaskBoards(); err != nil {
+		return nil, err
+	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
 		if id != root.ID {
@@ -220,6 +223,10 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 		if err := t.authorizeGraphNode(r); err != nil {
 			return err
 		}
+	}
+	graph, err := t.taskPlacements(graph)
+	if err != nil {
+		return err
 	}
 	// Internal graph callers may reuse the submitted edits if this
 	// transaction fails. Apply defaults to a detached graph on this path too.

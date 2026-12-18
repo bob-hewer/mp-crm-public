@@ -6,7 +6,9 @@ import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
-import { RecordTable } from '../ui/records/RecordTable'
+import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
+import { compactPageSize } from '../ui/records/TablePagination'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { activity, dataset, pipelineGroups, quantity, scopedGroups, titleKey, type Criteria, type Group } from './board-model'
 import { Drilldown, LoadError, useBoardLabels, useDatasetRecords, useGroups } from './Boards'
 import { DashboardChart } from './DashboardChart'
@@ -15,9 +17,11 @@ import { useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { isChart, metricPipeline, qualifyPipeline, summaryRequest, validSummary, type Summary } from './dashboard-model'
 import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
+import { displayValues } from './display-path'
+import { useRelatedFields } from './useRelationColumns'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
-import { fieldVisible, label } from './schema'
+import { displayKeys, label, listFields } from './schema'
 
 type Props = Screen & { recordId?: string; widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
 
@@ -46,8 +50,7 @@ export function DashboardWidget(props: Props) {
   // A removed source must never silently become an unfiltered count.
   if (object !== schema.object || (!rows && kind !== 'activity' && (widget.pipelineMetric
     ? !metricPipeline(schema, widget.pipelineMetric)
-    : !summary || !validSummary(schema, summary, chart))) ||
-    rows && fields?.some(name => !Object.hasOwn(schema.fields, name) || !fieldVisible(schema.fields[name], 'list'))) {
+    : !summary || !validSummary(schema, summary, chart)))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
   return <WidgetBoundary dark={dark} key={JSON.stringify([id, schema.revision, object, kind, summary, fields, criteria, widget.pipelineMetric, props.recordId])}>
@@ -93,7 +96,7 @@ function ScopedAggregate(props: Props & { summary?: Summary }) {
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const data = result.data
   const { groups } = data
   if (groups.some(group => group.keys.length !== (metric ? Number(!!by) : dimensions.length) ||
@@ -110,7 +113,7 @@ function ScopedAggregate(props: Props & { summary?: Summary }) {
   const raw = groups[0].values[0]
   return <>
     {warning}
-    {kind === 'summary' && summary ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} /> :
+    {kind === 'summary' && summary ? <SummaryTable compact schema={schema} dark={dark} title={title} groups={groups} summary={summary} /> :
       by ? <DashboardChart widget={metric ? { ...widget, unit } : widget} field={schema.fields[by]}
         groups={groups} dark={dark} measure={caption} /> :
       <MetricValue widget={widget} value={measure ? measure.value(raw) : quantity(raw, unit, i18n.locale, b('emptyValue'))} caption={caption} />}
@@ -124,7 +127,7 @@ function Aggregate(props: Props & { summary: Summary }) {
   const reload = () => void result.refetch({ cancelRefetch: false })
   useDatasetUpdates(result.isError ? undefined : result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError dark={dark} error={result.error} reload={reload} />
-  if (!result.data) return <p role="status">{t('loading')}</p>
+  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const { groups } = result.data
   if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
     return <LoadError dark={dark} error={undefined} reload={reload} />
@@ -143,7 +146,7 @@ function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
   const [metric] = groups
   const select = (group: Group, title: string) => show({ group, title })
   return <>
-    {widget.kind === 'summary' ? <SummaryTable schema={schema} dark={dark} title={title} groups={groups} summary={summary} select={select} /> :
+    {widget.kind === 'summary' ? <SummaryTable compact schema={schema} dark={dark} title={title} groups={groups} summary={summary} select={select} /> :
       by ? <DashboardChart widget={widget} field={schema.fields[by]} groups={groups} dark={dark} measure={measure.title} select={select} /> :
       <MetricValue widget={widget} value={measure.value(metric.values[0])} caption={measure.title} open={() => show({ group: metric, title })} />}
     {detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />}
@@ -151,31 +154,71 @@ function AggregateView(props: Props & { summary: Summary; groups: Group[] }) {
 }
 
 function Rows(props: Props) {
+  const { dark, widget, schema } = props
+  const { b, t } = useBoardLabels(dark)
+  const related = useRelatedFields(schema, widget.fields ?? [])
+  if (related.loading) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (related.failed) return <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} onClick={related.retry} />
+  const available = new Set(listFields(related.schema))
+  const fields = widget.fields && displayKeys(related.schema, widget.fields)
+  if (fields?.some(key => !available.has(key))) {
+    return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
+  }
+  return <RecordRows {...props} widget={{ ...widget, fields }} schema={related.schema} />
+}
+
+function RecordRows(props: Props) {
   const { dark, widget, criteria, csrfToken, schema, open } = props
   const { t, b, action } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const fallback = titleKey(schema)
   const fields = widget.fields?.length ? Array.from(new Set(widget.fields)) : fallback ? [fallback] : []
-  const result = useDatasetRecords(props, criteria, fields, props.recordId)
+  const [requestedSize, requestSize] = useState<number>(compactPageSize)
+  const [{ size, start }, setPage] = useState({ size: requestedSize, start: 0 })
+  const table = widget.kind === 'table'
+  const result = useDatasetRecords(props, criteria, fields, props.recordId, table ? requestedSize : undefined)
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
-  if (!pages) return <p role="status">{t('loading')}</p>
+  if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const rows = pages.flatMap(page => page.records.items)
-  const value = (row: RecordRow, field: string) => row.ruleStates?.[field]?.visible === false ? '' :
-    display(schema.fields[field], row.values, field)
+  const value = (row: RecordRow, key: string) => {
+    const field = schema.fields[key]
+    return row.ruleStates?.[key]?.visible === false ? '' :
+      display(field, displayValues(row, key, field), key) || (table && key === fallback ? row.id : '')
+  }
+  if (table) {
+    if (!result.isPlaceholderData && size !== requestedSize) setPage({ size: requestedSize, start: 0 })
+    // The analytics API issues cursors, so only cached pages and the next
+    // cursor can be selected without downloading intervening data.
+    const offset = start < rows.length ? start : Math.max(0, Math.ceil(rows.length / size) - 1) * size
+    const end = Math.min(rows.length, offset + size - offset % size)
+    const go = (start: number) => {
+      if (start < rows.length) setPage({ size, start })
+      else if (result.hasNextPage) void result.fetchNextPage().then(next => {
+        if (next.isSuccess && next.data.pages.at(-1)?.records.items.length) setPage({ size, start })
+      })
+    }
+    return <RecordTable<RecordRow> data={rows.slice(offset, end)} label={widget.title} emptyLabel={t('empty')} rowId={row => row.id}
+      busy={result.isFetchingNextPage || result.isPlaceholderData}
+      renderCell={(row, field, content) => field === fallback && row.ruleStates?.[field]?.visible !== false
+        ? <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>{content}</RecordTitleLink>
+        : content}
+      pagination={{ dark, compact: true, size, onSizeChange: requestSize, page: {
+        offset, total: pages[0].records.total ?? rows.length, reachable: rows.length + Number(result.hasNextPage), go,
+        previous: offset ? () => go(Math.floor((offset - 1) / size) * size) : undefined,
+        next: end < rows.length || result.hasNextPage ? () => go(end) : undefined,
+      } }}
+      columns={fields.map(field => ({
+        id: field, header: label(field, schema.fields[field]), accessorFn: (row: RecordRow) => value(row, field), enableSorting: false,
+      }))} />
+  }
   return <div className="grid min-w-0 grid-cols-1 justify-items-start gap-2 text-sm">
-    {widget.kind === 'table' ?
-      <RecordTable<RecordRow> data={rows} label={widget.title} emptyLabel={t('empty')} rowId={row => row.id}
-        onRowOpen={row => open(row.id)}
-        columns={fields.map(field => ({
-          id: field, header: label(field, schema.fields[field]), accessorFn: (row: RecordRow) => value(row, field), enableSorting: false,
-        }))} /> :
-      <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={rows} rowId={row => row.id}>
-        {row => <RecordLine title={fields.length && value(row, fields[0]) || row.id} layout="twoLines"
-          reference={row.id.slice(0, 8)} detail={fields.slice(1).map(field => value(row, field)).filter(Boolean).join(' · ')}
-          status={null} amount={null} date={null} person={null} onOpen={() => open(row.id)} />}
-      </RecordList>}
+    <RecordList readOnly onRowOpen={row => open(row.id)} label={widget.title} emptyLabel={t('empty')} data={rows} rowId={row => row.id}>
+      {row => <RecordLine title={fields.length && value(row, fields[0]) || row.id} layout="twoLines"
+        reference={row.id.slice(0, 8)} detail={fields.slice(1).map(field => value(row, field)).filter(Boolean).join(' · ')}
+        status={null} amount={null} date={null} person={null} onOpen={() => open(row.id)} />}
+    </RecordList>
     {result.hasNextPage && <ButtonControl label={b('more')} appearance={action}
       disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
   </div>
@@ -196,10 +239,10 @@ function Activity(props: Props) {
   const { reload, error } = useDatasetPages(result, csrfToken)
   const pages = result.data?.pages
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
-  if (!pages) return <p role="status">{t('loading')}</p>
+  if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const entries = pages.flatMap(page => page.activity.items)
   return <>
-    <RecordList readOnly label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>
+    <RecordList readOnly onRowOpen={row => open(row.id)} label={widget.title} emptyLabel={t('empty')} data={entries} rowId={item => String(item.eventId)}>
       {item => <RecordLine title={t(events[item.action])} layout="twoLines" detail={item.id.slice(0, 8)}
         reference={null} status={null} amount={null} person={null} onOpen={() => open(item.id)}
         date={<time dateTime={item.at}>

@@ -79,14 +79,20 @@ func TestLegacyPresentationFilterJoins(t *testing.T) {
 	for range 9 {
 		users = append(users, map[string]any{"objectKey": "User", "recordId": records.NewID()})
 	}
-	// The OR over one membership field costs one join. Both references to
-	// manager.login below share a single additional path.
+	// Membership and both references to manager.login share one join.
 	ref := map[string]any{"field": "name", "op": "eq", "value": map[string]any{"$field": "manager.username"}}
 	for _, op := range []string{"in", "not_in"} {
 		filter := []any{map[string]any{"field": "manager", "op": op, "value": users}, ref, ref}
 		if raw, ok := f.convert(filter); !ok || strings.Count(string(raw), `"op":"has"`) != len(users) {
 			t.Errorf("%s accepted=%v filter=%s", op, ok, raw)
 		}
+	}
+	repeated := []any{ref}
+	for _, user := range users {
+		repeated = append(repeated, map[string]any{"field": "manager", "op": "has", "value": user})
+	}
+	if raw, ok := f.convert(repeated); !ok || !f.valid(raw, true) {
+		t.Fatal("single-link alternatives and projected login must share their join")
 	}
 	var members []any
 	for range 9 {
@@ -99,6 +105,25 @@ func TestLegacyPresentationFilterJoins(t *testing.T) {
 	}
 	if _, ok := f.convert(members); ok {
 		t.Fatal("nine to-many checks exceed the query limit")
+	}
+}
+
+func TestLegacyPresentationEmptyLinks(t *testing.T) {
+	cat := entityCatalog(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{
+		"fields":{"owner":{"type":"relation"},"lines":{"type":"relation_many"},"parent":{"type":"parent"},"links":{"type":"parent_many"},"codes":{"type":"string_array"}},
+		"relations":{"owner":{"targets":["User"]},"lines":{"targets":["Batch"]},"parent":{"targets":["Batch","User"]},"links":{"targets":["Batch","User"]}}
+	}`)}})
+	f := viewFilter{presentationBuilder: &presentationBuilder{cat: cat}, object: "Batch"}
+	for field, key := range map[string]string{
+		"owner": "owner", "lines": "lines", "parent": "parentParentType", "links": "linksParentTypes", "codes": "codes",
+	} {
+		for _, op := range []string{"is_null", "is_not_null"} {
+			raw, ok := f.convert([]any{map[string]any{"field": field, "op": op}})
+			if !ok || !strings.Contains(string(raw), `"field":"`+key+`","op":"isNull"`) ||
+				strings.Contains(string(raw), `"op":"not"`) != (op == "is_not_null") {
+				t.Errorf("%s %s: %v %s", field, op, ok, raw)
+			}
+		}
 	}
 }
 
@@ -393,9 +418,22 @@ func TestLegacyQuickFilterDefault(t *testing.T) {
 				"conditions": `[{"field":"name","op":"eq","value":"Planning"}]`, "incremental": incremental,
 			}}),
 		})
-		if err != nil || len(result.Views) != 1 || slices.Contains(result.Warnings, "legacy_filter_incremental") == incremental {
-			t.Fatal(incremental, err, result.Warnings)
+		if err != nil || len(result.Views) != 1 || len(result.Warnings) != 0 ||
+			!result.Views[0].Spec.SmartFilter || result.Views[0].Spec.ReplaceFilter == incremental {
+			t.Fatal(incremental, err, result.Warnings, result.Views)
 		}
+	}
+	owner, id := records.NewID(), records.NewID()
+	result, err := ConvertPresentation(cat, map[string][]byte{
+		"preferences": entityJSON(map[string]any{
+			"mp_filter_preset/1": map[string]any{
+				"object_id": "Task", "name": "Empty", "owner_id": owner, "id": id, "conditions": `[]`,
+			},
+			"mp_filter_favorite/1": map[string]any{"user_id": owner, "preset_id": id},
+		}),
+	})
+	if err != nil || len(result.Views) != 0 || len(result.ViewFavorites) != 0 || !slices.Contains(result.Warnings, "legacy_filter_preset") {
+		t.Fatal(err, result.Warnings, result.Views, result.ViewFavorites)
 	}
 }
 
@@ -494,6 +532,8 @@ func TestLegacyPresentationFieldNulls(t *testing.T) {
 		{"ne", "A", "B", expressions.True},
 		{"not_contains", "A", nil, expressions.False},
 		{"not_starts_with", nil, "B", expressions.False},
+		{"ends_with", "ABC", "bc", expressions.True},
+		{"not_ends_with", "ABC", "A", expressions.True},
 	} {
 		condition := `[{"field":"name","op":"` + test.op + `","value":{"$field":"parentBatch.name"}}]`
 		c := cardBuilder{presentationBuilder: &presentationBuilder{cat: cat}}

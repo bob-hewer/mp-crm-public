@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ import { Calendar, WorkspaceCalendar } from './Calendar'
 import { Planning } from './Planning'
 import { useWorkspacePreferences } from './preferences'
 import { useCalendarFilters } from './useCalendarFilters'
+import { translateSchema } from './schema'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -35,8 +36,19 @@ it('restores the global calendar week, layout and date without carrying it to an
   </WorkspaceStorageContext>)
   const first = show(id)
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Week' }))
-  await user.click(screen.getByRole('button', { name: 'Schedule' }))
+  const period = () => screen.getByRole('combobox', { name: 'Calendar range' })
+  const view = () => screen.getByRole('combobox', { name: 'Calendar view' })
+  const navigation = within(screen.getByRole('group', { name: 'Calendar' }))
+  expect(navigation.getAllByRole('button').map(node => node.getAttribute('aria-label')))
+    .toEqual(['Previous month', 'Today', 'Next month'])
+  await user.click(view())
+  expect(screen.queryByRole('option', { name: 'By hour' })).toBeNull()
+  await user.keyboard('{Escape}')
+  await user.click(period())
+  await user.click(screen.getByRole('option', { name: 'Week' }))
+  await user.click(view())
+  expect(screen.getByRole('option', { name: 'By hour', selected: true })).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'Schedule' }))
   const title = () => screen.getByRole('heading', { level: 2 }).textContent
   const previous = title()
   await user.click(screen.getByRole('button', { name: 'Next week' }))
@@ -44,12 +56,17 @@ it('restores the global calendar week, layout and date without carrying it to an
   const next = title()
   first.unmount()
   const restored = show(id)
-  expect(screen.getByRole('button', { name: 'Week' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('button', { name: 'Schedule' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(period())
+  expect(screen.getByRole('option', { name: 'Week', selected: true })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(view())
+  expect(screen.getByRole('option', { name: 'Schedule', selected: true })).toBeVisible()
+  await user.keyboard('{Escape}')
   await waitFor(() => expect(title()).toBe(next))
   restored.unmount()
   show(taskId)
-  expect(screen.getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(period())
+  expect(screen.getByRole('option', { name: 'Month', selected: true })).toBeVisible()
 })
 
 it('restores queued calendar filters over a partial save but leaves a different server selection intact', async () => {
@@ -69,16 +86,40 @@ it('restores queued calendar filters over a partial save but leaves a different 
   const send = vi.fn(() => new Promise<Response>(() => {}))
   vi.stubGlobal('fetch', send)
   const selected = show([])
-  act(() => selected.result.current.setDraft({ hidden: ['Task'] }))
-  act(() => selected.result.current.setDraft({ hidden: ['Task', 'Order'] }))
+  act(() => selected.result.current.setDraft({ hidden: [taskId] }))
+  act(() => selected.result.current.setDraft({ hidden: [taskId, 'crm-Order', 'Order'] }))
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
   selected.unmount()
-  const partial = show(['Task'])
-  expect(partial.result.current.current).toEqual({ hidden: ['Task', 'Order'], colorByObject: false })
+  const partial = show([taskId])
+  expect(partial.result.current.current).toEqual({ hidden: [taskId, 'crm-Order', 'Order'], colorByObject: false })
   partial.unmount()
   const changed = show(['Contact'])
   expect(changed.result.current.current?.hidden).toEqual(['Contact'])
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('opens CRM tasks in the calendar without expanding the scope to all tasks', async () => {
+  const field = (key: string, type = 'datetime') => ({
+    type, multiple: false, create: true, update: true,
+    attributes: [{ key, kind: type, role: 'value', sortable: true }],
+  })
+  const schema = { object: 'Task', revision: 'v1', maxHops: 2,
+    fields: { start: field('start'), end: field('end'), name: field('name', 'text') } }
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('capabilities')) return Response.json({ revision: 'v1', items: [{ id, version: 1, actions: ['read'] }] })
+    const { from } = JSON.parse(String(init.body))
+    return Response.json({ items: [{ id, version: 1, values: { name: 'Check order', start: from } }] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} taskScope="crm-Order" open={vi.fn()} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent('Check order'))
+  const [[request, init], [grants, access]] = fetcher.mock.calls
+  expect(request).toBe('/api/web/tasks/query')
+  expect(JSON.parse(String(init.body))).toMatchObject({ scope: 'crm', object: 'Order', offset: 0, limit: 200,
+    fields: ['start', 'end', 'name'], from: expect.stringMatching(/T.*Z$/), to: expect.stringMatching(/T.*Z$/) })
+  expect(grants).toBe('/api/web/records/Task/capabilities')
+  expect(JSON.parse(String(access.body))).toEqual({ ids: [id] })
+  expect(screen.queryByRole('button', { name: 'Planning' })).toBeNull()
 })
 
 it('keeps early hours available when opening the day view for a timed field', async () => {
@@ -89,7 +130,8 @@ it('keeps early hours available when opening the day view for a timed field', as
     scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items: [], sources: [{}],
   })))
   mount(<Calendar {...props} schema={schema} open={vi.fn()} />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Day' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Calendar range' }))
+  await userEvent.click(screen.getByRole('option', { name: 'Day' }))
   await waitFor(() => expect(document.querySelector('.calendar-hour-label')).toBeTruthy())
   expect(document.querySelector('.crm-calendar')).toHaveTextContent('02:00')
 })
@@ -117,6 +159,25 @@ it('projects only readable sort fields and shows related calendar events in the 
   expect(request).toMatchObject({ membersOf, query: { fields: ['fee'] } })
   expect(request.query).not.toHaveProperty('sort')
   expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('5.1')
+})
+
+it('keeps the calendar mapping on physical dates while displaying the combined schedule once', async () => {
+  const date = (key: string) => ({ type: 'date', componentOnly: true, multiple: false, create: true, update: false,
+    attributes: [{ key, kind: 'date', role: 'value', sortable: true, operators: ['lt', 'gte', 'gt', 'isNull'] }] })
+  const schema = translateSchema({ object: 'Order', revision: 'v1', maxHops: 2, schedule: { start: 'start', end: 'end' },
+    fields: { start: date('start'), end: date('end') } }, 'en')
+  const membersOf = { object: 'Account', id, version: 1, field: 'orders' }
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { from: start } = JSON.parse(String(init.body))
+    const end = new Date(Date.parse(start) + 2 * 86400000).toISOString().slice(0, 10)
+    const items = [{ source: 0, allDay: true, row: { id, version: 1, values: { start, end } } }]
+    return Response.json({ scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items, sources: [{}] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} open={vi.fn()} membersOf={membersOf} options={{ extra: ['end'] }} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent(/Order · \d\d\/\d\d\/\d\d\d\d/))
+  const [request] = JSON.parse(String(fetcher.mock.calls[0][1].body)).sources
+  expect(request).toMatchObject({ startField: 'start', endField: 'end', query: { fields: ['start', 'end'] } })
 })
 
 it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {

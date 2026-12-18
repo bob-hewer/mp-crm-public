@@ -70,7 +70,7 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 }
 
 func TestCollectionsDoNotOfferWholeArrayUniqueness(t *testing.T) {
-	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "multi_contact", "attachments", "multi_enum", "multi_url"} {
+	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "checklist", "multi_contact", "attachments", "multi_enum", "multi_url"} {
 		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `"}}}`}))
 		if err != nil {
 			t.Fatal(err)
@@ -121,6 +121,8 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		{"obsolete field switch", `{}`, `{"type":"short_text","settings":{"unique":true}}`, false},
 		{"wrong label type", `{"label":14}`, `{"type":"short_text"}`, false},
 		{"wrong description type", `{"description":false}`, `{"type":"short_text"}`, false},
+		{"custom title needs a field", `{"implicitName":false}`, `{"type":"short_text"}`, false},
+		{"implicit name needs a boolean", `{"implicitName":"false","titleField":"caption"}`, `{"type":"short_text"}`, false},
 		{"title must name a field", `{"titleField":"absent"}`, `{"type":"short_text"}`, false},
 		{"wrong title type", `{"titleField":true}`, `{"type":"short_text"}`, false},
 		{"numeric title", `{"titleField":"caption"}`, `{"type":"integer"}`, false},
@@ -141,6 +143,52 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCustomInitialTitle(t *testing.T) {
+	const caption = `"caption":{"type":"short_text","settings":{"label":"Caption","required":true}}`
+	const labels = `"translations":{"ru":{"fields":{"caption":"Заголовок"}}}`
+	const title = `"titleField":"caption"`
+	const settings = `"implicitName":false,` + title + "," + labels
+	const source = `{"settings":{` + settings + `},"fields":{` + caption + `}}`
+	factory, err := Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := factory.ManagerOverrides(resources.Factory(), nil, map[string]json.RawMessage{"Entry": json.RawMessage(source)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadObjects(resources.Factory(), nil, overrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TitleField("Entry") != "caption" || c.Translations("Entry")["ru"].Fields["caption"] != "Заголовок" {
+		t.Fatal("an explicit localized title must survive publication")
+	}
+	if _, _, ok := c.RecordField("Entry", "name"); ok {
+		t.Fatal("custom title also generated a name field")
+	}
+	if field, _, ok := c.RecordField("Entry", "caption"); !ok || string(field.Settings["required"]) != "true" {
+		t.Fatal("missing required title")
+	}
+	reloaded, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": source}))
+	if err != nil || c.Digest() != reloaded.Digest() {
+		t.Fatalf("reloading a custom title changed the catalog: %v", err)
+	}
+
+	// Older objects can have an implicit name even when their title is another field.
+	const legacy = `{"settings":{` + title + `},"fields":{` + caption + `}}`
+	const declared = `{"settings":{` + settings + `},"fields":{` + caption + `,"name":{"type":"short_text"}}}`
+	for _, document := range []string{legacy, declared} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": document}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := c.RecordField("Entry", "name"); !ok || c.TitleField("Entry") != "caption" {
+			t.Fatal("an existing name field was lost or replaced the chosen title")
+		}
 	}
 }
 
@@ -195,6 +243,16 @@ func TestObjectNavigationOnlyNarrowsPublishedVisibility(t *testing.T) {
 	d.Protection["objects/Offer"].ObjectUse.Navigation = false
 	if mustCompile(t, d).ObjectUse("Offer").Navigation {
 		t.Fatal("instance preference enabled navigation denied by factory policy")
+	}
+	policy := d.Protection["objects/Offer"].ObjectUse
+	policy.Navigation, policy.ManualRelationTarget, policy.ServiceOnly = true, true, true
+	service := mustCompile(t, d)
+	if use := service.ObjectUse("Offer"); !use.ServiceOnly || use.Navigation || use.ManualRelationTarget || !use.Visible {
+		t.Fatal("service objects must remain readable without general navigation or new manual links")
+	}
+	settings, open := service.AvailableObjectSettings("Offer")
+	if _, shown := settings["showNavigation"]; !open || shown || service.ObjectSetting("Offer", "/settings/showNavigation").Editable {
+		t.Fatal("the manager must not offer navigation for a service object")
 	}
 }
 
@@ -274,6 +332,36 @@ func TestRecordScheduleBindings(t *testing.T) {
 	s := c.TaskSchedule("Deal")
 	if !c.TasksEnabled("Deal") || !c.BookingEnabled("Deal") || !s.DateOnly || s.Start != "from" || s.End != "until" || s.Deadline != "due" || c.TasksEnabled("Task") {
 		t.Fatal(s)
+	}
+	for object, keys := range map[string]map[string]string{
+		"Task": {"start": "start", "end": "end", "duration": "duration", "allDay": "allDay", "deadline": "deadline"},
+		"Deal": {"from": "start", "until": "end", "due": "deadline"},
+	} {
+		for key, role := range keys {
+			want := UseAccess{Visible: true, Filterable: true, Calculable: true, ComponentOnly: true}
+			if c.ScheduleRole(object, key) != role || c.FieldUse(object, key) != want || c.AttributeUse(object, key) != want {
+				t.Fatal(object, key, c.ScheduleRole(object, key), c.FieldUse(object, key), c.AttributeUse(object, key))
+			}
+			if _, err := c.QueryPath(object, key, false); err != nil {
+				t.Errorf("filter %s.%s: %v", object, key, err)
+			}
+			if _, err := c.CalculationPath(object, key); err != nil {
+				t.Errorf("expression %s.%s: %v", object, key, err)
+			}
+		}
+	}
+	if c.FieldUse("Deal", "seconds").ComponentOnly || c.FieldUse("Task", "milestone").ComponentOnly ||
+		c.FieldUse("Task", "repeat").ComponentOnly || c.FieldUse("Task", "reminderMinutes").ComponentOnly {
+		t.Fatal("standalone fields became schedule components")
+	}
+	d := c.Definitions()
+	d.Protection["objects/Deal"].Settings["/settings/taskDeadlineField"] = SettingAccess{}
+	restricted, err := Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restricted.TaskSchedule("Deal").Deadline != "due" || restricted.ScheduleRole("Deal", "due") != "" || restricted.FieldUse("Deal", "due").ComponentOnly {
+		t.Fatal("a hidden setting must retain the internal binding without revealing it")
 	}
 	for _, invalid := range []string{
 		`"scheduleStartField":"name"`, `"scheduleStartField":"from","scheduleEndField":"due"`, `"taskDeadlineField":"noSuchField"`,

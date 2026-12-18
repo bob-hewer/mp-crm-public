@@ -1,3 +1,10 @@
+// A coordinated viewport can add the distance travelled inside a nested
+// document. Wheel input and thumb dragging must use the same coordinates.
+export const verticalScrollRanges = new WeakMap<HTMLElement, {
+  read: () => { top: number; height: number }
+  scrollBy: (distance: number) => void
+}>()
+
 // Chromium may latch a diagonal gesture to the horizontal viewport and
 // discard its vertical component. Only split gestures that need two owners.
 function verticalOwner(element: HTMLElement) {
@@ -16,10 +23,17 @@ export function scrollWheel(owner: HTMLElement, event: WheelEvent, horizontalThu
   const dy = side ? 0 : event.deltaY
   const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(owner).fontSize) : 1
   const page = event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-  const target = dy && owner.scrollHeight <= owner.clientHeight ? verticalOwner(owner) : owner
   event.preventDefault()
   if (dx) owner.scrollBy(dx * (page ? owner.clientWidth : unit), 0)
-  if (dy) target.scrollBy(0, dy * (page ? owner.clientHeight : unit))
+  if (dy) {
+    const distance = dy * (page ? owner.clientHeight : unit)
+    const range = verticalScrollRanges.get(owner)
+    if (range) range.scrollBy(distance)
+    else {
+      const target = owner.scrollHeight <= owner.clientHeight ? verticalOwner(owner) : owner
+      target.scrollBy(0, distance)
+    }
+  }
 }
 
 export function splitWheelAxes(element: HTMLElement | null) {

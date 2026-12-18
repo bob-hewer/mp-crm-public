@@ -1,15 +1,20 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow, RecordValues } from '../records'
 import { Tasks, useTaskLists } from './Tasks'
+import { useTaskEditor } from './TaskEditor'
 import { TaskGantt } from './TaskGantt'
-import { taskLineCompletion } from './task-completion'
+import { taskLineCompletion, useTaskToggle } from './task-completion'
+import { taskFieldContext, taskFieldSchema } from './task-fields'
+import { saveTaskListOrder } from './task-lists'
 import { useTaskPlan } from './task-plan'
+import { useRelatedFields, useRelationColumns } from './useRelationColumns'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const first = '00000000-0000-4000-8000-000000000001'
@@ -45,18 +50,20 @@ it('only loads lists with task access, follows every cursor and orders by positi
     { id: list, version: 1, values: { name: 'No position' } },
     { id: second, version: 1, values: { name: 'Studio', position: 0 } },
   ], nextCursor: 'another' })).mockResolvedValueOnce(Response.json({ items: [
-    { id: first, version: 1, values: { name: 'Home', position: 0 } },
+    { id: first, version: 1, values: { name: 'Home', position: 0, private: true } },
   ] }))
   const { result, rerender } = renderHook(enabled => useTaskLists(enabled, 'session'), { wrapper, initialProps: false })
   expect(result.current.items).toEqual([])
   expect(fetch).not.toHaveBeenCalled()
   rerender(true)
-  await waitFor(() => expect(result.current.items).toHaveLength(6))
+  await waitFor(() => expect(result.current.items).toHaveLength(9))
   expect(result.current.items).toEqual([
-    { id: 'inbox', label: 'Inbox' }, { id: 'all', label: 'All tasks' }, { id: 'digest', label: 'Due within 24 hours or overdue' },
-    { id: first, label: 'Home' }, { id: second, label: 'Studio' }, { id: list, label: 'No position' },
+    { id: 'inbox', label: 'Inbox' }, { id: 'all', label: 'All tasks' }, { id: 'mine', label: 'My tasks' },
+    { id: 'today', label: 'Today' }, { id: 'week', label: 'Week' }, { id: 'overdue', label: 'Overdue' },
+    { id: first, label: 'Home', group: 'personal' }, { id: second, label: 'Studio', group: 'shared' },
+    { id: list, label: 'No position', group: 'shared' },
   ])
-  const query = { fields: ['name', 'position'], limit: 200, includeAvatar: false, includeCover: false }
+  const query = { fields: ['name', 'position', 'private', 'icon', 'color'], limit: 200, includeAvatar: false, includeCover: false }
   const url = '/api/web/records/TaskList/query'
   expect(calls()).toEqual([{ url, body: query }, { url, body: { ...query, cursor: 'another' } }])
   rerender(false)
@@ -68,10 +75,89 @@ it('keeps built-in scopes usable when list loading fails and retries from the be
   fetch.mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [{ id: list, version: 2, values: {} }] }))
   const { result } = renderHook(() => useTaskLists(true, 'session'), { wrapper })
   await waitFor(() => expect(result.current.isError).toBe(true))
-  expect(result.current.items.map(item => item.id)).toEqual(['inbox', 'all', 'digest'])
+  expect(result.current.items.map(item => item.id)).toEqual(['inbox', 'all', 'mine', 'today', 'week', 'overdue'])
   expect(result.current.items[0].label).toBe('Входящие')
   await result.current.refetch()
-  await waitFor(() => expect(result.current.items[3]).toEqual({ id: list, label: list }))
+  await waitFor(() => expect(result.current.items[6]).toEqual({ id: list, label: list, group: 'shared' }))
+})
+
+it('only enables list ordering in Tasks for the current writable versions and within one group', async () => {
+  const { wrapper, fetch } = setup()
+  const items = [
+    { id: first, version: 1, values: { position: null, private: true } },
+    { id: second, version: 2, values: { position: null, private: true } },
+    { id: list, version: 3, values: { position: 5, private: false } },
+  ]
+  fetch.mockResolvedValueOnce(Response.json({ items }))
+    .mockResolvedValueOnce(Response.json(listSchema))
+    .mockResolvedValueOnce(Response.json({ revision: 'r', items: [
+      { id: first, version: 1, actions: ['update'] }, { id: second, version: 1, actions: ['update'] },
+      { id: list, version: 3, actions: ['update'] },
+    ] }))
+  const { result, rerender } = renderHook(inTasks => useTaskLists(true, 'session', true, catalog, {}, inTasks),
+    { wrapper, initialProps: false })
+  await waitFor(() => expect(result.current.lists).toHaveLength(3))
+  expect(result.current.order('personal')).toBeUndefined()
+  expect(fetch).toHaveBeenCalledTimes(1)
+  rerender(true)
+  await waitFor(() => expect(result.current.order('personal')?.canMove(first)).toBe(true))
+  const personal = result.current.order('personal')!
+  expect(personal.canMove(second)).toBe(false)
+  expect(personal.canMove(list)).toBe(false)
+  expect(personal.change(first, 1)).toBe('orderUnavailable')
+  expect(personal.change(list, 0)).toEqual([])
+  expect(personal.change(first, -1)).toEqual([])
+  expect(result.current.order('shared')).toBeUndefined()
+  expect(result.current.order('crm')).toBeUndefined()
+})
+
+it('spreads tied list positions without reversing peers and stops before the source on conflict', async () => {
+  const { wrapper, fetch } = setup()
+  const items = [first, second, list].map((id, i) => ({ id, version: i + 1, values: { position: 0, private: false } }))
+  fetch.mockResolvedValueOnce(Response.json({ items }))
+    .mockResolvedValueOnce(Response.json(listSchema))
+    .mockResolvedValueOnce(Response.json({ revision: 'r', items: items.map(row => ({ ...row, actions: ['update'] })) }))
+    .mockResolvedValueOnce(Response.json({ ...items[1], version: 3, values: { position: 29 } }))
+    .mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }))
+  const { result } = renderHook(() => useTaskLists(true, 'session', true, catalog, {}, true), { wrapper })
+  await waitFor(() => expect(result.current.order('shared')?.canMove(list)).toBe(true))
+  const changes = result.current.order('shared')!.change(list, 0)
+  if (typeof changes === 'string') throw Error(changes)
+  expect(changes).toEqual([
+    { id: second, version: 2, values: { position: 29 } },
+    { id: first, version: 1, values: { position: 19 } },
+    { id: list, version: 3, values: { position: 9 } },
+  ])
+  await expect(saveTaskListOrder(changes, 'session')).rejects.toMatchObject({ status: 409 })
+  expect(fetch.mock.calls.slice(3).map(([url, init]) => [url, init.method, JSON.parse(String(init.body))])).toEqual([
+    ['/api/web/records/TaskList/' + second, 'PATCH', { version: 2, values: { position: 29 } }],
+    ['/api/web/records/TaskList/' + first, 'PATCH', { version: 1, values: { position: 19 } }],
+  ])
+})
+
+it('pages list permissions and never treats a withheld position as an empty one', async () => {
+  const { wrapper, fetch } = setup()
+  const items = Array.from({ length: 201 }, (_, i) => ({
+    id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+    version: 1, values: { private: i === 0 || i === 1, ...(i !== 0 && { position: i }) },
+  }))
+  const batches: number[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/schema')) return Response.json(listSchema)
+    if (url.endsWith('/query')) return Response.json(JSON.parse(String(init.body)).cursor
+      ? { items: items.slice(200) } : { items: items.slice(0, 200), nextCursor: 'next' })
+    if (url.endsWith('/capabilities')) {
+      const ids: string[] = JSON.parse(String(init.body)).ids
+      batches.push(ids.length)
+      return Response.json({ revision: 'r', items: ids.map(id => ({ id, version: 1, actions: ['update'] })) })
+    }
+    throw Error(url)
+  })
+  const { result } = renderHook(() => useTaskLists(true, 'session', true, catalog, {}, true), { wrapper })
+  await waitFor(() => expect(result.current.order('shared')?.canMove(items[200].id)).toBe(true))
+  expect(result.current.order('personal')).toBeUndefined()
+  expect(result.current.lists).toHaveLength(201)
+  expect(batches).toEqual([200, 1])
 })
 
 it('loads the inbox in server order, opens cards by click or Enter and starts each scope at zero', async () => {
@@ -102,12 +188,12 @@ it('loads the inbox in server order, opens cards by click or Enter and starts ea
   rerender(show('all'))
   await screen.findByText('Prepare notes')
   expect(screen.queryByText('New assignment')).toBeNull()
-  rerender(show('digest'))
+  rerender(show('overdue'))
   await screen.findByText('No tasks')
   const page = { limit: 50, offset: 0 }
   expect(calls()).toEqual([
     { scope: 'inbox', ...page }, { scope: 'inbox', limit: 50, offset: 1 },
-    { scope: 'list', id: list, ...page }, { scope: 'all', ...page }, { scope: 'digest', ...page },
+    { scope: 'list', id: list, ...page }, { scope: 'all', ...page }, { scope: 'overdue', ...page },
   ].map(body => ({ url: '/api/web/tasks/query', body })))
 })
 
@@ -128,12 +214,12 @@ it('nests visible tasks across pages and changes hierarchy through the list tab 
   expect(item()).toHaveAttribute('data-parent', second)
   expect(item()).not.toHaveAttribute('tabindex')
   expect(screen.queryByRole('checkbox')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Single line' }))
   expect(item()).toHaveAttribute('data-parent', second)
   fireEvent.click(screen.getByRole('button', { name: /Collapse subtasks Conference/ }))
   expect(screen.queryByText('Prepare notes')).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'List options' }))
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   expect(await screen.findByRole('menuitem', { name: 'Two lines' })).toBeVisible()
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
   expect(item()).not.toHaveAttribute('data-parent')
@@ -182,6 +268,53 @@ const catalog = ['Task', 'TaskList', 'TaskFolder'].map(object => ({
   object, navigation: object === 'Task', actions: ['read', 'create', 'update', 'relate'],
 }))
 
+it('limits custom task fields to their list or board, including related paths and unassigned tasks', () => {
+  const fields = {
+    name: field('name'), notes: field('notes'), brief: field('brief'), take: field('take'),
+    inbox: field('inbox'), price: field('price'), hidden: field('hidden'), unknown: field('unknown'),
+    parentTask: relation('parentTask', 'Task'), 'parentTask.take': field('parentTask.take'),
+    artist: relation('artist', 'Person'), 'artist.name': field('artist.name'), 'artist.take': field('artist.take'),
+  }
+  const schema = { ...descriptor, fields, taskFieldScopes: {
+    notes: 'all', brief: 'list:' + list, artist: 'list:' + list, take: 'board:' + first,
+    price: 'crm:Deal', inbox: 'inbox', hidden: 'hidden', unknown: 'list:',
+  } }
+  const keys = (scope: string, board?: string) => Object.keys(taskFieldSchema(schema, taskFieldContext(scope, board)).fields)
+  expect(keys('all')).toEqual(['name', 'notes', 'parentTask'])
+  expect(keys('inbox')).toEqual(['name', 'notes', 'inbox', 'parentTask'])
+  expect(keys('crm-Deal')).toEqual(['name', 'notes', 'price', 'parentTask'])
+  expect(keys(list)).toEqual(['name', 'notes', 'brief', 'parentTask', 'artist', 'artist.name', 'artist.take'])
+  expect(keys(list, first)).toEqual(['name', 'notes', 'brief', 'take', 'parentTask', 'artist', 'artist.name', 'artist.take'])
+  expect(keys(list, second)).toEqual(keys(list))
+  expect(taskFieldSchema(descriptor, {})).toBe(descriptor)
+})
+
+it('only offers global task fields through links, even from a task on the selected board', async () => {
+  const { wrapper, fetch } = setup()
+  const target = { ...descriptor, fields: {
+    name: field('name'), notes: field('notes'), brief: field('brief'), take: field('take'), hidden: field('hidden'),
+    parentTask: relation('parentTask', 'Task'),
+  }, taskFieldScopes: { notes: 'all', brief: 'list:' + list, take: 'board:' + first, hidden: 'hidden' } }
+  fetch.mockResolvedValue(Response.json(target))
+  const linked = { ...descriptor, object: 'Deal', fields: { name: field('name'), job: relation('job', 'Task') } }
+  const columns = ['name', 'job.notes', 'job.brief', 'job.take', 'job.hidden']
+  const { result } = renderHook(() => {
+    const root = taskFieldSchema(target, { listId: list, boardId: first })
+    return {
+      saved: useRelationColumns(linked, { columns }, false),
+      menu: useRelatedFields(linked, [], 'job'),
+      self: useRelatedFields(root, ['parentTask.take'], 'parentTask'),
+    }
+  }, { wrapper })
+  await waitFor(() => expect(result.current.saved?.loading).toBe(false))
+  expect(result.current.saved?.columns).toEqual(['name', 'job.notes'])
+  expect(result.current.saved?.relatedFields).toEqual(['job.notes'])
+  expect(Object.keys(result.current.menu.schema.fields)).toEqual(['name', 'job', 'job.name', 'job.notes'])
+  expect(Object.keys(result.current.self.schema.fields)).toEqual([
+    'name', 'notes', 'brief', 'take', 'parentTask', 'parentTask.name', 'parentTask.notes',
+  ])
+})
+
 it('remembers the Gantt scale and center date independently for each task scope', async () => {
   const rows = [{ ...task, values: { ...task.values, start: '2026-03-08T11:00:00Z', end: '2026-03-08T12:00:00Z', predecessors: [] } }]
   function show(scope: string) {
@@ -193,7 +326,8 @@ it('remembers the Gantt scale and center date independently for each task scope'
   }
   const title = () => screen.getByRole('heading', { level: 2 }).textContent
   const all = show('all')
-  fireEvent.click(await screen.findByRole('button', { name: 'Week' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Calendar range' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Week' }))
   const previous = title()
   fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
   await waitFor(() => expect(title()).not.toBe(previous))
@@ -222,28 +356,38 @@ it('restores a task tab only after its schema is available and keeps the inbox o
     </WorkspaceStorageContext>, { wrapper })
   }
   const all = show('all')
-  fireEvent.click(await screen.findByRole('tab', { name: 'Gantt' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'View options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Gantt' }))
   expect(screen.getByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
   all.unmount()
   const inbox = show('inbox')
   expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
   inbox.unmount()
   const denied = show('all', false)
-  await screen.findByRole('button', { name: 'Quick task' })
+  await screen.findByRole('textbox', { name: 'Add task' })
   expect(screen.queryByRole('tab', { name: 'Gantt' })).toBeNull()
   expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
   denied.unmount()
   show('all')
   expect(await screen.findByRole('tab', { name: 'Gantt' })).toHaveAttribute('aria-selected', 'true')
 })
+const listSchema = { object: 'TaskList', revision: 'r', maxHops: 1, titleField: 'name', fields: {
+  name: field('name'), private: field('private', 'boolean'), board: relation('board', 'TaskBoard'), position: field('position', 'integer'),
+  members: relation('members', 'User'), owner: relation('owner', 'User'),
+  createdBy: relation('createdBy', 'User'),
+} }
+
 function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
-  scope = 'all', schema = descriptor, record: RecordRow = task) {
+  scope = 'all', schema = descriptor, record: RecordRow = task, details = record) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
     if (path === 'GET records/Task/schema') return Response.json(schema)
+    if (path === 'GET records/TaskList/schema') return Response.json(listSchema)
+    if (path === 'POST records/Task/query' && body.id === record.id) return Response.json({ items: [details] })
     if (path === 'POST tasks/query') return Response.json({ items: [record], unseen: [first] })
     if (path === 'POST records/Task/capabilities') return Response.json({
       revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
@@ -254,6 +398,14 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
   return fetch
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+
+it('shows a localized status even when the column options omit the current task state', async () => {
+  const status = { ...descriptor.fields.status, settings: { options: ['completed'] } }
+  loadTasks(() => failures(), 'all', { ...descriptor, fields: { ...descriptor.fields, status } },
+    { ...task, values: { ...task.values, status: 'open' } })
+  expect(await screen.findByText('Open')).toBeVisible()
+  expect(screen.queryByText('open')).toBeNull()
+})
 
 it.each<{ field: string; values: RecordValues; allowed: string; revoked: string }>([
   { field: 'predecessors', values: { predecessors: [{ id: second }] }, allowed: 'relate', revoked: 'assign' },
@@ -281,6 +433,108 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   await click('Refresh')
   expect(reload).toHaveBeenCalledOnce()
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
+})
+
+it('opens an inline quick task without a server draft, cancels outside and submits the whole day with Enter', async () => {
+  const schema = { ...descriptor, fields: { ...descriptor.fields,
+    start: field('start', 'datetime'), end: field('end', 'datetime'), duration: field('duration', 'integer'),
+    deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
+  } }
+  const written: RecordValues[] = []
+  const calls = loadTasks((path, body) => {
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'DELETE records/Task/drafts/' + second + '?revision=1') return new Response(null, { status: 204 })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values as RecordValues)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema)
+  const entry = () => screen.getByRole('textbox', { name: 'Add task' })
+  await click('Add task', 'textbox')
+  const title = entry()
+  expect(title).toHaveFocus()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Tomorrow' })).toBeVisible()
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/drafts'))).toBe(false)
+  fireEvent.change(title, { target: { value: 'Cancel me' } })
+  fireEvent.pointerDown(document.body)
+  await waitFor(() => expect(entry()).toHaveValue(''))
+  expect(screen.queryByRole('button', { name: 'Tomorrow' })).toBeNull()
+  expect(calls.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(true)
+  await userEvent.click(entry())
+  fireEvent.change(entry(), { target: { value: 'Plan' } })
+  await click('Tomorrow')
+  await userEvent.click(entry())
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(entry()).toHaveValue(''))
+  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
+})
+
+it('focuses quick entry for a subtask and preserves its parent, list, board and column', async () => {
+  const schema = { ...descriptor, fields: { ...descriptor.fields,
+    parentTask: relation('parentTask', 'Task'), stage: relation('stage', 'TaskStage'),
+  } }
+  const placement = { listId: list, boardId: second, stageId: member }
+  const written: RecordValues[] = []
+  loadTasks((path, body) => {
+    if (path === 'POST records/TaskStage/query') return Response.json({ items: [
+      { id: member, version: 1, values: { boardId: second, name: 'Review' } },
+    ] })
+    if (path === 'POST records/TaskList/query') return Response.json({ items: [
+      { id: list, version: 1, values: { boardId: second, name: 'Meetings' } },
+    ] })
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values as RecordValues)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema, { ...task, values: { ...task.values, ...placement } })
+  await click('Task actions · Prepare notes')
+  await click('Add subtask', 'menuitem')
+  const input = await screen.findByRole('textbox', { name: 'Add subtask' })
+  await waitFor(() => expect(input).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await userEvent.keyboard('Confirm')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled())
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('textbox', { name: 'Add task' })).toBeVisible()
+  expect(written).toEqual([{ name: 'Confirm', parentTaskId: first, ...placement }])
+})
+
+it('sends the rich description as a document from quick task creation', async () => {
+  const schema = { ...descriptor, descriptionField: 'description', fields: { ...descriptor.fields,
+    description: { ...field('description', 'rich_text'), attributes: [
+      { key: 'description', role: 'value', kind: 'json', sortable: false },
+    ] },
+  } }
+  const written: unknown[] = []
+  loadTasks((path, body) => {
+    if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
+    if (path === 'PATCH records/Task/drafts/' + second) {
+      written.push(body.values)
+      return Response.json({ id: second, revision: 2, values: body.values })
+    }
+    expect(path).toBe('POST records/Task/drafts/' + second + '/save')
+    return Response.json({ ...task, id: second })
+  }, 'all', schema)
+  await click('Add task', 'textbox')
+  const entry = screen.getByRole('textbox', { name: 'Add task' })
+  fireEvent.change(entry, { target: { value: 'Plan' } })
+  await click('More task settings')
+  const input = await screen.findByLabelText('Description', { selector: '[role="textbox"]' })
+  const editor = 'editor' in input && input.editor
+  if (!(editor instanceof Editor)) throw Error('Document editor missing')
+  act(() => { editor.commands.insertContent('First step') })
+  await userEvent.click(entry)
+  await click('Add')
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  expect(written).toEqual([{ name: 'Plan', description: { schemaVersion: 1, doc: { type: 'doc', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'First step' }] },
+  ] } } }])
 })
 
 it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task', async mode => {
@@ -314,19 +568,20 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, tags: ['pechat'] } }] })
   }, 'all', schema)
   if (draft) {
-    await click('Quick task')
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Print' } })
+    await click('Add task', 'textbox')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add task' }), { target: { value: 'Print' } })
   } else {
     await click('Task actions · Prepare notes')
     await click('Edit and assign', 'menuitem')
   }
   await click('Add tag')
   await userEvent.keyboard('Печать{Enter}')
-  const submit = draft ? 'Create' : 'Preview changes'
+  const submit = draft ? 'Add' : 'Preview changes'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
     ...(draft && { draftRevision: 3 }), label: 'Печать', locale: 'en' }]))
   expect(screen.getByRole('button', { name: submit })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  if (draft) expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  else expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
   items.push(option)
   accept(Response.json({ key: option.key, version: 1, items }))
   await screen.findByRole('button', { name: 'Remove tag Печать' })
@@ -336,9 +591,64 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     expect(await screen.findByText('Печать')).toBeVisible()
     await click('Apply changes')
   }
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  if (draft) await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  else await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toEqual(draft ? ['PATCH records/Task/drafts/' + second, 'POST records/Task/drafts/' + second + '/save'] :
     ['POST tasks/preview', 'POST tasks/apply'])
+})
+
+it.each([true, false])('moving between lists only retains a board required by the task type (pinned: %s)', async pinned => {
+  const { wrapper, fetch } = setup()
+  const taskTypeId = '00000000-0000-4000-8000-000000000005'
+  const row = { ...task, relationAccess: { list: { canOpen: true }, board: { canOpen: true } },
+    values: { ...task.values, listId: list, listName: 'Production',
+      boardId: member, boardName: 'Tracking', ...(pinned && { taskTypeId }) } }
+  const submitted: unknown[] = []
+  const boardQueries: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    const body = init.body && JSON.parse(String(init.body))
+    switch (url.slice('/api/web/'.length)) {
+      case 'records/TaskBoard/schema': return Response.json({ ...listSchema, object: 'TaskBoard' })
+      case 'records/TaskBoard/query':
+        boardQueries.push(body)
+        return Response.json({ items: [] })
+      case 'records/Task/schema': return Response.json({ ...descriptor, fields: {
+        ...descriptor.fields, taskType: relation('taskType', 'TaskType'),
+      } })
+      case 'records/Task/capabilities':
+        return Response.json({ revision: 'r', items: [{ id: row.id, version: row.version, actions: ['update', 'relate'] }] })
+      case 'records/TaskType/schema': return Response.json({ ...listSchema, object: 'TaskType' })
+      case 'records/TaskType/query': return Response.json({ items: [{ id: taskTypeId, version: 1, values: { boardId: member, boardName: 'Tracking' } }] })
+      case 'records/TaskList/schema': return Response.json(listSchema)
+      case 'records/TaskList/query':
+        return Response.json({ items: [{ id: second, version: 1, values: { name: 'Release' } }] })
+      case 'tasks/query': return Response.json({ items: [] })
+      case 'tasks/preview':
+        submitted.push(body.changes[0].values)
+        return Response.json({ items: [{ ...row, version: 4, values: { ...row.values, ...body.changes[0].values } }] })
+      default: return failures()
+    }
+  })
+  function Host() {
+    const editor = useTaskEditor(props)
+    return <><button onClick={() => editor.show({ object: 'Task', mode: 'move', row })}>Move</button>{editor.content}</>
+  }
+  render(<Host />, { wrapper })
+  await click('Move')
+  const taskList = await screen.findByRole('group', { name: 'Task list' })
+  await userEvent.click(within(taskList).getByRole('button', { name: 'Clear' }))
+  await click('Task list', 'combobox')
+  await click('Release', 'option')
+  if (!pinned) {
+    await click('Board', 'combobox')
+    await waitFor(() => expect(boardQueries).toContainEqual(expect.objectContaining({
+      source: { object: 'Task', id: row.id, taskPlacement: { listId: second } }, candidateField: 'board',
+    })))
+    await userEvent.keyboard('{Escape}')
+  }
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  expect(submitted).toEqual([{ listId: second, ...(!pinned && { boardId: null }) }])
 })
 
 it.each(['member', 'owner'])('creates a private task for the list %s with a versioned draft', async mode => {
@@ -349,16 +659,25 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
       expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
       return Response.json({ id: second, revision: 1, values: {} })
     }
-    if (path === 'GET records/TaskList/' + list) return Response.json({ id: list, version: 2, values: {
-      name: 'Team', private: true, boardId: first, boardName: 'Production',
-      ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
-    } })
+    if (path === 'POST records/TaskList/query') {
+      expect(body).toMatchObject({ id: list, limit: 1, fields: ['name', 'private', 'owner', 'createdBy', 'members'] })
+      return Response.json({ items: [{ id: list, version: 2, values: {
+        name: 'Team', private: true, boardId: first, boardName: 'Production',
+        ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
+      } }] })
+    }
+    if (path === 'GET records/TaskBoard/schema') return Response.json({ ...listSchema, object: 'TaskBoard' })
+    if (path === 'POST records/TaskBoard/query') {
+      expect(body.source).toEqual({ object: 'Task', id: second, draftRevision: 1, taskPlacement: { listId: list } })
+      expect(body.candidateField).toBe('board')
+      return Response.json({ items: [{ id: first, version: 1, values: { name: 'Production' } }] })
+    }
     if (path === 'POST records/User/query') {
       expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })
       return Response.json({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: first, version: 1, values: { name: 'Ben' } }] })
     }
     if (path === 'PATCH records/Task/drafts/' + second) {
-      expect(body).toEqual({ revision: 1, values: { name: 'Prepare notes', listId: list, boardId: first, assigneeId: member } })
+      expect(body).toEqual({ revision: 1, values: { name: 'Prepare notes', listId: list, assigneeId: member } })
       return Response.json({ id: second, revision: 2, values: body.values })
     }
     expect(path).toBe('POST records/Task/drafts/' + second + '/save')
@@ -366,14 +685,18 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
     expect(body).toEqual({ revision: 2 })
     return Response.json({ ...task, id: second })
   }, list)
-  await click('Quick task')
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Prepare notes' } })
+  await click('Add task', 'textbox')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Add task' }), { target: { value: 'Prepare notes' } })
+  await click('More task settings')
   await click('Assignee', 'combobox')
   await screen.findByRole('option', { name: 'Anna' })
   expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
   await click('Anna', 'option')
-  await click('Create')
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await click('Board', 'combobox')
+  await screen.findByRole('option', { name: 'Production' })
+  await userEvent.keyboard('{Escape}')
+  await click('Add')
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
 })
 
@@ -412,8 +735,8 @@ it('shows task summary fields without explicit list presentation flags', async (
 })
 
 it('only enables task row completion for readable, writable targets and matching row grants', () => {
-  const show = vi.fn()
-  const controls = { dark: false, text: (action: string) => action, show, busy: false }
+  const toggle = vi.fn()
+  const controls = { dark: false, text: (action: string) => action, toggle, busy: false }
   const grant = { version: task.version, actions: ['update'] }
   expect(taskLineCompletion({ ...descriptor, object: 'Order' }, task, grant, controls)).toBeUndefined()
   expect(taskLineCompletion(descriptor, { ...task, values: { name: 'Hidden' } }, grant, controls)).toBeUndefined()
@@ -431,17 +754,17 @@ it('only enables task row completion for readable, writable targets and matching
     expect(control?.disabled).toBe(true)
     control?.onChange(true)
   }
-  expect(show).not.toHaveBeenCalled()
+  expect(toggle).not.toHaveBeenCalled()
 })
 
 it.each([
   ['in_progress', 'Complete task', 'completed'],
   ['completed', 'Reopen task', 'open'],
   ['cancelled', 'Reopen task', 'open'],
-])('uses the task row checkbox to review and confirm a change from %s', async (status, action, next) => {
+])('uses the task row checkbox to apply a change from %s in one click', async (status, action, next) => {
   const commands: string[] = []
   const current = { ...task, values: { ...task.values, status } }
-  const values = next === 'completed' ? { status: next, outcome: 'Submitted' } : { status: next }
+  const values = { status: next }
   loadTasks((path, body) => {
     commands.push(path)
     expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
@@ -449,15 +772,124 @@ it.each([
   }, 'all', descriptor, current)
   const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
   await waitFor(() => expect(checkbox).toBeEnabled())
-  if (next === 'open') expect(checkbox).toBeChecked()
-  else expect(checkbox).not.toBeChecked()
+  if (next === 'open') {
+    expect(checkbox).toBeChecked()
+    expect(checkbox.querySelector(status === 'cancelled' ? '.tabler-icon-x' : '.tabler-icon-check')).not.toBeNull()
+  } else expect(checkbox).not.toBeChecked()
   await userEvent.click(checkbox)
-  if (next === 'completed') fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Submitted' } })
-  await click('Preview changes')
-  await screen.findByText('Proposed changes')
-  await click('Apply changes')
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
+  await waitFor(() => expect(commands).toEqual(['POST tasks/apply']))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('projects concurrent toggles by task and version, rolling back a refused change independently', async () => {
+  const { wrapper, fetch, calls } = setup()
+  const rows = [task, { ...task, id: second }]
+  const replies: ((value: Response) => void)[] = []
+  fetch.mockImplementation(() => new Promise(resolve => { replies.push(resolve) }))
+  const release = vi.fn()
+  const show = vi.fn()
+  const { result } = renderHook(() => useTaskToggle({ schema: descriptor, csrfToken: props.csrfToken, show, track: () => release,
+    current: id => ({ row: rows.find(row => row.id === id), grant: { version: task.version, actions: ['update'] } }) }), { wrapper })
+  const toggle = (id: string, version = task.version) => result.current.toggle({ id, version, status: 'completed' })
+  act(() => { toggle(first, 1); toggle(first); toggle(first); toggle(second) })
+  await waitFor(() => expect(result.current.pending.size).toBe(2))
+  expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/apply', '/api/web/tasks/apply'])
+  const statuses = () => rows.map(row => result.current.project(row).values.status)
+  expect(statuses()).toEqual(['completed', 'completed'])
+  const newer = { ...task, version: 4 }
+  expect(result.current.project(newer)).toBe(newer)
+  replies[0](Response.json({ error: 'conflict' }, { status: 409 }))
+  await waitFor(() => expect(result.current.error).toMatchObject({ status: 409 }))
+  await waitFor(() => expect(statuses()).toEqual(['in_progress', 'completed']))
+  expect(release).toHaveBeenCalledOnce()
+  replies[1](Response.json({ items: [{ ...rows[1], version: 4, values: { ...task.values, status: 'completed' } }] }))
+  await waitFor(() => expect(result.current.pending.size).toBe(0))
+  expect(release).toHaveBeenCalledTimes(2)
+  expect(show).not.toHaveBeenCalled()
+})
+
+it('opens the result editor without attempting a write for a known outcome requirement', async () => {
+  const { wrapper, fetch } = setup()
+  const row = { ...task, ruleStates: { status: { requiresOutcome: true } } }
+  const show = vi.fn()
+  const { result } = renderHook(() => useTaskToggle({ schema: descriptor, csrfToken: props.csrfToken, show,
+    current: () => ({ row, grant: { version: task.version, actions: ['update'] } }) }), { wrapper })
+  act(() => result.current.toggle({ id: task.id, version: task.version, status: 'completed' }))
+  expect(show).toHaveBeenCalledWith({ object: 'Task', mode: 'complete', row })
+  expect(result.current.pending.size).toBe(0)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+const columnSchema = { ...descriptor, fields: { ...descriptor.fields, stage: relation('stage', 'TaskStage') } }
+
+it.each(['status', 'stageId'])('keeps the selected board and explicit %s on a compact task draft', async placement => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const initial = { listId: list, boardId: member, [placement]: placement === 'stageId' ? second : 'in_progress' }
+  const written: RecordValues[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('Task/schema')) return Response.json(initial.stageId ? columnSchema : descriptor)
+    if (url.endsWith('drafts')) return Response.json({ id: first, revision: 1, values: { status: 'open' } })
+    if (init.method === 'PATCH') {
+      const { values } = JSON.parse(String(init.body))
+      written.push(values)
+      return Response.json({ id: first, revision: 2, values })
+    }
+    return Response.json(task)
+  })
+  render(<TaskQuickEntry {...props} compact initial={initial} />, { wrapper })
+  await click('Add task', 'textbox')
+  const entry = screen.getByRole('textbox', { name: 'Add task' })
+  fireEvent.change(entry, { target: { value: 'Plan' } })
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('drafts'))).toBe(true))
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(written).toEqual([{ name: 'Plan', ...initial }]))
+  expect(fetch.mock.calls.some(([url]) => /\/(TaskList|TaskStage)\//.test(url))).toBe(false)
+})
+
+it('offers the named columns of a compact task destination and requires a choice before saving', async () => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const written: RecordValues[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('Task/schema')) return Response.json(columnSchema)
+    if (url.endsWith('TaskStage/query')) {
+      const { filter, cursor } = JSON.parse(String(init.body))
+      expect(filter).toEqual({ field: 'board', op: 'has', value: member })
+      return Response.json(cursor === 'more'
+        ? { items: [{ id: second, version: 1, values: { name: 'In review' } }] }
+        : { items: [{ id: list, version: 1, values: { name: 'Ready to start' } }], nextCursor: 'more' })
+    }
+    if (url.endsWith('drafts')) return Response.json({ id: first, revision: 1, values: { status: 'open' } })
+    if (init.method === 'PATCH') {
+      const { values } = JSON.parse(String(init.body))
+      written.push(values)
+      return Response.json({ id: first, revision: 2, values })
+    }
+    return Response.json(task)
+  })
+  render(<TaskQuickEntry {...props} compact initial={{ boardId: member }} />, { wrapper })
+  const entry = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(entry, 'Plan{Enter}')
+  expect(written).toEqual([])
+  await click('Board column', 'combobox')
+  expect(await screen.findByRole('option', { name: 'Ready to start' })).toBeVisible()
+  await click('In review', 'option')
+  await userEvent.click(entry)
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(written).toEqual([{ name: 'Plan', boardId: member, stageId: second }]))
+})
+
+it('refuses a stale task projection before allowing edits', async () => {
+  const fetch = loadTasks(() => failures(), 'all', descriptor, task, { ...task, version: 4 })
+  await click('Task actions · Prepare notes')
+  await click('Dependencies', 'menuitem')
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('combobox', { name: 'Blocking tasks' })).toBeNull()
+  const projections = fetch.mock.calls.filter(([url]) => url.endsWith('/records/Task/query'))
+  expect(projections.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    { id: first, fields: ['name', 'predecessors'], limit: 1, includeAvatar: false, includeCover: false },
+  ])
 })
 
 it('previews completion with the outcome and retries only the approved versions with a stable key', async () => {

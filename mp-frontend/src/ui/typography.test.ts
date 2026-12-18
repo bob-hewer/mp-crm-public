@@ -15,7 +15,7 @@ it.each([
 })
 
 it('preserves the role when changing size', () => {
-  expect(textClasses('link')).toContain('text-accent')
+  expect(textClasses('link')).toContain('crm-link')
   expect(textClasses('link').split(' ')).not.toContain('underline')
   expect(textClasses('code')).toContain('font-mono')
   expect(textClasses('code', 'sm')).toBe(textClasses('code').replace('text-base', 'text-sm'))

@@ -23,6 +23,7 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		ObjectActions: records.ObjectActions{Object: "Deal", Actions: []string{"read", "create", "update", "assign", "relate", "delete", "archive", "restore", "purge"}},
 		Fields: map[string]integrations.Field{
 			"name":  {Type: "short_text", Create: true, Update: true, Attributes: []records.AttributeDescription{{Key: "name", Kind: "text", Role: "value"}}},
+			"tags":  {Type: "multi_enum", Multiple: true, Create: true, Update: true, Attributes: []records.AttributeDescription{{Key: "tags", Kind: "text", Role: "value"}}},
 			"stage": {Type: "short_text", Create: true, Attributes: []records.AttributeDescription{{Key: "stage", Kind: "text", Role: "value"}}},
 			"photo": {Type: "image", Update: true, Attributes: []records.AttributeDescription{{Key: "photo", Role: "value"}}},
 			"payer": {Type: "relation", Relation: "one", Compound: true,
@@ -93,6 +94,24 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		t.Fatal("field permissions not reflected in command bodies")
 	}
 	values := objectAt(t, schemas, "RecordValues_Deal", "properties")
+	if objectAt(t, values, "tags")["type"] != "array" || objectAt(t, values, "tags", "items")["$ref"] != "#/components/schemas/PublicTagName" {
+		t.Fatal("tags must read as an array of names")
+	}
+	for _, command := range []apiMap{create, update} {
+		options := objectAt(t, command, "tags")["oneOf"].([]any)
+		if len(options) != 3 || options[0].(apiMap)["$ref"] != "#/components/schemas/PublicTagName" ||
+			options[1].(apiMap)["type"] != "array" || objectAt(t, options[1].(apiMap), "items")["$ref"] != "#/components/schemas/PublicTagName" ||
+			options[2].(apiMap)["type"] != "null" {
+			t.Fatal("expected a name, an array of names or null", options)
+		}
+	}
+	field := objectAt(t, schemas, "RecordSchema", "properties")
+	if objectAt(t, field, "fields", "properties", "tags")["$ref"] != "#/components/schemas/PublicTagField" ||
+		objectAt(t, field, "relatedFields", "patternProperties", `\.tags$`)["$ref"] != "#/components/schemas/PublicTagField" ||
+		objectAt(t, schemas, "PublicTagField", "properties", "settings", "properties", "options", "items", "properties", "key")["$ref"] != "#/components/schemas/PublicTagName" ||
+		objectAt(t, schemas, "RecordFieldDescription", "properties", "settings", "properties", "options", "items")["$ref"] != "#/components/schemas/RecordOption" {
+		t.Fatal("only tag options should use names as keys")
+	}
 	items := objectAt(t, values, "contacts", "items")
 	read := objectAt(t, items, "properties")
 	member := objectAt(t, update, "contacts")["anyOf"].([]any)[0].(apiMap)
@@ -146,6 +165,53 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 	for _, op := range []apiMap{action, objectAt(t, paths, "/api/v1/webhooks/received", "post")} {
 		if !reflect.DeepEqual(op["parameters"], []any{apiMap{"$ref": "#/components/parameters/WorkflowRequestKey"}}) {
 			t.Fatalf("missing required workflow idempotency header %v", op["parameters"])
+		}
+	}
+}
+
+func TestOpenAPIWorkflowParameterConstraints(t *testing.T) {
+	action := workflows.Action{Key: "batch", Object: "Note", Scope: "object", Parameters: workflows.Parameters{
+		"emails":   {Kind: "text[]", Component: "multi_email", Required: true},
+		"deadline": {Kind: "integer", Component: "duration"},
+		"items": {Kind: "json[]", Required: true, Columns: workflows.Parameters{
+			"kind":    {Kind: "text", Required: true, Options: []string{"cash", "card"}},
+			"owner":   {Kind: "uuid", Required: true, Target: "Note"},
+			"cost":    {Kind: "json", Required: true, Component: "currency"},
+			"details": {Kind: "json", Required: true, Component: "rich_text"},
+		}},
+	}}
+	doc, err := projectOpenAPI(integrations.Catalog{RecordRead: true, RecordWrite: true, Actions: []workflows.Action{action}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if objectAt(t, doc, "components", "schemas", "Document")["type"] != "object" {
+		t.Fatal("missing rich text schema")
+	}
+	for _, path := range []string{"preview", "run"} {
+		values := objectAt(t, doc, "paths", "/api/v1/actions/batch/"+path, "post", "requestBody", "content", "application/json", "schema", "properties", "values")
+		if !reflect.DeepEqual(values["required"], []string{"emails", "items"}) {
+			t.Fatal(values)
+		}
+		emails := objectAt(t, values, "properties", "emails")
+		if emails["minItems"] != 1 || objectAt(t, emails, "items")["format"] != "email" {
+			t.Fatal(emails)
+		}
+		deadline := objectAt(t, values, "properties", "deadline")["anyOf"].([]any)
+		if deadline[0].(apiMap)["maximum"] != records.EditorValidation().Limits.Duration.Max || deadline[1].(apiMap)["type"] != "null" {
+			t.Fatal(deadline)
+		}
+		items := objectAt(t, values, "properties", "items")
+		row := objectAt(t, items, "items")
+		if items["minItems"] != 1 || items["maxItems"] != workflows.MaxIterations || row["additionalProperties"] != false || !reflect.DeepEqual(row["required"], []string{"cost", "details", "kind", "owner"}) {
+			t.Fatal(items)
+		}
+		fields := objectAt(t, row, "properties")
+		if !reflect.DeepEqual(objectAt(t, fields, "kind")["enum"], []string{"cash", "card"}) ||
+			!reflect.DeepEqual(objectAt(t, fields, "owner")["x-mpcrm-targets"], []string{"Note"}) ||
+			objectAt(t, fields, "details")["$ref"] != "#/components/schemas/Document" ||
+			!reflect.DeepEqual(objectAt(t, fields, "cost")["required"], []string{"value", "currency"}) ||
+			objectAt(t, fields, "cost", "properties", "value")["type"] != "string" {
+			t.Fatal(fields)
 		}
 	}
 }

@@ -4,14 +4,17 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { PipelineStrip } from './PipelineStrip'
+import { DraftPipelineStrip, PipelineStrip } from './PipelineStrip'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const row = { object: 'Order', id, version: 3, values: { phase: 'start' } }
 const options = ['start', 'review', 'transfer', 'hold', 'recheck', 'won', 'lost'].map(key => ({ key, label: key }))
+const graph = { key: 'main', label: 'Main graph', field: 'phase', start: 'start', stages: options.map(o => o.key),
+  success: 'won', failure: 'lost', startActions: ['review', 'transfer', 'won', 'lost'] }
 const schema = {
+  pipelines: [graph],
   object: 'Order', revision: 'r1', maxHops: 1, fields: {
     phase: { type: 'enum', create: true, update: false, multiple: false, settings: { options },
       attributes: [{ key: 'phase', kind: 'text', role: 'value', sortable: true }] },
@@ -50,13 +53,13 @@ it('keeps the same visible stage inert while refreshing a card version and clear
   await waitFor(() => expect(move).not.toBeInTheDocument())
 })
 
-function mount(reply: () => Response, state: unknown = base) {
+function mount(reply: () => Response, state: unknown = base, source = schema) {
   const calls = vi.fn(async (_url: string, init: RequestInit) =>
     init.method === 'GET' ? Response.json(state) : reply())
   vi.stubGlobal('fetch', calls)
   const refresh = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <PipelineStrip schema={schema} dark={false} csrfToken="token" row={row} version={3} paused={false} refresh={refresh} />
+    <PipelineStrip schema={source} dark={false} csrfToken="token" row={row} version={3} paused={false} refresh={refresh} />
   </QueryClientProvider></I18nProvider>)
   return { calls, refresh }
 }
@@ -85,19 +88,59 @@ it('shows entry and exit guard failures rather than a generic invalid stage valu
 
 const visit = { stage: 'start', enteredAt: '2026-03-20T08:30:00Z', durationSeconds: 3781 }
 
-it('shows entry and duration from the current visit with no extra fetch', async () => {
+it('keeps entry and elapsed time in the clock log only, with no extra fetch', async () => {
   const { calls } = mount(() => Response.json({}), { ...base, history: [visit] })
+  const history = await screen.findByRole('button', { name: 'Stage history' })
+  expect(screen.queryByRole('time')).toBeNull()
+  expect(screen.queryByText('Main graph')).toBeNull()
+  expect(screen.queryByText('01:03:01')).toBeNull()
+  fireEvent.click(history)
   expect(await screen.findByRole('time')).toHaveAttribute('datetime', visit.enteredAt)
   expect(screen.getByText('01:03:01')).toBeVisible()
   expect(calls).toHaveBeenCalledOnce()
 })
 
-it.each([[], [{ ...visit, exitedAt: '2026-03-20T09:33:01Z' }], [{ ...visit, stage: 'hold' }, visit]].map(history => ({ history })))(
-  'does not substitute old or unavailable stage history for current data ($history)', async ({ history }) => {
-    mount(() => Response.json({}), { ...base, history })
-    await screen.findByRole('button', { name: 'review' })
-    expect(screen.queryByRole('time')).toBeNull()
-  })
+it('uses the selected pipeline on an unsaved draft without requesting or enabling transitions', () => {
+  const calls = vi.fn()
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['ru'])}>
+    <DraftPipelineStrip dark={false} schema={schema} graph={{ ...graph, completeLabel: 'Принять' }} />
+  </I18nProvider>)
+  expect(screen.getByRole('button', { name: 'start' })).toHaveAttribute('aria-current', 'step')
+  for (const name of ['review', 'transfer', 'Принять', 'Отмена']) {
+    expect(screen.getByRole('button', { name })).toBeDisabled()
+  }
+  expect(screen.queryByRole('button', { name: 'hold' })).toBeNull()
+  expect(calls).not.toHaveBeenCalled()
+})
+
+it('reconstructs the prefix after reopening and leaves other visited stages in the log', async () => {
+  mount(() => Response.json({}), { ...base, stage: 'review', kind: 'normal',
+    transitions: [{ from: 'review', to: 'won', kind: 'complete' }, { from: 'review', to: 'lost', kind: 'cancel' }],
+    history: ['review', 'won', 'hold', 'review'].map(stage => ({ ...visit, stage })) })
+  expect(await screen.findByRole('button', { name: 'review' })).toHaveAttribute('aria-current', 'step')
+  expect(screen.getByRole('button', { name: 'start' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Complete' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'hold' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'won' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Stage history' }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('hold')
+})
+
+it('keeps individual action labels on the selected graph while sending the destination key', async () => {
+  const support = { ...graph, key: 'support', completeLabel: 'Resolve', cancelLabel: 'Decline' }
+  const { calls } = mount(() => Response.json({ error: 'PIPELINE_CAPACITY' }, { status: 409 }), {
+    ...base, pipeline: 'support', transitions: [
+      { from: 'start', to: 'won', kind: 'complete' }, { from: 'start', to: 'lost', kind: 'cancel' },
+    ],
+  }, { ...schema, pipelines: [graph, support] })
+  expect(await screen.findByRole('button', { name: 'Decline' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  expect(calls.mock.calls[1][0]).toContain('/transition-preview')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).to).toBe('won')
+})
 
 it('blocks commands against a stale model and offers a refresh', async () => {
   const { calls, refresh } = mount(() => Response.json({}), { ...base, modelRevision: 'r2', history: [visit] })

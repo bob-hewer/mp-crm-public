@@ -279,7 +279,7 @@ test('changing only a polymorphic target type hides the previous qualified path'
   await expect(detail).toHaveText('Project')
 })
 
-test('a table pages through byte-limited responses too short to scroll and opens rows by keyboard', async ({ page }) => {
+test('a table pages through byte-limited responses too short to scroll and opens a title link by keyboard', async ({ page }) => {
   const { frame, queries } = await setup(page)
   await page.goto('/e2e/relations.html?live-table')
   await expect.poll(() => queries.length).toBe(1)
@@ -291,7 +291,9 @@ test('a table pages through byte-limited responses too short to scroll and opens
   await expect(table.getByText('Первая')).toBeVisible()
   await expect(output).toHaveAttribute('data-status', 'ready')
   await expect(output).toHaveAttribute('data-total', '2')
-  await table.getByRole('row', { name: /Первая/ }).press('Enter')
+  await table.getByRole('row', { name: /Первая/ }).click({ position: { x: 150, y: 8 } })
+  await expect(output).toBeEmpty()
+  await table.getByRole('link', { name: 'Первая' }).press('Enter')
   await expect(output).toHaveText('Первая')
   await page.getByRole('button', { name: 'Следующая страница' }).click()
   await expect.poll(() => queries.at(-1)?.offset).toBe(1)
@@ -372,7 +374,11 @@ test('a virtual table moves the active window and columns on a single socket', a
   expect(queries[2].offset).toBe(queries[1].offset)
   respond()
   await expect(table.getByText('field30-1000', { exact: true })).toBeVisible()
-  await table.getByRole('button', { name: 'field30', exact: true }).click()
+  const heading = table.getByRole('columnheader', { name: 'field30', exact: true })
+  await expect(heading.getByRole('button', { name: 'field30', exact: true })).toBeVisible()
+  // The corner in the header padding should sort just like the caption.
+  await heading.click({ position: { x: (await heading.boundingBox())!.width - 10, y: 2 } })
+  await expect(heading).toHaveAttribute('aria-sort', 'ascending')
   await expect.poll(() => queries.length).toBe(4)
   expect(queries[3]).toMatchObject({ offset: 0, sort: [{ field: 'field30Value', desc: false }] })
   respond()

@@ -20,7 +20,7 @@ Responses use `Cache-Control: no-store`. Successful responses also vary on `Auth
 
 For a readable object named `Invoice`, look for `/api/v1/records/Invoice` and `/api/v1/records/Invoice/{id}`. Specialized operation IDs append the object, workflow or storage key, for example `getRecord_Invoice`. Remaining path parameters, required headers and error responses follow the platform contract.
 
-The [schema projection](../../mp-backend/internal/api/v1/openapi_fields.go) provides separate property sets for reads, creates and updates. `Record_Invoice.values` references `RecordValues_Invoice`. A permitted update uses `UpdateRecordValues_Invoice`, and a permitted create uses `CreateRecordValues_Invoice`. Singular compound fields use flat attribute keys. Multiple values retain their array and item shape. Relation names are outputs. Supply IDs and any required parent type on writes. Generic cross-object payloads such as related graph nodes retain the platform envelope. Resolve each node's object before constructing its values.
+The [schema projection](../../mp-backend/internal/api/v1/openapi_fields.go) provides separate property sets for reads, creates and updates. `Record_Invoice.values` references `RecordValues_Invoice`. A permitted update uses `UpdateRecordValues_Invoice`, and a permitted create uses `CreateRecordValues_Invoice`. Singular compound fields use flat attribute keys. Multiple values normally retain their array and item shape. For the [system tags field](FIELD_VALUES_GO.md#system-tags), reads return an array of names. The write schema also accepts a single name or `null`. Clients can discover the authorized directory at `GET /api/v1/tags`. Relation names are outputs. Supply IDs and any required parent type on writes. Generic cross-object payloads such as related graph nodes retain the platform envelope. Resolve each node's object before constructing its values.
 
 | Extension | Meaning |
 | --- | --- |
@@ -31,7 +31,7 @@ The [schema projection](../../mp-backend/internal/api/v1/openapi_fields.go) prov
 | `x-mpcrm-unique-keys` | Complete visible sets of logical fields for upsert matching |
 | `x-mpcrm-action` | Published API action, scope, version and declared parameters |
 
-Action preview and run paths carry a typed request body for the published action. Incoming webhook paths appear only for active processes bound to this credential. Their input follows the platform workflow envelope. Keep the required `Idempotency-Key` stable when retrying the same request. [Outgoing webhooks](GO_WEBHOOKS.md) have a separate administration grant.
+Action preview and run paths carry a typed request body for the published action. The credential-specific document describes its choices, structured columns and relation targets visible to the caller. The action list exposes parameter kinds and required flags. Browser forms, launch expressions and the explicit run result stay on the browser interface. Incoming webhook paths appear only for active processes bound to this credential. Their input follows the platform workflow envelope. Keep the required `Idempotency-Key` stable when retrying the same request. [Outgoing webhooks](GO_WEBHOOKS.md) have a separate administration grant.
 
 Discovery describes candidate operations across accessible records. Ownership, group membership, record state, target visibility, field rules, workflow permissions and current versions can narrow a particular operation. Use the record schema and row capabilities endpoints for more detail. Each request still performs its own authorization and validation.
 

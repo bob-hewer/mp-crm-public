@@ -100,7 +100,7 @@ func viewSelection(m map[string]any, object *string, q *records.Query, membershi
 	}
 	var err error
 	*q, err = decodeQuery(query, false)
-	return err == nil && q.RelatedFields == nil && q.Source == nil && q.CandidateField == "" && !q.CountOnly
+	return err == nil && q.Source == nil && q.CandidateField == "" && !q.CountOnly
 }
 
 func decodeBoard(m map[string]any) (presentation.Board, error) {
@@ -140,7 +140,8 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 	for _, raw := range list {
 		entry, _ := raw.(map[string]any)
 		var s presentation.Source
-		if !viewSelection(entry, &s.Object, &s.Query, &s.MembersOf) || !viewText(entry, "startField", &s.StartField) ||
+		if !viewSelection(entry, &s.Object, &s.Query, &s.MembersOf) || s.Query.RelatedFields != nil ||
+			!viewText(entry, "startField", &s.StartField) ||
 			!optionalText(entry, "endField", &s.EndField) || !optionalText(entry, "titleField", &s.TitleField) ||
 			!optionalText(entry, "allDayField", &s.AllDayField) || !optionalText(entry, "durationField", &s.DurationField) ||
 			!optionalText(entry, "colorField", &s.ColorField) || len(entry) != 0 {

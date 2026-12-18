@@ -1,13 +1,14 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
-import { IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MemberChange } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
-import { ButtonControl, segmentButtonAppearance } from './ActionControls'
+import { ActionMenu } from './ActionMenu'
+import { ButtonControl, InputFrame, segmentButtonAppearance } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
 import { ControlAvatar } from './ControlAvatar'
-import { ControlGroup, useControlDisabled } from './ControlGroup'
+import { ControlGroup, FieldGroup, useControlDisabled } from './ControlGroup'
 import { Hint } from './Hint'
 import { Modal } from './Modal'
 import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
@@ -20,7 +21,7 @@ import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
-import { useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
+import { useCardField, useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
 import { FieldSet, useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
@@ -29,6 +30,7 @@ export type { RelationRecord, RelationValue } from './RelationPicker'
 type Options = FieldControl & Selection & {
   recordHref: (record: RelationRecord) => string | undefined
   palette?: RelationObject['palette']
+  recordAccent?: (record: RelationValue) => string | undefined
   readOnly?: boolean
 } & (
   | { allowCreate: boolean; renderCreate: CreateForm }
@@ -48,20 +50,46 @@ export type RelationTableSlot = (props: {
   remove?: (record: RelationRecord) => void
 }) => ReactNode
 
-export function RelationTableActions({ appearance, pick, create, addLabel, createLabel }: {
+const relationHeadingSize = { size: 'xs', fontSize: 'xs' } as const
+
+// Only the button sits above the section's stretched disclosure target.
+// The count and unused space in the heading still toggle the section.
+export function RelationTableCount({ count, dark, expandLabel, disabled, onExpand }: {
+  count: ReactNode; dark: boolean; expandLabel: string; disabled?: boolean; onExpand: () => void
+}) {
+  return <span className="flex items-center gap-1">
+    <span>{count}</span>
+    <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, ...relationHeadingSize, dark, variant: 'ghost', tone: 'content' }}
+      className="relation-heading-action shrink-0"
+      iconOnly leading={<IconArrowsMaximize className="-translate-y-px" />}
+      label={expandLabel} disabled={disabled} onClick={onExpand} />
+  </span>
+}
+
+export function RelationTableActions({ appearance, expanded, pick, create, attachLabel, createLabel, moreLabel }: {
   appearance: FieldControl['appearance']
+  expanded: boolean
   pick: () => void
   create?: { pending: boolean; open: () => void }
-  addLabel: string
+  attachLabel: string
   createLabel: string
+  moreLabel: string
 }) {
-  return <>
-    <Hint content={addLabel} trigger={
-      <ButtonControl appearance={appearance} iconOnly leading={<IconPlus />} label={addLabel} onClick={pick} />
-    } />
-    {create && <ButtonControl appearance={appearance} label={createLabel} onClick={create.open}
-      disabled={create.pending} className="data-disabled:opacity-100!" />}
-  </>
+  const action = expanded ? appearance : { ...appearance, ...relationHeadingSize }
+  if (!create) return <ButtonControl className={expanded ? undefined : 'relation-heading-action'}
+    appearance={{ ...action, variant: action.variant === 'none' ? 'ghost' : action.variant }}
+    leading={<IconLink />} label={attachLabel} onClick={pick} />
+  const segment = expanded
+    ? { ...action, variant: 'subtle' as const }
+    : { ...action, variant: 'ghost' as const, border: { ...action.border, alpha: 0 } }
+  return <ControlGroup appearance={segment} segmentBorders={expanded ? undefined : false}>
+    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={create.open}
+      disabled={create.pending} className={expanded ? 'data-disabled:opacity-100!' : 'relation-heading-action after:rounded-s-md!'} />
+    <ActionMenu appearance={segment} label={moreLabel}
+      className={expanded ? undefined : `relation-heading-action after:rounded-e-md! before:absolute before:-start-px
+        before:inset-y-1.5 before:border-s before:border-current before:opacity-20`}
+      items={[{ id: 'attach', label: attachLabel, icon: <IconLink />, onClick: pick }]} />
+  </ControlGroup>
 }
 
 type PickerCollection = Options & {
@@ -78,6 +106,7 @@ type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'pal
   recordHref?: Options['recordHref']
   memberIcon?: (key: string) => ReactNode
   memberAccent?: (key: string) => string | undefined
+  renderMemberLabel?: (key: string, label: string) => ReactNode
   removeLabel: (name: string) => string
   renderAdd: (candidates: readonly RelationRecord[], add: (record: RelationRecord) => void) => ReactNode
 }
@@ -119,7 +148,7 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
     <>
       {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
       <Hint onlyOverflow content={value.label} trigger={href ? (
-        <a className={`truncate text-accent ${textClasses('link', appearance.fontSize)}`}
+        <a className={`truncate ${textClasses('link', appearance.fontSize)}`}
           href={href}>{value.label}</a>
       ) : <span className="truncate">{value.label}</span>} />
     </>
@@ -138,11 +167,15 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
 }) {
   const { appearance: { dark }, recordHref, disabled, polymorphic } = options
   const palette = polymorphic ? polymorphic.objects.find(item => item.key === value.object)?.palette : options.palette
-  const tone = palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
+  const accent = 'recordAccent' in options ? options.recordAccent?.(value) :
+    'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined
+  const tone = accent ? 'accent' : palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
   return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+    labelControl={!disabled && 'renderMemberLabel' in options && hasTarget(value, polymorphic)
+      ? options.renderMemberLabel?.(value.id, value.label) : undefined}
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
-    accent={'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined}
+    accent={accent}
     appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
       size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
@@ -201,14 +234,54 @@ export function RelationCollection(props: Multiple) {
   return <RelationEditor {...props} values={shown} />
 }
 
+// Detached actions still count towards the quarter-width limit of the type
+// selector. Avoid inline-size containment on content-sized linear fields.
+function useTypeSegment() {
+  const { linear, stretch } = useFieldPresentation()
+  const card = useCardField()
+  const compact = linear && !stretch
+  return card && !compact
+    ? { linear, compact, className: '@container', segmentClasses: ['min-w-0 max-w-[25cqi]'] }
+    : { linear, compact, className: undefined, segmentClasses: ['min-w-0 max-w-1/4'] }
+}
+
+// The object selector identifies the value. Only actions detach from it on cards.
+function RelationRow({ appearance, label, disabled, prefix, className, segmentClasses, content, children }: {
+  appearance: FieldControl['appearance']
+  label: string
+  disabled?: boolean
+  prefix?: ReactNode
+  className?: string
+  segmentClasses?: string[]
+  content: ReactNode
+  children: ReactNode
+}) {
+  const card = useCardField()
+  return (
+    <FieldGroup appearance={appearance} label={label} disabled={disabled} growIndex={1} className={className}
+      segmentClasses={card ? undefined : segmentClasses} sharePopupAnchor={card}>
+      {!card && prefix}
+      {card && prefix ? (
+        <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
+          {prefix}
+          {content}
+        </ControlGroup>
+      ) : content}
+      {children}
+    </FieldGroup>
+  )
+}
+
 // Each saved row owns its clear action. The surrounding group owns a single picker.
 function RelationRows({ options, children }: { options: Multiple & PickerCollection; children?: ReactNode }) {
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
   const field = useFieldSession()
+  const card = useCardField()
+  const type = useTypeSegment()
   const recordKey = identityFor(polymorphic)
   const group = readOnly ? readOnlyAppearance(appearance) : appearance
   return (
-    <ControlGroup orientation="vertical" disabled={disabled} appearance={group}>
+    <FieldGroup orientation="vertical" disabled={disabled} appearance={group} label={card ? label : undefined}>
       {values.map((member, index) => {
         const accessible = hasTarget(member, polymorphic)
         const typeKey = polymorphic && accessible && member.object
@@ -216,26 +289,28 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
         const frame = controlProps(row)
         return (
           <Field.Root key={recordKey(member) || index} data-field-controls="">
-            <ControlGroup appearance={row} label={label + ' ' + (index + 1)} growIndex={1}
-              segmentClasses={typeKey ? ['min-w-0 max-w-1/4'] : undefined}>
-              {typeKey && <RelationObjectSelect config={polymorphic} appearance={row}
-                value={typeKey} locked />}
-              <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
-                <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
-              </div>
-              {accessible && !readOnly && (!required || values.length > 1) && (
+            <RelationRow appearance={row} label={label + ' ' + (index + 1)}
+              prefix={typeKey && <RelationObjectSelect config={polymorphic} appearance={row} value={typeKey} locked />}
+              className={typeKey ? type.className : undefined}
+              segmentClasses={typeKey ? type.segmentClasses : undefined}
+              content={
+                <div className={`${frame.className} w-full min-w-0`} style={frame.style} data-field-view="">
+                  <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
+                </div>
+              }>
+              {accessible && member.removable !== false && !readOnly && (!required || values.length > 1) && (
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
                     onValuesChange(values.filter((_, position) => position !== index))
                     field?.finish(true)
                   }} />
               )}
-            </ControlGroup>
+            </RelationRow>
           </Field.Root>
         )
       })}
       {children && <div data-field-controls="">{children}</div>}
-    </ControlGroup>
+    </FieldGroup>
   )
 }
 
@@ -251,7 +326,8 @@ function RelationEditor(props: Single | Multiple) {
   const tag = props.presentation === 'tag' && !!value
   const recordKey = identityFor(polymorphic)
   const selected = multiple ? props.values : value ? [value] : []
-  const { linear, stretch } = useFieldPresentation()
+  const type = useTypeSegment()
+  const card = useCardField()
   useFieldContent({ filled: selected.length > 0 })
   const editable = selected.filter(item => hasTarget(item, polymorphic))
   const selectedKeys = new Set(editable.map(recordKey))
@@ -261,6 +337,7 @@ function RelationEditor(props: Single | Multiple) {
   const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
+  const restoringChipFocus = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -298,7 +375,7 @@ function RelationEditor(props: Single | Multiple) {
     if (multiple) {
       // Preserve inaccessible members, including anonymous entries with identical labels.
       const keep = new Set(next.map(recordKey))
-      const retained = props.values.filter(item => !hasTarget(item, polymorphic) || keep.has(recordKey(item)))
+      const retained = props.values.filter(item => !hasTarget(item, polymorphic) || item.removable === false || keep.has(recordKey(item)))
       props.onValuesChange([...retained, ...next.filter(item => !selectedKeys.has(recordKey(item)))])
     } else {
       props.onValueChange(next[0])
@@ -320,7 +397,7 @@ function RelationEditor(props: Single | Multiple) {
     // reconcile the readable members against the entire saved collection.
     const writable = !disabled && !readOnly
     const members = selected.map((member, index) => {
-      const canRemove = writable && hasTarget(member, polymorphic) && (!required || selected.length > 1)
+      const canRemove = writable && hasTarget(member, polymorphic) && member.removable !== false && (!required || selected.length > 1)
       return <ReferenceTag key={recordKey(member) || index} shape="pill" options={props} value={member}
         remove={canRemove ? {
           label: props.removeLabel(member.label), icon: <IconX />,
@@ -354,17 +431,25 @@ function RelationEditor(props: Single | Multiple) {
   }
 
   const removable = value && !staticValue && !required
-  const chipLayout = linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
-  const display = (value || readOnly) && (
+  const chipLayout = type.linear ? singleLineTags : `h-auto! ${minimumHeight[appearance.size]} flex-wrap gap-1 py-1`
+  const name = value && !tag && (
+    <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />
+  )
+  const display = card && removable && !tag ? (
+    <div className="w-full min-w-0" data-field-view="">
+      <InputFrame appearance={appearance} disabled={disabled} frameClassName="cursor-default! [&>button]:ms-auto"
+        trailingAction={{ label: labels.clear, icon: <IconX />, onClick: clear }}>
+        {name}
+      </InputFrame>
+    </div>
+  ) : (value || readOnly) && (
     <div className={`${frame.className} w-full min-w-0 ${chips ? chipLayout : ''}`}
       style={frame.style} data-field-view="">
       {chips && props.values.map((member, index) => (
         <ReferenceTag key={recordKey(member) || index} options={props} value={member} />
       ))}
-      {value && (tag
-        ? <ReferenceTag value={value} options={props}
-            remove={removable ? { label: labels.clear, icon: <IconX />, onClick: clear } : undefined} />
-        : <RelationName value={value} appearance={appearance} recordHref={recordHref} disabled={disabled || !!missingIdentity} />)}
+      {value && tag ? <ReferenceTag value={value} options={props}
+        remove={removable ? { label: labels.clear, icon: <IconX />, onClick: clear } : undefined} /> : name}
     </div>
   )
   const table = props.presentation === 'rows' && props.renderTable
@@ -373,7 +458,7 @@ function RelationEditor(props: Single | Multiple) {
       <FieldSet usage="admin" layout="tile">
       {dialog === 'picker'
         ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
-            onSearch={searchRecords}
+            onSearch={searchRecords} renderFilter={props.renderFilter}
             multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
             renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
         : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
@@ -426,12 +511,18 @@ function RelationEditor(props: Single | Multiple) {
   )
   const entry = {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
-    emptyLabel: labels.empty, onFocus: () => setOpen(true),
+    emptyLabel: labels.empty, onFocus: () => { if (!restoringChipFocus.current) setOpen(true) },
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
     <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
       onValueChange={(next, details) => {
+        // Base UI focuses the input synchronously after ChipRemove. Preserve
+        // focus without opening a chooser the user did not ask for.
+        if (details.reason === 'chip-remove-press') {
+          restoringChipFocus.current = true
+          queueMicrotask(() => { restoringChipFocus.current = false })
+        }
         if (next.some(item => item.id === null)) {
           details.cancel()
           create()
@@ -439,7 +530,7 @@ function RelationEditor(props: Single | Multiple) {
         }
         // ChipRemove, Backspace and Delete all arrive here. A missing ID cannot be reconstructed.
         if (details.reason === 'escape-key' || (required && !next.length) ||
-          selected.some(item => !hasTarget(item, polymorphic) && !next.includes(item))) {
+          selected.some(item => (!hasTarget(item, polymorphic) || item.removable === false) && !next.includes(item))) {
           details.cancel()
           return
         }
@@ -448,7 +539,7 @@ function RelationEditor(props: Single | Multiple) {
       }}>
       <MultiChoiceEntry {...entry}>
         {selected.map((member, index) => {
-          const canRemove = hasTarget(member, polymorphic) && (!required || selected.length > 1)
+          const canRemove = hasTarget(member, polymorphic) && member.removable !== false && (!required || selected.length > 1)
           return (
             <Combobox.Chip key={recordKey(member) || index} data-field-enter=""
               className="inline-flex min-h-lh max-w-full items-center rounded-md"
@@ -485,9 +576,9 @@ function RelationEditor(props: Single | Multiple) {
   )
   // A quarter of an empty compact line clips even the All label. Once
   // selected, let both segments shrink in proportion to their contents.
-  const typeSegments = linear && !stretch
+  const typeSegments = type.compact
     ? ['min-w-control-md shrink! max-w-[min(var(--spacing-choice-limit),50%)]', value ? 'basis-auto' : '']
-    : ['min-w-0 max-w-1/4']
+    : type.segmentClasses
   const segmentClasses = typeSelector ? typeSegments : undefined
   const searchButton = !tag && (
     <ButtonControl ref={search} data-field-view="" label={labels.search} iconOnly leading={<IconListSearch />}
@@ -499,27 +590,42 @@ function RelationEditor(props: Single | Multiple) {
       }} />
   )
 
-  return (
-    <>
-      {props.presentation === 'rows' ? (
+  if (props.presentation === 'rows') {
+    // Keep the polymorphic input mounted when focusing it reveals its type selector.
+    const entry = polymorphic || !card ? (
+      <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
+        {typeSelector}
+        {editor}
+      </ControlGroup>
+    ) : editor
+    const rows = (
+      <RelationRows options={props}>
+        {card ? (
+          <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor className={typeSelector ? type.className : undefined}>
+            {entry}
+            {searchButton}
+          </FieldGroup>
+        ) : entry}
+      </RelationRows>
+    )
+    return <>
+      {card ? rows : (
         <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={0} sharePopupAnchor>
-          <RelationRows options={props}>
-            <ControlGroup appearance={appearance} growIndex={1} segmentClasses={segmentClasses}>
-              {typeSelector}
-              {editor}
-            </ControlGroup>
-          </RelationRows>
-          {searchButton}
-        </ControlGroup>
-      ) : (
-        <ControlGroup appearance={appearance} label={label} disabled={disabled} growIndex={1} segmentClasses={segmentClasses}>
-          {typeSelector}
-          {display || editor}
-          {removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
-            appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
+          {rows}
           {searchButton}
         </ControlGroup>
       )}
+      {picker}
+    </>
+  }
+  return (
+    <>
+      <RelationRow appearance={appearance} label={label} disabled={disabled} prefix={typeSelector}
+        className={typeSelector ? type.className : undefined} segmentClasses={segmentClasses} content={display || editor}>
+        {!card && removable && !tag && <ButtonControl data-field-view="" label={labels.clear} onClick={clear}
+          appearance={segmentButtonAppearance(appearance, 'remove')} iconOnly leading={<IconX />} />}
+        {searchButton}
+      </RelationRow>
       {picker}
     </>
   )

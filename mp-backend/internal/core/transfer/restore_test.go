@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -17,6 +18,38 @@ func TestRestoreArchiveSelection(t *testing.T) {
 	a.sections["new_section"] = nil
 	if a.RestoreAvailable() {
 		t.Fatal("unknown section accepted")
+	}
+}
+
+func TestRestoreTaskDescription(t *testing.T) {
+	type obj = map[string]any
+	c := entityCatalog(t, fstest.MapFS{})
+	id := records.NewID()
+	rows := func(values obj) ([]ArchiveRow, error) {
+		values["name"] = "Example"
+		plan := RestorePlan{Sections: map[string][]byte{
+			"records:Task": entityJSON(obj{id: obj{"identity": obj{"id": id}, "values": values, "relations": obj{}}}),
+		}}
+		return plan.RecordRows(c)
+	}
+	for _, field := range []string{"descriptionMarkdown", "description"} {
+		values := obj{"description": "older", "descriptionMarkdown": nil}
+		values[field] = "**text**\r\n\n# Tags"
+		result, err := rows(values)
+		if err != nil || len(result) != 1 {
+			t.Fatalf("%s: %v, %d rows", field, err, len(result))
+		}
+		doc, err := document.Parse(result[0].Data.Columns["description"])
+		if err != nil || doc.Text() != "**text**\n\n# Tags" {
+			t.Fatalf("%s: %v, %q", field, err, doc.Text())
+		}
+		if _, err := rows(obj{field: "invalid\x00"}); err == nil {
+			t.Fatalf("invalid %s accepted", field)
+		}
+	}
+	result, err := rows(obj{"description": nil, "descriptionMarkdown": nil})
+	if err != nil || len(result) != 1 || result[0].Data.Columns["description"] != nil {
+		t.Fatal("empty description", err)
 	}
 }
 

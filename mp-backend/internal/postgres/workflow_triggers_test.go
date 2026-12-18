@@ -218,15 +218,43 @@ func TestWorkflowScheduleFencedClaimAndDeactivation(t *testing.T) {
 	if len(f.rows()) != 1 {
 		t.Fatal(f.rows())
 	}
-	if _, err := f.PublishWorkflow(ctx, f.admin, "daily", d.Revision, false); err != nil {
+	old := release()
+	off, err := f.PublishWorkflow(ctx, f.admin, "daily", d.Revision, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.RunOccurrence(ctx, release()); err != nil {
+	if _, err := f.RunOccurrence(ctx, old); err != nil {
 		t.Fatal(err)
 	}
 	f.drain()
 	if len(f.rows()) != 1 {
 		t.Fatal("inactive workflow started")
+	}
+	live, err := f.ResumeWorkflow(ctx, f.admin, "daily", off.Revision, off.PreviousVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := release()
+	off, err = f.PublishWorkflow(ctx, f.admin, "daily", live.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ResumeWorkflow(ctx, f.admin, "daily", off.Revision, off.PreviousVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RunOccurrence(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if len(f.rows()) != 1 {
+		t.Fatal("resumed an occurrence from a cancelled schedule")
+	}
+	if _, err := f.RunOccurrence(ctx, release()); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if len(f.rows()) != 2 {
+		t.Fatal("new schedule did not run")
 	}
 }
 
@@ -249,5 +277,194 @@ func TestWorkflowRejectsStaleDraftAndInvalidPublication(t *testing.T) {
 	saved, err := f.WorkflowDraft(ctx, f.admin, "save")
 	if err != nil || saved.Published != orig.Revision || saved.Revision != draft.Revision {
 		t.Fatal("active definition was changed", err)
+	}
+}
+
+func TestWorkflowEventFieldsAndFilters(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	for _, mode := range []string{"any", "all"} {
+		f.publish(mode, fmt.Sprintf(`{"label":"Changed","object":"Note","scope":"record",
+		 "trigger":{"events":["update"],"fields":["name","qty"],"fieldMode":"%s","filter":{"field":"qty","op":"gt","value":2}},
+		 "start":"done","nodes":{"done":{"kind":"end"}}}`, mode))
+	}
+	f.publish("erased", `{"label":"Erased","object":"Note","scope":"record","trigger":{"events":["purge"]},
+		"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Source", "qty": 1})
+	for _, values := range []map[string]any{
+		{"name": "Filtered", "qty": 2},
+		{"qty": 3},
+		{"qty": 4, "name": "Both"},
+		{"name": "Both", "qty": 4, "due": "2031-02-04T20:00:00Z"},
+	} {
+		var err error
+		row, err = f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.drain()
+	for key, want := range map[string]int{"any": 2, "all": 1, "erased": 0} {
+		page, err := f.WorkflowRuns(ctx, f.admin, key, "", 10)
+		if err != nil || len(page.Items) != want {
+			t.Fatal(key, page, err)
+		}
+	}
+	if err := f.Delete(ctx, f.admin, "Note", row.ID, row.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Purge(ctx, f.admin, "Note", row.ID, row.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	page, err := f.WorkflowRuns(ctx, f.admin, "erased", "", 10)
+	if err != nil || len(page.Items) != 1 || f.run(page.Items[0].ID).Status != "completed" {
+		t.Fatal(page, err)
+	}
+}
+
+func TestWorkflowReadSignal(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, q}
+	denied := discussionMember(t, r, p, "denied@example.com")
+	row := fCreate(t, r, p, "Note", map[string]any{"name": "View", "qty": 2})
+	ref := records.Ref{Object: "Note", ID: row.ID}
+	other := records.Ref{Object: "Note", ID: fCreate(t, r, p, "Note", map[string]any{"name": "Skip", "qty": 4}).ID}
+	before, err := r.EditorPage(ctx, p, "Note", "", nil, "")
+	if err != nil || before.Schema.ObserveView {
+		t.Fatal(err, before.Schema.ObserveView)
+	}
+	const definition = `{"label":"Card opened","object":"Note","scope":"record","trigger":{"events":["read"],"filter":{"field":"qty","op":"lt","value":3}},
+	"start":"fetch","nodes":{"fetch":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["qty"],"next":"done"},
+	"done":{"kind":"end","result":{"ref":"fetch.qty"}}}}`
+	f.publish("observe", definition)
+	after, err := r.EditorPage(ctx, p, "Note", "", nil, before.ETag)
+	if err != nil || after.Unchanged || !after.Schema.ObserveView {
+		t.Fatal("editor cache ignored publication", err, after.Unchanged, after.Schema.ObserveView)
+	}
+	schema, err := r.RecordSchema(ctx, p, "Note")
+	if err != nil || !schema.ObserveView {
+		t.Fatal(err, schema.ObserveView)
+	}
+	if _, err := r.Get(ctx, p, ref.Object, ref.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ObserveRecord(ctx, denied, ref, "denied"); !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("view with no access", err)
+	}
+	key := p
+	key.KeyID = records.NewID()
+	if err := r.ObserveRecord(ctx, key, ref, "integration"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("integration reported a browser view", err)
+	}
+	if err := r.ObserveRecord(ctx, p, other, "filtered"); err != nil {
+		t.Fatal(err)
+	}
+	runs := func(want int) {
+		t.Helper()
+		f.drain()
+		page, err := r.WorkflowRuns(ctx, p, "", "", 10)
+		if err != nil || len(page.Items) != want {
+			t.Fatal("expected runs", want, page, err)
+		}
+		for _, item := range page.Items {
+			if run := f.run(item.ID); run.Cause != "read" || run.RecordID != row.ID || run.Status != "completed" || fmt.Sprint(run.Result) != "2" {
+				t.Fatal(run)
+			}
+		}
+	}
+	runs(0)
+	if err := r.ObserveRecord(ctx, p, ref, "opening"); err != nil {
+		t.Fatal(err)
+	}
+	f.publish("second", definition)
+	if err := r.ObserveRecord(ctx, p, ref, "opening"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ObserveRecord(ctx, p, other, "opening"); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("reused key for another record", err)
+	}
+	runs(1)
+	if err := r.ObserveRecord(ctx, p, ref, "new-opening"); err != nil {
+		t.Fatal(err)
+	}
+	runs(3)
+}
+
+func TestWorkflowRelationChanges(t *testing.T) {
+	r, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"peer":{"type":"relation"}},"relations":{"peer":{"targets":["Note"]}}}`)}})
+	ctx := t.Context()
+	q, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r, pool, p, q}
+	for _, event := range []string{"relate", "unrelate"} {
+		f.publish(event, fmt.Sprintf(`{"label":"Membership","object":"Note","scope":"record","trigger":{"events":["%s"],"relationKey":"peer","targetKey":"Note"},
+		"start":"done","nodes":{"done":{"kind":"end"}}}`, event))
+	}
+	a := fCreate(t, r, p, "Note", map[string]any{"name": "A"})
+	b := fCreate(t, r, p, "Note", map[string]any{"name": "B"})
+	for _, enable := range []bool{true, false} {
+		a, err = r.ChangeLink(ctx, p, "Note", a.ID, "peer", records.Ref{Object: "Note", ID: b.ID}, enable, a.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		if enable {
+			page, err := f.WorkflowRuns(ctx, p, "unrelate", "", 10)
+			if err != nil || len(page.Items) != 0 {
+				t.Fatal(page, err)
+			}
+		}
+	}
+	for _, event := range []string{"relate", "unrelate"} {
+		page, err := f.WorkflowRuns(ctx, p, event, "", 10)
+		if err != nil || len(page.Items) != 1 || f.run(page.Items[0].ID).RecordID != a.ID {
+			t.Fatal(event, page, err)
+		}
+	}
+}
+
+func TestWorkflowExplicitSchedule(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	const once = `{"label":"Once","object":"Note","scope":"object","trigger":{"startAt":"2020-01-01T10:00:00Z"},
+	"start":"done","nodes":{"done":{"kind":"end"}}}`
+	live := f.publish("once", once)
+	j, err := f.queue.Claim(ctx, []string{wf.ScheduleKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.RunOccurrence(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	page, err := f.WorkflowRuns(ctx, f.admin, "once", "", 10)
+	if err != nil || len(page.Items) != 1 || f.run(page.Items[0].ID).Status != "completed" {
+		t.Fatal(page, err)
+	}
+	if _, err := f.queue.Claim(ctx, []string{wf.ScheduleKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("one-shot schedule repeated", err)
+	}
+	off, err := f.PublishWorkflow(ctx, f.admin, "once", live.Revision, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ResumeWorkflow(ctx, f.admin, "once", off.Revision, off.PreviousVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.queue.Claim(ctx, []string{wf.ScheduleKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("resumed an expired one-shot schedule", err)
+	}
+	f.publish("interval", strings.Replace(once, `"startAt":`, `"intervalSeconds":3600,"startAt":`, 1))
+	var due time.Time
+	if err := f.pool.QueryRow(ctx, "SELECT due FROM mpcrm_jobs.jobs WHERE kind=$1 AND state='queued'", wf.ScheduleKind).Scan(&due); err != nil || due.Minute() != 0 || due.Second() != 0 {
+		t.Fatal(due, err)
 	}
 }

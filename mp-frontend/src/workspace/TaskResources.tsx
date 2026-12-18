@@ -5,6 +5,7 @@ import { page, request, type RecordProjection, type RecordRow } from '../records
 import { readRelationMembers } from '../relations'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingDialog } from './BookingDialog'
 import { isClosedTask, projectedRange, relatedRows } from './booking-model'
 import { usePlanningLabels } from './planning-labels'
@@ -42,7 +43,7 @@ function Reservation({ dark, csrfToken, dialog, close, refresh, done }: Pick<Pro
     <Alert dark={dark} tone="error" title={problem(error)} />
     <ButtonControl label={t('close')} appearance={input} onClick={close} />
   </div>
-  if (loading) return <p role="status">{t('loading')}</p>
+  if (loading) return <ShellLoading>{t('loading')}</ShellLoading>
   return <BookingDialog dark={dark} csrfToken={csrfToken} resources={selected} choices={[...byId.values()]}
     sections={sections} skippedWip={skippedWip} missingResources={inaccessible || ids.length > 100}
     task={task} day={new Date()} bookingId={bookingId}
@@ -123,7 +124,7 @@ export default function TaskResources({ dark, csrfToken, task, writable, pending
     </div>
     {canBook && <p className="text-sm text-muted">{t('workloadHint')}</p>}
     {notice && <Alert dark={dark} tone="success" title={t(notice)} />}
-    {assignments.isPending && !display && <p role="status">{t('loading')}</p>}
+    {assignments.isPending && !display && <ShellLoading>{t('loading')}</ShellLoading>}
     {assignments.error && <Alert dark={dark} tone="error" title={problem(assignments.error)} />}
     {display && !display.items.length && <p className="text-sm text-muted">{t('empty')}</p>}
     {display?.items.map(row => <div key={row.id} inert={locked} className="grid gap-1 border-t border-divider py-2">

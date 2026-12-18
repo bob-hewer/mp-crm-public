@@ -194,6 +194,84 @@ func TestOrdinaryFormulaPublication(t *testing.T) {
 	check(7)
 }
 
+func TestFilteredRollupPublication(t *testing.T) {
+	ctx := t.Context()
+	defs := func(filter string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+		  "qty":{"type":"integer"},"items":{"type":"relation_many"},"assignee":{"type":"relation"},
+		  "total":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items","aggregate":"count",
+		    "filter":` + filter + `}}},
+		  "unassigned":{"type":"rollup","settings":{"calculation":{"path":"items","aggregate":"count",
+		    "filter":{"op":"isNull","field":"assignee"}}}},
+		  "display":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{total} + 1"}}}
+		},"relations":{"items":{"targets":["Proposal"]},"assignee":{"targets":["User"]}}}`)}}
+	}
+	repo, _, p := aclRecordFixture(t, defs(`{"op":"gte","field":"qty","value":2}`))
+	item := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "item", "qty": 2})
+	owner := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "owner", "items": []any{map[string]any{"id": item.ID}}})
+	check := func(total, display string) {
+		t.Helper()
+		row, err := repo.Get(ctx, p, "Proposal", owner.ID)
+		if err != nil || row.Values["total"] != total || row.Values["display"] != display {
+			t.Fatal("wrong stored result or descendant", row, err)
+		}
+	}
+	check("1", "2")
+	publish := func(value string) error {
+		next, err := metadata.Load(resources.Factory(), defs(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.service.PublishCatalog(ctx, next, false); err != nil {
+			return err
+		}
+		repo.catalog = next
+		repo.service.PrepareRecordModel(next)
+		return nil
+	}
+	if err := publish(`{"op":"gte","field":"qty","value":3}`); err != nil {
+		t.Fatal(err)
+	}
+	check("0", "1")
+	err := publish(`{"op":"gte","field":"qty","value":"wrong type"}`)
+	issue, ok := metadata.ObjectChangeIssue(err)
+	if !errors.Is(err, metadata.ErrInvalidChange) || !ok || issue.Code != "invalid_condition" || issue.Path != "/fields/total/settings/calculation/filter" {
+		t.Fatalf("invalid rollup publication %+v: %v", issue, err)
+	}
+	check("0", "1")
+	has := fmt.Sprintf(`{"op":"has","field":"assignee","value":%q}`, p.SubjectID)
+	if err := publish(has); err != nil {
+		t.Fatal(err)
+	}
+	assign := func(id any, total, unassigned string) {
+		t.Helper()
+		parent, err := repo.Get(ctx, p, "Proposal", owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := records.Node{Object: "Proposal", ID: owner.ID, Version: parent.Version}
+		edit := records.Node{Object: "Proposal", ID: item.ID, Version: item.Version, Values: map[string]any{"assigneeId": id}}
+		preview, err := repo.ProjectDraft(ctx, p, root, []records.Node{edit}, nil)
+		if err != nil || len(preview.Preview) == 0 || preview.Preview[0].Values["total"] != total || preview.Preview[0].Values["unassigned"] != unassigned {
+			t.Fatal("wrong draft relation filter", preview, err)
+		}
+		item, err = repo.Update(ctx, p, edit.Object, edit.ID, records.Change{Version: edit.Version, Values: edit.Values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := repo.Get(ctx, p, root.Object, root.ID)
+		if err != nil || row.Values["total"] != total || row.Values["unassigned"] != unassigned {
+			t.Fatal("wrong stored or virtual relation filter", row, err)
+		}
+	}
+	assign(p.SubjectID, "1", "0")
+	assign(nil, "0", "1")
+	if err := publish(`{"op":"not","args":[` + has + `]}`); err != nil {
+		t.Fatal(err)
+	}
+	check("1", "2")
+}
+
 func TestCalculationScaleAtVirtualBoundary(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
  "price":{"type":"decimal"},

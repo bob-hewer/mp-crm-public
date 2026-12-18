@@ -25,7 +25,7 @@ func validSearch(s string) bool {
 }
 
 func validQuery(q records.Query) bool {
-	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
+	return (q.ID == "" || records.ValidID(q.ID)) && q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
 		(!q.CountOnly || q.Cursor == "" && len(q.RelatedFields) == 0) && (q.Search == "" || validSearch(q.Search))
 }
 
@@ -62,14 +62,21 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 // The table, board, calendar, metrics and activity share projection checks,
 // active rows, SQL permissions, the filter compiler and title search.
 func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
+	placement, err := q.BoardPlacement(object, t.actor.KeyID == "")
+	if err != nil {
+		return selection{}, err
+	}
 	plan := t.baseSelection(object)
+	plan.taskOutcome = object == "Task"
 	plan.includeAvatar = q.IncludeAvatar
 	plan.includeCover = q.IncludeCover
 	plan.source = q.Source
+	if q.ID != "" {
+		plan.from += " AND o.id=" + addArg(&plan.args, q.ID)
+	}
 	if q.CandidateField != "" && q.Fields == nil {
-		var title string
 		q.Fields = []string{}
-		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil && records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+		if title := t.readableTitle(object); title != "" {
 			q.Fields = append(q.Fields, title)
 		}
 	}
@@ -83,9 +90,8 @@ func (t *recordTx) querySelection(object string, q *records.Query) (selection, e
 		}
 	}
 	var predicate string
-	var err error
 	if q.CandidateField != "" {
-		predicate, err = t.candidateFilter(object, *q, &plan)
+		predicate, err = t.candidateFilter(object, *q, &plan, placement)
 	} else {
 		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
 	}
@@ -342,6 +348,9 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		if err := related.project(t, object, candidates); err != nil {
 			return page, err
 		}
+		if err := t.exposeTagNames(object, candidates...); err != nil {
+			return page, err
+		}
 		n, next, err := budget.take(page.Items, candidates, final)
 		if err != nil {
 			return page, err
@@ -413,11 +422,41 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 	return "", records.ErrInvalid
 }
 
+func (t *recordTx) readableTitle(object string) string {
+	var title string
+	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil &&
+		records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+		return title
+	}
+	return ""
+}
+
+// Use the same exact collection membership and row-specific field grants as
+// a filter on one object. A title can be projected even if text search is off.
+func (t *recordTx) matchTag(object, tag string, plan *selection) (string, error) {
+	field := t.cat.TagField(object)
+	if field == "" {
+		return "", records.ErrInvalid
+	}
+	filter, err := json.Marshal(map[string]string{"field": field, "op": "contains", "value": tag})
+	if err != nil {
+		return "", err
+	}
+	predicate, err := t.queryFilter(object, filter, "", plan)
+	if err != nil {
+		return "", err
+	}
+	plan.from += " AND (" + predicate + ")"
+	return t.readableTitle(object), nil
+}
+
 func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || !validSearch(q.Search) {
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords ||
+		q.Tag == "" && (!validSearch(q.Search) || q.Cursor != "") ||
+		q.Tag != "" && (q.Search != "" || !records.ValidSearchTag(q.Tag, p.KeyID != "")) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
 	page := records.SearchPage{Items: []records.SearchItem{}}
@@ -425,10 +464,30 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		if err := authorizePrincipal(ctx, t.Tx, p, iam.RecordReadScope); err != nil {
 			return err
 		}
+		limit := q.Limit
+		var order queryOrder
+		var after queryPosition
+		if q.Tag != "" {
+			// Look ahead across object boundaries to avoid a spurious final page.
+			limit++
+			shape := q
+			shape.Cursor, shape.Limit = "", 0
+			fingerprint, err := t.cursorFingerprint("", shape)
+			if err != nil {
+				return err
+			}
+			order.fingerprint = fingerprint
+			after, err = order.decode(q.Cursor)
+			if err != nil || q.Cursor != "" && !metadata.ValidObjectKey(after.Object) {
+				return records.ErrInvalid
+			}
+		}
 		remaining := queryPageBytes
 		var filesReadable *bool // One file permission check across all searched objects.
 		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
-			if !t.cat.ObjectUse(object).Visible {
+			// A tag is shared with dedicated workspaces such as Tasks. Only
+			// title suggestions are limited to objects outside those workspaces.
+			if use := t.cat.ObjectUse(object); object < after.Object || !use.Visible || use.ServiceOnly && q.Tag == "" {
 				continue
 			}
 			d, err := t.decision(object)
@@ -444,15 +503,26 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			plan := t.baseSelection(object)
 			plan.includeAvatar = q.IncludeAvatar
 			plan.includeCover = q.IncludeCover
-			title, err := t.matchTitle(object, q.Search, &plan)
+			var title string
+			if q.Tag != "" {
+				title, err = t.matchTag(object, q.Tag, &plan)
+			} else {
+				title, err = t.matchTitle(object, q.Search, &plan)
+			}
 			if errors.Is(err, records.ErrInvalid) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			plan.fields = map[string]bool{title: true}
-			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, q.Limit-len(page.Items))
+			plan.fields = map[string]bool{}
+			if title != "" {
+				plan.fields[title] = true
+			}
+			if object == after.Object {
+				plan.from += " AND o.id > " + addArg(&plan.args, after.ID)
+			}
+			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, limit-len(page.Items))
 			plan.filesReadable = filesReadable
 			rows, err := t.loadSelection(object, &plan, false)
 			filesReadable = plan.filesReadable
@@ -465,13 +535,18 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 				if err != nil {
 					return err
 				}
+				if q.Tag != "" && len(page.Items) > 0 && (len(page.Items) == q.Limit || len(data) > remaining) {
+					last := page.Items[len(page.Items)-1]
+					page.NextCursor, err = order.encode(queryPosition{Object: last.Object, ID: last.Row.ID})
+					return err
+				}
 				remaining -= len(data)
 				if remaining < 0 {
 					return records.ErrQueryTooLarge
 				}
 				page.Items = append(page.Items, item)
 			}
-			if len(page.Items) == q.Limit {
+			if len(page.Items) == limit {
 				break
 			}
 		}

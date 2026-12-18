@@ -7,6 +7,9 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import DatePicker, { type ReactDatePickerCustomHeaderProps } from 'react-datepicker'
 import { useIMask } from 'react-imask'
 import { ButtonControl, clearAction, InputControl } from './ActionControls'
+import { FieldGroup } from './ControlGroup'
+import { FieldSet } from './field-presentation'
+import { useCardField } from './field-edit'
 import { FieldHelp } from './FieldActions'
 import { SelectControl } from './ChoiceControls'
 import { defaultAppearance, smallerSize, type ControlAppearance } from './control-appearance'
@@ -128,6 +131,35 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
+export function CalendarAction({ kind, locale, t, value, label, appearance, disabled, onValueChange, input, trigger }:
+  Pick<PickerProps, 'kind' | 'locale' | 't' | 'value'> & {
+    label: string; appearance: ControlAppearance; disabled?: boolean; onValueChange: (text: string) => void
+    input: React.RefObject<HTMLInputElement | null>; trigger?: React.RefObject<HTMLButtonElement | null>
+  }) {
+  const portal = useContext(ControlPortalContext)
+  const [open, setOpen] = useState(false)
+  const pick = t(kind === 'time' ? 'calendarPickTime' : 'calendarPick')
+  return (
+    <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
+      <Popover.Trigger disabled={disabled} render={
+        <ButtonControl ref={trigger} label={pick} iconOnly leading={kind === 'time' ? <IconClock /> : <IconCalendar />}
+          className="field-idle:opacity-0" appearance={{ ...appearance, variant: 'ghost', tone: 'content',
+            size: smallerSize(appearance.size), border: { line: appearance.border.line } }} />
+      } />
+      <Popover.Portal container={portal}>
+        <Popover.Positioner align="end" sideOffset={4} className="z-20">
+          <Popover.Popup aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
+            <FieldSet usage="admin">
+              <Picker kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
+                apply={text => { onValueChange(text); setOpen(false) }} />
+            </FieldSet>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
 export function CalendarControl({ displayText, kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
   kind: TemporalKind
   locale: 'ru' | 'en'
@@ -142,9 +174,7 @@ export function CalendarControl({ displayText, kind, locale, t, value, onValueCh
   displayText?: string
   durationPrecision?: 'minutes' | 'seconds'
 }) {
-  const portal = useContext(ControlPortalContext)
   const trigger = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
   const calendar = calendarFormats[locale]
   const masks = calendar.masks
   const hasDate = kind !== 'duration' && kind !== 'time'
@@ -159,36 +189,27 @@ export function CalendarControl({ displayText, kind, locale, t, value, onValueCh
     const mask = maskRef.current
     if (mask && mask.value !== display) mask.value = display
   }, [display, maskRef])
-  const pick = t(kind === 'time' ? 'calendarPickTime' : 'calendarPick')
-  const picker = kind !== 'duration' && (
-    <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
-      <Popover.Trigger disabled={disabled} render={
-        <ButtonControl ref={trigger} label={pick} iconOnly leading={kind === 'time' ? <IconClock /> : <IconCalendar />}
-          className="field-idle:opacity-0" appearance={{ ...appearance, variant: 'ghost', tone: 'content',
-            size: smallerSize(appearance.size), border: { line: appearance.border.line } }} />
-      } />
-      <Popover.Portal container={portal}>
-        <Popover.Positioner align="end" sideOffset={4} className="z-20">
-          <Popover.Popup aria-label={label} finalFocus={ref} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
-            <Picker kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
-              apply={text => { onValueChange(text); setOpen(false) }} />
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  )
-  return (
-    <div className="relative min-w-0">
-    <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
-      inputMode="numeric" className={displayText ? 'tabular-nums text-transparent' : 'tabular-nums'} onKeyDown={event => {
-        if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
-          event.preventDefault()
-          trigger.current.click()
-        }
-      }}
-      endContent={<>{picker}{endContent}</>}
-      trailingAction={clearAction(clearLabel ? { label: clearLabel, onClear: () => onValueChange('') } : undefined, value)} />
-    {displayText && <span aria-hidden className="pointer-events-none absolute inset-x-1.25 top-1/2 -translate-y-1/2 truncate">{displayText}</span>}
+  const card = useCardField()
+  const picker = kind !== 'duration' && <CalendarAction {...{ kind, locale, t, value, onValueChange, label, appearance, disabled, trigger }} input={ref} />
+  const entry = (
+    <div className="relative min-w-0 w-full">
+      <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
+        inputMode="numeric" className={displayText ? 'tabular-nums text-transparent' : 'tabular-nums'} onKeyDown={event => {
+          if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
+            event.preventDefault()
+            trigger.current.click()
+          }
+        }}
+        endContent={card ? endContent : <>{picker}{endContent}</>}
+        trailingAction={clearAction(clearLabel ? { label: clearLabel, onClear: () => onValueChange('') } : undefined, value)} />
+      {displayText && <span aria-hidden className={`pointer-events-none absolute inset-x-inset-md top-1/2 -translate-y-1/2 truncate
+        ${endContent ? 'me-[calc(var(--spacing-control-sm)+var(--spacing-gutter-md))]' : ''}`}>{displayText}</span>}
     </div>
   )
+  return card && picker ? (
+    <FieldGroup appearance={appearance} growIndex={0} disabled={disabled}>
+      {entry}
+      {picker}
+    </FieldGroup>
+  ) : entry
 }

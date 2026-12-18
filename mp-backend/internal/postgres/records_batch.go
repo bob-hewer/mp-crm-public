@@ -127,8 +127,12 @@ func (t *recordTx) applyPage(object string, b records.BatchCommand, jobID string
 				return err
 			}
 		}
+		values, err := t.acceptTagNames(object, b.Values)
+		if err != nil {
+			return err
+		}
 		for _, node := range graph.Records() {
-			if err := node.Assign(b.Values); err != nil {
+			if err := node.Assign(values); err != nil {
 				return err
 			}
 		}

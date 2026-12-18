@@ -21,22 +21,26 @@ export type ShellActionsProps = {
   actions?: readonly (Command | ActionGroup)[]
 }
 
-export function ExchangeActions({ dark, t, onImport, onExport }: {
-  dark: boolean
-  t: ShellLabels
-  onImport?: () => void
-  onExport: () => void
-}) {
+export function ExchangeActions(props: { dark: boolean; t: ShellLabels } & (
+  | { pending: true; canImport: boolean }
+  | { pending?: false; onImport?: () => void; onExport: () => void }
+)) {
+  const { dark, t } = props
   const appearance = { ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'subtle' } as const
-  const command = (label: string, Icon: typeof IconFileImport, onClick: () => void, iconOnly: boolean) =>
+  const command = (label: string, Icon: typeof IconFileImport, onClick: (() => void) | undefined, iconOnly: boolean, className?: string) =>
     <Hint content={label} hoverable={false} placement={{ side: 'bottom' }} trigger={
-      <ButtonControl label={label} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
+      <ButtonControl label={label} className={className} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
     } />
-  const download = command(t('exportRecords'), IconFileExport, onExport, false)
-  if (!onImport) return download
+  const onExport = props.pending ? undefined : props.onExport
+  // Keep the responsive alternatives in the same segment as the pane narrows.
+  const download = <>
+    {command(t('exportRecords'), IconFileExport, onExport, false, '@max-sm:hidden')}
+    {command(t('exportRecords'), IconFileExport, onExport, true, '@sm:hidden')}
+  </>
+  if (props.pending ? !props.canImport : !props.onImport) return download
   return <ControlGroup label={t('exchange')} appearance={appearance}>
     {download}
-    {command(t('importRecords'), IconFileImport, onImport, true)}
+    {command(t('importRecords'), IconFileImport, props.pending ? undefined : props.onImport, true)}
   </ControlGroup>
 }
 

@@ -73,11 +73,11 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 				step.columns = append(step.columns, key.field+a.Suffix)
 			}
 		}
-		for _, dep := range calc.Program.Dependencies {
-			path, err := c.CalculationPath(key.object, dep)
-			if err != nil {
-				panic("unbound catalog calculation: " + dep)
-			}
+		paths, err := calc.InputPaths(c, key.object)
+		if err != nil {
+			panic("unbound catalog calculation: " + key.object + "." + key.field)
+		}
+		for _, path := range paths {
 			var hops []metadata.RelationBinding
 			addLink := func(object string, a metadata.Attribute) {
 				step.inputs = append(step.inputs, calculationInput{calculationKey{object, a.Field}, a.Field, slices.Clone(hops)})
@@ -100,7 +100,12 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 				// Captures observe link identities, never a later change to the value.
 				// The visit above still orders initial copies after stored inputs.
 				if calc.Mode == "sync" {
-					step.inputs = append(step.inputs, calculationInput{source, a.Key, hops})
+					column := a.Key
+					if _, ft, _ := c.RecordField(part.Object, a.Field); ft.Collection {
+						// A role of a JSON collection shares its field's column.
+						column = a.Field
+					}
+					step.inputs = append(step.inputs, calculationInput{source, column, hops})
 				}
 			}
 		}
@@ -152,7 +157,7 @@ func changedComputations(c, prior *metadata.Catalog) []calculationStep {
 		if !changed {
 			before, _ := prior.Computation(s.object, s.field)
 			after, _ := c.Computation(s.object, s.field)
-			changed = !reflect.DeepEqual(before.Program, after.Program)
+			changed = !reflect.DeepEqual(before.Program, after.Program) || !reflect.DeepEqual(before.Filter, after.Filter)
 		}
 		if !changed {
 			changed = slices.ContainsFunc(s.inputs, func(input calculationInput) bool { return affected[input.calculationKey] })

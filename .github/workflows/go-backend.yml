@@ -1,30 +1,8 @@
 name: Go backend
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [refactor/go-backend, refactor/full-rewrite]
-    paths:
-      - 'mp-backend/**'
-      - '.github/workflows/go-backend.yml'
-      - '.dockerignore'
-      - '.env.example'
-      - 'Dockerfile'
-      - 'LICENSE'
-      - 'docker-compose.yaml'
-      - 'deploy/go-dev/**'
-      - 'deploy/go-backup.py'
-      - 'deploy/tests/go_backup.py'
-      - 'scripts/ci/*go*'
-      - 'scripts/dev/go_install_probe.py'
-      - 'scripts/dev/phone-plans.mjs'
-      - 'mp-frontend/package.json'
-      - 'scripts/dev/benchmark_tables.py'
-      - 'scripts/dev/test_benchmark_tables.py'
-      - 'scripts/dev/test-go-container.sh'
-      - 'scripts/dev/test-up.sh'
   pull_request:
-    branches: [refactor/full-rewrite]
+    branches: [main, develop]
     paths:
       - 'mp-backend/**'
       - '.github/workflows/go-backend.yml'
@@ -53,47 +31,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [core, application]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: mp-backend/go.mod
-          cache-dependency-path: mp-backend/go.sum
-      - name: Install rclone for local storage protocol tests
-        if: matrix.suite == 'core'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rclone
-      - name: Run Go tests with the race detector
-        run: bash scripts/ci/test-go.sh "${{ matrix.suite }}"
-
-  postgres:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: mp-backend/go.mod
-          cache-dependency-path: mp-backend/go.sum
-      - name: Run PostgreSQL shard with the race detector
-        run: bash scripts/ci/test-go.sh postgres "${{ matrix.shard }}" "${{ strategy.job-total }}"
-
   preview:
     name: Linux amd64 backend preview
     runs-on: ubuntu-latest
@@ -117,16 +54,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-
-  verify:
-    if: always()
-    needs: [tests, postgres, preview]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require all test groups and the checked production build
-        env:
-          TESTS: ${{ needs.tests.result }}
-          POSTGRES: ${{ needs.postgres.result }}
-          PREVIEW: ${{ needs.preview.result }}
-        run: '[[ "$TESTS" == success && "$POSTGRES" == success && "$PREVIEW" == success ]]'

@@ -30,6 +30,10 @@ export function englishOptionName(key: string) {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+export function tagLabel(option: Pick<CatalogOption, 'label' | 'labels'>, locale: string) {
+  return (locale === 'ru' || locale === 'en' ? option.labels?.[locale] : undefined) || option.label
+}
+
 export function optionLabel(option: Pick<CatalogOption, 'key' | 'label' | 'labels'>, locale: string) {
   if (locale === 'en') {
     if (option.labels?.en) return option.labels.en

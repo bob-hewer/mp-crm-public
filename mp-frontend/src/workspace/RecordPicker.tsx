@@ -15,6 +15,7 @@ export type PickerProps = Pick<Screen, 'dark' | 'csrfToken'> & { label: string; 
 
 export function RecordPicker(props: PickerProps & {
   object: string; titleField?: string; showId?: boolean; excluded?: ReadonlySet<string>
+  candidate?: { source: { object: string; id: string }; candidateField: string }
 }) {
   const { dark, label, csrfToken, disabled, object, showId, excluded } = props
   const { i18n, t: message, action } = useLabels(dark)
@@ -32,11 +33,11 @@ export function RecordPicker(props: PickerProps & {
   const schema = useQuery({ ...schemaQuery(subject, object, i18n.locale), enabled: ready && !props.titleField })
   const title = props.titleField ?? schema.data?.titleField
   const results = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'picker', subject, object, title, showId, term],
+    ...quiet, queryKey: ['crm', 'picker', subject, object, title, showId, term, props.candidate],
     enabled: ready && (!!props.titleField || !!schema.data),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal }) => queryRecords(object, {
-      fields: title ? [title] : [], search: term || undefined, limit: 100, cursor: pageParam,
+      ...props.candidate, fields: title ? [title] : [], search: term || undefined, limit: 100, cursor: pageParam,
       ...(showId && { includeAvatar: false, includeCover: false }),
     }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,

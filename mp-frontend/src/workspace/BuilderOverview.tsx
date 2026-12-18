@@ -3,28 +3,33 @@ import { CrmValue } from '../ui/CrmField'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
-import { Choice, useBuilderLabels } from './BuilderFields'
+import { useBuilderLabels } from './BuilderFields'
 import { indexes } from './BuilderIndexes'
-import { optionRecord } from './BuilderOptions'
-import { caption, catalogLabels, objectValue, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
+import { optionLabel } from '../ui/catalog-model'
+import { catalogOptions } from './BuilderOptions'
+import { PipelineDirectory, PipelineHeading } from './BuilderPipelines'
+import { caption, catalogLabels, objectValue, pluralCaption, primaryCardFields, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 import { projectedText } from './Operations'
-import { readGraph } from './pipeline-editor'
+import { pipelineRows, readGraph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 
 const separateTabs = new Set(['indexes', 'pipeline', 'translations'])
 
 // The manager projection can omit whole properties or individual values.
 // Render only values the server returned, without inferring editor defaults.
-export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; item: FieldSummary; catalogs: Manager['optionCatalogs'] }) {
+export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; item: FieldSummary | ObjectSummary; catalogs: Manager['optionCatalogs'] }) {
   const { b, i18n, t } = useBuilderLabels(dark)
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
     {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
+    {object && item.key === 'Task' && primaryCardFields.map(({ key }) => item.fields?.some(field => field.key === key) &&
+      <CrmValue key={key} fieldType="text" widthUnits="full" label={b(key)} value={b('enabled')} framed />)}
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)
-      if (separateTabs.has(key) || !object && ['label', 'api', 'query', 'presentation'].includes(key)) return null
+      if (key === 'implicitName' || separateTabs.has(key) || !object && ['label', 'api', 'query', 'presentation'].includes(key)) return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
+        object && key === 'description' ? b('objectDescription') :
         Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
       if (key === 'optionSource') {
         const { catalogId } = objectValue(value)
@@ -44,8 +49,16 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
             ]} />
         </div>
       </CardSection>
-      return <CrmValue key={path} fieldType="text" widthUnits="full" label={label} framed
-        value={typeof value === 'boolean' ? b(value ? 'enabled' : 'disabled') : String(value)} />
+      let display = typeof value === 'boolean' ? b(value ? 'enabled' : 'disabled') : String(value)
+      if (object) {
+        if (key === 'label') display = caption(item)
+        if (key === 'pluralLabel') display = pluralCaption(item)
+        if (key.endsWith('Field')) {
+          const field = item.fields?.find(field => field.key === value)
+          if (field && caption(field) !== value) display = caption(field) + ' · ' + value
+        }
+      }
+      return <CrmValue key={path} fieldType="text" widthUnits="full" label={label} framed value={display} />
     })}
   </div>
 }
@@ -94,33 +107,26 @@ function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
   const pipeline = setting(item, 'pipeline')?.value
   const [selected, select] = useState<string>()
   const root = pipeline ? readGraph({ settings: { pipeline } }) : undefined
-  const graph = pipeline && (readGraph({ settings: { pipeline } }, selected) ?? root)
-  if (!graph) return <Alert dark={dark} tone="info" title={p('unsupported')} />
+  if (!root || !pipeline) return <Alert dark={dark} tone="info" title={p('unsupported')} />
   function choices(field?: FieldSummary) {
     const { catalogId } = objectValue(setting(field, 'optionSource')?.value)
     return typeof catalogId === 'string' ? catalogs[catalogId]?.options : setting(field, 'options')?.value
   }
+  const selector = choices(item.fields?.find(f => f.key === root.selector))
+  const rows = pipelineRows(root, Array.isArray(selector) ? catalogOptions(selector) : [], i18n.locale)
+  const row = rows.find(entry => entry.key === selected)
+  const graph = row && readGraph({ settings: { pipeline } }, row.key)
+  if (!row || !graph) return <PipelineDirectory dark={dark} rows={rows} open={select} />
   const field = item.fields?.find(f => f.key === graph.field)
   const options = choices(field)
   const names = new Map<string, string>()
-  if (Array.isArray(options)) for (const option of options) {
-    const row = optionRecord(option)
-    if (row) names.set(row.key, row.label)
+  if (Array.isArray(options)) for (const option of catalogOptions(options)) {
+    names.set(option.key, optionLabel(option, i18n.locale))
   }
   const label = (key: string) => names.get(key) ?? key
-  const pipelines = new Map<string, string>()
-  if (root?.key && root.selector) {
-    const labels = choices(item.fields?.find(f => f.key === root.selector))
-    for (const entry of [root, ...(root.alternatives ?? [])]) {
-      if (!entry.key) continue
-      const choice = Array.isArray(labels) && labels.map(optionRecord).find(o => o?.key === entry.key)
-      pipelines.set(entry.key, choice && choice.label || entry.key)
-    }
-  }
   const list = (values?: readonly unknown[]) => values?.map(v => projectedText(v, i18n)).join(', ') || '—'
   return <>
-    {graph.key && <Choice dark={dark} label={p('title')} items={[...pipelines.keys()]} value={graph.key}
-      display={key => pipelines.get(key) ?? key} change={select} />}
+    <PipelineHeading dark={dark} row={row} back={() => select(undefined)} />
     <CrmValue fieldType="text" widthUnits="full" label={p('field')} value={field ? caption(field) : graph.field} framed />
     <RecordTable data={graph.stages} rowId={row => row.key} label={p('stages')} emptyLabel={t('empty')} columns={[
       { id: 'stage', header: p('stage'), accessorFn: row => label(row.key) },

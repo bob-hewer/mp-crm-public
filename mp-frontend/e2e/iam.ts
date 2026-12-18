@@ -1,7 +1,8 @@
-import { expect, test as base, type Request } from '@playwright/test'
+import { expect, test as base, type Page, type Request, type Route } from '@playwright/test'
 
 type AuthState = 'authenticated' | 'login_required' | 'setup_required' | 'unavailable'
 interface BrowserIAM {
+  attach: (tab: Page) => Promise<void>
   state: AuthState
   subjectId: string
   profile: { login: string; email?: string; name: string }
@@ -19,6 +20,7 @@ export const registration = { name: 'Alex Doe', email: credentials.login, login:
 export const test = base.extend<{ iam: BrowserIAM }>({
   iam: [async ({ page }, use) => {
     const iam: BrowserIAM = {
+      attach: async tab => { await tab.route('**/api/**', handleRequest) },
       state: 'login_required', subjectId: 'fixture-user', requests: [], preferences: {},
       profile: { login: registration.login, email: registration.email, name: registration.name },
     }
@@ -34,7 +36,7 @@ export const test = base.extend<{ iam: BrowserIAM }>({
       theme: { formatVersion: 1, revision: 2, values: {} },
       personal: { revision, values: iam.preferences }, canManage: iam.canManageTheme ?? false,
     })
-    await page.route('**/api/**', async route => {
+    async function handleRequest(route: Route) {
       const req = route.request()
       const key = req.method() + ' ' + new URL(req.url()).pathname
       iam.requests.push(req)
@@ -136,10 +138,30 @@ export const test = base.extend<{ iam: BrowserIAM }>({
             await route.fulfill({ json: { items: [] } })
             break
           }
+          if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/history$/.test(key) && !new URL(req.url()).search) {
+            expect(iam.state).toBe('authenticated')
+            await route.fulfill({ json: { items: [] } })
+            break
+          }
+          if (/^POST \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/attachment-tree$/.test(key)) {
+            expect(iam.state).toBe('authenticated')
+            expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+            expect(req.postDataJSON()).toEqual({ offset: 0, includeTotal: true })
+            await route.fulfill({ json: { maxDepth: 3, items: [], total: 0 } })
+            break
+          }
+          if (key === 'POST /api/web/tasks/query' && ['card', 'subtree'].includes(req.postDataJSON().scope)) {
+            expect(iam.state).toBe('authenticated')
+            expect(req.headers()['x-csrf-token']).toBe(csrfToken)
+            expect(req.postDataJSON()).toMatchObject({ offset: 0, includeTotal: true })
+            await route.fulfill({ json: { items: [], total: 0 } })
+            break
+          }
           unexpected.push(key)
           await route.fulfill({ status: 404, json: { error: 'unexpected_request' } })
       }
-    })
+    }
+    await iam.attach(page)
     await use(iam)
     expect(unexpected, 'unexpected API requests').toEqual([])
   }, { auto: true }],

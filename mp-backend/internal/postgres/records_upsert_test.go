@@ -299,7 +299,7 @@ func TestUpsertConflictKeepsInputAndReplay(t *testing.T) {
 	}
 	b := fCreate(t, repo, admin, "Lead", map[string]any{"name": "second", "source": "CRM", "external": 2})
 	const amount = "9007199254740993.125"
-	values := map[string]any{"name": "preserve", "source": "CRM", "external": 2, "email": "a@EXAMPLE.TEST", "amount": json.Number(amount)}
+	values := map[string]any{"name": "preserve", "tags": "Проверка", "source": "CRM", "external": 2, "email": "a@EXAMPLE.TEST", "amount": json.Number(amount)}
 	// Hidden fields cannot be smuggled into an administrator's queue.
 	values["restricted"] = "+12025550131"
 	if _, err := repo.Upsert(ctx, actor, "Lead", values); !errors.Is(err, records.ErrForbidden) {
@@ -343,10 +343,13 @@ func TestUpsertConflictKeepsInputAndReplay(t *testing.T) {
 	if err := repo.service.sessionPool.QueryRow(ctx, `SELECT count(*) FROM `+upsertConflicts).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	var subject, storedEmail, storedAmount string
-	err = repo.service.sessionPool.QueryRow(ctx, `SELECT actor::text,values->>'email',values->>'amount' FROM `+upsertConflicts+` WHERE id=$1 AND object_key='Lead' AND resolved_at IS NULL`, id).Scan(&subject, &storedEmail, &storedAmount)
-	if err != nil || subject != actor.SubjectID || storedEmail != "a@EXAMPLE.TEST" || storedAmount != amount {
-		t.Fatal(subject, storedEmail, storedAmount, err)
+	if tags, err := repo.TagCatalog(ctx, admin); err != nil || len(tags.Items) != 0 {
+		t.Fatal("a conflict saved for review must not publish proposed tags", tags, err)
+	}
+	var subject, storedEmail, storedAmount, storedTags string
+	err = repo.service.sessionPool.QueryRow(ctx, `SELECT actor::text,values->>'email',values->>'amount',values->>'tags' FROM `+upsertConflicts+` WHERE id=$1 AND object_key='Lead' AND resolved_at IS NULL`, id).Scan(&subject, &storedEmail, &storedAmount, &storedTags)
+	if err != nil || subject != actor.SubjectID || storedEmail != "a@EXAMPLE.TEST" || storedAmount != amount || storedTags != "Проверка" {
+		t.Fatal(subject, storedEmail, storedAmount, storedTags, err)
 	}
 	for _, old := range []records.Row{a, b} {
 		got, err := repo.Get(ctx, admin, "Lead", old.ID)

@@ -1,5 +1,6 @@
 import { Mention, type MentionOptions } from '@tiptap/extension-mention'
-import { Extension, type ChainedCommands } from '@tiptap/react'
+import { closeHistory } from '@tiptap/pm/history'
+import { Extension, type ChainedCommands, type Editor } from '@tiptap/react'
 import { Suggestion, SuggestionPluginKey, type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion'
 import {
   IconBlockquote, IconCheckbox, IconH1, IconH2, IconH3, IconH4, IconH5, IconH6,
@@ -10,7 +11,7 @@ import { createPortal } from 'react-dom'
 import { ControlPortalContext, popupSurface } from './control-portal'
 
 type Kind = 'paragraph' | 'heading' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock' | 'horizontalRule'
-export type BlockLabels = (key: Kind | 'insertBlock') => string
+export type BlockLabels = (key: Kind | 'insertBlock' | 'moveBlock') => string
 type Block = {
   kind: Kind
   icon: typeof IconList
@@ -97,6 +98,21 @@ function useSuggestionMenu<Item>(title: string, renderItem: (item: Item) => Reac
   }
 }
 
+// Swap the neighbour across the selection. ProseMirror then maps the caret
+// and marks with the moved blocks, including the contents of an entire list.
+function moveBlock(editor: Editor, direction: -1 | 1) {
+  const { doc, selection, tr } = editor.state
+  const range = selection.$from.blockRange(selection.$to, node => node === doc)
+  if (!range || !editor.isEditable) return false
+  const { start, end, startIndex, endIndex } = range
+  const adjacent = doc.maybeChild(direction < 0 ? startIndex - 1 : endIndex)
+  if (!adjacent) return true
+  if (direction < 0) tr.insert(end, adjacent).delete(start - adjacent.nodeSize, start)
+  else tr.delete(end, end + adjacent.nodeSize).insert(start, adjacent)
+  editor.view.dispatch(closeHistory(tr).scrollIntoView())
+  return true
+}
+
 export function useBlockMenu(t: BlockLabels) {
   const { render, ...menu } = useSuggestionMenu<Block>(t('insertBlock'), block => <>
     <block.icon aria-hidden className="size-icon-sm shrink-0 text-muted" />
@@ -109,6 +125,12 @@ export function useBlockMenu(t: BlockLabels) {
   const extension = useMemo(() => Extension.create({
     name: 'blockCommands',
     priority: 110,
+    addKeyboardShortcuts() {
+      return {
+        'Alt-ArrowUp': () => moveBlock(this.editor, -1),
+        'Alt-ArrowDown': () => moveBlock(this.editor, 1),
+      }
+    },
     addProseMirrorPlugins() {
       return [Suggestion<Block, Block>({
         editor: this.editor,

@@ -1,0 +1,39 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { RecordRequestError, request } from '../records'
+import { receipt, review, setting, sourceFor, type Publication } from './builder-model'
+import { catalogWrite } from './catalog-updates'
+import { quiet, useSubject } from './runtime'
+
+const path = 'admin/metadata'
+const editing = { ...quiet, staleTime: Infinity }
+
+// The instance projection can omit authored properties. Read the complete
+// instance definition under the separate export grant before editing it.
+export function useObjectSource(key: string, revision: string, csrfToken: string, enabled: boolean) {
+  const subject = useSubject()
+  return useQuery({
+    ...editing, enabled, queryKey: ['crm', 'builder', 'source', subject, key, revision],
+    queryFn: ({ signal }) => sourceFor(key, csrfToken, signal),
+  })
+}
+
+export function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void) {
+  return useMutation({
+    ...quiet, mutationKey: catalogWrite('options'),
+    mutationFn: async (body: Publication) => {
+      // Deletion must actually retire the object. A protection policy can
+      // ignore this flag, so check the candidate before writing anything.
+      if (body.objects[key].settings?.deleted === true) {
+        const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
+        const proposed = result.objects.find(obj => obj.key === key)
+        if (!proposed || result.revision !== body.revision || result.candidate === body.revision ||
+          setting(proposed, 'deleted')?.value !== true) throw new RecordRequestError(409)
+      }
+      return receipt.parse(await request(path, { method: 'POST', csrfToken, body }))
+    },
+    onSuccess: ({ revision }, body) => {
+      const settings = body.objects[key].settings
+      return onPublished(settings?.archived === true || settings?.deleted === true ? '' : key, revision)
+    },
+  })
+}

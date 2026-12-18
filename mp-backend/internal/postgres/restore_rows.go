@@ -167,8 +167,8 @@ func (g *recordGraph) restoreEdge(known map[string]string, src records.Ref, fiel
 			return transfer.SectionError("legacy_relation")
 		}
 		g.single[ep] = dst
-	} else {
-		g.edges[edge{ep, dst}] = true
+	} else if !g.planEdge(edge{ep, dst}, true) {
+		return transfer.SectionError("legacy_relation")
 	}
 	return nil
 }

@@ -1,3 +1,4 @@
+import { workspaceSideInset } from '../workspace-spacing'
 import { color, initialThemes, themeVariables, type palettes, type Tone } from '../order-theme'
 
 export const menuBounds = { min: 180, max: 440 } as const
@@ -5,10 +6,10 @@ export const menuBounds = { min: 180, max: 440 } as const
 const sizes = {
   rail: 64, railButton: 64, railIcon: 25, railGap: 0,
   menu: 260, compact: 48, menuButton: 32, menuIcon: 18, menuGap: 4, searchHeight: 32, logo: 32,
-  header: 48, headerButton: 32, headerIcon: 18, headerGutter: 10,
-  tabHeight: 40, tabGutter: 10, tabPadding: 10, tabGap: 0, tabIcon: 16, tabLine: 2,
+  header: 48, headerButton: 32, headerIcon: 18, headerGutter: workspaceSideInset,
+  tabHeight: 40, tabGutter: workspaceSideInset, tabPadding: 10, tabGap: 0, tabIcon: 16, tabLine: 2,
   searchWidth: 440, searchMaxHeight: 600, popupWidth: 320,
-  gutter: 5, border: 1,
+  sideGutter: workspaceSideInset, gutter: 5, border: 1,
 }
 
 type Sizes = typeof sizes
@@ -42,6 +43,7 @@ const limits: Record<Size, Limit> = {
   searchWidth: { min: 288, max: 720 },
   searchMaxHeight: { min: 240, max: 840 },
   popupWidth: { min: 240, max: 480 },
+  sideGutter: { min: 0, max: 64 },
   gutter: { min: 0, max: 64 },
   border: { min: 0, max: 4 },
 }
@@ -214,8 +216,8 @@ const groups = [
   },
   {
     label: 'topbar',
-    sizes: ['header', 'headerButton', 'headerIcon', 'headerGutter', 'searchHeight', 'border'],
-    colors: ['headerBg', 'headerText', 'headerHover', 'crumb', 'search', 'searchText', 'searchHighlight', 'searchAll'],
+    sizes: ['searchWidth', 'searchMaxHeight'],
+    colors: ['search', 'searchText', 'searchHighlight', 'searchAll'],
   },
   {
     label: 'tabs',
@@ -224,12 +226,12 @@ const groups = [
   },
   {
     label: 'popups',
-    sizes: ['searchWidth', 'searchMaxHeight', 'popupWidth'],
+    sizes: ['popupWidth'],
     colors: [],
   },
   {
     label: 'workspace',
-    sizes: ['gutter'],
+    sizes: ['sideGutter', 'gutter'],
     colors: ['page', 'surface', 'text', 'muted', 'divider', 'accent', 'avatar'],
   },
   {

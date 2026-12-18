@@ -15,7 +15,7 @@ type cancelDuringSend struct {
 	cancel func() error
 }
 
-func (d *cancelDuringSend) SendWorkflow(ctx context.Context, p access.Principal, dest, id string, body []byte) error {
+func (d *cancelDuringSend) SendWorkflow(ctx context.Context, p access.Principal, dest, id string, payload wf.HTTPPayload) error {
 	d.ids = append(d.ids, id)
 	return d.cancel()
 }

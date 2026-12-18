@@ -1,4 +1,7 @@
+import { IconFolderPlus, IconLayoutDashboard, IconStar, IconTrash } from '@tabler/icons-react'
 import { Activity, activityTabs, CardBody } from './CardBody'
+import type { CardTabMenu } from './CardTabs'
+import { nextViewName } from '../ViewTabs'
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { avatarInitials } from '../../record-images'
 import { ButtonControl } from '../ActionControls'
@@ -23,7 +26,7 @@ import { useCardLabels, type CardLabels } from './card-labels'
 import type { CardLayout } from './card-layout'
 import { CardSection as Section } from './CardSection'
 
-type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'tabTone' | 'tasksTab' | 'historyTab' | 'tagHeight'>
+type Layout = Pick<CardLayout, 'padding' | 'gap' | 'labelWidth' | 'sectionHeight' | 'rowHeight' | 'fieldColumns' | 'commentsBottom' | 'editorHeight' | 'tabTone' | 'tasksTab' | 'historyTab' | 'tagHeight'>
 
 export type CardBodyValue = {
   owner: string | null
@@ -40,7 +43,12 @@ export function assignSelf(value: CardBodyValue): CardBodyValue {
   return { ...value, owner: 'self' }
 }
 
+export type PreviewTabs = { order: string[]; names: Record<string, string>; start: string }
+export const initialPreviewTabs: PreviewTabs = { order: ['details', ...activityTabs], names: {}, start: 'details' }
+
 type Props = {
+  titleSlot?: ReactNode
+  tabLayout?: { value: PreviewTabs; editing: boolean; change: (next: PreviewTabs) => void }
   task: boolean
   locale: InterfaceLocale
   dark: boolean
@@ -111,12 +119,13 @@ export function cardPeople(t: CardLabels) {
   }))
 }
 
-export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layout, discussion, graph, tasks, value, onChange }: Props) {
+export function CardPreviewBody({ task, titleSlot, locale, dark, tags, editor, stages, layout, discussion, graph, tasks, value, onChange, tabLayout }: Props) {
   const t = useCardLabels(locale)
   const choices = useCardChoiceLabels(locale)
   const date = calendarFormats[locale].format
   const { copy } = useFieldPresentation()
-  const [tab, setTab] = useState('details')
+  const pages = tabLayout?.value ?? initialPreviewTabs
+  const [tab, setTab] = useState(pages.start)
   const people = cardPeople(t)
   const [anna, self] = people
   const boards = (['design', 'production'] as const).map(id => ({ id, canOpen: true, label: t(id) }))
@@ -128,28 +137,78 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
   const section = { dark, height: sectionHeight }
   const dimensions = { '--spacing-control-md': rowHeight + 'px' } as CSSProperties
   const columns = task && layout.fieldColumns === 2 ? '@min-[34rem]:grid-cols-2' : ''
-  const history = <Activity date={date} items={[
+  const history = [
     { eventId: 2, at: updatedAt, author: <RecordLabel record={anna} dark={dark} size="xs" />,
       text: t('attached') + ' · ' + t(task ? 'measurements' : 'contract') },
     { eventId: 1, at: createdAt, author: <RecordLabel record={self} dark={dark} size="xs" />, text: t('createdRecord') },
-  ]} />
+  ]
   const views = {
     tasks: layout.tasksTab && { name: t('tasks'), count: tasks.length, content: <CardTasks tasks={tasks} t={t} dark={dark} /> },
     files: { name: t('attachments'), count: graph.count, keepMounted: true,
       content: <CardFiles entries={graph.entries} t={t} dark={dark} locale={locale} /> },
-    history: layout.historyTab && { name: t('history'), content: <div className="pt-3">{history}</div> },
+    history: layout.historyTab && { name: t('history'), count: history.length,
+      content: <div className="pt-3"><Activity date={date} items={history} dark={dark} /></div> },
   }
-  const services = activityTabs.flatMap(id => {
-    const view = views[id]
-    return view ? [{ id, surface: true, ...view }] : []
+  const details = (
+    <Section {...section} title={t('info')} expanded={!task}>
+      <FieldSet layout="tile" locale={locale}>
+        <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">
+          {audit.map(item => (
+            <Fragment key={item.date}>
+              <CrmValue widthUnits="full" fieldType="datetime" label={t(item.date)} value={date(item.at)} copy={false}
+                trailing={copy && <CopyFieldValue value={new Date(item.at).toISOString()} labels={copy} />} />
+              <CrmValue widthUnits="full" fieldType="relation" label={t(item.person)} value={
+                <RecordPreview selected={item.record} dark={dark} t={t}>
+                  <RelationName value={item.record} recordHref={recordHref} appearance={{ ...defaultAppearance, dark, fontSize: 'sm' }} />
+                </RecordPreview>
+              } />
+            </Fragment>
+          ))}
+        </div>
+      </FieldSet>
+    </Section>
+  )
+  const tabs = pages.order.filter(id => !activityTabs.some(key => key === id && !views[key])).map(id => {
+    const service = activityTabs.find(key => key === id)
+    if (service && views[service]) return { id, surface: true, ...views[service] }
+    return { id, name: pages.names[id] ?? t('details'), keepMounted: true, content: id === 'details' ? details : null }
   })
-  const activeTab = services.some(view => view.id === tab) ? tab : 'details'
+  const activeTab = tabs.some(view => view.id === tab) ? tab : pages.start
+  const service = activityTabs.some(id => id === activeTab)
+  const tabMenu: CardTabMenu | undefined = !tabLayout ? undefined : !tabLayout.editing ? {
+    commands: [{ id: 'layout', label: t('layoutSettings'), icon: <IconLayoutDashboard />, onClick: () => tabLayout.change(pages) }],
+  } : {
+    add: [{ id: 'tab', label: t('addTab'), icon: <IconFolderPlus />, onClick: () => {
+      const id = crypto.randomUUID()
+      const name = nextViewName(t('newTab'), tabs.map(tab => tab.name))
+      tabLayout.change({ ...pages, order: [...pages.order, id], names: { ...pages.names, [id]: name } })
+      setTab(id)
+    } }],
+    rename: service ? undefined : name => tabLayout.change({ ...pages, names: { ...pages.names, [activeTab]: name } }),
+    commands: service ? [] : [
+      { id: 'start', label: t('startTab'), icon: <IconStar />, disabled: pages.start === activeTab,
+        onClick: () => tabLayout.change({ ...pages, start: activeTab }) },
+      { id: 'remove', label: t('removeTab'), icon: <IconTrash />, separatorBefore: true, disabled: activeTab === 'details',
+        onClick: () => {
+          const names = { ...pages.names }
+          delete names[activeTab]
+          tabLayout.change({ names, order: pages.order.filter(id => id !== activeTab),
+            start: pages.start === activeTab ? 'details' : pages.start })
+          setTab('details')
+        } },
+    ],
+  }
+  function reorderTabs(ids: string[]) {
+    const shown = new Set(ids)
+    let index = 0
+    tabLayout?.change({ ...pages, order: pages.order.map(id => shown.has(id) ? ids[index++] : id) })
+  }
   const tagRow = tags && (
     <CrmField fieldType="multi_enum" widthUnits="full" dark={dark} label={choices('tags')} hideLabel>
       {tags}
     </CrmField>
   )
-  return <CardBody layout={layout} dark={dark} stages={stages} tags={tagRow} editor={editor}
+  return <CardBody layout={layout} titleSlot={titleSlot} dark={dark} locale={locale} stages={stages} tags={tagRow} editor={editor}
     label={t('cardTabs')} active={activeTab} select={setTab} commentsLabel={t('comments')}
     comments={<CardComments composer={discussion.composer} t={t} dark={dark} date={date} people={people}
       messages={[
@@ -158,28 +217,7 @@ export function CardPreviewBody({ task, locale, dark, tags, editor, stages, layo
         ...discussion.messages.map(message => ({ ...message, own: true, replyLabel: self.label,
           author: <RecordLabel record={self} dark={dark} size="xs" /> })),
       ]} />}
-    tabs={[
-      { id: 'details', name: t('details'), keepMounted: true, content: <>
-            <Section {...section} title={t('info')} expanded={!task}>
-              <FieldSet layout="tile" locale={locale}>
-                <div className="grid gap-2 px-1 pb-2 @min-[26rem]:grid-cols-2">
-                  {audit.map(item => (
-                    <Fragment key={item.date}>
-                      <CrmValue widthUnits="full" fieldType="datetime" label={t(item.date)} value={date(item.at)} copy={false}
-                        trailing={copy && <CopyFieldValue value={new Date(item.at).toISOString()} labels={copy} />} />
-                      <CrmValue widthUnits="full" fieldType="relation" label={t(item.person)} value={
-                        <RecordPreview selected={item.record} dark={dark} t={t}>
-                          <RelationName value={item.record} recordHref={recordHref} appearance={{ ...defaultAppearance, dark, fontSize: 'sm' }} />
-                        </RecordPreview>
-                      } />
-                    </Fragment>
-                  ))}
-                </div>
-              </FieldSet>
-            </Section>
-      </> },
-      ...services,
-    ]}>
+    tabs={tabs} tabMenu={tabMenu} reorderTabs={tabLayout?.editing ? reorderTabs : undefined}>
           <FieldSet layout="linear" locale={locale}>
             <div className={`grid min-w-0 ${columns}`} style={dimensions}>
               <FieldLayoutGroup labelWidth={labelWidth}>

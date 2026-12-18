@@ -1,11 +1,7 @@
-import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { useRef, type ReactNode } from 'react'
-import { ToggleControl } from '../ActionControls'
-import { ControlGroup } from '../ControlGroup'
 import { CrmField, type FieldControl } from '../CrmField'
 import { RichTextControl, type RichTextValue } from '../RichTextControl'
 import { CardTitleControl, CardTitleFrame } from './CardFrame'
-import { defaultAppearance } from '../control-appearance'
 import { useFieldSession } from '../field-edit'
 import { useFieldContent } from '../field-presentation'
 import type { CardLabels } from './card-labels'
@@ -53,13 +49,9 @@ export function CardTitle({ priority, layout, t, dark, value, onChange }: ValueP
   )
 }
 
-function TextEditor({ control, value, onChange, t, layout }: ValueProps<RichTextValue> & { control: FieldControl }) {
+function TextEditor({ control, value, onChange, t }: ValueProps<RichTextValue> & { control: FieldControl }) {
   const change = useCardEdit(value, onChange)
-  return (
-    <div style={{ height: layout.editorHeight }}>
-      <RichTextControl {...control} t={t} value={value} onValueChange={change} fillHeight />
-    </div>
-  )
+  return <RichTextControl {...control} t={t} value={value} onValueChange={change} cardDescription />
 }
 
 export function CardEditor(props: ValueProps<RichTextValue>) {
@@ -67,25 +59,5 @@ export function CardEditor(props: ValueProps<RichTextValue>) {
     <CrmField widthUnits="full" fieldType="rich_text" label={props.t('descriptionField')} hideLabel dark={props.dark}>
       {control => <TextEditor {...props} control={control} />}
     </CrmField>
-  )
-}
-
-const stages = ['receivedStage', 'activeStage', 'reviewStage', 'doneStage'] as const
-export type Stage = typeof stages[number]
-
-export function CardStages({ value, t, onChange, dark }: Omit<ValueProps<Stage>, 'layout'>) {
-  const controls = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', tone: 'content' } as const
-  return (
-    <ToggleGroup aria-label={t('stageBar')} value={[value]} className="flex max-w-full overflow-x-auto"
-      onValueChange={([next], details) => {
-        const stage = stages.find(key => key === next)
-        if (!stage) return details.cancel()
-        onChange(stage)
-      }}>
-      <ControlGroup appearance={controls}>
-        {stages.map(stage => <ToggleControl key={stage} value={stage} label={t(stage)}
-          appearance={controls} activeTone="accent" activeVariant="soft" />)}
-      </ControlGroup>
-    </ToggleGroup>
   )
 }

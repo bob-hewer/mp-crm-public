@@ -6,14 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"testing"
+	"testing/fstest"
 
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/iam"
-	"testing"
+	"mpcrm/resources"
 )
 
 func TestAdminMetadataRequiresAnAuthenticatedSession(t *testing.T) {
@@ -47,6 +50,57 @@ func (s *metadataSpy) SubmitAs(_ context.Context, _ iam.Principal, expected stri
 	s.submits++
 	s.expected, s.objects, s.retypes = expected, objects, retypes
 	return savedRevision, s.err
+}
+
+type previewMetadata struct {
+	metadataSpy
+	current *metadata.Catalog
+}
+
+func (s *previewMetadata) Snapshot() *metadata.Catalog { return s.current }
+func (s *previewMetadata) View(context.Context) (metadata.ManagerView, error) {
+	return s.current.ManagerEditView(), nil
+}
+func (s *previewMetadata) PreviewObjects(_ context.Context, _ string, objects map[string]json.RawMessage) (*metadata.Catalog, error) {
+	return metadata.LoadChanges(resources.Factory(), nil, objects, nil)
+}
+
+func TestAdminMetadataObjectDeletionPreview(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{}`)},
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"list:67889104-4ac7-4216-b87f-55f66b61788f"}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &previewMetadata{current: catalog}
+	for _, admin := range []bool{false, true} {
+		h := NewRouter(origin, Providers{
+			Sessions: new(testIAM), Metadata: service,
+			CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil },
+			IsAdministrator:   func(context.Context, iam.Principal) (bool, error) { return admin, nil },
+		})
+		cookie := h.cookie(sessionCookie, "").Name + "=signed-in"
+		get := call(h, "GET", adminPath, "", "Cookie", cookie)
+		if strings.Contains(get.Body.String(), "67889104-4ac7-4216-b87f-55f66b61788f") != admin ||
+			strings.Contains(get.Body.String(), `"overrideSource"`) != admin {
+			t.Errorf("incorrect factory edit source visibility for admin=%v", admin)
+		}
+		var view metadata.ManagerView
+		if get.Code != 200 || json.Unmarshal(get.Body.Bytes(), &view) != nil ||
+			!slices.ContainsFunc(view.Objects, func(object metadata.ManagerObjectView) bool {
+				return object.Key == "Deal" && slices.ContainsFunc(object.Properties, func(p metadata.ManagerProperty) bool {
+					return p.Path == "/settings/deleted" && p.Editable == admin
+				})
+			}) {
+			t.Errorf("incorrect object deletion hint for admin=%v", admin)
+		}
+		body := fmt.Sprintf(`{"revision":%q,"objects":{"Deal":{"settings":{"deleted":true}}}}`, catalog.Digest())
+		w := call(h, "POST", adminPath+"/preview", body, "Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json")
+		if admin && w.Code != 200 || !admin && w.Code != 403 || service.submits != 0 {
+			t.Fatalf("admin=%v status=%d body=%s", admin, w.Code, w.Body)
+		}
+	}
 }
 
 func TestAdminMetadataGETAndSingleExplicitSave(t *testing.T) {

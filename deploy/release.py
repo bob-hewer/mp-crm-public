@@ -107,6 +107,8 @@ def download(url):
 
 
 def published():
+    # Older archives use the same asset names but a different installer.
+    protocol_floor = version_key("0.1.0-alpha.3")
     releases = []
     page = 1
     while True:
@@ -120,7 +122,7 @@ def published():
             )
         for release in batch:
             version = release["tag_name"].removeprefix("v")
-            if not VERSION.fullmatch(version):
+            if not VERSION.fullmatch(version) or version_key(version) < protocol_floor:
                 continue
             name = archive_name(version)
             files = {
@@ -282,7 +284,7 @@ def unpack(version, assets, destination, allow_local):
             )
         compose = (stage / "compose.yaml").read_text().splitlines()
         pins = [line for line in compose if line.startswith("x-crm-image:")]
-        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 2:
+        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 3:
             raise ValueError(
                 message(
                     "Production Compose must select the verified image",

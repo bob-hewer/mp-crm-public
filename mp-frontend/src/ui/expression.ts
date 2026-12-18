@@ -7,13 +7,17 @@ type Entry = {
 }
 
 type ExpressionFunction = Entry & { kind: 'function'; arity: number }
-export type ExpressionLeaf = ExpressionFunction | (Entry & { kind: 'field' })
+type ExpressionReference = Entry & { kind: 'field'; qualifiedLabel?: string }
+export type ExpressionLeaf = ExpressionFunction | ExpressionReference
 
 export type ExpressionItem = ExpressionLeaf | {
   kind: 'group'
   key: string
   label: string
   items: readonly ExpressionItem[]
+  // A relation can expose its fields when this branch is first expanded.
+  onOpen?: () => void
+  emptyLabel?: string
 }
 
 export type SubstitutionOption = { item: ExpressionItem; path: string; caption: string }
@@ -30,9 +34,9 @@ export function substitutionOptions(items: readonly ExpressionItem[]) {
       const caption = names.join(' → ')
       if (item.kind === 'group') {
         const children = visit(item.items, names)
-        if (children.length) level.push({ item: { ...item, items: children.map(child => child.item) }, path, caption })
+        if (children.length || item.onOpen || item.emptyLabel) level.push({ item: { ...item, items: children.map(child => child.item) }, path, caption })
       } else if (item.kind === 'field') {
-        const option = { item, path, caption }
+        const option = { item, path: item.qualifiedLabel ?? path, caption: item.qualifiedLabel ?? caption }
         fields.push(option)
         level.push(option)
       }
@@ -68,7 +72,11 @@ export function expressionShortcut(
   }
 }
 
-export function expressionInsertion(source: string, start: number, end: number, item: ExpressionLeaf): ExpressionEdit {
+export function expressionInsertion(source: string, start: number, end: number, item: ExpressionLeaf, template = false): ExpressionEdit {
+  if (template) {
+    const text = '{{' + item.key + '}}'
+    return { start, end, text, caret: start + text.length }
+  }
   // Consecutive picks can fill the next slot without overwriting the first one.
   const afterArgument = source[start - 1] === '}' || source[start - 1] === ')'
   const emptySlot = source[start] === ',' && (source[start + 1] === ')' || source[start + 1] === ',')
@@ -102,25 +110,40 @@ const parts = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|\{([^{}\r\n]*)\}|([\p{L}\d_
 const parenthesisPalettes = ['blue', 'amber', 'fuchsia', 'teal'] as const
 
 export function expressionPresentation(
-  source: string, items: readonly ExpressionItem[], caret: number | null, editingEnd = false,
+  source: string, items: readonly ExpressionItem[], caret: number | null, editingEnd = false, template = false,
 ): { tokens: ExpressionToken[]; highlights: ExpressionHighlight[] } {
-  const fields = new Map<string, ExpressionLeaf>()
+  const fields = new Map<string, ExpressionReference>()
   const functions = new Map<string, ExpressionFunction>()
   function index(entries: readonly ExpressionItem[]) {
     for (const item of entries) {
       if (item.kind === 'group') index(item.items)
-      else if (item.kind === 'field') fields.set(item.key, item)
+      else if (item.kind === 'field') {
+        // A submenu can use short output names. Folded tokens keep the step name.
+        fields.set(item.key, item.qualifiedLabel ? { ...item, label: item.qualifiedLabel } : item)
+      }
       else functions.set(item.key.toUpperCase(), item)
     }
   }
   index(items)
 
-  // A caret between adjacent badges belongs to neither. A freshly inserted
-  // closing delimiter stays editable until the caret moves or the editor blurs.
+  // A caret between adjacent badges belongs to neither. Ordinary formulas
+  // keep a newly typed closing delimiter editable until the caret moves.
   const editing = (start: number, end: number) =>
     caret !== null && start < caret && (caret < end || (editingEnd && caret === end))
   const tokens: ExpressionToken[] = []
   const highlights: ExpressionHighlight[] = []
+  // Task templates contain ordinary prose. Only double braces delimit a reference,
+  // even inside quotations. Keep the original offsets for selection and undo.
+  if (template) {
+    for (const match of source.matchAll(/\{\{([^{}\r\n]*)\}\}/g)) {
+      const field = fields.get(match[1].trim())
+      const start = match.index
+      const end = start + match[0].length
+      // A completed template badge should be visible immediately after a menu pick.
+      if (field && (caret === end || !editing(start, end))) tokens.push({ start, end, label: field.label, palette: field.palette })
+    }
+    return { tokens, highlights }
+  }
   const stack: Call[] = []
 
   // The stack has the same depth just before a push and just after its matching pop.
@@ -164,7 +187,9 @@ export function expressionPresentation(
       complete = !!field
       if (field) {
         label = field.label
-        if (!editing(start, end)) tokens.push({ start, end, label, palette: field.palette })
+        if (!editing(start, end) || (field.qualifiedLabel && caret === end)) {
+          tokens.push({ start, end, label, palette: field.palette })
+        }
       }
     }
 

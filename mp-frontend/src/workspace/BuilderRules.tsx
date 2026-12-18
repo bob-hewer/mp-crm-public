@@ -2,7 +2,6 @@ import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from '@tabler/icons-r
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
-import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
@@ -14,8 +13,7 @@ import { declaredMembers } from './BuilderParameters'
 import {
   objectValue, setting, withSetting, type FieldSummary, type Settings,
 } from './builder-model'
-import { quiet, useSubject } from './runtime'
-import { recordSchema } from './schema'
+import { schemaQuery, useSubject } from './runtime'
 
 type Context = { dark: boolean; csrfToken: string; object: string }
 type Props = Context & {
@@ -28,21 +26,21 @@ const optionRules = z.object({
   input: z.enum(['current', 'persisted']).optional(), conditions, optionKeys: z.string().array(),
 }).array()
 
-function Predicate({ object, dark, csrfToken, label, value, change }: Context & {
+function Predicate({ object, owner, dark, csrfToken, label, value, change }: Context & {
+  owner?: string
   label: string; value?: Settings[string]; change: (next?: Settings[]) => void
 }) {
   const subject = useSubject()
-  const { action, t, problem } = useBuilderLabels(dark)
-  const result = useQuery({
-    ...quiet, queryKey: ['crm', 'schema', subject, object],
-    queryFn: async ({ signal }) => recordSchema.parse(await request('records/' + object + '/schema', { method: 'GET' }, signal)),
-  })
+  const { action, t, problem, i18n } = useBuilderLabels(dark)
+  const result = useQuery(schemaQuery(subject, object, i18n.locale))
+  const source = useQuery({ ...schemaQuery(subject, owner ?? '', i18n.locale), enabled: !!owner })
+  const failed = result.isError ? result : source.isError ? source : undefined
   return <>
-    <Conditions dark={dark} csrfToken={csrfToken} schema={result.data} label={label}
-      value={conditions.optional().parse(value)} change={change} />
-    {result.isError && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="warning" title={problem(result.error)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} />
+    <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : result.data}
+      sourceSchema={source.data} label={label} value={conditions.optional().parse(value)} change={change} />
+    {failed && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={problem(failed.error)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => void failed.refetch()} />
     </div>}
   </>
 }
@@ -75,7 +73,7 @@ export function BuilderRules(props: Props) {
         {targets.length > 0 && <Choice dark={dark} label={b('relatedObject')} items={['$owner', ...targets]}
           value={related ?? '$owner'} display={key => key === '$owner' ? b('currentRecord') : key}
           change={key => validate('relatedObject', key === '$owner' ? undefined : key)} />}
-        <Predicate {...context} object={related ?? object} label={b('invalidWhen')} value={validation.invalidWhen}
+        <Predicate {...context} object={related ?? object} owner={related ? object : undefined} label={b('invalidWhen')} value={validation.invalidWhen}
           change={value => validate('invalidWhen', value)} />
         {related && <Predicate {...context} label={b('onEnter')} value={validation.onEnter} change={value => validate('onEnter', value)} />}
         {rules.validation && <div className="flex items-end gap-2">
@@ -85,7 +83,7 @@ export function BuilderRules(props: Props) {
           <ButtonControl label={b('removeValidation')} appearance={action} leading={<IconTrash />} onClick={() => rule('validation')} />
         </div>}
       </>}
-      {filters && targets.map(target => <Predicate {...context} key={target} object={target}
+      {filters && targets.map(target => <Predicate {...context} key={target} object={target} owner={object}
         label={b('candidateFilters') + ' · ' + target} value={objectValue(settings.filters)[target]}
         change={next => write('filters', withSetting(objectValue(settings.filters), target, next))} />)}
       {options && <Options {...props} />}

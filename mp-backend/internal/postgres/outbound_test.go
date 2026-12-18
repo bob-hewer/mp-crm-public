@@ -49,12 +49,18 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 	retry := true
 	open := func() *integrations.Outbound {
 		t.Helper()
-		hooks, err := integrations.NewOutbound(r, master[:], func(_ context.Context, endpoint, id string, body, secret []byte) (int, error) {
+		hooks, err := integrations.NewOutbound(r, master[:], func(ctx context.Context, endpoint, id string, body, secret []byte, headers map[string]string) (int, error) {
 			if endpoint != input.Endpoint || base64.RawURLEncoding.EncodeToString(secret) != issued.Secret {
 				t.Fatal("wrong webhook credentials")
 			}
 			if id == "workflow-1" && string(body) == `{"value":1}` {
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 2*time.Second || headers["Accept-Language"] != "ru" {
+					t.Fatal("missing workflow request metadata")
+				}
 				return 202, nil
+			}
+			if len(headers) != 0 {
+				t.Fatal("unexpected webhook request metadata")
 			}
 			var msg integrations.EventEnvelope
 			if json.Unmarshal(body, &msg) != nil || msg.DeliveryID != id || msg.SubscriptionID != issued.ID {
@@ -209,7 +215,10 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 	if err := hooks.CheckDestination(ctx, admin, issued.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := hooks.SendWorkflow(ctx, admin, issued.ID, "workflow-1", []byte(`{"value":1}`)); err != nil {
+	payload := workflows.HTTPPayload{
+		Body: []byte(`{"value":1}`), TimeoutSeconds: 2, Headers: map[string]string{"Accept-Language": "ru"},
+	}
+	if err := hooks.SendWorkflow(ctx, admin, issued.ID, "workflow-1", payload); err != nil {
 		t.Fatal(err)
 	}
 	other, err := accounts.IssueRecordKey(ctx, admin, "Other", []string{iam.RecordReadScope})
@@ -237,7 +246,7 @@ func TestWebhookEventDeliveryUsesLiveGrantsAndStableIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(claim(), 0)
-	if err := hooks.SendWorkflow(ctx, admin, issued.ID, "workflow-1", []byte(`{"value":1}`)); !errors.Is(err, jobs.ErrPermanent) {
+	if err := hooks.SendWorkflow(ctx, admin, issued.ID, "workflow-1", payload); !errors.Is(err, jobs.ErrPermanent) {
 		t.Fatal("revoked workflow destination", err)
 	}
 	fCreate(t, r, admin, "Note", map[string]any{"name": "after revocation"})

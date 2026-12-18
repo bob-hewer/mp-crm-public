@@ -28,6 +28,44 @@ func (f *planFixture) saveArchive(t *testing.T, document string) string {
 	return digest
 }
 
+func TestCatalogCustomTitleAndObjectDeletion(t *testing.T) {
+	f := schemaPlanFixture(t)
+	const fields = `"fields":{"subject":{"type":"short_text","settings":{"label":"Subject","required":true}}}`
+	const settings = `"implicitName":false,"titleField":"subject","translations":{"ru":{"fields":{"subject":"Тема"}}}`
+	const source = `{` + fields + `,"settings":{` + settings + `}}`
+	const deleted = `{` + fields + `,"settings":{` + settings + `,"deleted":true}}`
+	f.saveArchive(t, source)
+	c := f.catalog.Snapshot()
+	if _, ok := c.Definitions().Objects["Memo"].Fields["name"]; ok || c.TitleField("Memo") != "subject" ||
+		c.Translations("Memo")["ru"].Fields["subject"] != "Тема" {
+		t.Fatal("expected a single localized title")
+	}
+	row, err := f.repo.Create(t.Context(), f.actor, "Memo", records.Change{Values: map[string]any{"subject": "Example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := f.saveArchive(t, deleted)
+	f.launch(t)
+	f.verify(t, digest, false)
+	c = f.catalog.Snapshot()
+	if c.HasRecordObject("Memo") || c.ObjectUse("Memo").Visible ||
+		!slices.ContainsFunc(c.ManagerView().Objects, func(o metadata.ManagerObjectView) bool {
+			return o.Key == "Memo" && !o.Open && len(o.Fields) == 0 && len(o.Properties) == 1 &&
+				o.Properties[0].Path == "/settings/deleted" && string(o.Properties[0].Value) == "true"
+		}) {
+		t.Fatal("deleted object still available")
+	}
+	if _, err := f.repo.Get(t.Context(), f.actor, "Memo", row.ID); err == nil {
+		t.Fatal("deleted object readable")
+	}
+	if _, err := f.catalog.SubmitAs(t.Context(), f.actor, digest, map[string]json.RawMessage{"Memo": json.RawMessage(source)}); err == nil {
+		t.Fatal("reused a deleted object's key")
+	}
+	if f.catalog.Snapshot().Digest() != digest {
+		t.Fatal("failed recreation changed the catalog")
+	}
+}
+
 func TestCatalogArchiveRestoreAndDependencies(t *testing.T) {
 	ctx := t.Context()
 	f := schemaPlanFixture(t)

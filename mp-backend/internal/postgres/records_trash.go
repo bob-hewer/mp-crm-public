@@ -134,32 +134,46 @@ func (r *RecordRepository) GetTrash(ctx context.Context, p access.Principal, obj
 func (r *RecordRepository) readTrash(ctx context.Context, p access.Principal, object, id string, options records.ListOptions) ([]records.TrashedRow, error) {
 	var out []records.TrashedRow
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := t.allow(object, "read"); err != nil {
+		var err error
+		out, err = t.trashRows(object, id, options)
+		if err != nil || t.actor.KeyID == "" {
 			return err
 		}
-		if object == "User" {
-			return records.ErrForbidden
+		rows := make([]records.Row, len(out))
+		for i := range out {
+			rows[i] = out[i].Row
 		}
-		plan := t.trashSelection(object)
-		plan.includeAvatar = options.IncludeAvatar
-		plan.includeCover = options.IncludeCover
-		if id != "" {
-			plan.from += " AND o.id=" + addArg(&plan.args, id)
-		}
-		plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, options.Limit) + " OFFSET " + addArg(&plan.args, options.Offset)
-		plan.deletedAt = make([]time.Time, 0, options.Limit)
-		rows, err := t.loadSelection(object, &plan, false)
-		if err != nil {
-			return err
-		}
-		out = make([]records.TrashedRow, len(rows))
-		for i, row := range rows {
-			out[i] = records.TrashedRow{Row: row, DeletedAt: plan.deletedAt[i].UTC()}
-		}
-		return nil
+		return t.exposeTagNames(object, rows...)
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+func (t *recordTx) trashRows(object, id string, options records.ListOptions) ([]records.TrashedRow, error) {
+	if err := t.allow(object, "read"); err != nil {
+		return nil, err
+	}
+	if object == "User" {
+		return nil, records.ErrForbidden
+	}
+	plan := t.trashSelection(object)
+	plan.includeAvatar = options.IncludeAvatar
+	plan.includeCover = options.IncludeCover
+	if id != "" {
+		plan.from += " AND o.id=" + addArg(&plan.args, id)
+	}
+	plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, options.Limit) + " OFFSET " + addArg(&plan.args, options.Offset)
+	// A non-nil slice selects trash timestamps. Grow it only for rows read.
+	plan.deletedAt = []time.Time{}
+	rows, err := t.loadSelection(object, &plan, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]records.TrashedRow, len(rows))
+	for i, row := range rows {
+		out[i] = records.TrashedRow{Row: row, DeletedAt: plan.deletedAt[i].UTC()}
 	}
 	return out, nil
 }
@@ -204,7 +218,10 @@ func (r *RecordRepository) RestoreWithValues(ctx context.Context, p access.Princ
 			return err
 		}
 		row, err = t.readRecord(records.Ref{Object: object, ID: id}, true)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.exposeTagNames(object, row)
 	})
 	if err != nil {
 		return records.Row{}, err
@@ -311,13 +328,18 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 // second version bump or temporarily orphan a required relation in this batch.
 func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	restoring := action == "restore"
-	// An archived root cannot accept future schedule changes. Ordinary
-	// contexts and old scalar flags do not imply this ownership.
-	if ids := sortedKeys(p.versions["Task"]); !restoring && len(ids) != 0 {
+	if !restoring {
+		if err := t.releaseTaskBoards(p); err != nil {
+			return err
+		}
+	}
+	// A synchronized task and its source must cross the trash boundary
+	// together. Ordinary contexts and old flags do not imply ownership.
+	if ids := sortedKeys(p.versions["Task"]); len(ids) != 0 {
 		var orphan bool
 		err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+taskContexts+" c JOIN "+lifecycle+
-			" l ON l.id=c.context_id WHERE c.crm_root AND c.task_id=ANY($1::text[]::uuid[]) AND l.deleted_at IS NULL AND NOT c.context_id=ANY($2::text[]::uuid[]))",
-			ids, sortedKeys(p.all)).Scan(&orphan)
+			" l ON l.id=c.context_id WHERE c.crm_root AND c.task_id=ANY($1::text[]::uuid[]) AND (l.deleted_at IS NOT NULL)=$3 AND NOT c.context_id=ANY($2::text[]::uuid[]))",
+			ids, sortedKeys(p.all), restoring).Scan(&orphan)
 		if err != nil {
 			return err
 		}
@@ -368,7 +390,13 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	if p.repair != nil {
 		// Once the lifecycle and active keys agree, the normal graph writer
 		// can check update permission, field rules, history and version.
-		graph, err := records.CommandGraph(t.cat, *p.repair, nil)
+		node := *p.repair
+		values, err := t.acceptTagNames(node.Object, node.Values)
+		if err != nil {
+			return err
+		}
+		node.Values = values
+		graph, err := records.CommandGraph(t.cat, node, nil)
 		if err != nil {
 			return err
 		}
@@ -376,6 +404,12 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 			return err
 		}
 		t.trackChange(graph.Root().Ref()).Action = "restore"
+	}
+	if restoring {
+		// A list archived before boards had owners has no cascade to restore.
+		if err := t.ensureTaskListBoards(sortedKeys(p.versions["TaskList"])); err != nil {
+			return err
+		}
 	}
 	for binding, anchors := range required {
 		if err := t.requireMembers(binding, anchors); err != nil {

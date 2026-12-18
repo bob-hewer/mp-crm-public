@@ -55,7 +55,7 @@ func presentationSchemas() map[string]obj {
 	position := obj{"type": "string", "minLength": 1, "maxLength": 65536}
 	query := func(needFields bool, forbidden ...string) obj {
 		props := obj{"countOnly": obj{"const": false}}
-		for _, k := range append(forbidden, "source", "candidateField", "relatedFields") {
+		for _, k := range append(forbidden, "source", "candidateField") {
 			props[k] = false
 			if k == "includeTotal" {
 				props[k] = obj{"const": false}
@@ -78,7 +78,7 @@ func presentationSchemas() map[string]obj {
 	col := object(obj{"value": option, "cursor": position}, "value")
 	board := object(obj{"object": text, "membersOf": membersOf, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
 	board["description"] = "groupBy must be a filterable single-choice enum, including fields that allow new options. Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
-	source := object(obj{"object": text, "membersOf": membersOf, "query": query(false, "sort"), "startField": text, "endField": text, "titleField": text, "colorField": text,
+	source := object(obj{"object": text, "membersOf": membersOf, "query": query(false, "sort", "relatedFields"), "startField": text, "endField": text, "titleField": text, "colorField": text,
 		"allDayField": text, "durationField": text}, "object", "startField")
 	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
 	calendar["description"] = "Local dates [from,to) in the IANA timeZone. Date fields are all-day, datetime fields are instants. Combined page limits must not exceed 200."
@@ -107,7 +107,7 @@ func presentationSchemas() map[string]obj {
 	measures := list(measure, 1, presentation.MaxMeasures)
 	grouping := list(text, 1, presentation.MaxDimensions)
 	grouping["uniqueItems"] = true
-	criteria := query(false, "cursor", "sort", "limit", "fields", "includeTotal")
+	criteria := query(false, "cursor", "sort", "limit", "fields", "relatedFields", "includeTotal")
 	pipelineMetric := object(obj{
 		"operation": obj{"enum": []string{"stage_duration_avg", "stage_duration_total", "transition_count"}},
 		"field":     text, "pipeline": text, "stage": text, "from": instant, "to": instant,
@@ -120,7 +120,7 @@ func presentationSchemas() map[string]obj {
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "chart"}, "query": criteria, "measures": measures, "groupBy": grouping}, "object", "kind", "groupBy", "measures"),
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "metric"}, "query": criteria, "measures": measures, "membersOf": membersOf}, "object", "kind", "measures"),
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "records"}, "query": query(true), "membersOf": membersOf}, "object", "kind", "query"),
-		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "activity"}, "query": query(false, "cursor", "sort", "fields", "includeTotal"), "before": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}}, "object", "kind"),
+		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "activity"}, "query": query(false, "cursor", "sort", "fields", "relatedFields", "includeTotal"), "before": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}}, "object", "kind"),
 	}}
 	change := object(obj{"eventId": id, "id": ref("RecordId"), "object": text, "version": ref("RecordVersion"), "action": text, "at": obj{"type": "string", "format": "date-time"}}, "eventId", "id", "object", "version", "action", "at")
 	activity := object(obj{"items": list(change, 0, records.MaxRequestRecords), "nextBefore": id}, "items")

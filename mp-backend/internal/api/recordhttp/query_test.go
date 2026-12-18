@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,11 +33,47 @@ func (s *queryStore) Search(_ context.Context, _ iam.Principal, q records.Search
 	return records.SearchPage{}, nil
 }
 
+func TestPresentationRelatedFields(t *testing.T) {
+	const path = "customer.name"
+	query := map[string]any{"fields": []any{}, "relatedFields": []any{path}}
+	board, err := decodeBoard(map[string]any{
+		"object": "Order", "query": query, "groupBy": "phase", "columns": []any{map[string]any{"value": "new"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := board.Pages()
+	if err != nil || len(pages) != 1 || pages[0].Fields == nil || !slices.Equal(pages[0].RelatedFields, []string{path}) {
+		t.Fatal("board projection", pages, err)
+	}
+	dataset, err := decodeDataset(map[string]any{"object": "Order", "kind": "records", "query": query})
+	if err != nil || dataset.Query.Fields == nil || !slices.Equal(dataset.Query.RelatedFields, []string{path}) {
+		t.Fatal("records projection", dataset, err)
+	}
+	related := map[string]any{"relatedFields": []any{path}}
+	for _, invalid := range []map[string]any{
+		{"object": "Order", "kind": "metric", "query": related, "measures": []any{map[string]any{"op": "count"}}},
+		{"object": "Order", "kind": "activity", "query": related},
+		{"object": "Order", "kind": "records", "query": map[string]any{"fields": []any{}, "relatedFields": []any{"name"}}},
+	} {
+		if _, err := decodeDataset(invalid); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("invalid projection accepted: %v", err)
+		}
+	}
+	if _, err := decodeCalendar(map[string]any{
+		"from": "2026-03-01", "to": "2026-03-02", "timeZone": "UTC",
+		"sources": []any{map[string]any{"object": "Order", "startField": "day", "query": query}},
+	}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("related display on calendar", err)
+	}
+}
+
 func TestQueryStrictBody(t *testing.T) {
 	store := new(queryStore)
 	h := Handler{Repository: store}
 	route, _ := Match("/records/Invoice/query")
 	for _, body := range []string{
+		`{"id":null}`, `{"id":"invalid"}`, `{"id":""}`,
 		`{"relatedFields":null}`, `{"relatedFields":[1]}`, `{"relatedFields":["a"]}`, `{"relatedFields":["a.b","a.b"]}`,
 		`{"relatedFields":["a.b.c.d"]}`, `{"relatedFields":["a.b:C"]}`, `{"relatedFields":["a.b"],"countOnly":true}`,
 		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
@@ -52,6 +89,11 @@ func TestQueryStrictBody(t *testing.T) {
 	}
 	if store.calls != 0 {
 		t.Fatal(store.calls)
+	}
+	id := records.NewID()
+	q, err := DecodeRecordQuery(map[string]any{"id": id, "fields": []any{"name"}})
+	if err != nil || q.ID != id || len(q.Fields) != 1 || q.Fields[0] != "name" {
+		t.Fatal("lost the record ID or projection", q, err)
 	}
 }
 
@@ -80,6 +122,7 @@ func TestImageProjectionOptions(t *testing.T) {
 type listStore struct {
 	records.Repository
 	records.TrashRepository
+	records.ConflictRepository
 	page records.ListOptions
 }
 
@@ -91,6 +134,32 @@ func (s *listStore) List(_ context.Context, _ iam.Principal, _ string, page reco
 func (s *listStore) ListTrash(_ context.Context, _ iam.Principal, _ string, page records.ListOptions) ([]records.TrashedRow, error) {
 	s.page = page
 	return []records.TrashedRow{}, nil
+}
+
+func (s *listStore) ListConflicts(_ context.Context, _ iam.Principal, _ string, _ bool, limit, offset int) ([]records.UpsertConflict, error) {
+	s.page = records.ListOptions{Limit: limit, Offset: offset}
+	return []records.UpsertConflict{}, nil
+}
+
+func TestRecordPagination(t *testing.T) {
+	for _, path := range []string{"/records/Invoice", "/records/Invoice/trash", "/records/Invoice/conflicts"} {
+		route, _ := Match(path)
+		store := new(listStore)
+		h := Handler{Repository: store}
+		call := func(query string) error {
+			r := httptest.NewRequest("GET", path+"?"+query, nil)
+			_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+			return err
+		}
+		if err := call("limit=200&offset=2147483647"); err != nil || store.page.Limit != 200 || store.page.Offset != 2147483647 {
+			t.Fatalf("%s maximum page: %+v %v", path, store.page, err)
+		}
+		for _, query := range []string{"limit=0", "limit=201", "limit=01", "limit=1&limit=2", "limit=4294967297", "offset=-1", "offset=2147483648", "offset=9223372036854775808"} {
+			if err := call(query); !errors.Is(err, records.ErrInvalid) {
+				t.Errorf("%s accepted %s: %v", path, query, err)
+			}
+		}
+	}
 }
 
 func TestListImageProjection(t *testing.T) {
@@ -181,6 +250,13 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/search", `{"search":"term","fields":[]}`, 400},
 		{"/search", `{"search":"term","relatedFields":["a.b"]}`, 400},
 		{"/search", `{"search":"term","search":"again"}`, 400},
+		{"/search", `{"search":"term","cursor":"x"}`, 400},
+		{"/search", `{"search":"term","tag":"green"}`, 400},
+		{"/search", `{"tag":null}`, 400},
+		{"/search", `{"tag":"invalid label"}`, 400},
+		{"/search", `{"tag":"green","cursor":""}`, 400},
+		{"/search", `{"tag":"green","fields":[]}`, 400},
+		{"/records/Invoice/query", `{"tag":"green"}`, 400},
 	} {
 		store := new(queryStore)
 		h := Handler{Repository: store}
@@ -198,6 +274,33 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 	}
 	if problem := Failure(records.ErrQueryTooLarge); problem.Status != 413 || problem.Code != "QUERY_ROW_TOO_LARGE" {
 		t.Fatal(problem)
+	}
+}
+
+func TestSearchTagByKeyOrName(t *testing.T) {
+	store := new(queryStore)
+	h := Handler{Repository: store}
+	route, _ := Match("/search")
+	search := func(p iam.Principal, name string) error {
+		body := `{"tag":"` + name + `","limit":200,"cursor":"continue","includeAvatar":false,"includeCover":false}`
+		r := httptest.NewRequest("POST", "/search", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, p, route)
+		return err
+	}
+	key := iam.Principal{KeyID: "integration"}
+	if err := search(key, "  "); !errors.Is(err, records.ErrInvalid) || store.calls != 0 {
+		t.Fatal("accepted a blank tag name", err)
+	}
+	if err := search(key, "Важный клиент"); err != nil || store.search.Tag != "Важный клиент" {
+		t.Fatal(store.search, err)
+	}
+	if err := search(iam.Principal{SubjectID: "reader"}, "blue-green"); err != nil {
+		t.Fatal(err)
+	}
+	q := store.search
+	if q.Tag != "blue-green" || q.Cursor != "continue" || q.Search != "" || q.Limit != 200 || q.IncludeAvatar == nil || *q.IncludeAvatar || q.IncludeCover {
+		t.Fatal(q)
 	}
 }
 
@@ -266,6 +369,44 @@ func TestCandidateQueryRequiresSourceAndField(t *testing.T) {
 	}
 	if _, ok := Match("/records/Deal/schema"); !ok {
 		t.Fatal("missing record schema")
+	}
+}
+
+func TestTaskBoardPlacementQuery(t *testing.T) {
+	const id = "439d64f1-2432-4453-a3ba-911d5c9ca0cc"
+	store := new(queryStore)
+	drafts := &queryDraftStore{view: records.DraftView{ID: id, Revision: 3}}
+	h := Handler{Repository: store, Drafts: drafts}
+	query := func(key, target, owner, field, patch, revision string, want error) {
+		t.Helper()
+		path := "/records/" + target + "/query"
+		route, _ := Match(path)
+		body := `{"candidateField":"` + field + `","source":{"object":"` + owner + `","id":"` + id + `","taskPlacement":` + patch + revision + `}}`
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{SubjectID: "owner", KeyID: key}, route)
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: got %v, want %v", body, err, want)
+		}
+	}
+	const changes = `{"listId":"` + id + `","parentTaskId":null,"taskTypeId":null}`
+	const ctx = `{"taskContext":{"object":"Deal","id":"` + id + `"}}`
+	query("", "TaskBoard", "Task", "board", changes, "", nil)
+	if patch := store.received.Source.TaskPlacement; len(patch) != 3 || patch["listId"] != id || patch["parentTaskId"] != nil {
+		t.Fatal("lost placement changes", patch)
+	}
+	query("", "TaskBoard", "Task", "board", ctx, `,"draftRevision":3`, nil)
+	query("", "TaskBoard", "Task", "board", changes, `,"draftRevision":2`, records.ErrVersionConflict)
+	query("key", "TaskBoard", "Task", "board", changes, "", records.ErrInvalid)
+	query("", "TaskList", "Task", "board", changes, "", records.ErrInvalid)
+	query("", "TaskBoard", "TaskType", "board", changes, "", records.ErrInvalid)
+	query("", "TaskBoard", "Task", "list", changes, "", records.ErrInvalid)
+	for _, patch := range []string{"{}", "null", ctx, `{"boardId":null}`, `{"listId":""}`, `{"parentTaskId":4}`, `{"status":"open"}`} {
+		query("", "TaskBoard", "Task", "board", patch, "", records.ErrInvalid)
+	}
+	query("", "TaskBoard", "Task", "board", `{"listId":null,`+ctx[1:], `,"draftRevision":3`, records.ErrInvalid)
+	if store.calls != 2 {
+		t.Fatal("invalid source reached the repository", store.calls)
 	}
 }
 

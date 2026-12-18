@@ -1,7 +1,13 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ControlDisabledContext, GroupSegment } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
+import { FeedbackLayer } from './feedback/FeedbackLayer'
+import { workspaceSideInset } from './workspace-spacing'
+
+// A parent draft can postpone publication while a nested dialog owns
+// uncommitted input. Register even when the dialog renders in a portal.
+export const ModalActivity = createContext<(() => () => void) | null>(null)
 
 type ModalProps = {
   open: boolean
@@ -53,12 +59,13 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   return (
     <Dialog.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' ? 'inset-0' : 'inset-1'}`}>
       <Dialog.Popup ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
+        style={variant === 'card' ? { paddingInline: workspaceSideInset } : undefined}
         className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full w-max max-w-full flex-col
           overflow-auto rounded-lg p-1.25 text-content shadow-lg ring ring-popup-border outline-none ${variant === 'card' ? 'bg-page' : 'bg-surface'}`}>
         <Dialog.Title className="sr-only">{title}</Dialog.Title>
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>
-            <ControlDisabledContext.Provider value={false}>{children}</ControlDisabledContext.Provider>
+            <ControlDisabledContext.Provider value={false}><FeedbackLayer>{children}</FeedbackLayer></ControlDisabledContext.Provider>
           </GroupSegment.Provider>
         </ControlPortalContext.Provider>
       </Dialog.Popup>
@@ -68,6 +75,8 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
 
 export function Modal({ open, onClose, title, anchor, initialFocus, variant, children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
+  const register = useContext(ModalActivity)
+  useLayoutEffect(() => open ? register?.() : undefined, [open, register])
   return (
     <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next, details) => {
       // A child editor or keyboard drag can consume Escape before the dialog handles it.

@@ -21,8 +21,7 @@ func readSheetFixture(t *testing.T, data []byte, opts SheetInput) ([][]string, e
 	return rows, err
 }
 
-// Same samples as app/client/tests/unit/record-exchange-file.test.ts. The old
-// CSV writer cannot distinguish a text apostrophe from a formula escape.
+// The old CSV writer cannot distinguish a text apostrophe from a formula escape.
 func TestLegacySheetCSV(t *testing.T) {
 	raw := "Имя;Примечание\r\nАртист;\"Кавычки \"\";\"\", новая\nстрока\"\r\nБета;Ёж\r\n\"'+7999\";\"'@ник\"\r\n'+123;\"'=SUM(A1)\""
 	cp, err := charmap.Windows1251.NewEncoder().Bytes([]byte(raw))

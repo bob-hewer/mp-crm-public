@@ -25,6 +25,8 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
  "locked":{"type":"boolean","settings":{"defaultValue":false}},
  "net":{"type":"expression","settings":{"expressionTemplate":{"source":"{priceValue} * {qty}"}}},
  "sum":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items.net","aggregate":"sum"}}},
+ "filtered":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items.net","aggregate":"sum","filter":{"op":"and","args":[
+  {"field":"stage","op":"contains","value":"a"},{"field":"qty","op":"gt","value":{"field":"parent.qty"}}]}}}},
  "address":{"type":"lookup","settings":{"calculation":{"path":"parent.mail"}}},
  "child":{"type":"short_text","settings":{"rules":{"visible":[{"field":"qty","op":"eq","value":2}]}}},
  "items":{"type":"relation_many"},"parent":{"type":"relation"}
@@ -41,6 +43,15 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 		t.Fatal(projection)
 	}
 	values := projection.Preview[0].Values
+	if values["filtered"] != "9.75" {
+		t.Fatal("filter missed matching draft member", values)
+	}
+	excluded := item
+	excluded.Values = map[string]any{"parentId": root.ID, "qty": 2}
+	changed, err := repo.ProjectDraft(ctx, p, root, []records.Node{excluded}, nil)
+	if err != nil || len(changed.Preview) != 2 || changed.Preview[0].Values["filtered"] != "0" || changed.Preview[0].Values["sum"] != "6.5" {
+		t.Fatal("unexpected filtered draft preview", changed, err)
+	}
 	if values["name"] != "New" || values["mail"] != "a@example.test" || values["qty"] != int64(2) || values["priceValue"] != "3.25" || values["priceCurrency"] != "RUB" || values["locked"] != false || !reflect.DeepEqual(values["stage"], []any{"a"}) || values["net"] != "6.5" || values["sum"] != "9.75" {
 		t.Errorf("wrong projected defaults and calculations %+v", values)
 	}
@@ -58,7 +69,7 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := repo.Create(ctx, p, root.Object, records.Change{ID: root.ID, Related: related})
-	if err != nil || saved.Values["mail"] != "a@example.test" || saved.Values["sum"] != "9.75" || saved.Values["name"] != "New" {
+	if err != nil || saved.Values["mail"] != "a@example.test" || saved.Values["sum"] != "9.75" || saved.Values["filtered"] != "9.75" || saved.Values["name"] != "New" {
 		t.Fatal(saved, err)
 	}
 	child, err := repo.Get(ctx, p, item.Object, item.ID)
@@ -99,6 +110,54 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 	}
 }
 
+func TestChecklistDefaultsAndUpdates(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Proposal.json": {Data: []byte(`{"fields":{"steps":{"type":"checklist","settings":{
+ "defaultValue":[{"text":"Review","checked":false},{"text":"Review","checked":false},{"text":"Sign","checked":false}]
+ }}}}`)},
+	})
+	schema, err := repo.RecordSchema(ctx, p, "Proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := schema.Fields["steps"]
+	attrs := map[string]string{}
+	for _, attribute := range field.Attributes {
+		attrs[attribute.Role] = attribute.Key
+	}
+	if field.Type != "checklist" || field.Component != "checklist" || !field.Multiple || !field.Create || !field.Update ||
+		!reflect.DeepEqual(attrs, map[string]string{"text": "stepsText", "checked": "stepsChecked"}) {
+		t.Fatalf("checklist schema: %+v", field)
+	}
+	steps := func(done bool) []any {
+		return []any{
+			map[string]any{"text": "Review", "checked": false},
+			map[string]any{"text": "Review", "checked": done},
+			map[string]any{"text": "Sign", "checked": false},
+		}
+	}
+	draft := records.Node{ID: records.NewID(), Object: "Proposal", Values: map[string]any{"name": "Offer"}}
+	preview, err := repo.ProjectDraft(ctx, p, draft, nil, nil)
+	if err != nil || len(preview.Preview) != 1 || !reflect.DeepEqual(preview.Preview[0].Values["steps"], steps(false)) {
+		t.Fatal(preview, err)
+	}
+	row, err := repo.Create(ctx, p, draft.Object, records.Change{ID: draft.ID, Values: draft.Values})
+	if err != nil || !reflect.DeepEqual(row.Values["steps"], steps(false)) {
+		t.Fatal(row, err)
+	}
+	for _, update := range []any{steps(true), steps(false), []any{}} {
+		_, err = repo.Update(ctx, p, draft.Object, draft.ID, records.Change{Version: row.Version, Values: map[string]any{"steps": update}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err = repo.Get(ctx, p, draft.Object, draft.ID)
+		if err != nil || !reflect.DeepEqual(row.Values["steps"], update) {
+			t.Fatal(row, err)
+		}
+	}
+}
+
 func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
@@ -122,7 +181,9 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"key": "seller", "name": "Seller", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	reader := discussionMember(t, repo, admin, "proposal.reader")
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"key": "seller", "name": "Seller",
+		"users": []any{map[string]any{"id": actor.SubjectID}, map[string]any{"id": reader.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +195,19 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := repo.RecordSchema(ctx, actor, "Proposal")
-	if _, leaked := view.Fields["privateFormula"]; err != nil || leaked || view.Fields["derived"].Program != nil || view.Fields["publicFormula"].Create {
+	if _, leaked := view.Fields["privateFormula"]; err != nil || leaked || view.Fields["derived"].Program != nil ||
+		view.Fields["publicFormula"].Create || view.Fields["publicFormula"].Calculated {
 		t.Fatal("formula disclosure", err, view.Fields)
+	}
+	browser, err := repo.RecordSchema(ctx, reader, "Proposal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	formula := browser.Fields["publicFormula"]
+	if _, leaked := browser.Fields["privateFormula"]; leaked || !formula.Calculated || formula.Program != nil ||
+		formula.Settings["formula"] != nil || formula.Create || formula.Update || browser.Fields["count"].Calculated ||
+		!browser.Fields["derived"].Calculated || browser.Fields["derived"].Program != nil {
+		t.Fatal("incorrect browser calculation hints", browser.Fields)
 	}
 	n := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": "Private"}}
 	preview, err := repo.ProjectDraft(ctx, actor, n, nil, nil)
@@ -149,8 +221,15 @@ func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
 	if err != nil || row.Values["restricted"] != nil || row.Values["secret"] != nil || row.Values["count"] != int64(2) || row.Values["privateFormula"] != int64(6) {
 		t.Fatal(row, err)
 	}
+	change := records.Node{Object: n.Object, ID: n.ID, Version: row.Version, Values: map[string]any{"count": 4}}
+	check, err := repo.ValidateEdits(ctx, admin, change, nil, nil)
+	if err != nil || check.Version != row.Version || len(check.Preview) != 1 ||
+		check.Preview[0].Values["privateFormula"] != int64(12) || check.Preview[0].Values["total"] != "8" {
+		t.Fatal("saved record preview", check, err)
+	}
 	visible, err := repo.Get(ctx, actor, n.Object, n.ID)
-	if _, leaked := visible.Values["privateFormula"]; err != nil || leaked || visible.Values["conditional"] != int64(5) {
+	if _, leaked := visible.Values["privateFormula"]; err != nil || leaked || visible.Values["conditional"] != int64(5) ||
+		visible.Values["count"] != int64(2) || visible.Version != row.Version {
 		t.Fatal("hidden formula result", visible, err)
 	}
 }

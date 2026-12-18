@@ -8,7 +8,7 @@ const second = 'ce9100b6-47f4-4d37-b6ee-000000000002'
 const common = { multiple: false, create: true, update: true }
 function field(key: string, type: string, kind = type) {
   return { ...common, type, attributes: [{ key, role: 'value', kind, sortable: true,
-    operators: ['eq', 'ne', 'gt', 'lt', 'oneOf', 'isNull'] }] }
+    operators: ['eq', 'ne', 'gt', 'lt', 'oneOf', 'isNull', ...kind === 'text' ? ['endsWith'] : []] }] }
 }
 const schema: Schema = { object: 'Deal', revision: 'r', maxHops: 2, fields: {
   phase: { ...field('phase', 'enum', 'text'), settings: { options: [{ key: 'todo', color: '#FFD700' }] } },
@@ -55,4 +55,12 @@ it('uses option colors only on visible enum values and compares instants at micr
   const plan = colorPlan(schema, [{ ...views[0], filter: { field: 'when', op: 'lt', value: '2026-04-14T12:00:00.000002+03:00' } }],
     { mode: 'rules', rules: [{ view: first, tone }] })
   expect(plan.color({ ...row, values: { when: '2026-04-14T09:00:00.000001Z' } })).toBe('var(--color-teal-500)')
+})
+
+it('checks literal suffixes in smart filter colors and respects missing values', () => {
+  const filter = { field: 'phase', op: 'endsWith', value: 'DO' }
+  const plan = colorPlan(schema, [{ ...views[0], filter }], { mode: 'rules', rules: [{ view: first, tone }] })
+  expect(plan.color(row)).toBe('var(--color-teal-500)')
+  expect(plan.color({ ...row, values: { phase: 'doing' } })).toBeUndefined()
+  expect(plan.color({ ...row, values: { phase: null } })).toBeUndefined()
 })

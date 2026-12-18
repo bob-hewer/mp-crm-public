@@ -32,6 +32,9 @@ func (r *RecordRepository) Merge(ctx context.Context, p access.Principal, object
 			return err
 		}
 		out = result
+		if err := t.exposeTagNames(object, out.Source, out.Target, records.Row{Values: out.SuggestedValues}); err != nil {
+			return err
+		}
 		if !cmd.Confirm {
 			return errMergePreview
 		}
@@ -60,12 +63,14 @@ func (t *recordTx) mergeCard(ref records.Ref, version int64) (mergeCard, error) 
 	row, err := t.read(ref)
 	deleted := errors.Is(err, records.ErrNotFound)
 	if deleted {
-		repo := RecordRepository{transaction: t}
-		trashed, e := repo.GetTrash(t.ctx, t.actor, ref.Object, ref.ID)
+		rows, e := t.trashRows(ref.Object, ref.ID, records.ListOptions{Limit: 1})
 		if e != nil {
 			return mergeCard{}, e
 		}
-		row = trashed.Row
+		if len(rows) == 0 {
+			return mergeCard{}, records.ErrNotFound
+		}
+		row = rows[0].Row
 		err = t.checkAccess(ref, "restore", nil)
 	}
 	if err != nil {
@@ -134,6 +139,11 @@ func (t *recordTx) mergeRecords(object string, cmd records.MergeCommand) (record
 	values := cmd.Values
 	if values == nil {
 		values = suggested
+	} else {
+		values, err = t.acceptTagNames(object, values)
+		if err != nil {
+			return out, err
+		}
 	}
 	// Inverse assignments would conflict with the incoming links the server moves.
 	for attr := range values {
@@ -289,6 +299,12 @@ func (g *recordGraph) prepareMerge() error {
 	object := g.root.Object
 	g.changed[g.root] = true
 	if !m.sourceDeleted {
+		// A merge permanently removes the source outside the trash planner.
+		if object == "TaskBoard" && t.hasBoardOwners() {
+			if err := t.checkTaskBoardRemoval([]string{m.source.ID}, nil); err != nil {
+				return err
+			}
+		}
 		required, err := t.lifecyclePeers(object, []string{m.source.ID}, map[string]int64{m.source.ID: 1}, g, false)
 		if err != nil {
 			return err

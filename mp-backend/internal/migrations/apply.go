@@ -242,7 +242,7 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return err
 			}
 		}
-		tags, err := previous.prepareTagUpgrade(p, digest)
+		upgrades, err := previous.prepareFactoryUpgrades(p, digest)
 		if err != nil {
 			return err
 		}
@@ -284,14 +284,19 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return errors.New("unchanged metadata produced a different storage model")
 			}
 		}
-		for _, table := range tags.Drop {
+		if upgrades.taskDescription {
+			if err := convertTaskDescriptions(ctx, tx); err != nil {
+				return fmt.Errorf("convert Task.description: %w", err)
+			}
+		}
+		for _, table := range upgrades.tags.Drop {
 			if err := dropEmpty(ctx, tx, table, ""); err != nil {
 				return err
 			}
 		}
 		// Move the entire old column, including NULLs, before adding its
 		// replacement. Reconciliation and the new receipt commit with both.
-		for _, rename := range append(renames, tags.Renames...) {
+		for _, rename := range append(renames, upgrades.tags.Renames...) {
 			sql := "ALTER TABLE " + qualified(rename.Table) + " RENAME COLUMN " + quoted(rename.From) + " TO " + quoted(rename.To)
 			if _, err := tx.Exec(ctx, sql); err != nil {
 				return fmt.Errorf("rename stored column: %w", err)

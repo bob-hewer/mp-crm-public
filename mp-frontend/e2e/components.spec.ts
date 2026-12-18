@@ -31,11 +31,13 @@ test('Tiptap formats only while editing, accepts paragraphs, commits on blur and
   await expect(field.getByRole('button', { name: 'Очистить' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'])
-  const copy = field.locator('.control-frame').getByRole('button', { name: 'Копировать значение' })
-  await copy.click()
+  await editor.hover()
   await expect(field).toHaveAttribute('data-field-mode', 'view')
   await expect(toolbar).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Take one\nTake two')
+  await expect(field.locator('.control-frame').getByRole('button')).toHaveCount(0)
+  await editor.press('Control+a')
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Take one\n\nTake two')
 })
 
 async function photo(page: Page, width: number) {
@@ -106,7 +108,32 @@ test('changing language preserves selections and local files can be added, remov
   await expect(files).toContainText('end.wav')
 })
 
-test('the gallery switches from a cover to an avatar and fits a narrow screen', async ({ page }) => {
+test('record links gain chroma on hover and follow the current theme without fading', async ({ page }) => {
+  await page.goto('/e2e/components.html?records')
+  const link = page.getByRole('table').getByRole('link').first()
+  async function color() {
+    const value = await link.evaluate(node => getComputedStyle(node).color)
+    const opaque = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/
+    expect(value).toMatch(opaque)
+    const [, lightness, chroma, hue] = value.match(opaque)!.map(Number)
+    return { value, lightness, chroma, hue }
+  }
+  for (const dark of [false, true]) {
+    if (dark) await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+    const normal = await color()
+    await link.hover()
+    const hovered = await color()
+    expect(hovered.chroma).toBeGreaterThan(normal.chroma)
+    expect(hovered.hue).toBeCloseTo(normal.hue)
+    if (dark) expect(hovered.lightness).toBeGreaterThan(normal.lightness)
+    else expect(hovered.lightness).toBeLessThan(normal.lightness)
+    await page.mouse.move(1, 1)
+    await expect(link).toHaveCSS('color', normal.value)
+  }
+})
+
+test('the gallery fills each row with equally sized cards, supports hidden artwork and fits a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 720 })
   await page.goto('/e2e/components.html?records')
   const table = page.getByRole('table')
   await expect(table).toBeVisible()
@@ -117,11 +144,34 @@ test('the gallery switches from a cover to an avatar and fits a narrow screen', 
   const cards = page.getByRole('article')
   await expect(cards.first().locator('[data-image-mode=cover]')).toBeVisible()
   await expect(cards.first().getByRole('definition')).toHaveCount(4)
-  await page.getByRole('combobox', { name: 'Вид изображения' }).click()
+  const width = () => cards.first().evaluate(item => item.getBoundingClientRect().width)
+  const columns = () => cards.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().x)).size)
+  const fit = () => cards.evaluateAll(items => {
+    const grid = items[0].parentElement!.getBoundingClientRect()
+    const bounds = items.map(card => card.getBoundingClientRect())
+    return Math.max(...bounds.map(card => card.right)) - grid.right
+  })
+  const fields = cards.first().getByRole('term')
+  expect(await fields.evaluateAll(nodes => new Set(nodes.map(item => item.getBoundingClientRect().x)).size)).toBe(1)
+  await expect.poll(columns).toBe(4)
+  expect(Math.abs(await fit())).toBeLessThan(1)
+  await page.setViewportSize({ width: 940, height: 720 })
+  await expect.poll(columns).toBe(3)
+  expect(Math.abs(await fit())).toBeLessThan(1)
+  const original = await width()
+  const mode = page.getByRole('combobox', { name: 'Вид изображения' })
+  await mode.click()
   await page.getByRole('option', { name: 'Аватар' }).click()
   await expect(cards.first().locator('[data-image-mode=avatar]')).toBeVisible()
+  expect(await width()).toBe(original)
   await page.setViewportSize({ width: 320, height: 720 })
-  expect(await cards.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().x)).size)).toEqual(1)
+  await expect.poll(columns).toBe(1)
+  expect(Math.abs(await fit())).toBeLessThan(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await mode.click()
+  await page.getByRole('option', { name: 'Без изображения' }).click()
+  await expect(cards.locator('[data-image-mode]')).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Формат обложки' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await cards.first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -216,8 +266,8 @@ test('the primitive matrix keeps its geometry while toggling adornments and indi
   await expect(input).toHaveValue('121')
 })
 
-test('a contact can switch its nested frames without moving rows', async ({ page }) => {
-  await page.goto('/e2e/components.html?fields')
+for (const admin of [false, true]) test(`a ${admin ? 'form' : 'card'} contact keeps its rows in place when segment borders change`, async ({ page }) => {
+  await page.goto('/e2e/components.html?fields' + (admin ? '&admin' : ''))
   const contact = page.locator('[data-field-type=contact]')
   const address = contact.getByRole('textbox').first()
   const borders = page.getByRole('switch', { name: 'Отдельные рамки сегментов' })
@@ -232,7 +282,13 @@ test('a contact can switch its nested frames without moving rows', async ({ page
   const corner = contact.getByRole('combobox')
   await expect(corner).toHaveCSS('border-bottom-right-radius', '0px')
   await expect(corner).toHaveCSS('border-top-left-radius', '0px')
-  await expect(corner).toHaveCSS('border-top-right-radius', '6px')
+  if (admin) {
+    await expect(corner).toHaveCSS('border-top-right-radius', '6px')
+  } else {
+    await expect(contact.locator('[data-field-parts=vertical]')).toHaveCSS('row-gap', '4px')
+    await expect(contact.getByRole('group', { name: 'Контакт', exact: true })).toHaveCSS('column-gap', '4px')
+    await expect(corner).toHaveCSS('border-top-right-radius', '0px')
+  }
   await borders.click()
   await address.focus()
   expect(await dimensions()).toEqual(initial)

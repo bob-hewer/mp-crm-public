@@ -24,6 +24,7 @@ type queryTerm struct {
 type queryPosition struct {
 	ID     string
 	Values []*string
+	Object string `json:"Object,omitempty"` // Cross-object search only.
 }
 
 type queryCursor struct {
@@ -80,7 +81,11 @@ func (t *recordTx) queryFingerprint(object string, q records.Query) ([sha256.Siz
 	q.Cursor = ""
 	q.Limit = 0
 	q.IncludeTotal = false
-	data, err := json.Marshal([]any{t.cat.Digest(), object, t.actor.SubjectID, t.actor.KeyID, q})
+	return t.cursorFingerprint(object, q)
+}
+
+func (t *recordTx) cursorFingerprint(object string, shape any) ([sha256.Size]byte, error) {
+	data, err := json.Marshal([]any{t.cat.Digest(), object, t.actor.SubjectID, t.actor.KeyID, shape})
 	if err != nil {
 		return [sha256.Size]byte{}, records.ErrInvalid
 	}

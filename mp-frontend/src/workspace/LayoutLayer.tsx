@@ -1,86 +1,179 @@
-import { useDraggable, useDragDropManager, useDroppable } from '@dnd-kit/react'
-import { useCallback, useRef, useState } from 'react'
-import { Resizable } from 'react-resizable'
+import { PointerSensor, useDraggable, useDragDropManager, useDroppable } from '@dnd-kit/react'
+import { IconGripVertical } from '@tabler/icons-react'
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { Direction } from '../ui/records/record-outline'
-import { MoreButton } from '../ui/MoreButton'
-import { placementId, type FieldLocation, type Location } from './card-layout-model'
+import { SlotKeyboard } from '../ui/records/SortableRecords'
+import { placementId, type FieldLocation, type RowLocation } from './card-layout-model'
+import { maximumWidth, resizeRow } from './layout-rows'
 import { useLabels } from './runtime'
 
-type Props = {
-  dark: boolean; caption: string; location: FieldLocation; selected: boolean
-  accepts: (source: FieldLocation) => boolean
-  inspect: (location: Location) => void; units: number; resize?: (units: number) => void
+type Preview = (widths?: number[]) => void
+export type TileDimensions = {
+  index: number; capacity: number; widths: number[]; names: string[]; current: number[]; preview: Preview
 }
 
-// The overlay is the handle. dnd-kit moves the actual field, preserving the
-// complete label, value and dimensions in its feedback like the record list.
-export function LayoutLayer({ dark, caption, location, selected, inspect, units, resize, accepts }: Props) {
-  const { t } = useLabels(dark)
+type Props = {
+  linearGrip?: boolean
+  dark: boolean; caption: string; location: FieldLocation
+  accepts: (source: FieldLocation) => boolean
+  dimensions?: TileDimensions; resize: (widths: number[]) => void
+}
+
+// Explicit and automatic widths use exactly the same grid, including when
+// the enclosing widget is narrower than the nominal 640/1280 px card.
+export function LayoutGrid({ capacity, children }: {
+  capacity: number; children: (preview: number[] | undefined, show: Preview) => ReactNode
+}) {
+  const [preview, show] = useState<number[]>()
+  return <div data-layout-grid={capacity} className={'grid min-w-0 grid-cols-1 items-start ' +
+    (capacity === 8 ? '@min-[480px]/widget:grid-cols-8 ' : '@min-[480px]/widget:grid-cols-4 ')}>
+    {children(preview, show)}
+  </div>
+}
+
+export function LayoutSpace({ location, free, accepts, children, append, zone, visible }: {
+  location: RowLocation; append?: 'section' | 'block'; free: number; accepts: (source: FieldLocation) => boolean; children?: ReactNode
+  zone?: string; visible?: boolean
+}) {
+  const { ref, isDropTarget } = useDroppable({
+    id: zone ?? 'row:' + location.tab + ':' + location.group + ':' + location.row,
+    data: { location, free, append }, accept: item => free > 0 && !!item.data.location &&
+      (!append || visible || item.manager?.dragOperation.activatorEvent instanceof KeyboardEvent) && accepts(item.data.location),
+  })
+  if (append && !visible) return <div ref={ref} data-layout-anchor={zone} aria-hidden className="pointer-events-none absolute size-px opacity-0" />
+  return <div ref={ref} data-layout-space={free} data-new-row={append} data-drop-slot={isDropTarget || undefined}
+    data-layout-anchor={zone}
+    style={append ? undefined : { gridColumn: 'span ' + free }}
+    className={'relative flex min-h-control-md min-w-0 self-stretch rounded-md ' +
+      (append ? 'col-span-full w-full ' : '@max-[480px]/widget:hidden ') +
+      (append && !isDropTarget ? 'items-center justify-center border border-dashed border-accent/50 text-sm text-muted' : '')}>
+    {children && <span hidden={isDropTarget}>{children}</span>}
+  </div>
+}
+
+export function useLayoutStep() {
   const manager = useDragDropManager()
-  function step(direction: Direction) {
+  return function step(direction: Direction, includeGaps: boolean) {
     const source = manager?.dragOperation.source
     if (!manager || !source) return
-    // Registration order can differ from presentation order after a swap.
+    const target = (manager.dragOperation.target ?? source).id
+    // Visit fields and empty rows in display order. Shift also visits the
+    // unused portion of partially filled rows without trapping focus there.
     const slots = [...manager.registry.droppables]
-      .filter(slot => slot.accepts(source) && slot.element?.getClientRects().length)
+      .filter(slot => slot.accepts(source) && slot.element?.getClientRects().length &&
+        (includeGaps || slot.data.append || slot.id === target || !slot.data.free || !slot.element.parentElement?.querySelector('[data-placement]')))
       .sort((a, b) => a.element!.compareDocumentPosition(b.element!) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
-    const current = slots.findIndex(slot => slot.id === (manager.dragOperation.target ?? source).id)
+    const current = slots.findIndex(slot => slot.id === target)
     const next = slots[current + (direction === 'up' || direction === 'left' ? -1 : 1)]
     if (current < 0 || !next) return
     void manager.actions.setDropTarget(next.id)
-    next.element?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const slot = next.element?.closest('[data-placement]') ?? next.element
+    slot?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+}
+
+// A short click belongs to the underlying field. The pointer sensor applies
+// its movement threshold to the tile, while keyboard focus stays on a handle.
+const sensors = [PointerSensor.configure({
+  activatorElements: source => [source.element],
+  preventActivation(event) {
+    return event.target instanceof Element && !!event.target.closest(
+      'input, textarea, select, a, [contenteditable=true], [role=separator], button:not([data-field-view]), [data-field-mode=edit]')
+  },
+}), SlotKeyboard]
+
+export function LayoutLayer({ dark, caption, location, dimensions, resize, accepts, linearGrip }: Props) {
+  const { t } = useLabels(dark)
+  const step = useLayoutStep()
   const id = placementId(location)
-  const { ref: drag, handleRef, isDragSource } = useDraggable({ id, data: { location, step } })
+  const { ref: drag, handleRef, isDragSource } = useDraggable({ id, data: { location, step, linearGrip }, sensors })
   const { ref: drop, isDropTarget } = useDroppable({
-    id, data: { location }, accept: item => accepts(item.data.location),
+    id, data: { location, insert: linearGrip }, accept: item => !!item.data.location && accepts(item.data.location),
   })
   const mount = useCallback((element: HTMLDivElement | null) => {
     drag(element?.closest('[data-placement]') ?? null)
     handleRef(element)
     drop(element)
   }, [drag, drop, handleRef])
-  const grip = <div ref={mount} data-placement-handle="" aria-label={caption} data-drop-slot={isDropTarget && !isDragSource || undefined}
-    className={'absolute inset-0 cursor-grab touch-none rounded-md active:cursor-grabbing ' +
-      'hover:inset-ring hover:inset-ring-accent focus-visible:inset-ring focus-visible:inset-ring-accent ' +
-      (isDropTarget && !isDragSource ? 'bg-record-selection/10 inset-ring-2 inset-ring-record-selection' :
-        selected ? 'inset-ring inset-ring-accent' : '')} />
-  const [width, measure] = useState(0)
-  const observer = useRef<ResizeObserver | undefined>(undefined)
-  const watch = useCallback((element: HTMLDivElement | null) => {
-    observer.current?.disconnect()
-    if (!element || !window.ResizeObserver) return
-    observer.current = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
-    observer.current.observe(element)
-  }, [])
-  const bounds = useRef({ total: 0, rest: 0 })
+
   return <>
-    {grip}
-    <MoreButton className="absolute start-0 top-0 z-10 h-control-md w-5 rounded-md bg-surface! opacity-60 hover:opacity-100"
-      aria-label={t('placement') + ' ' + caption} onClick={() => inspect(location)} />
-    {resize && <Resizable axis="x" width={width} height={0} minConstraints={[1, 0]} resizeHandles={['e']}
-      onResizeStart={(_, { node }) => {
-        const total = node.closest<HTMLElement>('[data-placement]')?.parentElement?.offsetWidth ?? 0
-        bounds.current = { total, rest: width ? units * (total - width) / width : 0 }
-      }}
-      onResize={(_, { size }) => {
-        const { total, rest } = bounds.current
-        if (!total || !rest) return
-        // Map the library's measured pixel width back to the row's grid weights.
-        const weight = size.width * rest / Math.max(1, total - size.width)
-        const next = Math.max(1, Math.min(8, Math.round(weight)))
-        if (next !== units) resize(next)
-      }}
-      handle={<span role="separator" aria-label={t('resizePlacement') + ' ' + caption} tabIndex={0}
-        aria-orientation="vertical" aria-valuemin={1} aria-valuemax={8} aria-valuenow={units}
-        className="pointer-events-auto absolute inset-y-0 end-0 z-10 hidden w-1.5 cursor-col-resize touch-none bg-control-border hover:bg-accent focus-visible:bg-accent @lg/widget:block"
-        onKeyDown={event => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          event.preventDefault()
-          event.stopPropagation()
-          resize(Math.max(1, Math.min(8, units + (event.key === 'ArrowLeft' ? -1 : 1))))
-        }} />}>
-      <div ref={watch} className="pointer-events-none absolute inset-0" />
-    </Resizable>}
+    <div ref={mount} role="button" tabIndex={0} data-placement-handle="" aria-label={caption}
+      data-drop-slot={isDropTarget && !isDragSource || undefined}
+      className="group/handle pointer-events-none absolute inset-0 rounded-md focus-visible:inset-ring focus-visible:inset-ring-accent">
+      {linearGrip && <span data-layout-position="row"
+        className="pointer-events-auto absolute start-0 top-1/2 z-10 flex w-3 -translate-y-1/2 cursor-grab touch-none text-muted
+          opacity-0 group-hover/row:opacity-100 group-focus-visible/handle:opacity-100 pointer-coarse:opacity-100 active:cursor-grabbing">
+        <IconGripVertical aria-hidden className="h-5 w-3" />
+      </span>}
+    </div>
+    {dimensions && <PlacementWidth label={t('resizePlacement') + ' ' + caption} dimensions={dimensions} resize={resize} />}
   </>
+}
+
+function PlacementWidth({ label, dimensions, resize }: {
+  label: string; dimensions: TileDimensions; resize: Props['resize']
+}) {
+  const { widths, index, capacity, preview, current } = dimensions
+  const units = widths[index]
+  const maxUnits = maximumWidth(widths, index, capacity)
+  const stop = useRef<() => void>(undefined)
+  useLayoutEffect(() => () => stop.current?.(), [units, maxUnits, capacity])
+  const clamp = (value: number) => Math.max(1, Math.min(maxUnits, value))
+  function begin(event: PointerEvent<HTMLSpanElement>) {
+    if (event.button !== 0 || stop.current) return
+    const handle: HTMLSpanElement = event.currentTarget
+    const grid = handle.closest<HTMLElement>('[data-layout-grid]')
+    if (!grid) return
+    const columnWidth = grid.getBoundingClientRect().width / capacity
+    if (!columnWidth) return
+    event.preventDefault()
+    event.stopPropagation()
+    const { pointerId, clientX } = event
+    handle.focus({ preventScroll: true })
+    handle.setPointerCapture(pointerId)
+    const events = new AbortController()
+    const { signal } = events
+    const width = (x: number) => clamp(units + Math.round((x - clientX) / columnWidth))
+    const cancel = () => {
+      events.abort()
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId)
+      preview()
+      stop.current = undefined
+    }
+    let previous = units
+    stop.current = cancel
+    handle.addEventListener('pointermove', next => {
+      if (next.pointerId !== pointerId) return
+      const value = width(next.clientX)
+      if (value === previous) return
+      previous = value
+      preview(resizeRow(widths, index, value, capacity))
+    }, { signal })
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      handle.addEventListener(type, end => {
+        if (end.pointerId !== pointerId) return
+        cancel()
+        const value = width(end.clientX)
+        if (type === 'pointerup' && value !== units) resize(resizeRow(widths, index, value, capacity))
+      }, { signal })
+    }
+    window.addEventListener('blur', cancel, { signal })
+    window.addEventListener('keydown', key => {
+      if (key.key !== 'Escape') return
+      key.preventDefault()
+      key.stopPropagation()
+      cancel()
+    }, { signal, capture: true })
+  }
+  return <span role="separator" aria-label={label} tabIndex={0}
+    aria-orientation="vertical" aria-valuemin={1} aria-valuemax={maximumWidth(current, index, capacity)} aria-valuenow={current[index]}
+    className="absolute inset-y-0 end-0 z-10 hidden w-2 cursor-col-resize touch-none justify-end rounded-sm @min-[480px]/widget:flex
+      after:w-0.5 after:rounded-full after:bg-transparent hover:after:bg-accent focus-visible:after:bg-accent"
+    onPointerDown={begin} onKeyDown={event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      event.preventDefault()
+      event.stopPropagation()
+      const value = clamp(units + (event.key === 'ArrowLeft' ? -1 : 1))
+      if (!stop.current && value !== units) resize(resizeRow(widths, index, value, capacity))
+    }} />
 }

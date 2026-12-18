@@ -50,6 +50,7 @@ export function useFieldPresentation() {
 export type FieldSummary = { filled: boolean; copyText?: string }
 export const FieldContent = createContext<{
   publish: (summary: FieldSummary) => void
+  reserveCopy?: boolean
   copy?: FieldCopyLabels
 } | null>(null)
 

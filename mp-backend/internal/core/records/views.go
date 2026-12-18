@@ -25,11 +25,13 @@ type ViewColumn struct {
 // The view persists presentation and repeatable query criteria only.
 // A live card, draft, cursor, permissions and record data belong to a request.
 type ViewSpec struct {
-	Name    string          `json:"name"`
-	Scope   string          `json:"scope"`
-	Filter  json.RawMessage `json:"filter,omitempty"`
-	Sort    []QuerySort     `json:"sort,omitempty"`
-	Columns []ViewColumn    `json:"columns,omitempty"`
+	Name          string          `json:"name"`
+	Scope         string          `json:"scope"`
+	SmartFilter   bool            `json:"smartFilter,omitempty"`
+	ReplaceFilter bool            `json:"replaceFilter,omitempty"`
+	Filter        json.RawMessage `json:"filter,omitempty"`
+	Sort          []QuerySort     `json:"sort,omitempty"`
+	Columns       []ViewColumn    `json:"columns,omitempty"`
 }
 
 type SavedView struct {
@@ -63,7 +65,16 @@ type ViewRepository interface {
 	SetViewPreferences(context.Context, access.Principal, string, ViewPreferences) (ViewPreferences, error)
 }
 
+// Delegation also covers existing filter-only definitions created before
+// the browser could distinguish a smart filter from a view tab.
+func (v ViewSpec) FilterOnly() bool {
+	return len(v.Filter) > 0 && len(v.Sort) == 0 && len(v.Columns) == 0
+}
+
 func (v ViewSpec) Validate() error {
+	if v.SmartFilter && !v.FilterOnly() || v.ReplaceFilter && !v.SmartFilter {
+		return ErrInvalid
+	}
 	if (v.Scope != PersonalView && v.Scope != SharedView) || !utf8.ValidString(v.Name) ||
 		strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) || utf8.RuneCountInString(v.Name) > 128 ||
 		len(v.Sort) > 5 || len(v.Columns) > 1000 || v.Columns != nil && len(v.Columns) == 0 {

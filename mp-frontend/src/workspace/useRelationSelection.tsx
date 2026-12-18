@@ -88,7 +88,7 @@ export function useRelationSelection({ schema, dark, csrfToken, table, membersOf
       edit={() => open('filter')} change={change} />
     {dialog === 'search' && <SearchDialog dark={dark} value={choice.search} close={() => open(undefined)}
       apply={search => change({ search })} />}
-    {dialog === 'filter' && <Filter {...screen} value={extra} onClose={() => open(undefined)}
+    {dialog === 'filter' && <Filter {...screen} value={extra} baseFilter={table?.filter} onClose={() => open(undefined)}
       onApply={filter => change({ filter })} />}
   </>
   return {

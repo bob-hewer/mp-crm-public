@@ -32,6 +32,16 @@ export function timelineScale(span: number, previous?: Step, previousInterval?: 
   return { span, step, count: span / days, interval, snap: gridSnap(interval, days) }
 }
 
+export function timelineOverscan({ step, count }: ReturnType<typeof timelineScale>, linked: boolean) {
+  if (step !== 'Hour') return Math.max(10, Math.ceil(count * 0.85))
+  const normal = Math.ceil(count * 0.29)
+  if (!linked) return normal
+  // Both panes need to cover a centred zoom to the day grid without a
+  // synchronous refill. Allow one partially visible cell at each edge.
+  const hoursAtTransition = units[0].until / units[0].days
+  return Math.max(normal, Math.ceil((hoursAtTransition - count) / 2) + 1)
+}
+
 const intervals = {
   Day: { start: startOfDay, add: addDays },
   Week: { start: startOfISOWeek, add: addWeeks },

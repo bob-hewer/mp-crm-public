@@ -10,7 +10,9 @@ import { ButtonControl } from './ui/ActionControls'
 import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
+import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
+import { ShellLoading } from './ui/shell/ShellLoading'
 import { IAMError, previewInvitation, readAuth, register, resetPassword, signIn } from './iam'
 import type { RegistrationProfile } from './iam-registration'
 
@@ -113,7 +115,7 @@ export function App() {
     setHeldKey(null)
   }
 
-  return <><ClientUpdate dark={dark} />{currentPage()}</>
+  return <FeedbackLayer locale={i18n.locale}><ClientUpdate dark={dark} />{currentPage()}</FeedbackLayer>
 
   function currentPage() {
     if (atReset) return <AuthPage appearance={appearance}>
@@ -157,7 +159,7 @@ export function App() {
           {appearance.failed && <Alert tone="warning" dark={dark} title={i18n._('auth.preferencesUnavailable')} />}
           <Routes>
             <Route path="/crm/:object?/:section?/:key?" element={
-              <Suspense fallback={<p role="status">{i18n._('crm.loading')}</p>}>
+              <Suspense fallback={<ShellLoading>{i18n._('crm.loading')}</ShellLoading>}>
                 <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
               </Suspense>
             } />

@@ -4,6 +4,7 @@ import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { ControlGroup } from './ControlGroup'
+import { CrmField } from './CrmField'
 import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 
@@ -14,6 +15,23 @@ const props = {
   emptyLabel: 'No matches',
   removeLabel: 'Remove',
 }
+
+it('opens a card multi-choice from a separate button while preserving chip actions and trailing content', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(<CrmField fieldType="multi_enum" label={props.label} dark={false}>
+    {control => <MultiChoiceControl {...props} {...control} defaultValue={['Author']} onValueChange={change}
+      endContent={<button type="button" data-field-view="">Copy</button>} />}
+  </CrmField>)
+  const arrow = screen.getByRole('button', { name: props.label })
+  const frame = screen.getByRole('combobox', { name: props.label }).closest('.control-frame')
+  expect(frame).not.toContainElement(arrow)
+  expect(frame).toContainElement(screen.getByRole('button', { name: 'Copy' }))
+  expect(frame).toContainElement(screen.getByRole('button', { name: 'Remove Author' }))
+  await user.click(arrow)
+  await user.click(await screen.findByRole('option', { name: 'Editor' }))
+  expect(change).toHaveBeenCalledWith(['Author', 'Editor'], expect.anything())
+})
 
 it('filters choices in the themed portal and appends a selection with Enter', async () => {
   const user = userEvent.setup()

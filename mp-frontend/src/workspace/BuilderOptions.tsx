@@ -1,16 +1,17 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { RecordRequestError, request } from '../records'
+import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
-import { legacyPriority, optionLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
+import { legacyPriority, optionLabel, tagLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { catalogLabels, objectValue, priorityCatalog, receipt, setting, type Manager, type Settings } from './builder-model'
+import { catalogLabels, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
-import { storeTagCatalog, tagCatalog, type TagCatalog } from './tag-catalog'
+import { saveTagCatalog, storeTagCatalog, type TagCatalog } from './tag-catalog'
+import { catalogWrite } from './catalog-updates'
 
 type Value = Settings[string]
 
@@ -30,10 +31,10 @@ export function catalogOptions(entries: Value[]): CatalogOption[] {
   })
 }
 
-function catalogSummary(entries: Value[], locale: string, priority = false) {
+function catalogSummary(entries: Value[], locale: string, priority = false, caption = optionLabel) {
   const options = catalogOptions(entries).filter(option => !priority || !legacyPriority(option))
   return {
-    names: options.map(entry => optionLabel(entry, locale)).join(', '), keys: options.map(entry => entry.key),
+    names: options.map(entry => caption(entry, locale)).join(', '), keys: options.map(entry => entry.key),
     active: options.filter(entry => entry.active !== false).length, total: options.length,
   }
 }
@@ -65,7 +66,7 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
     id, key: catalog.key ?? '', label: catalog.displayName || catalog.name, usages: usages.get(id) ?? [],
     ...catalogSummary(catalog.options, i18n.locale, priorityCatalog(catalog)),
   }))
-  if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale) })
+  if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale, false, tagLabel) })
   const rows = lists.filter(row => [row.label, row.id, row.key, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
     .includes(query.trim().toLocaleLowerCase(i18n.locale)))
     .sort((a, b) => a.label.localeCompare(b.label, i18n.locale) || a.names.localeCompare(b.names, i18n.locale))
@@ -113,13 +114,13 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
   })
   const { list } = source
   const save = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (value: CatalogValue) => {
       const renamed = value.name !== source.value.name
       const options = serializeOptions(list?.options ?? [], value.options)
       const body = { revision: source.revision, id: source.id, key: value.key || undefined,
         name: renamed ? value.name : list?.name ?? value.name, names: renamed ? undefined : list?.names, options }
-      return receipt.parse(await request('admin/metadata/catalogs', { method: 'PUT', csrfToken, body }))
+      return saveOptionCatalog(csrfToken, body)
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm'] }),
   })
@@ -137,10 +138,10 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
   const subject = useSubject()
   const [source] = useState(data)
   const save = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('tags'),
     mutationFn: async (value: CatalogValue) => {
       const items = value.options.map(option => ({ ...option, color: option.color || 'neutral', active: option.active !== false }))
-      return tagCatalog.parse(await request('tags', { method: 'PUT', csrfToken, body: { version: source.version, items } }))
+      return saveTagCatalog(csrfToken, source.version, items)
     },
     onSuccess: async next => {
       await storeTagCatalog(client, subject, next)

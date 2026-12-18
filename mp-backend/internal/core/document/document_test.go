@@ -8,6 +8,22 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
+func TestFromPlainText(t *testing.T) {
+	const literal = "  **bold** <tag> [URL](https://example.org)\r\n\r\nЗадача\r"
+	doc, err := FromPlainText(literal)
+	if err != nil || len(doc.Doc.Content) != 4 || doc.Text() != "  **bold** <tag> [URL](https://example.org)\n\nЗадача\n" {
+		t.Fatal(doc, err)
+	}
+	if empty, err := FromPlainText(""); err != nil || len(empty.Doc.Content) != 1 || empty.Text() != "" {
+		t.Fatal(empty, err)
+	}
+	for _, invalid := range []string{"a\x00b", strings.Repeat("\n", MaxNodes), strings.Repeat("x", MaxBytes)} {
+		if _, err := FromPlainText(invalid); err == nil {
+			t.Fatal("expected invalid or oversized document to be rejected")
+		}
+	}
+}
+
 func TestDocumentShapeAndLinks(t *testing.T) {
 	const valid = `{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Привет 🌎","marks":[{"type":"link","attrs":{"href":"https://example.test/a"}}]}]}]}}`
 	read := func(s string) (Document, error) {

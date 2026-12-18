@@ -188,7 +188,7 @@ function Settings({
         </label>
       )}
       <footer className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
-        <button className="cursor-pointer hover:underline" onClick={() => {
+        <button className="cursor-pointer crm-link" onClick={() => {
           if (active === 'appearance') onChange()
           else if (active === 'buttons') changeButtons()
           else if (active === 'controlSizes') changeScale(defaultControlScale())

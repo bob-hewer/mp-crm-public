@@ -40,16 +40,17 @@ func TestAuditFilters(t *testing.T) {
 		query  string
 		status int
 	}{
-		{"?object=Note&recordId=" + id + "&before=123&limit=1", 200},
+		{"?object=Note&recordId=" + id + "&before=4294967297&limit=1", 200},
 		{"?object=unknown", 400}, {"?recordId=x", 400}, {"?recordId=", 400},
 		{"?object=Note&object=Task", 400}, {"?limit=101", 400}, {"?before=0", 400}, {"?offset=1", 400},
+		{"?limit=4294967297", 400}, {"?before=9007199254740992", 400},
 	} {
 		r := httptest.NewRequest("GET", "/admin/audit"+tc.query, nil)
 		r.AddCookie(router.cookie(sessionCookie, "signed-in"))
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != tc.status || w.Code == 200 && (!strings.Contains(w.Body.String(), id) ||
-			!strings.Contains(w.Body.String(), `"object":"Note"`) || !strings.Contains(w.Body.String(), `"nextBefore":122`)) {
+			!strings.Contains(w.Body.String(), `"object":"Note"`) || !strings.Contains(w.Body.String(), `"nextBefore":4294967296`)) {
 			t.Fatal(tc, w.Code, w.Body)
 		}
 	}

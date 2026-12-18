@@ -13,7 +13,7 @@ import (
 // A picker has an owning endpoint, not just a user-provided query predicate.
 // Apply its policy before counting, seeking or projecting any target rows.
 // The write path still checks the final graph, including concurrent edits.
-func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection) (string, error) {
+func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection, placement records.TaskBoardPlacement) (string, error) {
 	if q.Source == nil {
 		return "", records.ErrInvalid
 	}
@@ -28,7 +28,8 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	root := graph.Root()
 	ref := root.Ref()
-	if !records.ReadableField(t.cat, t.actor, owner, key) || !records.WritableField(t.cat, t.actor, owner, key, root.IsDraft()) {
+	successors := !root.IsDraft() && t.taskSuccessorDelta(owner, key)
+	if !records.ReadableField(t.cat, t.actor, owner, key) || !successors && !records.WritableField(t.cat, t.actor, owner, key, root.IsDraft()) {
 		return "", records.ErrForbidden
 	}
 	mask, _, err := t.draftReadScope(graph, root)
@@ -36,7 +37,7 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		return "", err
 	}
 	d := t.decisions[owner]
-	if !d.Permits("read", mask, key) {
+	if !d.Permits("read", mask, key) || successors && !t.relationIdentityVisible(owner, key, mask) {
 		return "", records.ErrForbidden
 	}
 	_, ft, _ := t.cat.RecordField(owner, key)
@@ -87,6 +88,12 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	required := t.relationFilter(owner, key, target)
 	inverse := t.relationFilter(target, b.InverseField, owner)
+	if owner == "Task" && (key == "relatedTasks" || key == "predecessors" || key == "successors") {
+		plan.from += " AND o.id<>" + addArg(&plan.args, ref.ID) + "::uuid"
+	}
+	if (endpoint{ref, key}).symmetricTaskLink() {
+		inverse = required
+	}
 	user, err := expressions.Parse(q.Filter, q.FilterText)
 	if err != nil {
 		return "", err
@@ -95,6 +102,13 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	// and lets the configured rule and the ad hoc filter share bound inputs.
 	inputs := t.newQueryInputs(graph, q.Source)
 	inputs.masks[ref] = mask
+	if owner == "Task" && key == "board" && t.hasBoardOwners() {
+		if err := t.scopeTaskBoardCandidates(plan, inputs, placement); err == errUnavailablePath || hiddenCollaborationTarget(err) {
+			plan.from += " AND FALSE"
+		} else if err != nil {
+			return "", err
+		}
+	}
 	compiler := filterCompiler{tx: t, object: target, plan: plan, args: &plan.args, joins: map[string]pathSource{}, inputs: inputs}
 	var predicates []string
 	if required != nil {
@@ -105,7 +119,9 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		predicates = append(predicates, "("+stmt+")")
 	}
 	if user != nil {
+		compiler.tagNames = t.actor.KeyID != ""
 		stmt, err := compiler.node(user)
+		compiler.tagNames = false
 		if err != nil {
 			return "", err
 		}

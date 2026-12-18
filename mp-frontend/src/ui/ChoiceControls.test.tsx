@@ -4,8 +4,10 @@ import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
 import { ControlGroup } from './ControlGroup'
+import { CrmField } from './CrmField'
 import { defaultAppearance, iconClass } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
+import { FieldSet } from './field-presentation'
 
 const props = {
   appearance: defaultAppearance,
@@ -13,6 +15,50 @@ const props = {
   items: ['New', 'Ready', 'Closed'],
   emptyLabel: 'No matches',
 }
+
+it.each([SelectControl, ComboboxControl])('keeps copying inside the card value and opens %s with a separate action', async Control => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const copy = vi.fn()
+  render(<CrmField fieldType="enum" label={props.label} dark={false}>
+    {control => <Control {...props} {...control} onValueChange={change}
+      endContent={<button type="button" data-field-view="" onClick={copy}>Copy</button>} />}
+  </CrmField>)
+  const trigger = screen.getByRole('combobox', { name: props.label })
+  const arrow = screen.getByRole('button', { name: props.label })
+  const frame = trigger.closest('.control-frame')
+  const trailing = screen.getByRole('button', { name: 'Copy' })
+  expect(frame).toContainElement(trailing)
+  expect(frame).not.toContainElement(arrow)
+  expect(arrow.querySelector('svg')).toBeInTheDocument()
+  await user.click(trailing)
+  expect(copy).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  await user.click(arrow)
+  await user.click(await screen.findByRole('option', { name: 'Ready' }))
+  expect(change).toHaveBeenCalledWith('Ready', expect.anything())
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+  await user.click(trigger)
+  expect(await screen.findByRole('listbox')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
+})
+
+it('keeps administrative and prefix selectors joined to their arrows', () => {
+  render(<>
+    <CrmField fieldType="phone" label="Phone" dark={false}>
+      {control => <ControlGroup appearance={control.appearance}><SelectControl {...props} {...control} /></ControlGroup>}
+    </CrmField>
+    <FieldSet usage="admin">
+      <CrmField fieldType="enum" label={props.label} dark={false}>
+        {control => <ComboboxControl {...props} {...control} />}
+      </CrmField>
+    </FieldSet>
+  </>)
+  expect(screen.getByRole('combobox', { name: 'Phone' }).querySelector('svg')).toBeInTheDocument()
+  expect(screen.getByRole('combobox', { name: props.label }).closest('.control-frame'))
+    .toContainElement(screen.getByRole('button', { name: props.label }))
+})
 
 it('keeps Select keyboard navigation and a themed portal when the arrow is hidden', async () => {
   const user = userEvent.setup()

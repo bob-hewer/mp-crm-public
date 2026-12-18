@@ -116,6 +116,15 @@ func projectOpenAPI(c integrations.Catalog) (apiMap, error) {
 		}
 	}
 	doc["paths"] = paths
+	if paths["/api/v1/tags"] != nil {
+		bindTagSchemas(schemas)
+	} else if group, ok := paths["/api/v1/search"].(apiMap); ok {
+		search := group["post"].(apiMap)
+		search["summary"] = "Search accessible record titles across objects"
+		search["description"] = "Requires records:read. Skips objects marked serviceOnly in the record catalog."
+		search["requestBody"] = bindJSON(search["requestBody"].(apiMap), schemaRef("RecordSearch"))
+		delete(schemas["SearchPage"].(apiMap)["properties"].(apiMap), "nextCursor")
+	}
 	if err := retainComponents(paths, components); err != nil {
 		return nil, err
 	}
@@ -128,6 +137,10 @@ func platformOperation(path, method string, c integrations.Catalog) bool {
 		return true
 	case "/api/v1/records", "/api/v1/search", "/api/v1/expressions/functions", "/api/v1/actions", "/api/v1/workflow-runs/{id}":
 		return c.RecordRead
+	case "/api/v1/tags":
+		return c.RecordRead && slices.ContainsFunc(c.Objects, func(object integrations.Object) bool {
+			return object.Fields["tags"].Type == "multi_enum"
+		})
 	case "/api/v1/workflow-runs/{id}/cancel", "/api/v1/workflow-runs/{id}/retry":
 		return c.RecordRead && c.RecordWrite
 	case "/api/v1/attachments", "/api/v1/attachments/{id}", "/api/v1/attachments/{id}/info", "/api/v1/attachments/{id}/crop":

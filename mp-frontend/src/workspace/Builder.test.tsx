@@ -1,16 +1,19 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Builder } from './Builder'
+import { canCascade, kindFor, relationDocuments, suggestedKey } from './builder-relations'
 import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
-import { catalog, recordSchema, translateCatalog, translateSchema } from './schema'
-import { catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor } from './builder-model'
+import { catalog, layoutFields, recordSchema, translateCatalog, translateSchema, type Layout } from './schema'
+import {
+  catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor, taskScopeProblem, withTaskFieldScope,
+} from './builder-model'
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
 vi.mock('../ui/MonacoEditor', () => ({
@@ -29,14 +32,34 @@ const path = '/api/web/admin/metadata'
 const tagsPath = '/api/web/tags'
 const emptyTags = { version: 0, items: [] }
 
-function mount(handler: (url: string, init: RequestInit) => Response, object?: string, rights: { admin?: boolean; canManage?: boolean } = {}) {
+it('keeps task field bindings independent and removes empty maps on reset or archive', () => {
+  const current = { taskFieldScopes: { brief: 'inbox', client: 'crm:Deal' } }
+  const reset = withTaskFieldScope(current, 'client', 'all')
+  expect(reset).toEqual({ taskFieldScopes: { brief: 'inbox' } })
+  expect(withTaskFieldScope(reset, 'brief')).toEqual({})
+  expect(current.taskFieldScopes).toEqual({ brief: 'inbox', client: 'crm:Deal' })
+  expect(taskScopeProblem('list:', {})).toBe('scopeTarget')
+  expect(taskScopeProblem('board:', {})).toBe('scopeTarget')
+  expect(taskScopeProblem('inbox', { rules: { required: [{ field: 'urgent', op: 'eq', value: true }] } })).toBe('scopeRequired')
+  expect(taskScopeProblem('crm:Deal', { required: true })).toBe('scopeRequired')
+  expect(taskScopeProblem('all', { required: true })).toBeUndefined()
+})
+
+function mount(handler: (url: string, init: RequestInit) => Response, object?: string,
+  rights: { admin?: boolean; canManage?: boolean } = {}, locale = 'en') {
   const calls = vi.fn(async (url: string, init: RequestInit) => handler(url, init))
   vi.stubGlobal('fetch', calls)
   const published = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
     <Builder {...rights} csrfToken="session" dark={false} object={object} onPublished={published} />
   </QueryClientProvider></I18nProvider>)
   return { calls, published }
+}
+
+async function autosaved(calls: ReturnType<typeof mount>['calls'], writes = 1) {
+  expect(screen.queryByRole('button', { name: /^(Save|Сохранить)$/ })).toBeNull()
+  await waitFor(() => expect(calls.mock.calls.filter(([url, init]) =>
+    url === path && init.method === 'POST')).toHaveLength(writes), { timeout: 2500 })
 }
 
 async function input(name: string, value: string) {
@@ -55,6 +78,304 @@ async function openFields() {
   fireEvent.click(await screen.findByRole('tab', { name: 'Fields' }))
 }
 
+const sources = { type: 'parent_many', relation: 'parents', create: true, update: true,
+  targets: ['Contact', 'Customer'], multiple: true, attributes: [], settings: { label: 'Sources' } }
+const sourceSchema = { object: 'Order', revision, maxHops: 2, fields: { sources } }
+const ordinary: Layout = [{ title: 'Overview', sections: [{ title: 'Line items', columns: 1 }],
+  groups: [{ title: 'Links', width: 'full', labelWidth: 160, style: 'tile', widget: 'fields',
+    rows: [['sources']], settings: { sources: { title: 'All links', relationView: 'rows' } } }] }]
+const dedicated: Layout = [{ ...ordinary[0], sections: [...ordinary[0].sections!, { title: 'Sources table', columns: 1 }],
+  groups: [...ordinary[0].groups, { widget: 'relations', title: '', hideTitle: true, width: 'full', section: 1, style: 'linear',
+    labelWidth: 160, rows: [['sources']], settings: { sources: { relationView: 'table', allowAdd: false } } }] }]
+
+async function openSources(admin = true) {
+  const field = { key: 'sources', open: true, properties: [
+    { path: '/type', editable: false, value: sources.type },
+    { path: '/settings/label', editable: true, value: 'Sources' },
+    { path: '/relation', editable: true, value: { targets: sources.targets } },
+  ] }
+  const versions = { compact: 3 }
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...entry, fields: [field] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: {
+        fields: { sources: { type: sources.type, settings: sources.settings } }, relations: { sources: { targets: sources.targets } },
+      } }, records: [],
+    })
+    if (url.endsWith('/schema')) return Response.json(sourceSchema)
+    if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
+    return Response.json({ schema: sourceSchema, layout: { revision, fields: ['sources'],
+      version: versions.compact, content: dedicated } })
+  }, 'Order', { admin })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
+  fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
+  await screen.findByRole('dialog')
+  return { calls, published, versions }
+}
+
+it('mirrors the shared card and removes only the dedicated table, keeping the ordinary field and custom section', async () => {
+  const { calls, published } = await openSources()
+  const compact = await screen.findByRole('switch', { name: 'Related table in a separate section' })
+  expect(compact).toBeChecked()
+  expect(screen.queryByRole('switch', { name: 'Full card' })).toBeNull()
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/layouts/detail'))).toBe(false)
+  fireEvent.click(compact)
+  await click('Apply changes')
+  fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
+  expect(await screen.findByRole('switch', { name: 'Related table in a separate section' })).not.toBeChecked()
+  await click('Cancel')
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  expect(writes[0][0]).toBe('/api/web/records/Order/layouts/compact')
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, version: 3, fields: ['sources'], content: ordinary })
+  expect(calls.mock.calls.some(([url, init]) => url.startsWith(path) && init.method === 'POST')).toBe(false)
+})
+
+it('rejects a changed layout version before replacing a relation section', async () => {
+  const { calls, published, versions } = await openSources()
+  fireEvent.click(await screen.findByRole('switch', { name: 'Related table in a separate section' }))
+  await click('Apply changes')
+  versions.compact++
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
+  expect(published).not.toHaveBeenCalled()
+  expect(calls.mock.calls.some(([, init]) => init.method === 'PUT')).toBe(false)
+})
+
+it('does not request card layouts for a delegated metadata editor', async () => {
+  const { calls } = await openSources(false)
+  expect(screen.queryByText('Related table in a separate section')).toBeNull()
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
+})
+
+it('publishes the new relation first and retries just the shared card with the new catalog revision', async () => {
+  const writes: string[] = []
+  const user = userEvent.setup()
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, relationTargets: ['Line'],
+      fieldTypes: [{ key: 'relation_many', instanceOpen: true }] })
+    if (url === path) return Response.json({ revision: candidate })
+    if (url.endsWith('/schema')) return Response.json({ ...sourceSchema, revision: candidate, fields: {
+      lines: { ...sources, type: 'relation_many', relation: 'many', settings: { label: 'Lines' }, targets: ['Line'] },
+    } })
+    if (init.method === 'GET') return new Response(null, { status: 404 })
+    writes.push(url.split('/').at(-1)!)
+    if (writes.length === 1) return new Response(null, { status: 503 })
+    return Response.json({ ...JSON.parse(String(init.body)), version: 5 })
+  })
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await input('Field key', 'lines')
+  await input('Field name', 'Lines')
+  await user.click(screen.getByRole('combobox', { name: 'Related object' }))
+  await user.click(await screen.findByRole('option', { name: 'Line' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Related table in a separate section' }))
+  await click('Apply changes')
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Object settings published')
+  expect(published).not.toHaveBeenCalled()
+  await click('Retry')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  expect(writes).toEqual(['compact', 'compact'])
+  const posts = calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')
+  expect(posts).toHaveLength(1)
+  const submitted = JSON.parse(String(posts[0][1].body)).objects.Order
+  expect(submitted.relations).toEqual({ lines: { targets: ['Line'] } })
+  expect(submitted.fields.lines).toEqual({ type: 'relation_many', settings: { label: 'Lines' } })
+  for (const [, init] of calls.mock.calls.filter(([, init]) => init.method === 'PUT')) {
+    const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ version: 0, revision: candidate, fields: ['lines'] })
+    expect(body.fields).toEqual(layoutFields(body.content))
+    expect(body.content[0].groups.at(-1)).toMatchObject({ widget: 'relations', hideTitle: true,
+      rows: [['lines']], settings: { lines: { relationView: 'table' } } })
+  }
+})
+
+const linkTypes = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({ key, instanceOpen: true }))
+
+async function selectRelation(name: string, value: string) {
+  await userEvent.click(screen.getByRole('combobox', { name }))
+  await userEvent.click(await screen.findByRole('option', { name: value }))
+}
+
+it('disambiguates relation keys, handles acronyms and respects endpoint restrictions', () => {
+  const descriptor = { key: 'relation', instanceOpen: true, composition: {
+    attributes: [{ kind: 'uuid', storage: 'reference', suffix: 'Id' }],
+  } }
+  expect(suggestedKey('CRMAccount', 'relation', new Set(['crmAccountId', 'crmAccount2']), [descriptor])).toBe('crmAccount3')
+  expect(suggestedKey('URL', 'relation_many', new Set(), [])).toBe('urls')
+  expect(suggestedKey('A'.repeat(90), 'relation', new Set(['a'.repeat(63)]), [])).toBe('a'.repeat(62) + '2')
+  expect(kindFor('relation_many', 'relation')).toBe('oneToMany')
+  expect(kindFor('relation', 'relation_many')).toBe('manyToOne')
+  expect(kindFor('parent_many')).toBe('parent_many')
+  for (const key of ['User', 'Role', 'Group']) expect(canCascade(key)).toBe(false)
+  const properties = [{ path: '/relation', editable: true }]
+  expect(canCascade('Order', { key: 'createdBy', open: true, properties })).toBe(false)
+  expect(canCascade('Order', { key: 'items', open: true, properties: [
+    ...properties, { path: '/settings/systemManaged', editable: false, value: true },
+  ] })).toBe(false)
+})
+
+it('preserves implicit contact suggestions and explicit indexes on a new one-to-one relation', () => {
+  const owner = { fields: { phone: { type: 'phone' }, email: { type: 'email' }, permit: { type: 'relation' } } }
+  const peer = { object: 'Permit', source: {}, manual: {},
+    value: { ...newField(), type: 'relation', key: 'order', target: 'Order', inverse: 'permit', label: 'Order' } }
+  const links = new Map([['permit', { kind: 'oneToOne' as const, manual: {}, peer }]])
+  const data = { ...metadata, optionCatalogs: {} }
+  expect(relationDocuments('Order', owner, links, data, 'en').Order.settings?.indexes).toEqual({ fields: [
+    { field: 'email', dedup: true }, { field: 'phone', dedup: true }, { field: 'permit', unique: true },
+  ] })
+  const indexes = { fields: [{ field: 'email', unique: true }], groups: [{ fields: ['email', 'phone'], unique: true }] }
+  const doc = relationDocuments('Order', { ...owner, settings: { indexes } }, links, data, 'en')
+  expect(doc.Order.settings?.indexes).toEqual({ ...indexes, fields: [...indexes.fields, { field: 'permit', unique: true }] })
+  expect(doc.Permit.relations).toEqual({ order: { targets: ['Order'], inverseOf: 'permit' } })
+})
+
+it('keeps self relation fields distinct and publishes one document under the new object key', async () => {
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET' ? { ...metadata, fieldTypes: linkTypes } : { revision: candidate }))
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Order')
+  await selectRelation('Relation type', 'One to one')
+  const keys = screen.getAllByRole('textbox', { name: 'Field key' })
+  expect(keys[0]).toHaveValue('order')
+  expect(keys[1]).toHaveValue('order2')
+  fireEvent.change(keys[1], { target: { value: 'order' } })
+  expect(keys[0]).toHaveValue('order2')
+  fireEvent.change(keys[0], { target: { value: 'order' } })
+  await click('Apply changes')
+  for (const name of ['Current object', 'Target object']) {
+    expect(within(screen.getByRole('region', { name })).getByRole('alert')).toHaveTextContent('This key is already in use')
+  }
+  fireEvent.change(keys[0], { target: { value: 'primaryOrder' } })
+  await click('Apply changes')
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+  await input('Object key', 'Invoice')
+  await click('Save')
+  const body = JSON.parse(String(calls.mock.calls.at(-1)![1].body))
+  expect(Object.keys(body.objects)).toEqual(['Invoice'])
+  expect(body.objects.Invoice.relations).toEqual({
+    primaryOrder: { targets: ['Invoice'] }, order: { targets: ['Invoice'], inverseOf: 'primaryOrder' },
+  })
+  expect(body.objects.Invoice.settings.indexes).toEqual({ fields: [{ field: 'primaryOrder', unique: true }] })
+})
+
+it('retains the right side when adding an inverse to a published self relation', async () => {
+  const link = { targets: ['Order'] }
+  const published = { key: 'parent', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/settings/label', editable: true, value: 'Parent' }, { path: '/relation', editable: true, value: link },
+  ] }
+  const source = { fields: { parent: { type: 'relation', settings: { label: 'Parent' } } }, relations: { parent: link } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: source }, records: [] })
+    return Response.json(init.method === 'GET' ? { ...metadata, fieldTypes: linkTypes, relationTargets: ['Order'],
+      objects: [{ ...entry, fields: [published] }] } : { revision: candidate })
+  }, 'Order')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  await selectRelation('Relation type', 'One to many')
+  await selectRelation('Inverse field', 'Parent · parent')
+  const right = within(screen.getByRole('region', { name: 'Target object' }))
+  fireEvent.click(right.getByRole('switch', { name: 'Cascade delete' }))
+  fireEvent.change(right.getByRole('textbox', { name: 'Field name' }), { target: { value: 'Original' } })
+  await click('Apply changes')
+  await autosaved(calls)
+  const doc = JSON.parse(String(calls.mock.calls.at(-1)![1].body)).objects.Order
+  expect(doc.fields.parent.settings.label).toBe('Original')
+  expect(doc.relations).toEqual({ parent: { ...link, cascadeDelete: true }, orders: { ...link, inverseOf: 'parent' } })
+})
+
+it('publishes the two ends of multiple relations to one target without replacing its other fields', async () => {
+  const line = { ...entry, key: 'Line', properties: [{ path: '/settings/label', editable: true, value: 'Line' }] }
+  const source = { fields: { code: { type: 'integer' } } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Line: source }, records: [] })
+    return Response.json(init.method === 'GET' ? { ...metadata, objects: [line], fieldTypes: linkTypes,
+      relationTargets: ['Line'] } : { revision: candidate })
+  }, 'new')
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  for (const kind of ['One to many', 'Many to many']) {
+    await click('Add relation')
+    await selectRelation('Relation type', kind)
+    await selectRelation('Related object', 'Line')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
+    await click('Apply changes')
+  }
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+  await input('Object key', 'Line')
+  await input('Object key', 'LineOrder')
+  await click('Save')
+  const docs = JSON.parse(String(calls.mock.calls.at(-1)![1].body)).objects
+  expect(docs.LineOrder.relations).toEqual({ lines: { targets: ['Line'], inverseOf: 'order' }, lines2: { targets: ['Line'] } })
+  expect(docs.Line.relations).toEqual({ order: { targets: ['LineOrder'] }, orders: { targets: ['LineOrder'], inverseOf: 'lines2' } })
+  expect(docs.Line.fields.code).toEqual(source.fields.code)
+  expect(docs.Line.fields.order.type).toBe('relation')
+})
+
+it('allows a delegate to create a one-sided relation without trying to export the target', async () => {
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET' ?
+    { ...metadata, fieldTypes: linkTypes, objects: [entry], relationTargets: ['Order'] } :
+    { revision: candidate }), 'new', { admin: false })
+  await input('Object key', 'Line')
+  await input('Singular name', 'Line')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  expect(screen.queryByRole('combobox', { name: 'Inverse field' })).toBeNull()
+  expect(screen.getAllByRole('textbox', { name: 'Field key' })).toHaveLength(1)
+  await click('Apply changes')
+  await click('Save')
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path])
+  const docs = JSON.parse(String(calls.mock.calls[1][1].body)).objects
+  expect(Object.keys(docs)).toEqual(['Line'])
+  expect(docs.Line.relations).toEqual({ order: { targets: ['Order'] } })
+})
+
+it('retries a failed target read and publishes a new relation table only on the opposite object', async () => {
+  let attempts = 0
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [entry],
+      relationTargets: ['Order'], fieldTypes: linkTypes })
+    if (url.endsWith('/export')) {
+      if (++attempts === 1) return new Response(null, { status: 503 })
+      return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] })
+    }
+    if (url === path) return Response.json({ revision: candidate })
+    if (url.endsWith('/schema')) return Response.json({ ...sourceSchema, revision: candidate, fields: {
+      lines: { ...sources, type: 'relation_many', relation: 'many', settings: { label: 'Lines' }, targets: ['Line'] },
+    } })
+    if (init.method === 'GET') return new Response(null, { status: 404 })
+    return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
+  }, 'new')
+  await input('Object key', 'Line')
+  await input('Singular name', 'Line')
+  await input('Plural name', 'Lines')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
+  await click('Refresh')
+  fireEvent.click(await screen.findByRole('switch', { name: 'Related table in a separate section' }))
+  await click('Apply changes')
+  await click('Save')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Line'))
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes.map(([url]) => url)).toEqual(['/api/web/records/Order/layouts/compact'])
+  expect(JSON.parse(String(writes[0][1].body))).toMatchObject({ fields: ['lines'], revision: candidate })
+})
+
 it('resolves a shared catalog default in the live field without copying the options into the schema', async () => {
   const user = userEvent.setup()
   const catalogId = 'c110da77-7154-4aad-a734-a565cac303af'
@@ -71,7 +392,7 @@ it('resolves a shared catalog default in the live field without copying the opti
       properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/allowCustomOptions', editable: true }],
       composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] },
     }],
-  }) : Response.json({ revision, candidate, objects: [entry, { ...entry, key: 'Shipment' }] }), 'new')
+  }) : Response.json({ revision: candidate }), 'new')
   await input('Object key', 'Shipment')
   await input('Singular name', 'Shipments')
   await openFields()
@@ -101,23 +422,62 @@ it('resolves a shared catalog default in the live field without copying the opti
   await user.click(await screen.findByRole('option', { name: 'Express' }))
   expect(control).toHaveTextContent('Express')
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   expect(calls).toHaveBeenCalledTimes(2)
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Shipment.fields.delivery.settings).toEqual({
     label: 'Delivery', optionSource: { kind: 'catalog', catalogId }, defaultValue: 'std',
   })
 })
 
-it('previews a new object and publishes the exact reviewed request only after confirmation', async () => {
+it('creates a checklist with an ordered default and keeps preview checkmarks local', async () => {
+  const user = userEvent.setup()
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
+    ...metadata, fieldTypes: [...metadata.fieldTypes, { key: 'checklist', instanceOpen: true,
+      properties: ['defaultValue', 'minItems', 'maxItems'].map(name => ({ path: '/settings/' + name, editable: true })),
+      composition: { collection: true, component: 'checklist', attributes: [
+        { role: 'text', suffix: 'Text', kind: 'text', storage: 'column' },
+        { role: 'checked', suffix: 'Checked', kind: 'boolean', storage: 'column' },
+      ] },
+    }],
+  }) : Response.json({ revision: candidate }), 'new')
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Preparation')
+  await input('Field key', 'preparation')
+  await user.click(screen.getByRole('combobox', { name: 'Field type' }))
+  await user.click(await screen.findByRole('option', { name: /Checklist/ }))
+  await input('Maximum items', '4')
+  await user.type(screen.getByRole('textbox', { name: 'Default value' }), 'Pack{Enter}Ship{Enter}')
+  await user.click(screen.getByRole('checkbox', { name: 'Pack' }))
+  await click('Try field')
+  const preview = within(screen.getByRole('region', { name: 'Try field' }))
+  expect(preview.getByRole('checkbox', { name: 'Pack' })).toBeChecked()
+  const ship = preview.getByRole('checkbox', { name: 'Ship' })
+  expect(ship).not.toBeChecked()
+  await user.click(ship)
+  expect(ship).toBeChecked()
+  await click('Apply changes')
+  await user.click(await screen.findByRole('button', { name: 'Save' }))
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields.preparation).toEqual({
+    type: 'checklist', settings: { label: 'Preparation', maxItems: 4, defaultValue: [
+      { text: 'Pack', checked: true }, { text: 'Ship', checked: false },
+    ] },
+  })
+})
+
+it('creates an object and its fields in one authenticated save', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata,
       fieldTypes: [...metadata.fieldTypes, { key: 'relation_many', instanceOpen: true }] })
-    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [entry] })
     return Response.json({ revision: candidate })
   })
   await input('Object key', 'Order')
   await input('Singular name', 'Orders')
+  expect(screen.queryByRole('combobox', { name: 'Title field' })).toBeNull()
+  expect(screen.getByRole('textbox', { name: 'Title field key' })).toHaveValue('name')
+  expect(screen.getByRole('textbox', { name: 'Title field name' })).toHaveValue('Name')
   expect(screen.getByRole('tabpanel', { name: 'Settings' })).toBeVisible()
   fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
   expect(await screen.findByRole('button', { name: 'Add relation' })).toBeEnabled()
@@ -127,20 +487,74 @@ it('previews a new object and publishes the exact reviewed request only after co
   await input('Field name', 'Reference')
   await input('Field key', 'reference')
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   expect(calls).toHaveBeenCalledTimes(2)
-  await click('Publish')
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
-  const [, preview, submit] = calls.mock.calls
-  expect(preview[0]).toBe(path + '/preview')
+  const [, submit] = calls.mock.calls
   expect(submit[0]).toBe(path)
   expect(submit[1].headers).toMatchObject({ 'X-CSRF-Token': 'session' })
-  expect(submit[1].body).toBe(preview[1].body)
   expect(JSON.parse(String(submit[1].body))).toEqual({ revision, objects: { Order: {
-    settings: { label: 'Orders', calendarEnabled: false },
-    fields: { reference: { type: 'short_text', settings: { label: 'Reference' } } },
+    settings: { label: 'Orders', calendarEnabled: false, titleField: 'name' },
+    fields: {
+      name: { type: 'short_text', settings: { label: 'Name', required: true } },
+      reference: { type: 'short_text', settings: { label: 'Reference' } },
+    },
   } } })
+})
+
+it('creates one required title with its Russian caption, an English fallback and translated schedule fields', async () => {
+  const { calls } = mount((url, init) => init.method === 'GET' ? Response.json({ ...metadata,
+    fieldTypes: ['short_text', 'datetime', 'duration', 'boolean'].map(key => ({ key, instanceOpen: true })) }) :
+    Response.json({ revision: candidate }), undefined, {}, 'ru')
+  await input('Ключ объекта', 'Order')
+  await input('Название в единственном числе', 'Заказ')
+  expect(screen.getByRole('textbox', { name: 'Название поля заголовка' })).toHaveValue('Название')
+  await input('Ключ поля заголовка', 'createdAt')
+  await userEvent.click(await screen.findByRole('button', { name: 'Сохранить' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Этот ключ уже занят.')
+  expect(calls).toHaveBeenCalledTimes(1)
+  await input('Ключ поля заголовка', 'orderNumber')
+  await input('Название поля заголовка', 'Номер заказа')
+  fireEvent.click(screen.getByRole('switch', { name: 'Задачи' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Сохранить' }))
+  const doc = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order
+  expect(doc.settings.titleField).toBe('orderNumber')
+  expect(doc.settings.implicitName).toBe(false)
+  expect(doc.fields).not.toHaveProperty('name')
+  expect(doc.fields.orderNumber).toEqual({ type: 'short_text', settings: { label: 'Order number', required: true } })
+  expect(doc.settings.translations.ru.fields).toMatchObject({
+    orderNumber: 'Номер заказа', scheduleStart: 'Начало', scheduleDeadline: 'Срок',
+  })
+  expect(doc.fields.scheduleStart.settings.label).toBe('Start')
+})
+
+it('coalesces settings and sends an edit made during publication against the acknowledged revision', async () => {
+  let acknowledge!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { acknowledge = resolve })
+  const edits: { revision: string; objects: { Order: { settings: { label: string } } } }[] = []
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [entry] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' } } }, records: [],
+    })
+    edits.push(JSON.parse(String(init.body)))
+    return edits.length === 1 ? first : Response.json({ revision: 'c'.repeat(64) })
+  })
+  vi.stubGlobal('fetch', calls)
+  const published = vi.fn()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Builder csrfToken="session" dark={false} object="Order" onPublished={published} />
+  </QueryClientProvider></I18nProvider>)
+  await input('Singular name', 'Sale')
+  await input('Singular name', 'Sales')
+  await autosaved(calls)
+  await input('Singular name', 'Purchases')
+  acknowledge(Response.json({ revision: candidate }))
+  await autosaved(calls, 2)
+  expect(edits.map(edit => [edit.revision, edit.objects.Order.settings.label])).toEqual([
+    [revision, 'Sales'], [candidate, 'Purchases'],
+  ])
+  await waitFor(() => expect(published).toHaveBeenCalledTimes(1))
 })
 
 it('preserves authored settings and rejects stale publication without silently retrying', async () => {
@@ -154,16 +568,14 @@ it('preserves authored settings and rejects stale publication without silently r
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: original }, records: [],
     })
-    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [entry] })
     return Response.json({ error: 'metadata_revision_conflict' }, { status: 409 })
   }, 'Order')
   await input('Singular name', 'Orders 2')
-  await click('Preview')
-  await click('Publish')
+  await autosaved(calls)
   await screen.findByRole('alert')
   expect(published).not.toHaveBeenCalled()
-  expect(calls).toHaveBeenCalledTimes(4)
-  expect(JSON.parse(String(calls.mock.calls[3][1].body)).objects.Order).toEqual({
+  expect(calls).toHaveBeenCalledTimes(3)
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
     ...original, settings: { ...original.settings, label: 'Orders 2' },
   })
 })
@@ -195,7 +607,7 @@ it('allows a new required field to depend on a published checkbox', async () => 
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { fields } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [entry] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   await click('Add field')
@@ -205,10 +617,9 @@ it('allows a new required field to depend on a published checkbox', async () => 
   await user.click(await screen.findByRole('combobox', { name: 'Required' }))
   await user.click(await screen.findByRole('option', { name: /Approved/ }))
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  const preview = calls.mock.calls[2]
-  expect(JSON.parse(String(preview[1].body)).objects.Order.fields.reference.settings.rules).toEqual({
+  await autosaved(calls)
+  const submit = calls.mock.calls[2]
+  expect(JSON.parse(String(submit[1].body)).objects.Order.fields.reference.settings.rules).toEqual({
     required: [{ field: 'approved', op: 'eq', value: true }],
   })
 })
@@ -269,7 +680,7 @@ it('sets one file through maxItems and remembers the multiple-file limit in a ne
   const user = userEvent.setup()
   const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
     ...metadata, fieldTypes: [{ key: 'attachments', instanceOpen: true, properties: fileLimits }],
-  }) : Response.json({ revision, candidate, objects: [entry] }), 'new')
+  }) : Response.json({ revision: candidate }), 'new')
   await input('Object key', 'Order')
   await input('Singular name', 'Orders')
   await openFields()
@@ -292,8 +703,7 @@ it('sets one file through maxItems and remembers the multiple-file limit in a ne
   await user.click(mode)
   await user.click(await screen.findByRole('option', { name: 'One file' }))
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields.invoice).toEqual({
     type: 'attachments', settings: { label: 'Invoice', minItems: 1, maxItems: 1 },
   })
@@ -318,7 +728,7 @@ it('uses the editable limits of each published file field and preserves unrelate
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { fields } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Locked/ }))
@@ -342,8 +752,7 @@ it('uses the editable limits of each published file field and preserves unrelate
   expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
   await input('Minimum items', '')
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields).toEqual({
     invoice: { type: 'attachments', settings: { label: 'Invoice', required: true } },
     scans: { type: 'attachments', settings: { label: 'Scans', maxItems: 1 } },
@@ -373,6 +782,9 @@ it('publishes parallel alternatives and return edges without connecting the sibl
 })
 
 const archiveFlag = { path: '/settings/archived', editable: true }
+const deleteFlag = { path: '/settings/deleted', editable: true }
+const deletedObject = { key: 'Order', instance: true, open: false, addFields: false, addRelations: false,
+  properties: [{ ...deleteFlag, editable: false, value: true }] }
 const codeField = { key: 'code', open: true, properties: [
   { path: '/type', editable: false, value: 'short_text' },
   { path: '/settings/label', editable: true, value: 'Code' },
@@ -391,7 +803,6 @@ function manage() {
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
     })
-    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [custom] })
     return Response.json({ revision: candidate })
   }, 'Order')
 }
@@ -411,7 +822,7 @@ it('searches active and archived objects separately and opens factory details wi
   fireEvent.click(screen.getByRole('tab', { name: 'Active' }))
   fireEvent.click(screen.getByRole('row', { name: /User/ }))
   await screen.findByRole('tab', { name: 'Permissions' })
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
@@ -426,7 +837,7 @@ it('edits an imported formula without changing the original field type or its ex
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
@@ -439,16 +850,115 @@ it('edits an imported formula without changing the original field type or its ex
   fireEvent.click(enabled)
   await input('Formula', '{name} + "?"')
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  const preview = calls.mock.calls.find(([url]) => url === path + '/preview')
-  expect(JSON.parse(String(preview?.[1].body)).objects.Order.fields.code).toEqual({ type: 'short_text',
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.code).toEqual({ type: 'short_text',
     settings: { label: 'Code', formula: { enabled: true, expression: { version: 2, source: '{name} + "?"' } } } })
+})
+
+it('uses the active installation captions in the manager and edits only the current field translation', async () => {
+  const translations = {
+    en: { fields: { code: 'Order reference' } },
+    ru: { label: 'Заказ', pluralLabel: 'Заказы', fields: { code: 'Код заказа', scheduleStart: 'Начало работ' } },
+  }
+  const item = { ...custom, properties: [...custom.properties,
+    { path: '/settings/pluralLabel', editable: true, value: 'Orders' },
+    { path: '/settings/translations', editable: true, value: translations },
+  ], fields: [codeField, ...['name', 'tags', 'status', 'scheduleStart'].map(key => ({ key, open: true,
+    properties: [{ path: '/settings/label', editable: true, value: key[0].toUpperCase() + key.slice(1) }] }))] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { ...authored,
+        settings: { ...authored.settings, pluralLabel: 'Orders', implicitName: false, translations } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, undefined, {}, 'ru')
+  const user = userEvent.setup()
+  await input('Найти объект', 'заказы')
+  await user.click(await screen.findByRole('row', { name: /Заказы/ }))
+  expect(await screen.findByRole('textbox', { name: 'Название в единственном числе' })).toHaveValue('Заказ')
+  expect(screen.getByRole('textbox', { name: 'Название во множественном числе' })).toHaveValue('Заказы')
+  await input('Название в единственном числе', 'Заказ клиента')
+  const plural = screen.getByRole('textbox', { name: 'Название во множественном числе' })
+  await user.clear(plural)
+  expect(plural).toHaveValue('')
+  await user.type(plural, 'Заказы клиентов')
+  await user.click(screen.getByRole('combobox', { name: 'Поле заголовка' }))
+  await user.click(screen.getByRole('option', { name: 'Код заказа · code' }))
+  await user.click(screen.getByRole('tab', { name: 'Поля' }))
+  for (const label of ['Теги', 'Статус', 'Название', 'Начало работ']) {
+    expect(screen.getByRole('cell', { name: label })).toBeVisible()
+  }
+  fireEvent.click(screen.getByRole('row', { name: /Код заказа/ }))
+  expect(screen.getByRole('textbox', { name: 'Название поля' })).toHaveValue('Код заказа')
+  await input('Название поля', 'Номер')
+  await click('Применить изменения')
+  expect(screen.getByRole('cell', { name: 'Номер' })).toBeVisible()
+  await autosaved(calls)
+  const result = JSON.parse(String(calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body)).objects.Order
+  expect(result.fields.code).toEqual(authored.fields.code)
+  expect(result.settings).toEqual({ ...authored.settings, pluralLabel: 'Orders', titleField: 'code', implicitName: false,
+    translations: { ...translations, ru: { label: 'Заказ клиента', pluralLabel: 'Заказы клиентов',
+      fields: { ...translations.ru.fields, code: 'Номер' } } } })
+})
+
+it('keeps an English override attached to its locale when its editor is temporarily empty', async () => {
+  const translations = { en: { pluralLabel: 'Purchases' }, ru: { pluralLabel: 'Заказы' } }
+  const item = { ...custom, properties: [...custom.properties,
+    { path: '/settings/pluralLabel', editable: true, value: 'Orders' },
+    { path: '/settings/translations', editable: true, value: translations },
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { ...authored,
+        settings: { ...authored.settings, pluralLabel: 'Orders', translations } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  const user = userEvent.setup()
+  const plural = await screen.findByRole('textbox', { name: 'Plural name' })
+  expect(plural).toHaveValue('Purchases')
+  await user.clear(plural)
+  await user.type(plural, 'Sales')
+  await autosaved(calls)
+  const result = JSON.parse(String(calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body)).objects.Order
+  expect(result.settings).toEqual({ ...authored.settings, pluralLabel: 'Orders',
+    translations: { ...translations, en: { pluralLabel: 'Sales' } } })
+})
+
+it('keeps projected captions localized in read-only settings without revealing the implicit name switch', async () => {
+  const item = { ...custom, properties: [
+    ...custom.properties.filter(prop => prop.path !== '/settings/titleField'),
+    { path: '/settings/titleField', editable: false, value: 'code' },
+    { path: '/settings/implicitName', editable: false, value: false },
+    { path: '/settings/pluralLabel', editable: false, value: 'Orders' },
+    { path: '/settings/translations', editable: false, value: {
+      ru: { label: 'Заказ', pluralLabel: 'Заказы', fields: { code: 'Номер' } },
+    } },
+  ] }
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), 'Order', { admin: false }, 'ru')
+  expect(await screen.findByText('Заказы')).toBeVisible()
+  expect(screen.getByText('Номер · code')).toBeVisible()
+  expect(screen.queryByText('implicitName')).toBeNull()
+  expect(calls).toHaveBeenCalledTimes(1)
+})
+
+it('omits a field archived in this draft from the available titles', async () => {
+  manage()
+  await openFields()
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive field · Code' }))
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'Settings' }))
+  await user.click(screen.getByRole('combobox', { name: 'Title field' }))
+  expect(await screen.findByRole('option', { name: 'Name · name' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: /Code/ })).toBeNull()
 })
 
 it('changes an existing field and title while keeping unrelated settings and hidden properties intact', async () => {
   const { calls } = manage()
-  await input('Description', 'Revised')
+  await input('Object description', 'Revised')
   expect(screen.queryByRole('button', { name: /Archive object|Restore object/ })).toBeNull()
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox', { name: 'Title field' }))
@@ -458,12 +968,133 @@ it('changes an existing field and title while keeping unrelated settings and hid
   await input('Field name', 'Order code')
   expect(screen.queryByRole('switch', { name: 'Hidden' })).toBeNull()
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
     settings: { label: 'Orders', description: 'Revised', titleField: 'code' },
     fields: { code: { type: 'short_text', settings: { label: 'Order code', maxLength: 42, hidden: true } } },
   })
+})
+
+it('adds the rich description and primary checklist from object settings while keeping object help independent', async () => {
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({ ...metadata,
+    fieldTypes: [...metadata.fieldTypes, { key: 'rich_text', instanceOpen: true }, { key: 'checklist', instanceOpen: true }] }) : Response.json({ revision: candidate }))
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  await input('Object description', 'Help for admins')
+  const toggle = screen.getByRole('switch', { name: 'Description' })
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  fireEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  const checklist = screen.getByRole('switch', { name: 'Checklist' })
+  expect(checklist).not.toBeChecked()
+  fireEvent.click(checklist)
+  expect(checklist).toBeChecked()
+  fireEvent.click(checklist)
+  expect(checklist).not.toBeChecked()
+  expect(toggle).toBeChecked()
+  fireEvent.click(checklist)
+  await openFields()
+  expect(screen.queryByRole('button', { name: /Description · description|Checklist · checklist/ })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  const order = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order
+  expect(order.settings.description).toBe('Help for admins')
+  expect(order.settings.translations.ru.fields.description).toBe('Описание')
+  expect(order.fields.description).toEqual({ type: 'rich_text', settings: {
+    label: 'Description', presentation: { layoutEditor: false },
+  } })
+  expect(order.settings.translations.ru.fields.checklist).toBe('Чек-лист')
+  expect(order.fields.checklist).toEqual({ type: 'checklist', settings: {
+    label: 'Checklist', presentation: { layoutEditor: false },
+  } })
+})
+
+it('reserves the description key in the field manager and still allows other rich documents', async () => {
+  mount(() => Response.json({ ...metadata, fieldTypes: [{ key: 'rich_text', instanceOpen: true }] }))
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Notes')
+  await input('Field key', 'description')
+  await click('Apply changes')
+  expect(await screen.findByText(/Enable Description in object settings/)).toBeVisible()
+  await input('Field key', 'notes')
+  await click('Apply changes')
+  expect(await screen.findByRole('button', { name: 'Notes · notes' })).toBeVisible()
+})
+
+it.each([
+  { key: 'description', label: 'Description', type: 'rich_text', options: {} },
+  { key: 'checklist', label: 'Checklist', type: 'checklist', options: { maxItems: 5, defaultValue: [{ text: 'Call', checked: false }] } },
+].flatMap(field => [true, false].map(enabled => ({ ...field, enabled }))))(
+  'sets $key visibility independently of the old full card (currently enabled: $enabled)', async ({ key, label, type, options, enabled }) => {
+  const field = { type, settings: {
+    ...options,
+    label: 'Notes', protected: true, presentation: { create: enabled, compact: enabled, detail: !enabled, copyable: false },
+  } }
+  const item = { ...custom, addFields: false, fields: [...custom.fields, { key, open: true,
+    properties: [{ path: '/type', editable: false, value: type }, archiveFlag, deleteFlag,
+      { path: '/settings/presentation', editable: true, value: field.settings.presentation }] }] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings, fields: { [key]: field } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  const toggle = await screen.findByRole('switch', { name: label })
+  expect(toggle).toHaveAttribute('aria-checked', String(enabled))
+  fireEvent.click(toggle)
+  await openFields()
+  expect(screen.queryByRole('button', { name: new RegExp('(Archive|Delete) field · ' + label) })).toBeNull()
+  await autosaved(calls)
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
+    settings: authored.settings,
+    fields: { [key]: { ...field, settings: { ...field.settings,
+      presentation: { create: !enabled, compact: !enabled, detail: !enabled, copyable: false } } } },
+  })
+})
+
+it.each(['long_text', 'rich_text'])('leaves a conflicting or protected %s description untouched', async type => {
+  const item = { ...custom, fields: [...custom.fields, { key: 'description', open: true,
+    properties: [{ path: '/settings/presentation', editable: false }] }] }
+  mount((url) => url === path ? Response.json({ ...metadata, objects: [item],
+    fieldTypes: [...metadata.fieldTypes, { key: 'rich_text', instanceOpen: true }] }) : Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings,
+        fields: { description: { type } } } }, records: [],
+    }), 'Order')
+  const toggle = await screen.findByRole('switch', { name: 'Description' })
+  expect(toggle).toHaveAttribute('aria-checked', String(type === 'rich_text'))
+  expect(toggle).toBeDisabled()
+})
+
+it.each([
+  ['short_text', {}, true, false],
+  ['checklist', { archived: true }, true, false],
+  ['checklist', { hidden: true }, true, false],
+  ['checklist', { deleted: true }, true, false],
+  ['checklist', {}, false, true],
+] as const)('leaves a conflicting or protected checklist untouched (%s, %j, editable %s)', async (type, settings, editable, enabled) => {
+  const item = { ...custom, fields: [...custom.fields, { key: 'checklist', open: true,
+    properties: [{ path: '/settings/presentation', editable }] }] }
+  mount(url => url === path ? Response.json({ ...metadata, objects: [item],
+    fieldTypes: [...metadata.fieldTypes, { key: 'checklist', instanceOpen: true }] }) : Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings,
+        fields: { checklist: { type, settings } } } }, records: [],
+    }), 'Order')
+  const toggle = await screen.findByRole('switch', { name: 'Checklist' })
+  expect(toggle).toHaveAttribute('aria-checked', String(enabled))
+  expect(toggle).toBeDisabled()
+})
+
+it('shows the fixed Task description and checklist as enabled in the read-only overview', async () => {
+  const task = { key: 'Task', open: false, addFields: false, addRelations: false,
+    fields: [{ key: 'description', open: false }, { key: 'checklist', open: false }] }
+  mount(() => Response.json({ ...metadata, objects: [task] }), 'Task')
+  expect(await screen.findByText('Description')).toBeVisible()
+  expect(screen.getByText('Checklist')).toBeVisible()
+  expect(screen.getAllByText('Enabled')).toHaveLength(2)
+  expect(screen.queryByRole('switch', { name: /Description|Checklist/ })).toBeNull()
 })
 
 it('binds the shared priority once, keeps a conflicting column intact and preserves the binding while off', async () => {
@@ -479,7 +1110,7 @@ it('binds the shared priority once, keeps a conflicting column intact and preser
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings, fields } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   const toggle = await screen.findByRole('switch', { name: 'Priority' })
   expect(toggle).not.toBeChecked()
@@ -489,22 +1120,19 @@ it('binds the shared priority once, keeps a conflicting column intact and preser
   fireEvent.click(toggle)
   fireEvent.click(toggle)
   expect(toggle).toBeChecked()
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   const created = { type: 'enum', settings: { label: 'Priority', defaultValue: 'normal', optionSource: { kind: 'catalog', catalogId: id } } }
   const doc = JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order
   expect(doc.settings).toMatchObject({ priorityEnabled: true, priorityField: 'priority2', historyEnabled: false })
   expect(doc.fields).toEqual({ ...fields, priority2: created })
-  await click('Back')
   fireEvent.click(await screen.findByRole('switch', { name: 'Priority' }))
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls, 2)
   expect(JSON.parse(String(calls.mock.calls[3][1].body)).objects.Order).toEqual({
     ...doc, settings: { ...doc.settings, priorityEnabled: false },
   })
 })
 
-it.each([false, true])('reviews the manager row action and publishes only the archive flag (currently archived: %s)', async restore => {
+it.each([false, true])('confirms the manager row action and saves only the archive flag (currently archived: %s)', async restore => {
   const item = { ...custom, properties: [...entry.properties, { ...archiveFlag, value: restore }] }
   const document = restore ? { ...authored, settings: { ...authored.settings, archived: true } } : authored
   const { calls, published } = mount((url, init) => {
@@ -512,36 +1140,99 @@ it.each([false, true])('reviews the manager row action and publishes only the ar
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: document }, records: [],
     })
-    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [item] })
     return Response.json({ revision: candidate })
   })
   if (restore) fireEvent.click(await screen.findByRole('tab', { name: 'Archived' }))
   const name = (restore ? 'Restore object' : 'Archive object') + ' · Orders'
   fireEvent.click(await screen.findByRole('button', { name }))
   await screen.findByRole('dialog', { name })
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled())
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  const action = restore ? 'Restore object' : 'Archive object'
+  await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled())
   expect(published).not.toHaveBeenCalled()
-  expect(calls).toHaveBeenCalledTimes(3)
-  await click('Publish')
+  expect(calls).toHaveBeenCalledTimes(2)
+  await click(action)
   await waitFor(() => expect(published).toHaveBeenCalledWith(restore ? 'Order' : ''))
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(calls.mock.calls[2][1].body).toBe(calls.mock.calls[3][1].body)
-  expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({ revision, objects: { Order: {
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/admin/configuration/export', path])
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({ revision, objects: { Order: {
     ...authored, settings: { ...authored.settings, archived: !restore },
   } } })
 })
 
-it.each([{ admin: false }, { canManage: false }, {}])('hides unavailable row archive commands for %j', async rights => {
+it.each([false, true])('confirms object deletion with the reviewed definition (archived: %s)', async archived => {
+  const item = { ...custom, properties: [...entry.properties, { ...archiveFlag, value: archived }, deleteFlag] }
+  const document = { ...authored, settings: { ...authored.settings, archived } }
+  const { calls, published } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: document }, records: [],
+    })
+    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [deletedObject] })
+    return Response.json({ revision: candidate })
+  })
+  if (archived) fireEvent.click(await screen.findByRole('tab', { name: 'Archived' }))
+  const name = 'Delete object · Orders'
+  fireEvent.click(await screen.findByRole('button', { name }))
+  await screen.findByRole('dialog', { name })
+  expect(screen.getByText(/technical key will remain reserved/)).toBeVisible()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Delete object' })).toBeEnabled())
+  expect(published).not.toHaveBeenCalled()
+  expect(calls).toHaveBeenCalledTimes(2)
+  await click('Delete object')
+  await waitFor(() => expect(published).toHaveBeenCalledWith(''))
+  expect(calls.mock.calls[2][1].body).toBe(calls.mock.calls[3][1].body)
+  expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({ revision, objects: { Order: {
+    ...authored, settings: { ...authored.settings, deleted: true },
+  } } })
+})
+
+it.each([
+  { reason: 'dependencies', expected: /Check relations with other objects/, response: () => Response.json({
+    error: 'invalid_metadata_change', issues: [{ object: 'Order', path: '/settings/deleted', code: 'archive_dependency' }],
+  }, { status: 400 }) },
+  { reason: 'an ignored flag', expected: /The data has changed/, response: () => Response.json({ revision, candidate, objects: [custom] }) },
+])('blocks object deletion on $reason without publishing', async ({ response, expected }) => {
+  const { calls, published } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...custom, properties: [...entry.properties, deleteFlag] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
+    })
+    return response()
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete object · Orders' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Delete object' })).toBeEnabled())
+  await click('Delete object')
+  expect(await screen.findByText(expected)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Delete object' })).toBeNull()
+  expect(published).not.toHaveBeenCalled()
+  expect(calls).toHaveBeenCalledTimes(3)
+})
+
+it('hides deleted objects from both tabs while retaining their technical keys', async () => {
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [deletedObject, { ...entry, key: 'User', instance: false, properties: [] }] }))
+  await screen.findByRole('row', { name: /User/ })
+  expect(screen.queryByRole('row', { name: /Order/ })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Archived' }))
+  expect(screen.queryByRole('row', { name: /Order/ })).toBeNull()
+  await click('New object')
+  await input('Object key', 'Order')
+  await input('Singular name', 'Orders')
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
+  expect(screen.getByRole('textbox', { name: 'Object key' })).toBeInvalid()
+  expect(await screen.findByText(/A deleted object reserves this key/, { selector: '[role="alert"]' })).toBeInTheDocument()
+  expect(calls).toHaveBeenCalledTimes(1)
+})
+
+it.each([{ admin: false }, { canManage: false }, {}])('hides unavailable row archive and deletion commands for %j', async rights => {
+  const item = { ...custom, properties: [...custom.properties, deleteFlag] }
   const objects = [
-    { ...custom, instance: false }, { ...custom, key: 'Closed', open: false },
-    { ...custom, key: 'Protected', properties: [{ ...archiveFlag, editable: false }] },
-    ...Object.keys(rights).length ? [{ ...custom, key: 'Other' }] : [],
+    { ...item, instance: false }, { ...item, key: 'Closed', open: false },
+    { ...custom, key: 'Protected', properties: [{ ...archiveFlag, editable: false }, { ...deleteFlag, editable: false }] },
+    ...Object.keys(rights).length ? [{ ...item, key: 'Other' }] : [],
   ]
   const { calls } = mount(() => Response.json({ ...metadata, objects }), undefined, rights)
   await screen.findByRole('row', { name: /Protected/ })
-  expect(screen.queryByRole('button', { name: /Archive object/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Archive object|Delete object/ })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
@@ -571,7 +1262,7 @@ it('allows indexing only eligible fields, retaining the group ID and unrelated c
       format: 'mpcrm.configuration', version: 1, records: [],
       objects: { Order: { ...authored, settings: { ...authored.settings, indexes: listed } } },
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   fireEvent.click(await screen.findByRole('tab', { name: 'Indexes' }))
   const user = userEvent.setup()
@@ -579,8 +1270,7 @@ it('allows indexing only eligible fields, retaining the group ID and unrelated c
   expect(screen.queryByRole('option', { name: 'name' })).toBeNull()
   await user.click(screen.getByRole('option', { name: /Code/ }))
   await click('Add index')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.settings.indexes).toEqual({
     fields: [listed.fields[0], { field: 'code' }], groups: indexes.groups,
   })
@@ -598,14 +1288,13 @@ it('keeps option keys, colors and inactive status when renaming an existing choi
       format: 'mpcrm.configuration', version: 1, records: [],
       objects: { Order: { fields: { kind: { type: 'enum', settings: { options: [option] } } } } },
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /kind/ }))
   fireEvent.change(await screen.findByDisplayValue('Old name'), { target: { value: 'Retired' } })
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.kind.settings.options)
     .toEqual([{ ...option, labels: { en: 'Retired' } }])
 })
@@ -629,7 +1318,6 @@ it('publishes the selected catalog and field together without changing the catal
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { fields: { stages: field } } },
     })
-    if (url === path + '/preview') return Response.json({ revision, candidate, objects: [item] })
     return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
@@ -640,20 +1328,16 @@ it('publishes the selected catalog and field together without changing the catal
   fireEvent.click(screen.getByRole('switch', { name: 'Allow users to add options' }))
   await click('Apply changes')
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/admin/configuration/export'])
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  expect(screen.queryByRole('button', { name: 'Publish in background' })).toBeNull()
-  const review = calls.mock.calls[2]
-  expect(review[0]).toBe(path + '/preview')
-  const body = JSON.parse(String(review[1].body))
+  await autosaved(calls)
+  expect(screen.queryByRole('switch', { name: 'Prepare in background' })).toBeNull()
+  const submit = calls.mock.calls[2]
+  expect(submit[0]).toBe(path)
+  const body = JSON.parse(String(submit[1].body))
   expect(body.catalogOptions).toEqual({ [id]: [{ ...option, labels: { ru: 'В работе', en: 'In review' } }, 'done'] })
   expect(body.objects.Order.fields.stages).toEqual({ type: 'multi_enum', settings: {
     label: 'Order stages', optionSource: source, allowCustomOptions: true,
   } })
-  await click('Publish')
-  await waitFor(() => expect(calls).toHaveBeenCalledTimes(4))
-  expect(calls.mock.calls[3][0]).toBe(path)
-  expect(calls.mock.calls[3][1].body).toBe(review[1].body)
+  expect(calls).toHaveBeenCalledTimes(3)
 })
 
 it('assigns a shared catalog without duplicating its options on the field', () => {
@@ -836,7 +1520,7 @@ it('rejects malformed business records locally before sending an import', async 
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
-it('reviews the pipeline and the object from a single draft, including edits made before changing tabs', async () => {
+it('saves the pipeline and the object from a single draft, including edits made before changing tabs', async () => {
   const item = { ...custom, properties: [...custom.properties,
     ...['pipeline', 'kanbanEnabled', 'kanbanField'].map(key => ({ path: '/settings/' + key, editable: true }))] }
   const { calls } = mount((url, init) => {
@@ -846,27 +1530,28 @@ it('reviews the pipeline and the object from a single draft, including edits mad
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: authored },
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
-  await input('Description', 'Updated')
-  fireEvent.click(await screen.findByRole('tab', { name: 'Pipeline' }))
+  await input('Object description', 'Updated')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Pipelines' }))
+  await click('Add pipeline')
   await click('Add just the field')
   await openFields()
   expect(screen.getByRole('button', { name: /^Stage · stage$/ })).toBeEnabled()
-  fireEvent.click(screen.getByRole('tab', { name: 'Pipeline' }))
-  await click('Enable pipeline')
+  fireEvent.click(screen.getByRole('tab', { name: 'Pipelines' }))
+  await click('Add pipeline')
+  await click('Apply')
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
   expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
   expect(screen.queryByRole('combobox', { name: 'Kanban field' })).toBeNull()
-  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Updated')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  const body = calls.mock.calls.find(([url]) => url.endsWith('/metadata/preview'))![1].body
+  expect(screen.getByRole('textbox', { name: 'Object description' })).toHaveValue('Updated')
+  await autosaved(calls)
+  const body = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body
   const order = JSON.parse(String(body)).objects.Order
   expect(order.settings).not.toHaveProperty('kanbanField')
   expect(order.settings).not.toHaveProperty('kanbanEnabled')
   expect(order).toMatchObject({
-    settings: { ...authored.settings, description: 'Updated', pipeline: { field: 'stage' } },
+    settings: { ...authored.settings, description: 'Updated', pipeline: { field: 'stage', key: 'main', label: 'Main pipeline' } },
     fields: { ...authored.fields, stage: { type: 'enum' } },
   })
 })
@@ -885,14 +1570,13 @@ it('restores an archived field and leaves other authored attributes intact', asy
       format: 'mpcrm.configuration', version: 1, records: [],
       objects: { Order: { fields: { code: { type: 'short_text', settings } } } },
     })
-    return Response.json({ revision, candidate, objects: [custom] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('switch', { name: 'Show archived fields' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Restore field · Code' }))
   expect(screen.queryByRole('row', { name: /Code/ })).toBeNull()
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings)
     .toEqual({ ...settings, archived: false })
 })
@@ -906,7 +1590,7 @@ it('removes a field from the draft only after confirming the row action', async 
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   await click('Delete field · Code')
@@ -916,8 +1600,7 @@ it('removes a field from the draft only after confirming the row action', async 
   await click('Delete field')
   expect(screen.queryByRole('row', { name: /Code/ })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(2)
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings)
     .toEqual({ ...authored.fields.code.settings, deleted: true })
 })
@@ -961,9 +1644,9 @@ it('changes another role, the group selector and nested exceptions without repla
   })
 })
 
-it('includes the plural label, chosen menu icon, color and visibility in the reviewed object definition', async () => {
-  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json(metadata)
-    : Response.json({ revision, candidate, objects: [custom] }))
+it('includes the plural label, chosen menu icon, color and visibility in one save without a preview', async () => {
+  const { calls, published } = mount((_, init) => init.method === 'GET' ? Response.json(metadata)
+    : Response.json({ revision: candidate }))
   await input('Object key', 'Order')
   await input('Singular name', 'Order')
   await input('Plural name', 'Orders')
@@ -976,23 +1659,24 @@ it('includes the plural label, chosen menu icon, color and visibility in the rev
   fireEvent.click(screen.getByRole('button', { name: 'Choose color' }))
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
   await user.click(screen.getByRole('switch', { name: 'Show in navigation' }))
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  await click('Save')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [path, 'POST']])
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
     label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false,
-    calendarEnabled: false,
+    calendarEnabled: false, titleField: 'name',
   })
 })
 
-it('authors an expression, preserves it from preview to publication and shows the compiled result type', async () => {
-  const expr = { ...entry, fields: [{ key: 'total', open: true, program: { result: 'decimal' } }] }
+it('saves an authored expression with the requested storage mode', async () => {
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
   const { calls } = mount((url, init) => {
     if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
     if (init.method === 'GET') return Response.json({ ...metadata, fieldTypes })
-    return Response.json({ revision, candidate, objects: [expr] })
+    return Response.json({ revision: candidate })
   })
   await input('Object key', 'Order')
   await input('Singular name', 'Order')
@@ -1004,11 +1688,9 @@ it('authors an expression, preserves it from preview to publication and shows th
   expect(screen.getByRole('button', { name: 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  expect(screen.getByText('Result type · decimal')).toBeVisible()
-  const preview = calls.mock.calls.find(([url]) => url === path + '/preview')
-  expect(JSON.parse(String(preview?.[1].body)).objects.Order.fields.total).toEqual({
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.total).toEqual({
     type: 'expression', settings: { label: 'Price', materialized: true, expressionTemplate: { source: '10.05 * 2' } },
   })
 })
@@ -1022,13 +1704,12 @@ it('offers a background option for a lookup index, excluding uniqueness changes,
   expect(preparationAvailable(before, { ...next, fields: { ...before.fields, due: { type: 'date' } } })).toBe(false)
 })
 
-it('submits the reviewed stored expression for background work, shows progress and confirms owner cancellation', async () => {
+it('submits the stored expression for background work, shows progress and confirms owner cancellation', async () => {
   const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', group: 'bulk', kind: 'schema_plan',
     state: 'queued', attempts: 0, processed: 0, createdAt: '2026-03-08T12:00:00Z' }
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
-  let reviewed: object | undefined
   let canceled = false
   const { published } = mount((url, init) => {
     if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
@@ -1036,12 +1717,12 @@ it('submits the reviewed stored expression for background work, shows progress a
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' } } }, records: [],
     })
-    if (url.endsWith('/preview')) {
-      reviewed = JSON.parse(String(init.body))
-      return Response.json({ revision, candidate, objects: [custom] })
-    }
     if (url === path) {
-      expect(JSON.parse(String(init.body))).toEqual({ ...reviewed, background: true })
+      expect(JSON.parse(String(init.body))).toEqual({ revision, background: true, objects: { Order: {
+        settings: { label: 'Orders' }, fields: { total: {
+          type: 'expression', settings: { label: 'Price', materialized: true, expressionTemplate: { source: '10.05 * 2' } },
+        } },
+      } } })
       return Response.json(job, { status: 202, headers: { Location: '/api/web/jobs/' + job.id } })
     }
     expect(url).toBe('/api/web/jobs/' + job.id)
@@ -1057,9 +1738,8 @@ it('submits the reviewed stored expression for background work, shows progress a
   await input('Field key', 'total')
   await input('Expression or template', '10.05 * 2')
   fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Prepare in background' }))
   await click('Apply changes')
-  await click('Preview')
-  await click('Publish in background')
   expect(await screen.findByText('Running · Processed 17')).toBeVisible()
   await click('Cancel publication')
   expect(canceled).toBe(false)
@@ -1072,7 +1752,7 @@ it('submits the reviewed stored expression for background work, shows progress a
   expect(await screen.findByDisplayValue('10.05 * 2')).toBeVisible()
 })
 
-it('requires a separate decision for an irreversible stored result retype and reuses the reviewed revision', async () => {
+it('requires a separate decision for an irreversible stored result retype and reuses the original revision', async () => {
   const detail = { object: 'Order', field: 'total', code: 'migration_required',
     path: '/fields/total/settings', params: { from: 'decimal', to: 'text', irreversible: true } }
   const { calls, published } = mount((url, init) => {
@@ -1082,19 +1762,17 @@ it('requires a separate decision for an irreversible stored result retype and re
         total: { type: 'expression', settings: { materialized: true, expressionTemplate: { source: '{price}' } } },
       } } }, records: [],
     })
-    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [custom] })
     if (!JSON.parse(String(init.body)).retypes) return Response.json({ error: 'invalid_metadata_change', issues: [detail] }, { status: 400 })
     return Response.json({ revision: candidate })
   }, 'Order')
   await input('Singular name', 'Orders 2')
-  await click('Preview')
-  await click('Publish')
+  await autosaved(calls)
   const dialog = await screen.findByRole('dialog', { name: 'Change stored result type?' })
   expect(dialog).toHaveTextContent('Order.total · decimal → text')
-  expect(calls).toHaveBeenCalledTimes(4)
+  expect(calls).toHaveBeenCalledTimes(3)
   await click('Archive previous values and publish')
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
-  expect(JSON.parse(String(calls.mock.calls[4][1].body))).toEqual({
+  expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({
     ...JSON.parse(String(calls.mock.calls[2][1].body)), retypes: [{ object: 'Order', field: 'total', ...detail.params }],
   })
 })
@@ -1121,7 +1799,7 @@ it('edits limits, the private field switch and defaults while preserving technic
         code: { ...authored.fields.code, settings: { ...authored.fields.code.settings, ...technical } },
       } } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
@@ -1138,8 +1816,7 @@ it('edits limits, the private field switch and defaults while preserving technic
   await user.click(protection)
   expect(protection).toBeChecked()
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings).toEqual({
     ...authored.fields.code.settings, maxLength: 36, defaultValue: 'Initial', protected: true, ...technical,
   })
@@ -1169,7 +1846,7 @@ it('edits stored currency and collection defaults through the same administrativ
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: authored.settings, fields } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [item] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Price/ }))
@@ -1184,8 +1861,7 @@ it('edits stored currency and collection defaults through the same administrativ
   expect(recipient.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
   fireEvent.change(recipient, { target: { value: 'new@example.org' } })
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
+  await autosaved(calls)
   const draft = JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields
   expect(draft.amount.settings.defaultValue).toEqual({ value: '12.70', currency: 'EUR' })
   expect(draft.recipients.settings.defaultValue).toEqual(['a@example.org', 'new@example.org'])
@@ -1247,22 +1923,26 @@ it('edits the system priority list without changing its identity, default or hid
 it('saves system tag choices in the catalog dialog, confirms removal and keeps descriptions', async () => {
   const first = { key: 'tag_first', label: 'First', active: true, color: '#808080', description: 'First in line' }
   const second = { key: 'tag_second', label: 'Second', active: true, color: '#64748b' }
+  const thirdKey = 'fcde654b'
+  const fourthKey = 'a4523f65'
   const { calls, published } = mount((url, init) => {
     if (url === path) return Response.json(metadata)
     if (init.method === 'GET') return Response.json({ version: 4, items: [first, second] })
     const body = JSON.parse(String(init.body))
-    return Response.json({ version: 5, items: [body.items[0], { ...body.items[1], key: 'tag_third' }] })
+    return Response.json({ version: body.version + 1,
+      items: [body.items[0], { ...body.items[1], key: thirdKey }, { ...body.items[2], key: fourthKey }] })
   }, 'catalogs')
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*First, Second.*All objects/ }))
   expect(await screen.findByRole('dialog', { name: 'Tags' })).toBeVisible()
-  expect(screen.getByDisplayValue('tag_first')).toHaveAttribute('readonly')
+  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
+  expect(screen.queryByDisplayValue(first.key)).toBeNull()
   const original = screen.getByDisplayValue('First')
   fireEvent.change(original, { target: { value: ' second ' } })
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   fireEvent.change(original, { target: { value: ' Priority ' } })
   fireEvent.click(screen.getAllByRole('button', { name: 'Choose color' })[0])
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
-  await click('Remove option · tag_second')
+  await click('Remove option · Second')
   expect(await screen.findByRole('dialog', { name: /Remove .*Second/ })).toHaveTextContent('All objects')
   await click('Remove')
   const entry = optionEntry('Value')
@@ -1274,22 +1954,34 @@ it('saves system tag choices in the catalog dialog, confirms removal and keeps d
     expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
   }
   fireEvent.change(entry, { target: { value: 'Третий' } })
-  expect(optionEntry('Option key')).toHaveValue('')
   expect(add).toBeEnabled()
   fireEvent.click(add)
   expect(optionEntry('Value')).toHaveValue('')
-  expect(optionEntry('Option key')).toHaveValue('')
+  expect(optionEntry('Value')).toHaveFocus()
+  fireEvent.change(optionEntry('Value'), { target: { value: 'Fourth draft' } })
+  fireEvent.keyDown(optionEntry('Value'), { key: 'Enter' })
+  fireEvent.change(screen.getByDisplayValue('Fourth draft'), { target: { value: 'Fourth' } })
   await click('Save list')
-  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий/ }))
-  expect(await screen.findByDisplayValue('tag_third')).toBeVisible()
+  fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority, Третий, Fourth/ }))
+  expect(await screen.findByDisplayValue('Третий')).toBeVisible()
+  expect(screen.queryByDisplayValue(thirdKey)).toBeNull()
   const updates = calls.mock.calls.filter(([, init]) => init.method !== 'GET')
   expect(updates).toHaveLength(1)
   const [url, put] = updates[0]
   expect(url).toBe(tagsPath)
   expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'session' })
   expect(JSON.parse(String(put.body))).toEqual({ version: 4, items: [
-    { ...first, labels: { en: 'Priority' }, color: 'rose' },
+    { ...first, label: 'Priority', labels: { en: 'Priority' }, color: 'rose' },
     { key: '', label: 'Третий', labels: { en: 'Третий' }, active: true, color: 'neutral' },
+    { key: '', label: 'Fourth', labels: { en: 'Fourth' }, active: true, color: 'neutral' },
+  ] })
+  fireEvent.change(screen.getByDisplayValue('Fourth'), { target: { value: 'Fourth updated' } })
+  await click('Save list')
+  expect(await screen.findByRole('row', { name: /Tags.*Fourth updated/ })).toBeVisible()
+  const puts = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(puts).toHaveLength(2)
+  expect(JSON.parse(String(puts[1][1].body))).toMatchObject({ version: 5, items: [
+    { key: first.key }, { key: thirdKey }, { key: fourthKey, label: 'Fourth updated', labels: { en: 'Fourth updated' } },
   ] })
   expect(published).not.toHaveBeenCalled()
 })
@@ -1315,12 +2007,13 @@ it('keeps unsaved system tags after a version conflict and discards them only on
 })
 
 it('shows system tags read-only to a delegated metadata manager', async () => {
-  const tag = { key: 'tag_1', label: 'Priority', active: true, color: '#64748b' }
+  const tag = { key: 'a4d278e5', label: 'Priority', labels: { ru: 'Приоритет' }, active: true, color: '#64748b' }
   const { calls } = mount(url => Response.json(url === path ? metadata : { version: 1, items: [tag] }),
     'catalogs', { admin: false, canManage: true })
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority/ }))
   expect(await screen.findByDisplayValue('Priority')).toHaveAttribute('readonly')
-  expect(screen.getByDisplayValue('tag_1')).toHaveAttribute('readonly')
+  expect(screen.queryByDisplayValue(tag.key)).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add option' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, tagsPath])
@@ -1431,6 +2124,9 @@ it('preserves the list draft on a concurrent update until the user confirms disc
   expect(await screen.findByRole('alert')).toHaveTextContent('The data has changed')
   expect(screen.getByDisplayValue('Priority')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Save list' })).toBeDisabled()
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss message' }))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByDisplayValue('Priority')).toBeVisible()
   await click('Close')
   fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }))
   expect(await screen.findByRole('button', { name: 'Create list' })).toBeEnabled()
@@ -1461,7 +2157,7 @@ it('changes a validation message without losing the condition or another field r
       name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Customer' },
         attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
     } })
-    return Response.json({ revision, candidate, objects: [object] })
+    return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
@@ -1471,10 +2167,9 @@ it('changes a validation message without losing the condition or another field r
   expect(screen.getByRole('dialog')).not.toHaveTextContent('"op"')
   await input('Validation message', 'Set a name before continuing')
   await click('Apply changes')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  const review = calls.mock.calls.find(([url]) => url.endsWith('/preview'))
-  expect(JSON.parse(String(review?.[1].body)).objects.Order.fields.code.settings.rules).toEqual({
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.code.settings.rules).toEqual({
     ...rules, validation: { ...rules.validation, message: 'Set a name before continuing' },
   })
 })
@@ -1494,16 +2189,15 @@ it('publishes a locale-specific object and field caption without replacing the o
         ...authored, settings: { ...authored.settings, translations },
       } }, records: [],
     })
-    return Response.json({ revision, candidate, objects: [object] })
+    return Response.json({ revision: candidate })
   }, 'localization')
   fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
   await input('Singular translation', 'Order')
   await input('Plural translation', 'Customer orders')
   await input('Code · code', 'Order code')
-  await click('Preview')
-  await screen.findByRole('button', { name: 'Publish' })
-  const review = calls.mock.calls.find(([url]) => url.endsWith('/preview'))
-  expect(JSON.parse(String(review?.[1].body)).objects.Order.settings.translations).toEqual({
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.settings.translations).toEqual({
     ...translations, en: { label: 'Order', pluralLabel: 'Customer orders', fields: { code: 'Order code' } },
   })
 })
@@ -1546,13 +2240,13 @@ it('preserves long decimal bounds while editing another field and stops before r
 
 it('keeps unsaved object edits while switching its tabs and confirms before leaving the draft', async () => {
   const { calls } = manage()
-  await input('Description', 'Draft')
+  await input('Object description', 'Draft')
   fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }))
-  expect(await screen.findByRole('textbox', { name: 'Description' })).toHaveValue('Draft')
+  expect(await screen.findByRole('textbox', { name: 'Object description' })).toHaveValue('Draft')
   fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
   await click('Cancel')
-  expect(await screen.findByRole('textbox', { name: 'Description' })).toHaveValue('Draft')
+  expect(await screen.findByRole('textbox', { name: 'Object description' })).toHaveValue('Draft')
   expect(calls.mock.calls.some(([url]) => url.includes('/acl/'))).toBe(false)
   await click('Object manager')
   await click('Discard changes')
@@ -1575,8 +2269,20 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
     field: { key: 'total', open: true }, fieldTypes: [], drafts: [] }
   expect(calculationPaths(metadata, '').paths).toEqual(['lines', 'tags'])
   const targets = calculationPaths(metadata, 'lines')
+  expect(targets.member).toEqual({ object: 'Line', maxHops: 1 })
+  expect(calculationPaths(metadata, 'lines.order.name').member).toEqual({ object: 'Line', maxHops: 1 })
+  expect(calculationPaths(metadata, 'tags').member).toBeUndefined()
+  expect(calculationPaths({ ...metadata, object: 'Line' }, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 0 })
   expect(targets.paths).toEqual(['lines.price', 'lines.day', 'lines.note'])
   expect(targets.through).toEqual(['lines', 'lines.order'])
+  expect([...targets.branches]).toEqual([
+    ['lines', ['lines', 'lines.price', 'lines.day', 'lines.note']],
+    ['lines.order', ['lines.order.name']], ['$here', ['tags']],
+  ])
+  const linked = calculationPaths({ ...metadata, object: 'Line' }, '')
+  expect(linked.branches.has('order')).toBe(true) // Order has a local tags collection.
+  expect(linked.branches.get('order')).toEqual(['order.tags'])
+  expect(linked.branches.get('order.lines')).toContain('order.lines.price')
   expect(calculationPaths(metadata, 'lines.order').paths).toEqual(['lines.order.name'])
   expect(aggregateChoices(targets.kinds.get('lines.day'))).toEqual(['min', 'max', 'count', 'count_distinct'])
   expect(aggregateChoices(targets.kinds.get('lines.note'))).toEqual(['count', 'count_distinct'])
@@ -1591,11 +2297,142 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
   ])
 })
 
+it('offers only published calculation inputs through a relation to a closed object', () => {
+  const artist = { ...entry, key: 'Artist', fields: [{ key: 'assignee', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/relation', editable: true, value: { targets: ['User'] } },
+  ] }] }
+  const user = { ...entry, key: 'User', open: false, fields: [
+    { key: 'name', open: false, calculationKind: 'text' },
+    { key: 'userType', open: false },
+  ] }
+  const metadata = { type: 'lookup', object: 'Artist', objects: [artist, user], local: [],
+    field: { key: 'responsibleName', open: true }, fieldTypes: [] }
+  const lookup = calculationPaths(metadata, 'assignee.name')
+  expect(lookup.branches.get('assignee')).toEqual(['assignee.name'])
+  expect(lookup.kinds.get('assignee.name')).toBe('text')
+  expect(calculationPaths({ ...metadata, type: 'rollup' }, '').branches.size).toBe(0)
+  expect(calculationPaths({ ...metadata, type: 'expression' }, '').fields).toMatchObject([
+    { kind: 'group', key: 'assignee.', items: [{ key: 'assignee.name' }] },
+  ])
+})
+
+it('reopens a lookup by caption and keeps the selected capture mode while changing the field', async () => {
+  const calculation = { path: 'company.external', mode: 'copy_once' }
+  const lookup = { type: 'lookup', settings: { label: 'Company code', calculation, materialized: true } }
+  const relation = { targets: ['Company'] }
+  const company = { key: 'company', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/settings/label', editable: true, value: 'Customer' },
+    { path: '/relation', editable: true, value: relation },
+  ] }
+  const result = { key: 'code', open: true, properties: [
+    { path: '/type', editable: false, value: lookup.type },
+    { path: '/settings/label', editable: true, value: lookup.settings.label },
+    { path: '/settings/calculation', editable: true },
+  ] }
+  const text = (key: string, value: string) => ({ key, open: true, properties: [
+    { path: '/type', editable: false, value: 'short_text' }, { path: '/settings/label', editable: true, value },
+  ], attributes: [{ key, role: 'value', kind: 'text', storage: 'column', open: true }] })
+  const { calls } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [
+      { ...custom, fields: [result, company] },
+      { ...entry, key: 'Company', fields: [text('external', 'External code'), text('office', 'Branch code')] },
+    ] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: {
+        fields: { code: lookup, company: { type: 'relation' } }, relations: { company: relation },
+      } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Company code/ }))
+  expect(screen.getByRole('combobox', { name: 'Target relation' })).toHaveTextContent('Customer')
+  expect(screen.getByRole('combobox', { name: 'Object field' })).toHaveTextContent('External code')
+  expect(screen.getByRole('combobox', { name: 'Lookup mode' })).toHaveTextContent('Copy once')
+  expect(screen.queryByRole('combobox', { name: 'Aggregation' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Filter records for aggregation' })).toBeNull()
+  await selectRelation('Object field', 'Branch code')
+  await click('Apply changes')
+  await waitFor(() => expect(calls.mock.calls.some(([url, init]) => url === path && init.method === 'POST')).toBe(true))
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.code.settings.calculation)
+    .toEqual({ path: 'company.office', mode: 'copy_once' })
+})
+
+it('edits the rollup member condition with the target schema and keeps it with the aggregation', async () => {
+  const total = { key: 'total', open: true, properties: [
+    { path: '/type', editable: false, value: 'rollup' },
+    { path: '/settings/label', editable: true, value: 'Line count' },
+    { path: '/settings/calculation', editable: true, declaration: { shape: { properties: {
+      path: {}, aggregate: {}, filter: { kind: 'document' },
+    } } } },
+  ] }
+  const lines = { key: 'lines', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation_many' },
+    { path: '/settings/label', editable: true, value: 'Order lines' },
+    { path: '/relation', editable: true, value: { targets: ['Line'] } },
+  ] }
+  const calculation = { path: 'lines', aggregate: 'count' }
+  const price = { key: 'price', open: true, properties: [
+    { path: '/type', editable: false, value: 'currency' },
+    { path: '/settings/label', editable: true, value: 'Unit price' },
+  ], attributes: [
+    { key: 'priceValue', role: 'value', kind: 'decimal', storage: 'column', open: true },
+    { key: 'priceCurrency', role: 'currency', kind: 'text', storage: 'column', open: true },
+  ] }
+  const { calls } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata,
+      objects: [{ ...custom, fields: [total, lines] }, { ...entry, key: 'Line', fields: [price] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: {
+        fields: { total: { type: 'rollup', settings: { label: 'Line count', calculation } }, lines: { type: 'relation_many' } },
+        relations: { lines: { targets: ['Line'] } },
+      } }, records: [],
+    })
+    if (url.endsWith('records/Line/schema')) return Response.json({ object: 'Line', revision, maxHops: 2, fields: {
+      paid: { type: 'date', create: true, update: true, multiple: false, settings: { label: 'Payment date' },
+        attributes: [{ key: 'paid', role: 'value', kind: 'date', sortable: true, operators: ['isNull'] }] },
+    } })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Line count/ }))
+  expect(screen.queryByRole('textbox', { name: 'Calculation path' })).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Target relation' })).toHaveTextContent('Order lines')
+  expect(screen.getByRole('combobox', { name: 'Object field' })).toHaveTextContent(/^$/)
+  await selectRelation('Object field', 'Unit price')
+  await selectRelation('Aggregation', 'Sum')
+  await selectRelation('Object field', 'Unit price · Currency')
+  expect(screen.getByRole('combobox', { name: 'Aggregation' })).toHaveTextContent('Count')
+  await selectRelation('Object field', 'Unit price')
+  await selectRelation('Aggregation', 'Sum')
+  const name = 'Filter records for aggregation'
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled())
+  await click(name)
+  await click('Apply')
+  expect(await screen.findByText('Payment date · Empty')).toBeVisible()
+  await click(name)
+  await click('Clear')
+  expect(screen.queryByText('Payment date · Empty')).toBeNull()
+  await click(name)
+  await click('Apply')
+  await click('Apply changes')
+  await waitFor(() => expect(calls.mock.calls.some(([url, init]) => url === path && init.method === 'POST')).toBe(true))
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.total.settings.calculation)
+    .toEqual({ path: 'lines.priceValue', aggregate: 'sum', filter: { field: 'paid', op: 'isNull' } })
+})
+
 it('allows a new rollup to use a not-yet-published collection in the same object draft', () => {
   const initial = { type: 'rollup', object: 'Order', objects: [], local: ['name'],
     field: { key: 'total', open: true }, fieldTypes: [],
-    drafts: [{ ...newField(), type: 'relation_many', key: 'lines', target: 'Line' }] }
+    drafts: [{ ...newField(), type: 'relation_many', key: 'lines', target: 'Line' },
+      { ...newField(), type: 'checklist', key: 'preparation' }] }
   expect(calculationPaths(initial, '').paths).toEqual(['lines'])
+  expect(calculationPaths(initial, 'lines').member).toEqual({ object: 'Line', maxHops: 1 })
+  expect(calculationPaths({ ...initial, type: 'expression' }, '').paths).not.toContain('preparation')
 })
 
 it('shows only manager values to a metadata reader and never requests the administrative source or ACL', async () => {
@@ -1606,7 +2443,7 @@ it('shows only manager values to a metadata reader and never requests the admini
   const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), undefined, { admin: false, canManage: false })
   fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
   expect(screen.queryByRole('tab', { name: 'Permissions' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await openFields()
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
   expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
@@ -1628,7 +2465,7 @@ it('shows translations in the separate localization directory without administra
   const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), 'localization', { admin: false, canManage: false })
   fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
   expect(await screen.findByText('Заказ')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 it('opens a list read-only without any object definition or update grant', async () => {
@@ -1657,18 +2494,21 @@ it('shows published pipeline transitions using the shared catalog without reques
   ] }] }
   const { calls } = mount(() => Response.json({ ...metadata, objects: [item], optionCatalogs }),
     'Order', { admin: false, canManage: true })
-  const tab = await screen.findByRole('tab', { name: 'Pipeline' })
+  const tab = await screen.findByRole('tab', { name: 'Pipelines' })
   expect(screen.queryByRole('tab', { name: 'Shared lists' })).toBeNull()
   fireEvent.click(tab)
+  expect(screen.queryByRole('button', { name: 'Add pipeline' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Rename pipeline/ })).toBeNull()
+  fireEvent.click(await screen.findByRole('row', { name: /Main pipeline.*main/ }))
   expect(await screen.findByRole('row', { name: /In progress.*Completed.*code/ })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
 it.each(['new', 'transfer'])('rejects direct read-only entry to %s even with an empty catalog', async object => {
   const { calls } = mount(() => Response.json(metadata), object, { admin: false, canManage: false })
   await screen.findByRole('alert')
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
@@ -1680,23 +2520,53 @@ it.each([{ admin: false, canManage: true }, { admin: true, canManage: false }])(
     expect(calls).toHaveBeenCalledTimes(1)
   })
 
-it('allows a delegated manager to preview and publish a new object without fetching an existing document', async () => {
+it('allows a delegated manager to save a new object without fetching an existing document', async () => {
   const { calls, published } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [custom] })
-    if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [{ ...custom, key: 'Client' }] })
     return Response.json({ revision: candidate })
   }, undefined, { admin: false, canManage: true })
   expect(await screen.findByRole('button', { name: 'New object' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Transfer configuration' })).toBeNull()
   fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
   expect(screen.queryByRole('tab', { name: 'Permissions' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await click('Object manager')
   await click('New object')
   await input('Object key', 'Client')
   await input('Singular name', 'Client')
-  await click('Preview')
-  await click('Publish')
+  await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
   await waitFor(() => expect(published).toHaveBeenCalledWith('Client'))
-  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path + '/preview', path])
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path])
+})
+
+it('creates a currency field with an initially empty unit and keeps the selected currency in its default', async () => {
+  const descriptor = { key: 'currency', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true }],
+    composition: { component: 'currency', attributes: [
+      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
+      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
+    ] } }
+  const { calls } = mount((_, init) => init.method === 'GET'
+    ? Response.json({ ...metadata, fieldTypes: [...metadata.fieldTypes, descriptor] })
+    : Response.json({ revision: candidate }), 'new', {}, 'ru')
+  await input('Ключ объекта', 'Order')
+  await input('Название в единственном числе', 'Заказ')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Поля' }))
+  await click('Добавить поле')
+  await userEvent.click(screen.getByRole('combobox', { name: 'Тип поля' }))
+  await userEvent.click(await screen.findByRole('option', { name: /^Валюта/ }))
+  const unit = screen.getByRole('combobox', { name: 'Валюта' })
+  expect(unit).toHaveTextContent(/^$/)
+  await input('Ключ поля', 'amount')
+  await input('Название поля', 'Сумма')
+  await userEvent.click(unit)
+  await userEvent.click(await screen.findByRole('option', { name: /EUR/ }))
+  await input('Значение по умолчанию', '12,70')
+  await click('Предпросмотр поля')
+  expect(screen.getByRole('textbox', { name: 'Сумма' })).toHaveValue('12.70')
+  await click('Применить изменения')
+  await click('Сохранить')
+  const body = JSON.parse(String(calls.mock.calls.at(-1)?.[1].body))
+  expect(body.objects.Order.fields.amount).toEqual({ type: 'currency',
+    settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
 })

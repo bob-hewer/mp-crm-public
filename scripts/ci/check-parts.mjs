@@ -13,6 +13,11 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { root } from './check-environment.mjs';
 
 const postgresShards = 4;
+export const hostedBrowserShards = 6;
+const browserParts = Array.from(
+  { length: hostedBrowserShards },
+  (_, index) => `browser-${index + 1}`,
+);
 export function goGroups() {
   const groups = new Map([
     ['go-core', ['core']],
@@ -58,15 +63,21 @@ function distributeWeighted(files, weights, count) {
   return buckets.map((bucket) => bucket.files);
 }
 
-export function distributeBrowser(files, weights = browserWeights, count = 4) {
+export function distributeBrowser(
+  files,
+  weights = browserWeights,
+  count = hostedBrowserShards,
+) {
   return distributeWeighted(files, weights, count);
 }
 
 function browserAssignments({ plan, browserShards = 1 }) {
   if (!plan.operations.includes('browser-fixtures')) return [];
 
-  if (![1, 4].includes(browserShards))
-    throw new Error('Expected one local or four hosted browser shards');
+  if (![1, hostedBrowserShards].includes(browserShards))
+    throw new Error(
+      `Expected one local or ${hostedBrowserShards} hosted browser shards`,
+    );
 
   const files = plan.browser?.['browser-fixtures'];
   if (
@@ -78,7 +89,7 @@ function browserAssignments({ plan, browserShards = 1 }) {
 
   return distributeBrowser(files, browserWeights, browserShards).map(
     (files, index) => ({
-      part: browserShards === 1 ? 'browser' : `browser-${index + 1}`,
+      part: browserShards === 1 ? 'browser' : browserParts[index],
       files,
     }),
   );
@@ -93,7 +104,7 @@ export function browserShardFiles(bundle, part) {
 }
 
 export function isBrowserPart(part) {
-  return part === 'browser' || /^browser-[1-4]$/.test(part);
+  return part === 'browser' || browserParts.includes(part);
 }
 
 export function partsFor(bundle) {

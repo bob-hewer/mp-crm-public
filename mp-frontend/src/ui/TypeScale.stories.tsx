@@ -47,7 +47,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
             {t(copyState === 'copied' ? 'copied' : 'copy')}
           </button>
           <button
-            className="cursor-pointer text-sm font-medium text-accent hover:underline"
+            className="cursor-pointer text-sm font-medium crm-link"
             onClick={reset}
           >
             {t('reset')}
@@ -105,7 +105,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
                         className={`min-w-0 scroll-mt-80 sm:scroll-mt-48 rounded-sm ${selected ? 'bg-accent/10 ring-4 ring-accent/10' : ''}`}>
                         <div className="mb-1 flex flex-wrap items-baseline gap-x-3 text-xs font-medium text-muted">
                           {editable ? (
-                            <button className="cursor-pointer text-accent hover:underline"
+                            <button className="cursor-pointer crm-link"
                               aria-pressed={selected} onClick={() => chooseRole(role)}>
                               {label(role)}
                             </button>

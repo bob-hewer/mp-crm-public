@@ -4,6 +4,7 @@ import { InputControl, type InputControlProps } from './ActionControls'
 import { CalendarControl } from './CalendarControl'
 import { calendarFormats, temporalIssue } from './calendar-values'
 import { ComboboxControl } from './ChoiceControls'
+import { ChecklistControl } from './ChecklistControl'
 import { CollectionControl } from './CollectionControl'
 import { Contact } from './Contact'
 import { displayContact, displayPhone, displayUrl, emptyContact, type ContactValue } from './contact-value'
@@ -11,7 +12,7 @@ import { MultiChoiceControl } from './MultiChoiceControl'
 import { CurrencyControl } from './CurrencyControl'
 import { UrlControl } from './UrlControl'
 import { PhoneControl } from './PhoneControl'
-import { CopyFieldValue } from './FieldActions'
+import { useInlineCopy } from './FieldActions'
 import { Tag } from './Tag'
 import type { FieldControl } from './CrmField'
 import { SwitchControl, TextareaControl } from './ValueControls'
@@ -28,7 +29,7 @@ export const sections = {
   calendarTools: ['time', 'dateRange', 'datetimeRange'],
   contacts: ['phone', 'email', 'url', 'contact'],
   links: ['enum', 'multi_enum'],
-  collections: ['string_array', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
+  collections: ['string_array', 'checklist', 'multi_phone', 'multi_email', 'multi_url', 'multi_contact', 'attachments'],
 } as const
 
 export function staticValues(t: FieldLabels, locale: 'ru' | 'en') {
@@ -58,15 +59,16 @@ type Binding<T> = { value: T; onValueChange: (value: T) => void }
 
 function Draft<T>({ initial, display, inlineCopy, prepare, children }: {
   prepare?: (input: T) => PreparedDraft<T>
-  inlineCopy?: boolean
+  inlineCopy?: boolean | 'reserve'
   initial: T
   display: (value: T) => string
   children: (binding: Binding<T>, endContent?: ReactNode) => ReactNode
 }) {
   const [value, onValueChange] = useFieldDraft<T>(initial, undefined, undefined, prepare)
   const text = display(value)
-  const copy = useFieldContent({ filled: !!text, copyText: inlineCopy ? undefined : text })
-  return children({ value, onValueChange }, inlineCopy && copy && text ? <CopyFieldValue value={text} labels={copy} /> : undefined)
+  useFieldContent({ filled: !!text, copyText: inlineCopy ? undefined : text })
+  const copy = useInlineCopy(inlineCopy ? text : undefined, inlineCopy === 'reserve')
+  return children({ value, onValueChange }, copy)
 }
 
 function clearText(label: string | undefined, change: (value: string) => void) {
@@ -79,9 +81,9 @@ function SampleInput({ initial, clearLabel, prepare, ...control }: InputControlP
   prepare?: (input: string) => PreparedDraft<string>
 }) {
   const [value, onValueChange] = useFieldDraft(initial, undefined, undefined, prepare)
-  const copy = useFieldContent({ filled: !!value })
+  useFieldContent({ filled: !!value })
   return <InputControl {...control} value={value} onValueChange={onValueChange} clear={clearText(clearLabel, onValueChange)}
-    endContent={copy && value ? <CopyFieldValue value={value} labels={copy} /> : undefined} />
+    endContent={useInlineCopy(value)} />
 }
 
 const diagnostics = { en: feedbackLabels('en'), ru: feedbackLabels('ru') }
@@ -96,6 +98,7 @@ const statuses = ['draft', 'progress', 'complete'] as const
 const genres = ['rock', 'folk', 'jazz', 'soul'] as const
 
 function ChoiceSample({ t, multiple, ...control }: Sample & { multiple: boolean }) {
+  const editing = useFieldSession()?.editing
   const [added, setAdded] = useState<Record<string, string>>({})
   const initial = multiple ? genres : statuses
   const itemLabels = { ...Object.fromEntries(initial.map(key => [key, t(key)])), ...added }
@@ -108,11 +111,11 @@ function ChoiceSample({ t, multiple, ...control }: Sample & { multiple: boolean 
       select(key)
     },
   })
-  return multiple ? <Draft<string[]> initial={genres.slice(0, 2)} display={values => values.map(display).join(', ')}>
-    {draft => <MultiChoiceControl {...choice} {...draft} removeLabel={t('remove')} itemLabels={itemLabels}
+  return multiple ? <Draft<string[]> inlineCopy="reserve" initial={genres.slice(0, 2)} display={values => values.map(display).join(', ')}>
+    {(draft, endContent) => <MultiChoiceControl endContent={endContent} {...choice} {...draft} removeLabel={t('remove')} itemLabels={itemLabels}
       create={create(key => draft.onValueChange([...draft.value, key]))} />}
-  </Draft> : <Draft<string | null> initial="progress" display={value => value ? display(value) : ''}>
-    {draft => <ComboboxControl {...choice} {...draft} itemToStringLabel={display} create={create(draft.onValueChange)}
+  </Draft> : <Draft<string | null> inlineCopy initial="progress" display={value => value ? display(value) : ''}>
+    {(draft, endContent) => <ComboboxControl endContent={endContent} clearLabel={editing ? t('clear') : undefined} {...choice} {...draft} itemToStringLabel={display} create={create(draft.onValueChange)}
       renderItem={key => <Tag label={display(key)} shape="badge" appearance={{ dark: control.appearance.dark, border: { line: 'solid' } }} />} />}
   </Draft>
 }
@@ -209,6 +212,12 @@ export function FieldSample({ fieldType, attachment = { multiple: true }, ...pro
     )
     case 'enum':
     case 'multi_enum': return <ChoiceSample {...control} t={t} multiple={fieldType === 'multi_enum'} />
+    case 'checklist': return (
+      <ChecklistControl {...control} clearLabel={clearLabel} addLabel={t('add')} removeLabel={t('remove')}
+        placeholder={t('addChecklistItem')} initial={[
+          { text: t('notesMix'), checked: true }, { text: t('notesDelivery'), checked: false },
+        ]} />
+    )
     case 'multi_contact': return (
       <CollectionControl {...entry} addLabel={t('add')} removeLabel={t('remove')} placeholder={t('addContactHint')}
         initial={[contact]} blank={emptyContact} display={displayContact} prepareItem={prepareContact} filled={row => !!row.value.trim()}>

@@ -240,7 +240,7 @@ func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in
 		// Check changes from either direction. A replacement can discard
 		// previous members as well as add or retain explicitly named ones.
 		binding, _ := t.cat.RelationBinding(ref.Object, key)
-		if binding.Reversed || ref.Object == "Group" && binding.InverseField != "" && binding.OwnerCardinality == "many" {
+		if ep.symmetricTaskLink() || binding.Reversed || ref.Object == "Group" && binding.InverseField != "" && binding.OwnerCardinality == "many" {
 			affected := map[records.Ref]bool{}
 			if !rec.IsDraft() {
 				stored, err := t.members(ref, key)

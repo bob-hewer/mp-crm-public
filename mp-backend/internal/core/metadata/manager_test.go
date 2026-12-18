@@ -99,9 +99,33 @@ func TestUseIntersectsObjectTypeFieldAndAttributeRole(t *testing.T) {
 	if !c.FieldAccess("Note", "owner").Open {
 		t.Fatal("usage restrictions closed field settings")
 	}
-	*d.Protection["field-types/relation"].Attributes["id"].Use = UseAccess{true, true, true}
+	*d.Protection["field-types/relation"].Attributes["id"].Use = UseAccess{Visible: true, Filterable: true, Calculable: true}
 	if c.AttributeUse("Note", "ownerId") != (UseAccess{}) {
 		t.Fatal("mutable snapshot changed attribute use")
+	}
+}
+
+func TestComponentRestrictionSurvivesWiderFieldAndAttributePolicy(t *testing.T) {
+	catalog, err := Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := catalog.Definitions()
+	fields := d.Protection["objects/Task"].Fields
+	f := fields["duration"]
+	full := UseAccess{Visible: true, Filterable: true, Calculable: true}
+	f.Use = &full
+	f.Attributes = map[string]AttributeProtection{"value": {Use: &full}}
+	fields["duration"] = f
+	d.Protection["field-types/integer"].Use.ComponentOnly = true
+	catalog, err = Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := full
+	want.ComponentOnly = true
+	if catalog.FieldUse("Task", "duration") != want || catalog.AttributeUse("Task", "duration") != want {
+		t.Fatal("field or attribute policy relaxed the type restriction")
 	}
 }
 

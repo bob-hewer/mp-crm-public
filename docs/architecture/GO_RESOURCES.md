@@ -31,7 +31,7 @@ Two overlapping recording sessions for the same user conflict even if they selec
 
 ### Planning views
 
-The task menu creates a category directly. Select people, places or equipment and set an optional per-resource maximum. New resource drafts opened from the category use its identity and type. Editing the category or moving a member rechecks existing limits and bookings in the same transaction. Lowering a maximum below an explicit member limit or the current load fails.
+In Tasks, readers of resource categories and resources see the **Resources** section. Its plus action creates a category when the reader has creation rights on `ResourceSection`. Select people, places or equipment and set an optional per-resource maximum. New resource drafts opened from the category use its identity and type. Editing the category or moving a member rechecks existing limits and bookings in the same transaction. Lowering a maximum below an explicit member limit or the current load fails.
 
 A category opens a list. The timeline and calendar share its page of up to 50 resources. This keeps the per-role membership predicates within the query budget. For ongoing work, both views show visible requested tasks with a start and end. Unscheduled work remains in the task list and still counts toward WIP when in progress. For scheduled resources the views show reservations.
 
@@ -100,6 +100,8 @@ The [task card](../../mp-frontend/src/workspace/TaskResources.tsx) offers a new 
 Opening a new reservation preselects accessible requested resources except roles in visible ongoing-work categories. The dialog keeps the task fixed, checks availability and submits the user's chosen allocations using the task version captured at opening. Editing or releasing an existing booking uses its saved allocations and versions. The task card refreshes the visible booking and occupancy windows after a successful command.
 
 Include `taskId` and the current `taskVersion` to schedule an existing [task](GO_TASKS.md). A task may have one active booking. Its link remains fixed during edits. The command sets task start, end and whole-second duration. Optional `taskStatus` can set `open` or `in_progress`. A `performerId` identifies an allocated person resource covering the full interval. Omitting a previously selected performer on change clears the corresponding assignment.
+
+The [list resource settings](../../mp-frontend/src/workspace/TaskListMenu.tsx) can open the linked board for editing when its identity is visible and the user has update rights on `TaskBoard`. Changes to required resources and board limits apply to all tasks on that board.
 
 Every resource in `TaskBoard.resources` is required for the full task interval. Use an unscheduled task in the backlog, then create its booking with all required resources. A conflicting direct change to a task schedule, board, performer identity or working hours fails atomically. Use the change command to reschedule. Release removes the schedule of an active task. A closed task retains its historical dates and cannot be rescheduled through this command.
 

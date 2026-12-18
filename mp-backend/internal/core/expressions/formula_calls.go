@@ -106,10 +106,12 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		if f.Name == "ABS" {
 			result.Data = n.number.Abs()
 		} else {
-			var places int
+			var places int64
 			if len(args) == 2 {
-				// ValidateCall already required a bounded integer literal.
-				places, _ = strconv.Atoi(f.Args[1].Number)
+				places, err = strconv.ParseInt(f.Args[1].Number, 10, 32)
+				if err != nil {
+					return Value{}, records.ErrInvalid
+				}
 			}
 			result.Data = n.number.Round(int32(places))
 		}

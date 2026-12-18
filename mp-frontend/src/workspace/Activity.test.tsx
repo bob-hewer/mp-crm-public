@@ -1,12 +1,13 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { Editor } from '@tiptap/react'
 import userEvent from '@testing-library/user-event'
 import { createRef, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Activity } from './Activity'
+import { Activity, useActivityCounts } from './Activity'
+import { useCardRelations } from './useCardRelations'
 import { Presence } from './Presence'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -174,6 +175,71 @@ it('counts UTF-8 bytes and requires a successful reload after a conflicting comm
   expect(new Set(attempts).size).toBe(2)
 })
 
+it('refreshes service counts on a new record version and never carries a count into another record or draft', async () => {
+  const client = new QueryClient()
+  const draft: { record: string; version?: number } = { record: id }
+  let originals = 9
+  const calls = vi.fn(async (url: string) => {
+    if (url.includes(parent)) return new Response(null, { status: 403 })
+    if (url.endsWith('tasks/query')) return Response.json({ items: [], total: 0 })
+    if (url.endsWith('history')) return Response.json({ items: [] })
+    return Response.json({ items: [], maxDepth: 3, total: originals })
+  })
+  vi.stubGlobal('fetch', calls)
+  const { result, rerender } = renderHook(({ record, version }: typeof draft) => {
+    const row = { id: record, version: version ?? 0, values: {} }
+    useCardRelations(schema, { status: 'ready', rows: version ? [row] : [] })
+    return useActivityCounts({ ...props, row, version, tasksEnabled: record === id, historyEnabled: record === id })
+  }, { initialProps: draft, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  expect(calls).not.toHaveBeenCalled()
+  rerender({ record: id, version: 1 })
+  await waitFor(() => expect(result.current).toMatchObject({ files: 9, tasks: 0, history: 0 }))
+  expect(calls).toHaveBeenCalledTimes(3)
+  originals = 8
+  rerender({ record: id, version: 2 })
+  await waitFor(() => expect(result.current.files).toBe(8))
+  expect(calls).toHaveBeenCalledTimes(6)
+  rerender({ record: parent, version: 1 })
+  expect(result.current.files).toBeNull()
+  await waitFor(() => expect(result.current.filesDenied).toBe(true))
+  expect(result.current.files).toBeUndefined()
+  expect(calls).toHaveBeenCalledTimes(7)
+})
+
+it('reveals each changed field independently and keeps both description versions intact', async () => {
+  const description = { ...name, type: 'rich_text', settings: { label: 'Description' },
+    attributes: [{ key: 'description', role: 'value', kind: 'json', sortable: false }] }
+  const doc = (text: string) => ({ schemaVersion: 1, doc: {
+    type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  } })
+  const before = 'Before ' + 'a'.repeat(500)
+  const after = 'After ' + 'b'.repeat(500)
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{
+    eventId: 1, at: createdAt, action: 'update',
+    before: { name: 'Monday', description: doc(before) }, after: { name: 'Tuesday', description: doc(after) },
+  }] }))
+  mount(<Activity {...props} schema={{ ...schema, descriptionField: 'description', fields: { name, description } }} widget="history" />)
+  const entry = within(await screen.findByRole('listitem'))
+  expect(entry.getByText('Changed')).toBeVisible()
+  expect(entry.getByRole('time')).toHaveAttribute('datetime', new Date(createdAt).toISOString())
+  const title = entry.getByRole('button', { name: 'Subject', expanded: false })
+  const body = entry.getByRole('button', { name: 'Description', expanded: false })
+  expect(entry.queryByText(/Monday|Before|After/)).toBeNull()
+  body.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(body).toHaveAttribute('aria-expanded', 'true')
+  expect(entry.getByText(before + ' → ' + after)).toBeVisible()
+  expect(entry.queryByText(/Monday/)).toBeNull()
+  await userEvent.click(title)
+  expect(entry.getByText('Monday → Tuesday')).toBeVisible()
+  expect(entry.getByText(before + ' → ' + after)).toBeVisible()
+  body.focus()
+  await userEvent.keyboard(' ')
+  expect(body).toHaveAttribute('aria-expanded', 'false')
+  expect(entry.queryByText(/Before|After/)).toBeNull()
+  expect(entry.getByText('Monday → Tuesday')).toBeVisible()
+})
+
 it('preserves the field filter when paging the projected history', async () => {
   const paths: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
@@ -187,7 +253,9 @@ it('preserves the field filter when paging the projected history', async () => {
     }], nextBefore: 3 })
   })
   mount(<Activity {...props} widget="history" />)
-  expect(await screen.findByRole('listitem')).toHaveTextContent('Subject · Monday → Tuesday')
+  const first = within(await screen.findByRole('listitem'))
+  await userEvent.click(first.getByRole('button', { name: 'Subject', expanded: false }))
+  expect(first.getByText('Monday → Tuesday')).toBeVisible()
   const filter = screen.getByRole('button', { name: 'Filter' })
   expect(filter).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(filter)
@@ -197,8 +265,10 @@ it('preserves the field filter when paging the projected history', async () => {
   expect(filter).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(await screen.findByRole('button', { name: 'More' }))
   await waitFor(() => expect(paths).toContain(root + '/history?field=name&before=3'))
-  expect(await screen.findByText(/Subject · Sunday → Monday/)).toBeVisible()
-  expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
+  const older = within(screen.getAllByRole('listitem')[1])
+  await userEvent.click(older.getByRole('button', { name: 'Subject', expanded: false }))
+  expect(older.getByText('Sunday → Monday')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
   expect(screen.queryByRole('listitem')).toBeNull()
@@ -245,7 +315,7 @@ it('pages a related folder on demand and drops its whole projection on a denied 
   const fields = { artists: { ...name, settings: { label: 'Artists' } }, docs: { ...name, settings: { label: 'Wrong folder' } } }
   mount(<Activity {...props} schema={{ ...schema, fields }} widget="files" />)
   const folder = await screen.findByRole('row', { name: 'Artists' })
-  expect(requests).toEqual([{ offset: 0 }])
+  expect(requests).toEqual([{ offset: 0, includeTotal: true }])
   await userEvent.click(folder)
   await userEvent.click(await screen.findByRole('row', { name: 'Band' }))
   await userEvent.click(await screen.findByRole('row', { name: 'Documents' }))
@@ -253,21 +323,29 @@ it('pages a related folder on demand and drops its whole projection on a denied 
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
   expect(screen.queryByLabelText('Download invoice.csv')).toBeNull()
-  expect(requests).toEqual([{ offset: 0 }, { field: 'artists', offset: 0 }, { path, offset: 0 },
+  expect(requests).toEqual([{ offset: 0, includeTotal: true }, { field: 'artists', offset: 0 }, { path, offset: 0 },
     { path, field: 'docs', offset: 0 }, { path, field: 'docs', offset: 1 }])
 })
 
-it('renders only projected task details, pages in context and opens a task without offering a write', async () => {
+it('rebuilds the visible task tree across pages and opens a leaf without offering a write', async () => {
   const open = vi.fn()
+  const leaf = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const detached = 'ce9100b6-47f4-4d37-b6ee-000000000004'
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/records') return Response.json({ revision: 'r1', items: [] })
     expect(url).toBe('/api/web/tasks/query')
     const body = JSON.parse(String(init.body))
-    expect(body).toMatchObject({ scope: 'context', object: schema.object, id })
-    if (body.offset === 1) return Response.json({ items: [{ id: fileId, version: 1, values: { name: 'Mix' } }] })
+    expect(body).toMatchObject({ scope: 'card', object: schema.object, id })
+    expect(body.includeTotal).toBe(body.offset ? undefined : true)
+    if (body.offset === 2) return Response.json({ items: [
+      { id: fileId, version: 1, values: { name: 'Mix', parentTaskId: parent } },
+      { id: detached, version: 1, values: { name: 'Artwork', parentTaskId: parent, status: 'cancelled' },
+        ruleStates: { parentTask: { visible: false }, status: { visible: false } } },
+    ] })
     return Response.json({ items: [{
       id: parent, version: 1, values: { name: 'Record', status: 'in_progress', deadline: createdAt, assigneeName: 'Hidden' },
       ruleStates: { assignee: { visible: false } },
-    }], nextOffset: 1 })
+    }, { id: leaf, version: 1, values: { name: 'Master', status: 'completed', parentTaskId: fileId } }], nextOffset: 2 })
   })
   mount(<Activity {...props} widget="tasks" onOpen={open} />)
   const list = await screen.findByRole('list', { name: 'Tasks' })
@@ -275,11 +353,63 @@ it('renders only projected task details, pages in context and opens a task witho
   expect(list).toHaveTextContent('2026')
   expect(list).not.toHaveTextContent('Hidden')
   expect(list).not.toHaveTextContent('Unassigned')
-  expect(screen.queryByRole('checkbox')).toBeNull()
+  const [openTask, doneTask] = within(list).getAllByRole('checkbox')
+  expect(openTask).toBeDisabled()
+  expect(openTask).not.toBeChecked()
+  expect(doneTask).toBeDisabled()
+  expect(doneTask).toBeChecked()
+  const levels = () => within(list).getAllByRole('listitem').map(item => item.getAttribute('aria-level'))
+  expect(levels()).toEqual(['1', '1'])
   await userEvent.click(screen.getByRole('button', { name: 'More' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Mix' }))
-  expect(screen.getAllByRole('listitem')).toHaveLength(2)
-  expect(open).toHaveBeenCalledWith('Task', fileId)
+  await userEvent.click(await screen.findByRole('button', { name: 'Collapse subtasks Mix · 1/1' }))
+  expect(levels()).toEqual(['1', '2', '1'])
+  expect(list).not.toHaveTextContent('Master')
+  await userEvent.click(screen.getByRole('button', { name: 'Collapse subtasks Record · 0/1' }))
+  expect(list).toHaveTextContent('Artwork')
+  expect(list).not.toHaveTextContent('Mix')
+  await userEvent.click(screen.getByRole('button', { name: 'Expand subtasks Record · 0/1' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Expand subtasks Mix · 1/1' }))
+  expect(levels()).toEqual(['1', '2', '3', '1'])
+  expect(within(list).getAllByRole('checkbox')).toHaveLength(2)
+  expect(open).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Master' }))
+  expect(open).toHaveBeenCalledWith('Task', leaf)
+})
+
+it.each(['Album', 'Task'])('adds a task in the %s card and refreshes the same list', async object => {
+  const child = object === 'Task'
+  const task = { id: fileId, version: 1, values: { name: 'Follow up' } }
+  const writes: unknown[] = []
+  let saved = false
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('tasks/query')) {
+      expect(JSON.parse(String(init.body))).toMatchObject(child ? { scope: 'subtree', id } : { scope: 'card', object, id })
+      return Response.json({ items: saved ? [task] : [] })
+    }
+    if (url.endsWith('/records')) return Response.json({
+      revision: 'r1', items: [{ object: 'Task', navigation: false, actions: ['read', 'create', 'relate', 'update'] }],
+    })
+    if (url.endsWith('Task/schema')) return Response.json({ ...schema, object: 'Task', fields: { name,
+      parentTask: { ...name, type: 'relation', relation: 'one', targets: ['Task'],
+        attributes: [{ key: 'parentTaskId', role: 'id', kind: 'uuid', sortable: false }] },
+    } })
+    if (url.endsWith('/Task/drafts')) return Response.json({ id: fileId, revision: 1, values: {} })
+    const body = JSON.parse(String(init.body))
+    writes.push(body)
+    if (url.endsWith('/drafts/' + fileId)) return Response.json({ id: fileId, revision: 2, values: body.values })
+    expect(url).toBe('/api/web/records/Task/drafts/' + fileId + '/save')
+    saved = true
+    return Response.json(task)
+  })
+  mount(<Activity {...props} schema={{ ...schema, object }} widget="tasks" row={{ id, object, values: {} }} canRelate />)
+  const title = await screen.findByRole('textbox', { name: child ? 'Add subtask' : 'Add task' })
+  await userEvent.click(title)
+  await userEvent.keyboard('Follow up{Enter}')
+  expect(await screen.findByRole('button', { name: 'Follow up' })).toBeVisible()
+  expect(writes).toEqual([
+    { revision: 1, values: { name: 'Follow up', ...(child && { parentTaskId: id }) } },
+    { revision: 2, ...(!child && { taskContext: { object, id } }) },
+  ])
 })
 
 it('reports focus for editable record fields only, clears it on blur and deduplicates viewers', async () => {

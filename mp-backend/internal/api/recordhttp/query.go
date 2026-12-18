@@ -19,13 +19,27 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	if err != nil {
 		return Result{}, err
 	}
+	var tag string
+	if value, tagged := m["tag"]; route.search && tagged {
+		tag, _ = value.(string)
+		if _, text := m["search"]; text || !records.ValidSearchTag(tag, p.KeyID != "") {
+			return Result{}, records.ErrInvalid
+		}
+		delete(m, "tag")
+	}
 	q, err := decodeQuery(m, route.search)
 	if err != nil {
 		return Result{}, err
 	}
+	if _, err := q.BoardPlacement(route.Object, p.KeyID == ""); err != nil {
+		return Result{}, err
+	}
 	if route.search {
+		if tag == "" && (q.Search == "" || q.Cursor != "") {
+			return Result{}, records.ErrInvalid
+		}
 		page, err := repo.Search(r.Context(), p, records.Search{
-			Search: q.Search, Limit: q.Limit,
+			Search: q.Search, Tag: tag, Cursor: q.Cursor, Limit: q.Limit,
 			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 		})
 		return Result{http.StatusOK, page}, err
@@ -57,6 +71,21 @@ func DecodeRecordQuery(m map[string]any) (records.Query, error) {
 	return decodeQuery(m, false)
 }
 
+// Keep an empty projection distinct from requesting all readable values.
+func decodeQueryFields(value any) ([]string, error) {
+	list, ok := value.([]any)
+	if !ok {
+		return nil, records.ErrInvalid
+	}
+	fields := make([]string, len(list))
+	for i, v := range list {
+		if fields[i], ok = v.(string); !ok {
+			return nil, records.ErrInvalid
+		}
+	}
+	return fields, nil
+}
+
 func decodeQuerySource(value any) (*records.QuerySource, error) {
 	m, ok := value.(map[string]any)
 	if !ok {
@@ -68,11 +97,20 @@ func decodeQuerySource(value any) (*records.QuerySource, error) {
 		return nil, records.ErrInvalid
 	}
 	source := &records.QuerySource{Object: object, ID: id}
-	if len(m) == 2 {
+	expected := 2
+	if value, present := m["taskPlacement"]; present {
+		placement, ok := value.(map[string]any)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		source.TaskPlacement = placement
+		expected++
+	}
+	if len(m) == expected {
 		return source, nil
 	}
 	number, ok := m["draftRevision"].(json.Number)
-	if len(m) != 3 || !ok {
+	if len(m) != expected+1 || !ok {
 		return nil, records.ErrInvalid
 	}
 	revision, err := number.Int64()
@@ -89,11 +127,14 @@ func decodeQuerySource(value any) (*records.QuerySource, error) {
 func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 	var q records.Query
 	for name, value := range m {
-		if global && name != "search" && name != "limit" && name != "includeAvatar" && name != "includeCover" {
+		if global && name != "search" && name != "cursor" && name != "limit" && name != "includeAvatar" && name != "includeCover" {
 			return q, records.ErrInvalid
 		}
 		var ok bool
 		switch name {
+		case "id":
+			q.ID, ok = value.(string)
+			ok = ok && records.ValidID(q.ID)
 		case "candidateField":
 			q.CandidateField, ok = value.(string)
 			ok = ok && fieldKey.MatchString(q.CandidateField)
@@ -105,16 +146,9 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			q.Source = source
 			continue
 		case "fields", "relatedFields":
-			list, valid := value.([]any)
-			if !valid {
-				return q, records.ErrInvalid
-			}
-			// Keep an empty projection distinct from requesting all readable values.
-			fields := make([]string, len(list))
-			for i, v := range list {
-				if fields[i], ok = v.(string); !ok {
-					return q, records.ErrInvalid
-				}
+			fields, err := decodeQueryFields(value)
+			if err != nil {
+				return q, err
 			}
 			if name == "relatedFields" {
 				if !records.ValidRelatedFields(fields) {
@@ -192,7 +226,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			return q, records.ErrInvalid
 		}
 	}
-	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil || q.CountOnly && len(q.RelatedFields) > 0 {
+	if q.CandidateField != "" && q.Source == nil || q.CountOnly && len(q.RelatedFields) > 0 {
 		return q, records.ErrInvalid
 	}
 	return q, nil
