@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,11 +8,13 @@ import { test } from 'node:test';
 import {
   partsFor,
   goGroups,
+  hostedBrowserShards,
   distributeBrowser,
   browserShardFiles,
   nativeProgress,
 } from './check-parts.mjs';
 import { collectChecks, verifyReport } from './check-environment.mjs';
+import { inventory } from './test-selection.mjs';
 
 const runner = fileURLToPath(new URL('./check.mjs', import.meta.url));
 test('each Go runner owns a disposable database and rejects missing or extra shards', () => {
@@ -188,13 +190,21 @@ test('hosted browser shards preserve every selected spec exactly once', () => {
     [...files].sort(),
   );
 
-  const hosted = { ...local, browserShards: 4 };
+  const hosted = { ...local, browserShards: hostedBrowserShards };
   const parts = partsFor(hosted);
-  assert.equal(parts.length, 13);
+  assert.equal(parts.length, 15);
   assert.deepEqual(
     parts.filter((p) => p.startsWith('browser-')),
-    ['browser-1', 'browser-2', 'browser-3', 'browser-4'],
+    [
+      'browser-1',
+      'browser-2',
+      'browser-3',
+      'browser-4',
+      'browser-5',
+      'browser-6',
+    ],
   );
+  assert.throws(() => partsFor({ ...local, browserShards: 7 }));
 
   const selected = parts
     .filter((p) => p.startsWith('browser-'))
@@ -217,16 +227,33 @@ test('hosted browser shards preserve every selected spec exactly once', () => {
   assert.throws(() => browserShardFiles(reduced, 'browser-3'));
 });
 
+test('browser duration estimates cover active fixtures and use positive milliseconds', () => {
+  const weights = JSON.parse(
+    readFileSync(new URL('./browser-weights.json', import.meta.url), 'utf8'),
+  );
+  const fixtures = inventory()
+    .filter(({ operation }) => operation === 'browser-fixtures')
+    .map(({ path }) => path);
+  assert.ok(Object.keys(weights).length > 0);
+  for (const [path, duration] of Object.entries(weights)) {
+    assert.ok(fixtures.includes(path), path);
+    assert.ok(Number.isSafeInteger(duration) && duration > 0, path);
+  }
+  const groups = distributeBrowser(fixtures);
+  assert.deepEqual(groups, distributeBrowser(fixtures, weights));
+  assert.deepEqual(groups.flat().sort(), [...fixtures].sort());
+});
+
 test('browser duration estimates balance files deterministically', () => {
-  const files = Array.from({ length: 8 }, (_, i) => `spec-${i}`);
-  const weights = Object.fromEntries(files.map((file, i) => [file, 8 - i]));
+  const files = Array.from({ length: 12 }, (_, i) => `spec-${i}`);
+  const weights = Object.fromEntries(files.map((file, i) => [file, 12 - i]));
   const groups = distributeBrowser(files, weights);
   const loads = groups.map((group) =>
     group.reduce((sum, file) => sum + weights[file], 0),
   );
 
-  assert.equal(groups.length, 4);
-  assert.deepEqual(loads, [9, 9, 9, 9]);
+  assert.equal(groups.length, 6);
+  assert.deepEqual(loads, [13, 13, 13, 13, 13, 13]);
   assert.deepEqual(groups.flat().sort(), [...files].sort());
   assert.deepEqual(distributeBrowser([...files].reverse(), weights), groups);
 });
@@ -234,7 +261,7 @@ test('browser duration estimates balance files deterministically', () => {
 test('browser progress supports hosted shards', () => {
   assert.equal(
     nativeProgress(
-      'browser-4',
+      'browser-6',
       'Running 4 tests using 2 workers\n  ✓ 1 test\n',
     ),
     '25% tests (1/4)',

@@ -32,6 +32,9 @@ run(
     'node_modules/@playwright/test/cli.js',
     'test',
     '--forbid-only',
+    // Let both Playwright workers share large specs within a hosted shard.
+    // The separate installation check keeps its own execution policy.
+    '--fully-parallel',
     '--global-timeout=2400000',
     '--reporter=list,json',
     '--trace=retain-on-failure',

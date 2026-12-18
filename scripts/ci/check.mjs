@@ -25,6 +25,7 @@ import { releaseCatalog, upgradeQualification } from './upgrade-drill.mjs';
 import {
   partsFor,
   goGroups,
+  hostedBrowserShards,
   browserShardFiles,
   isBrowserPart,
   encodeBundle,
@@ -201,7 +202,7 @@ async function preflight(
     plan,
     releaseSource,
     previous: previous ?? null,
-    browserShards: planOnly ? 4 : 1,
+    browserShards: planOnly ? hostedBrowserShards : 1,
   };
 
   if (planOnly) {
