@@ -105,7 +105,7 @@ it('clears field-specific settings when choosing an extensible catalog and saves
     settings: { label: 'Channel', options: ['Online', 'Offline'], allowCustomOptions: true } }
   mount(Board, () => ({ scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }] }), {
     schema: { ...schema, fields: { ...schema.fields, channel } }, settingsOpen: true, updateSettings, onCloseSettings: vi.fn(),
-    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'] },
+    options: { groupBy: 'phase', hidden: ['new'], laneOrder: ['done'], createInOptions: ['done'], extra: ['channel'] },
   })
   await user.click(await screen.findByRole('combobox', { name: 'Group by' }))
   await user.click(await screen.findByRole('option', { name: 'Channel' }))
@@ -116,6 +116,7 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
     groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
   }))
+  expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('extra')
 })
 
 it.each(['', 'main'])('limits automatic pipeline %j to its own stages in the view and settings', async key => {
@@ -230,7 +231,7 @@ it('chooses a related board field in the same picker as local fields', async () 
   expect(screen.getByRole('button', { name: 'Parent.name', pressed: true })).toBeVisible()
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
-  expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ extra: ['parent.name'] }))
+  expect(updateSettings).toHaveBeenCalledWith({ extra: ['parent.name'] })
 })
 
 it('restores personal lanes by option key, drops inaccessible fields, and retains server order', async () => {
@@ -329,7 +330,7 @@ it('reorders only visible columns and retains hidden keys when moving a heading'
     { schema: { ...schema, fields: { ...schema.fields, phase } }, options: { groupBy: 'phase', hidden: ['Hidden', null] }, updateSettings })
   const lane = await screen.findByRole('region', { name: 'First' })
   const header = within(lane).getByRole('group', { name: 'First' })
-  const handle = within(header).getByRole('button', { name: 'First', exact: true })
+  const handle = within(header).getByRole('button', { name: /^First$/ })
   expect(handle).toHaveAttribute('aria-keyshortcuts', 'Shift+ArrowLeft Shift+ArrowRight')
   fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true })
   expect(updateSettings).toHaveBeenCalledWith({ groupBy: 'phase', laneOrder: ['Last', 'Hidden', 'First', null] })

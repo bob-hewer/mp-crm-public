@@ -15,6 +15,7 @@ import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } fro
 import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from './calendar-model'
 import { taskScopes } from './task-model'
+import { listGroupFields } from './list-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 export type ViewKind = z.infer<typeof kind>
@@ -35,6 +36,7 @@ const tab = z.strictObject({
   layout: z.enum(['singleLine', 'twoLines']).optional(),
   listFields: z.strictObject({ top: displayPath.array().max(2), bottom: displayPath.array().max(2) }).optional(),
   listOrder: z.enum(['manual', 'automatic']).optional(),
+  listGroupBy: field.nullable().optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover', 'none']).optional(),
   format: z.enum(['portrait', 'square']).optional(),
@@ -42,6 +44,7 @@ const tab = z.strictObject({
   locked: z.boolean().optional(),
   groupBy: field.optional(),
   boardOrder: z.enum(['manual', 'automatic']).optional(),
+  standaloneBoard: z.boolean().optional(),
   boardPipeline: z.string().max(128).optional(),
   extra: displayPath.array().optional(),
   hidden: lane.array().optional(),
@@ -102,16 +105,16 @@ export function automaticTabs(schema: Schema, groups: string[], board?: ViewSett
   if ((defaults?.calendarEnabled || defaults?.scheduleStartField || schema.object === 'PlanningResource') && canCalendar(schema)) {
     tabs.set('calendar', { mode: 'calendar' })
   }
-  // All variants share the stage and selector fields. Preserve an explicitly
-  // configured legacy board without adding a duplicate of its pipeline.
-  if (board?.groupBy && groups.includes(board.groupBy) && board.groupBy !== schema.pipelines?.[0]?.field) {
+  // An imported pipeline can still own the old board's settings. Changing an
+  // independent board to the same stage field must not merge those two tabs.
+  if (board?.groupBy && groups.includes(board.groupBy) && (board.standaloneBoard || board.groupBy !== schema.pipelines?.[0]?.field)) {
     tabs.set('board', { mode: 'board' })
   }
   for (const graph of schema.pipelines ?? []) {
     if (!groups.includes(graph.field)) continue
     tabs.set('pipeline:' + graph.key, {
       mode: 'board', pipeline: graph,
-      inheritBoard: board?.groupBy === graph.field && (!board.boardPipeline || board.boardPipeline === graph.key),
+      inheritBoard: !board?.standaloneBoard && board?.groupBy === graph.field && (!board.boardPipeline || board.boardPipeline === graph.key),
       name: graph.label,
     })
   }
@@ -214,6 +217,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
     if (new Set(slots).size !== slots.length || slots.some(key => !names.has(key))) return false
   }
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
+      options.listGroupBy && !listGroupFields(schema).includes(options.listGroupBy) ||
       options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
       options.sort?.some(term => !values.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field))) ||

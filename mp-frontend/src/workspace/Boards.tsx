@@ -86,7 +86,29 @@ function creationColumns(schema: Schema, groupBy: string, settings?: ViewSetting
   return selected ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
 }
 
-function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGroup, updateSettings, onCloseSettings, initialGroup }: Props & { initialGroup: string }) {
+function cardFields(schema: Schema, groupBy: string, extra: string[] = ['createdBy', 'updatedAt']) {
+  const title = titleKey(schema)
+  const available = listFields(schema).filter(key => key !== groupBy && key !== title)
+  const allowed = new Set(available)
+  const selected = displayKeys(schema, extra)
+  return { available, selected, shown: selected.filter(key => allowed.has(key)) }
+}
+
+export function BoardVisibleFields({ schema, dark, groupBy, extra, change, inMenu = true }: {
+  schema: Schema; dark: boolean; groupBy: string; extra?: string[]; change: (fields: string[]) => void; inMenu?: boolean
+}) {
+  const { available, selected } = cardFields(schema, groupBy, extra)
+  return <VisibleColumns inMenu={inMenu} keepOne={false} dark={dark} schema={schema}
+    available={available} fields={selected} change={next => {
+      // Temporarily grouping by a previously selected field hides its value
+      // on cards. Restore its slot when the user changes grouping again.
+      const position = selected.indexOf(groupBy)
+      change(position < 0 ? next : [...next.slice(0, position), groupBy, ...next.slice(position)])
+    }} />
+}
+
+function BoardSettings({ schema, displaySchema, dark, options, fixedPipeline = false, fixedGroup, updateSettings, onCloseSettings, initialGroup }:
+  Props & { initialGroup: string; displaySchema: Schema }) {
   const { i18n, b, t, input, action } = useBoardLabels(dark)
   const [draft, setDraft] = useState<ViewSettings>({})
   const settings = { ...options, ...draft }
@@ -96,8 +118,6 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGrou
   const hidden = hiddenLanes(groups, groupBy, settings)
   const selected = creationColumns(schema, groupBy, settings) ?? []
   const creation = groups.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, settings.boardPipeline) ? [group.value] : [])
-  const items = listFields(schema).filter(key => key !== groupBy && key !== titleKey(schema))
-  const shown = displayKeys(schema, settings.extra ?? ['createdBy', 'updatedAt']).filter(key => key.includes('.') || items.includes(key))
   const totals = valueFields(schema).filter(key => columnTotal(schema.fields[key]))
   const total = settings.boardTotal
   const operations = total && totals.includes(total.field) && columnTotal(schema.fields[total.field])?.operations
@@ -108,7 +128,10 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGrou
     setDraft({ ...draft, laneOrder: next })
   }
   function close() {
-    if (Object.keys(draft).length) updateSettings?.({ ...draft, groupBy, hidden: [...hidden], extra: shown })
+    if (Object.keys(draft).length) {
+      const lanesChanged = draft.groupBy !== undefined || draft.hidden !== undefined || draft.laneOrder !== undefined
+      updateSettings?.(lanesChanged ? { ...draft, groupBy, hidden: [...hidden] } : draft)
+    }
     onCloseSettings?.()
   }
   return <Modal open onClose={close} title={t('viewSettings')}>
@@ -130,8 +153,8 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGrou
           emptyLabel={t('empty')} removeLabel={t('remove')}
           onValueChange={createInOptions => setDraft({ ...draft, groupBy, createInOptions })} />}
       </CrmField>}
-      {!!items.length && <VisibleColumns inMenu={false} keepOne={false} dark={dark} schema={schema}
-        available={items} fields={shown} change={extra => setDraft({ ...draft, extra })} />}
+      <BoardVisibleFields inMenu={false} dark={dark} schema={displaySchema} groupBy={groupBy}
+        extra={settings.extra} change={extra => setDraft({ ...draft, extra })} />
       {!!totals.length && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Choice dark={dark} label={t('columnTotal')} items={['$none', ...totals]} value={active?.field ?? '$none'}
           display={key => key === '$none' ? t('total.none') : label(key, schema.fields[key])}
@@ -209,14 +232,13 @@ export function Board(input: Props) {
     const laneOrder = all.map(group => hidden.has(group.value) ? group.value : visible[index++])
     input.updateSettings?.({ groupBy, laneOrder })
   })
-  const accessible = new Set(listFields(related.schema))
-  const extra = displayKeys(related.schema, options.extra ?? ['createdBy', 'updatedAt'])
-    .filter(key => key !== groupBy && key !== titleKey(schema) && accessible.has(key))
+  const { shown: extra } = cardFields(related.schema, groupBy, options.extra)
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props} initialGroup={groupBy} />}
+    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props}
+      displaySchema={related.schema} initialGroup={groupBy} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
       related.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>

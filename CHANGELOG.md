@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Choose a single-select field to group a CRM list or [Kanban](docs/architecture/RECORD_VIEWS.md#kanban). If no field is available, authorized users can create one while adding the board. The tab menu now offers **Visible fields** on both regular boards and pipelines.
 - Configure [task board columns](docs/architecture/GO_TASKS.md) with completion and cancellation outcomes. Add tasks directly to a board, a parent task or a CRM record and manage task dependencies on the card.
 - Choose workflow values by caption, save unfinished drafts and publish changes in one action. Editing an active workflow withdraws it when the editor has publication rights. Administrators can inspect [run history](docs/architecture/GO_WORKFLOWS.md#execution-and-recovery) for every initiator. A task move can request missing information inline or through an assignment.
 - The [workflow editor](docs/architecture/GO_WORKFLOWS.md) saves named blocks and their positions. Drop blocks on connections, build loops on the diagram and run parallel branches with an optional shared next step. Call subprocesses with typed inputs, reserve task resources, read and write workflow service fields, send [direct HTTPS requests](docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests) and collect form answers with approvals. Activate or remove processes from the list. Processes can also start on a card opening, relation change or scheduled date.

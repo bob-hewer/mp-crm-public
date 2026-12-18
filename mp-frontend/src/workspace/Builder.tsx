@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArrowLeft, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
@@ -32,17 +32,17 @@ import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, fieldProblem, normalizeViewBindings, objectValue, withSetting,
-  applyFieldCaptions, manager, managerCaptions, multipleRelation, newField, policy, receipt, relationType, review, setting,
+  applyFieldCaptions, manager, managerCaptions, multipleRelation, newField, policy, relationType, setting,
   captionTarget, titleName, withTranslation, type NewTitle,
-  ImpreciseSource, retype, sourceFor, type Definition, type DraftField, type Manager, type ObjectSummary,
-  type Publication, type CatalogEdits,
+  ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
+  type CatalogEdits,
 } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import type { CatalogOption } from '../ui/catalog-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
-import { catalogWrite } from './catalog-updates'
+import { useObjectSource, usePublication } from './builder-publication'
 
 type Props = {
   dark: boolean
@@ -187,37 +187,6 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
 }
 
 type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
-
-// The instance projection can omit authored properties. Read the complete
-// instance definition under the separate export grant before editing it.
-function useObjectSource(key: string, revision: string, csrfToken: string, enabled: boolean) {
-  const subject = useSubject()
-  return useQuery({
-    ...editing, enabled, queryKey: ['crm', 'builder', 'source', subject, key, revision],
-    queryFn: ({ signal }) => sourceFor(key, csrfToken, signal),
-  })
-}
-
-function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void) {
-  return useMutation({
-    ...quiet, mutationKey: catalogWrite('options'),
-    mutationFn: async (body: Publication) => {
-      // Deletion must actually retire the object. A protection policy can
-      // ignore this flag, so check the candidate before writing anything.
-      if (body.objects[key].settings?.deleted === true) {
-        const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
-        const proposed = result.objects.find(obj => obj.key === key)
-        if (!proposed || result.revision !== body.revision || result.candidate === body.revision ||
-          setting(proposed, 'deleted')?.value !== true) throw new RecordRequestError(409)
-      }
-      return receipt.parse(await request(path, { method: 'POST', csrfToken, body }))
-    },
-    onSuccess: ({ revision }, body) => {
-      const settings = body.objects[key].settings
-      return onPublished(settings?.archived === true || settings?.deleted === true ? '' : key, revision)
-    },
-  })
-}
 
 function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, onPublished, deleting }: Props & {
   item: ObjectSummary; revision: string; close: () => void; reload: () => void; deleting: boolean

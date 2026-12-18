@@ -13,7 +13,7 @@ import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
-import { listModel, listProjection } from './list-model'
+import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
 import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
@@ -180,6 +180,32 @@ it('uses the pipeline name on its automatic board and localizes the missing lega
   expect(tabs.getByRole('tab', { name: 'Main pipeline' })).toBeVisible()
 })
 
+it('toggles fields in the saved Kanban tab menu independently of the matching pipeline', async () => {
+  live()
+  const model = translateSchema({ ...schema, titleField: 'name', fields: {
+    name: field, stage, starts: { ...starts, componentOnly: true },
+  }, schedule: { start: 'starts' }, pipelines: [{ ...pipeline, selector: undefined }] }, 'en')
+  const { tabs, calls } = await open(data, model)
+  calls.mockImplementation(async () => boardPage(3))
+  await option('Kanban · for me')
+  await screen.findByRole('region', { name: 'Kanban' })
+  const picker = await visibleFields()
+  expect(picker.queryByRole('button', { name: /Stage|starts|name/ })).toBeNull()
+  await userEvent.click(picker.getByRole('button', { name: 'Schedule', pressed: false }))
+  await waitFor(() => expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+    groupBy: 'stage', query: { fields: ['name', 'stage', 'starts'] },
+  }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await userEvent.keyboard('{Escape}{Escape}')
+  calls.mockImplementation(async () => boardPage(1))
+  await userEvent.click(tabs.getByRole('tab', { name: 'Sales' }))
+  expect((await visibleFields()).getByRole('button', { name: 'Schedule', pressed: false })).toBeVisible()
+  await userEvent.keyboard('{Escape}{Escape}')
+  calls.mockImplementation(async () => boardPage(3))
+  await userEvent.click(tabs.getByRole('tab', { name: 'Mine' }))
+  expect((await visibleFields()).getByRole('button', { name: 'Schedule', pressed: true })).toBeVisible()
+})
+
 it('retains the primary board when a second pipeline is added and prefers explicit settings', () => {
   const saved = { tabs: { 'pipeline:': { hidden: ['won'] } }, names: { 'pipeline:': 'Sales' }, order: ['pipeline:', 'table'] }
   const resolved = resolvePrimaryBoard(saved, 'main')
@@ -205,6 +231,10 @@ it('keys automatic boards by graph, reusing an explicit legacy board without dup
   const tabs = automaticTabs(model, ['stage'], board)
   expect([...tabs.keys()]).toEqual(['table', 'pipeline:'])
   expect(tabs.get('pipeline:')).toMatchObject({ mode: 'board', inheritBoard: true, pipeline: single })
+  expect([...automaticTabs(model, ['stage'], { ...board, mode: 'board' }).keys()]).toEqual(['table', 'pipeline:'])
+  const independent = automaticTabs(model, ['stage'], { ...board, standaloneBoard: true })
+  expect([...independent.keys()]).toEqual(['table', 'board', 'pipeline:'])
+  expect(independent.get('pipeline:')?.inheritBoard).toBe(false)
   expect([...automaticTabs(model, []).keys()]).toEqual(['table'])
   expect(automaticTabs({ ...model, views: { scheduleStartField: 'starts' } }, []).has('calendar')).toBe(true)
   expect(automaticTabs({ ...model, views: { scheduleStartField: 'starts', calendarEnabled: false } }, []).has('calendar')).toBe(false)
@@ -1144,6 +1174,33 @@ it('blocks both next controls if the following page would exceed the live offset
   expect(nav.getByRole('button', { name: 'Страница 42949674' })).toBeDisabled()
   expect(nav.getByRole('button', { name: 'Следующая страница' })).toBeDisabled()
   expect(nav.getByRole('button', { name: 'Предыдущая страница' })).toBeEnabled()
+})
+
+it('groups list rows by accessible single choices even without board filters or a visible slot', () => {
+  const choice = (key: string) => ({
+    ...field, type: 'enum', attributes: [{ ...field.attributes[0], key }],
+    settings: { options: [{ key: 'z', label: 'New', active: true }, { key: 'a', label: 'Done', active: false }] },
+  })
+  const model = { ...schema, fields: {
+    name: field, stage: choice('stage'), tags: { ...choice('tags'), multiple: true },
+    hidden: { ...choice('hidden'), settings: { ...choice('hidden').settings, presentation: { list: false } } },
+    empty: { ...choice('empty'), settings: { options: [] } }, private: { ...choice('private'), settings: {} },
+    'person.stage': choice('person.stage'),
+  } }
+  expect(listGroupFields(model)).toEqual(['stage'])
+  expect(listProjection(model, { listGroupBy: 'stage', layout: 'singleLine' })).toEqual(['name', 'stage'])
+  expect(listProjection(model, { listGroupBy: 'stage', listFields: { top: ['stage'], bottom: [] } })).toEqual(['name', 'stage'])
+  expect(listProjection(model, { listGroupBy: 'hidden' })).toEqual(['name'])
+  expect(shareableSettings(model, [], { listGroupBy: 'hidden' })).toBe(false)
+  expect(shareableSettings(model, [], { listGroupBy: 'stage' })).toBe(true)
+  expect(shareableSettings(model, [], { listGroupBy: null })).toBe(true)
+  const group = listGrouping(model, 'stage', 'None', 'Unavailable')!
+  const row = (stage: string | null) => ({ id: first, version: 1, values: { stage } })
+  const hidden = { ...row('z'), ruleStates: { stage: { visible: false } } }
+  expect(group.key(hidden)).toBe(group.key(row(null)))
+  expect([row('a'), row(null), row('z'), row('deleted'), hidden].sort(group.compare).map(group.heading))
+    .toEqual(['New', 'Done', 'None', 'None', 'Unavailable'])
+  expect(listGrouping(model, 'hidden', 'None', 'Unavailable')).toBeUndefined()
 })
 
 it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {

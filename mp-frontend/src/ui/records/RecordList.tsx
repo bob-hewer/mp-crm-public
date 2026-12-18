@@ -14,10 +14,11 @@ export type RecordGrouping<T> = {
   key: (record: T) => string
   compare: (a: T, b: T) => number
   heading: (record: T) => ReactNode
-  summary: (records: readonly T[]) => ReactNode
+  summary?: (records: readonly T[]) => ReactNode
   expandAllLabel: string
   collapseAllLabel: string
-  onMove: (record: T, destination: T) => void
+  /** Without a group writer, a drag may reorder rows only within their group. */
+  onMove?: (record: T, destination: T) => void
 }
 
 type ListProps<T> = {
@@ -28,6 +29,7 @@ type ListProps<T> = {
   /** Reserve a gutter for a grip and show a drag cursor over free space in flat rows. */
   dragSurface?: boolean
   compactTree?: boolean
+  grouping?: RecordGrouping<T>
   onRowOpen?: (row: T) => void
   onVisibleOrder?: (ids: string[]) => void
   children: (record: T, branch?: ReactNode) => ReactNode
@@ -36,14 +38,12 @@ type ListProps<T> = {
   moveLabel?: never
   canMove?: never
   onReorder?: never
-  grouping?: never
   hierarchy?: Pick<RecordHierarchy<T>, 'parentId' | 'completed' | 'countLabel' | 'toggleLabel' | 'expandAllLabel' | 'collapseAllLabel'>
 } | {
   readOnly?: false
   moveLabel: (record: T) => string
   canMove?: (record: T) => boolean
   onReorder: RecordReorder<T>
-  grouping?: RecordGrouping<T>
   hierarchy?: RecordHierarchy<T>
 })
 
@@ -54,7 +54,7 @@ class ListKeyboard extends KeyboardSensor {
     if (direction === 'left' || direction === 'right') return
     event.preventDefault()
     const { source } = this.manager.dragOperation
-    const group = !event.shiftKey && source?.element?.closest('[data-group]')
+    const group = !event.shiftKey && source?.element?.closest('[data-group]:not([data-group-locked])')
     const current = group || source?.element
     const next = direction === 'up' ? current?.previousElementSibling : current?.nextElementSibling
     if (!(next instanceof HTMLElement)) return
@@ -133,7 +133,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
   )
 }
 
-function ListGroup({ id, heading, count, summary, collapsed, onToggle, active, children }: {
+function ListGroup({ id, heading, count, summary, collapsed, onToggle, active, locked, children }: {
   id: string
   heading: ReactNode
   count: number
@@ -141,14 +141,15 @@ function ListGroup({ id, heading, count, summary, collapsed, onToggle, active, c
   collapsed: boolean
   onToggle: () => void
   active: boolean
+  locked: boolean
   children: ReactNode
 }) {
   const title = useId()
-  const { ref } = useDroppable({ id })
+  const { ref } = useDroppable({ id, disabled: locked })
   // Include half the visual gap on each side so there is no dead zone
   // between the last slot of a group and the first slot of the next one.
   return (
-    <section aria-labelledby={title} data-group={id} data-column={id} data-drop-target={active || undefined}
+    <section aria-labelledby={title} data-group={id} data-group-locked={locked || undefined} data-column={id} data-drop-target={active || undefined}
       className="min-w-min py-1.5">
       <div className={`${panel} overflow-clip bg-surface`}>
         <Button type="button" ref={ref} aria-expanded={!collapsed} onClick={onToggle}
@@ -230,7 +231,7 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
     )
     const folded = groups.collapsed.has(id)
     return (
-      <ListGroup key={id} id={id} heading={grouping.heading(records[0])} summary={grouping.summary(records)}
+      <ListGroup key={id} id={id} heading={grouping.heading(records[0])} summary={grouping.summary?.(records)} locked={!!readOnly || !grouping.onMove}
         count={records.length} collapsed={folded} onToggle={() => groups.toggle([id], !folded)} active={active}>
         {rows}
       </ListGroup>
@@ -243,16 +244,21 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   // Keep the same outline and disclosure controls for server-ordered lists.
   // No drag sensors or focusable move targets are mounted in this mode.
   if (readOnly) {
-    const rows = tree && hierarchy
-      ? visibleBranches(tree.siblings(), undefined, branches.collapsed).map(({ node, depth, parentId }) => (
-        <ListItem key={node.id} id={node.id} onOpen={open(node.record)} branch={{ depth, parentId, dropParent: false }}>
-          {children(node.record, branchIndicator(node, hierarchy, branches.collapsed, branches.toggle))}
-        </ListItem>
-      ))
-      : data.map(row => <ListItem key={rowId(row)} id={rowId(row)} onOpen={open(row)} dragSurface={dragSurface}>{children(row)}</ListItem>)
     return <>
+      {groupControls}
       {tree && branches.controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}
-      <section aria-label={label} className={className}>{renderColumn(columns[0], rows, false)}</section>
+      <section aria-label={label} className={className}>{columns.map(column => {
+        const group = grouping && column.id
+        if (group && groups.collapsed.has(group)) return renderColumn(column, null, false)
+        const rows = tree && hierarchy
+          ? visibleBranches(tree.siblings(undefined, group), group, branches.collapsed).map(({ node, depth, parentId }) => (
+            <ListItem key={node.id} id={node.id} group={group} onOpen={open(node.record)} branch={{ depth, parentId, dropParent: false }}>
+              {children(node.record, branchIndicator(node, hierarchy, branches.collapsed, branches.toggle))}
+            </ListItem>
+          ))
+          : column.records.map(row => <ListItem key={rowId(row)} id={rowId(row)} group={group} onOpen={open(row)} dragSurface={dragSurface}>{children(row)}</ListItem>)
+        return renderColumn(column, rows, false)
+      })}</section>
     </>
   }
   const preview = (row: T, branch?: ReactNode) => (
@@ -279,9 +285,9 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
     <>
       {groupControls}
       <SortableRecords label={label} columns={columns} rowId={rowId} sensors={dragSurface ? surfaceSensors : listSensors}
-        className={className}
+        className={className} lockColumn={!!grouping && !grouping.onMove}
         onMove={(row, column, index) => {
-          if (grouping && grouping.key(row) !== column.id) grouping.onMove(row, column.records[0])
+          if (grouping && grouping.key(row) !== column.id) grouping.onMove?.(row, column.records[0])
           onReorder(row, column.records, index)
         }}
         preview={(row, keyboard) => keyboard ? null : preview(row)}>

@@ -3258,6 +3258,44 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
   } } })
 }
 
+test('Schedule is visible without scrolling past audit fields in a long Russian table picker', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  await page.setViewportSize({ width: 1292, height: 900 })
+  const prefs = await columnWorkspace(page, { 'recordViews.Order': { tabs: {
+    table: { visibleFields: ['name', 'assignee'] },
+  } } })
+  const schedule = { start: 'scheduleStart', end: 'scheduleEnd', duration: 'scheduleDuration',
+    deadline: 'scheduleDeadline', allDay: 'scheduleAllDay' }
+  const component = (key: string, type = 'datetime') => ({ ...fields.name, type, componentOnly: true,
+    attributes: [{ key, role: 'value', kind: type === 'duration' ? 'integer' : type, sortable: true }] })
+  const ordinary = (key: string) => ({ ...fields.name, settings: { label: key },
+    attributes: [{ key, role: 'value', kind: 'text', sortable: true }] })
+  // The wire map arrives in key order. All five members used to disappear
+  // from that position, with their composite appended below the scroll fold.
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, schedule, fields: {
+      assignee: ordinary('assignee'), contacts: ordinary('contacts'), createdAt: ordinary('createdAt'),
+      createdBy: ordinary('createdBy'), name: fields.name, projects: ordinary('projects'),
+      scheduleAllDay: component('scheduleAllDay', 'boolean'), scheduleDeadline: component('scheduleDeadline'),
+      scheduleDuration: component('scheduleDuration', 'duration'), scheduleEnd: component('scheduleEnd'),
+      scheduleStart: component('scheduleStart'), services: ordinary('services'), stage: fields.stage,
+      tags: ordinary('tags'), updatedAt: ordinary('updatedAt'), updatedBy: ordinary('updatedBy'),
+    },
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Настройки представления', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Отображаемые поля' }).hover()
+  const dates = page.locator('[data-visible-fields]').getByRole('button', { name: 'Сроки', exact: true })
+  await expect(dates).toHaveCount(1)
+  await expect(dates).toBeInViewport({ ratio: 1 })
+  await dates.click()
+  await expect.poll(() => prefs.workspace.values).toMatchObject({
+    'recordViews.Order': { tabs: { table: { visibleFields: ['name', 'assignee', 'schedule'] } } },
+  })
+  await page.reload()
+  await expect(page.getByRole('columnheader', { name: /Сроки/ })).toBeVisible()
+})
+
 test('table and gallery render one schedule per object and request only the underlying fields', async ({ page }) => {
   await page.setViewportSize({ width: 2090, height: 900 })
   await savedRowViews(page)
@@ -3455,6 +3493,82 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await page.reload()
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
   await expect(page.getByRole('article')).toContainText('First')
+})
+
+test('a CRM list groups by a single choice, keeps empty rows and reorders only within a group', async ({ page }) => {
+  const snapshot = await savedRowViews(page)
+  const stage = { ...fields.stage, settings: { label: 'Order stage', options: [
+    { key: 'z', label: 'In progress' }, { key: 'a', label: 'Finished' },
+  ] } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: {
+    name: fields.name, stage, tags: { ...stage, type: 'multi_enum', multiple: true,
+      settings: { ...stage.settings, label: 'Tags' }, attributes: [{ ...stage.attributes[0], key: 'tags' }] },
+  } } }))
+  const rows = [
+    { name: 'First', stage: 'a' }, { name: 'Second', stage: 'z' },
+    { name: 'Third', stage: 'z' }, { name: 'Fourth', stage: null },
+  ].map((values, index) => ({ id: id.slice(0, -1) + index, version: 1, values }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const items = query.fields.includes('stage') ? rows : rows.map(row => ({ ...row, values: { name: row.values.name } }))
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: rows.map(row => row.id), total: rows.length, nextCursor: '' } }))
+    })
+  })
+  async function groupBy(previous: string, value: string) {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'View settings' }).click()
+    const dialog = page.getByRole('dialog', { name: 'View settings' })
+    const picker = dialog.getByRole('combobox', { name: 'Group by' })
+    await expect(picker).toHaveText(previous)
+    await picker.click()
+    await expect(page.getByRole('option', { name: 'Tags' })).toHaveCount(0)
+    await page.getByRole('option', { name: value, exact: true }).click()
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+  const visible = page.locator('li[data-record]')
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List', exact: true }).click()
+  await expect(visible).toHaveCount(4)
+  await groupBy('No grouping', 'Order stage')
+  const active = page.getByRole('region', { name: 'In progress' })
+  const finished = page.getByRole('region', { name: 'Finished' })
+  await expect(active.getByRole('listitem')).toHaveText(['Second', 'Third'])
+  await expect(finished.getByRole('listitem')).toHaveText('First')
+  await expect(page.getByRole('region', { name: 'No value' }).getByRole('listitem')).toHaveText('Fourth')
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { listGroupBy: 'stage' },
+  } } })
+  const revision = snapshot.personal.revision
+  const source = active.getByRole('listitem', { name: 'Move record Second' })
+  const box = (await source.boundingBox())!
+  await page.mouse.move(box.x + 5, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 4 })
+  await expect(page.locator('[data-row-preview]')).toBeVisible()
+  await finished.getByRole('listitem').hover()
+  await expect(finished.locator('[data-drop-slot]')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(visible).toHaveText(['Second', 'Third', 'First', 'Fourth'])
+  expect(snapshot.personal.revision).toBe(revision)
+  await source.press('Space')
+  await expect(active.locator('[data-drop-slot]')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(active.getByRole('listitem').last()).toHaveAttribute('data-record', rows[1].id)
+  await page.keyboard.press('Space')
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': {
+    rowOrder: { [listId]: [rows[0].id, rows[2].id, rows[1].id, rows[3].id] },
+  } })
+  await page.reload()
+  await expect(visible).toHaveText(['Third', 'Second', 'First', 'Fourth'])
+  await groupBy('Order stage', 'No grouping')
+  await expect(page.locator('[data-group]')).toHaveCount(0)
+  await expect(visible).toHaveText(['First', 'Third', 'Second', 'Fourth'])
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { listGroupBy: null },
+  } } })
 })
 
 test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {

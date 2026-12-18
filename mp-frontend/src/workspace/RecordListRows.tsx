@@ -30,6 +30,7 @@ import { useTableTotals } from './useTableTotals'
 import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { ListLine, RecordPriority } from './ListLine'
+import { listGrouping } from './list-model'
 import { useTaskEditor } from './TaskEditor'
 import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
@@ -67,6 +68,7 @@ type Source = Screen & Appearance & {
   canDelete?: boolean
   canUpdate?: boolean
   listFields?: ViewSettings['listFields']
+  listGroupBy?: ViewSettings['listGroupBy']
   rowOrder?: string[]
   reorderRows?: (ids: string[]) => void
   reloadRows: () => void
@@ -203,8 +205,10 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     parentId, countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
+  const groups = listGrouping(schema, source.listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'))
   const open = (row: RecordRow) => source.open(row.id)
   const list = { label: source.label, emptyLabel: t('empty'),
+    grouping: groups && { ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups') },
     data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {

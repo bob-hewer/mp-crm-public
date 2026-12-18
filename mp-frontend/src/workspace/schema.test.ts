@@ -371,14 +371,14 @@ it('separates schedule display from filterable attributes even when a user field
   const key = scheduleKey(model)!
   expect(key).not.toBe('schedule')
   expect(model.fields[key]).toMatchObject({ type: 'schedule', attributes: [], settings: { label: 'Сроки' } })
-  expect(listFields(model)).toEqual(['schedule', key])
+  expect(listFields(model)).toEqual([key, 'schedule'])
   expect(valueFields(model)).toEqual(['pickup', 'delivery', 'schedule'])
   expect([...attributes(model).keys()]).toEqual(['pickup', 'delivery', 'schedule'])
   expect(layoutFields(describeLayout(model))).toEqual(['schedule'])
   expect(displayKeys(model, ['delivery', 'schedule', 'pickup', key])).toEqual([key, 'schedule'])
   expect(relationColumns(model, { columns: ['pickup', 'schedule', 'delivery'] }).columns).toEqual([key, 'schedule'])
   expect(displayProjection([key, 'pickup'], model)).toEqual({ fields: ['pickup', 'delivery'] })
-  expect(listFields(translateSchema(model, 'en'))).toEqual(['schedule', key])
+  expect(listFields(translateSchema(model, 'en'))).toEqual([key, 'schedule'])
   const values = { pickup: '2026-03-01', delivery: '2026-03-02' }
   const visible = displayValues({ values, ruleStates: { delivery: { visible: false } } }, key, model.fields[key])
   expect(scheduleText(model.fields[key].schedule!, visible, 'ru', 'UTC')).toBe('Начало 01.03.2026')

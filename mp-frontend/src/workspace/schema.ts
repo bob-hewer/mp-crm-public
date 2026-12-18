@@ -212,7 +212,9 @@ export function valueFields(schema: Schema) {
 }
 
 export function listFields(schema: Schema) {
-  return orderedFields(schema).filter(key => !schema.fields[key].componentOnly)
+  // Keep the composite at the first member's position, including in
+  // long pickers where the synthetic key would otherwise trail audit fields.
+  return displayKeys(schema, orderedFields(schema))
 }
 
 export function relationColumns(schema: Schema, table?: RelationTable) {

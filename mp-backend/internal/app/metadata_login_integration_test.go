@@ -278,6 +278,46 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 	}
 	checkInvoice()
+	// The collection picker consumes the browser schema, including the
+	// schedule bindings on an instance object with custom scalar names.
+	const order = `{"settings":{"tasksEnabled":true,"scheduleStartField":"scheduleStart",
+		"scheduleEndField":"scheduleEnd","scheduleAllDayField":"scheduleAllDay",
+		"scheduleDurationField":"scheduleDuration","taskDeadlineField":"scheduleDeadline"},
+		"fields":{"scheduleStart":{"type":"datetime"},"scheduleEnd":{"type":"datetime"},
+		"scheduleAllDay":{"type":"boolean"},"scheduleDuration":{"type":"duration"},
+		"scheduleDeadline":{"type":"datetime"}}}`
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", order), 200, &saved)
+	// Adding the first Kanban grouping field to a populated object must
+	// keep all schedule roles and expose a usable set of columns.
+	call("POST", "/api/web/records/Order", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, nil)
+	var extended map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(order), &extended); err != nil {
+		t.Fatal(err)
+	}
+	extended["fields"]["status"] = json.RawMessage(`{"type":"enum","settings":{"label":"Progress",
+		"options":[{"key":"column1","label":"New"},{"key":"column2","label":"Done"}]}}`)
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 200, &saved)
+	checkOrderPresentation := func() {
+		t.Helper()
+		var got records.RecordSchema
+		call("GET", "/api/web/records/Order/schema", "", nil, 200, &got)
+		status := got.Fields["status"]
+		if status.Type != "enum" || status.Multiple || !bytes.Contains(status.Settings["options"], []byte("column2")) {
+			t.Fatal("missing Kanban grouping field", status)
+		}
+		if got.Revision != saved.Revision || len(got.Schedule) != 5 {
+			t.Fatal("missing order schedule", got.Revision, got.Schedule, got.Views)
+		}
+		for role, key := range map[string]string{
+			"start": "scheduleStart", "end": "scheduleEnd", "duration": "scheduleDuration",
+			"allDay": "scheduleAllDay", "deadline": "scheduleDeadline",
+		} {
+			if got.Schedule[role] != key || !got.Fields[key].ComponentOnly || len(got.Fields[key].Attributes) != 1 {
+				t.Fatal("missing order component", role, got.Schedule, got.Fields[key])
+			}
+		}
+	}
+	checkOrderPresentation()
 	// A GET is served from the accepted catalog even when an operator has
 	// started editing an instance file but has not explicitly applied it.
 	if err = os.WriteFile(path, []byte("{"), 0660); err != nil {
@@ -300,6 +340,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("restored session lost its durable subject")
 	}
 	restored := getView()
+	checkOrderPresentation()
 	checkProgram(restored)
 	checkInvoice()
 	if restored.Revision != saved.Revision || !hasObject(restored, "ProjectSite") {
