@@ -122,6 +122,7 @@ func TestImageProjectionOptions(t *testing.T) {
 type listStore struct {
 	records.Repository
 	records.TrashRepository
+	records.ConflictRepository
 	page records.ListOptions
 }
 
@@ -133,6 +134,32 @@ func (s *listStore) List(_ context.Context, _ iam.Principal, _ string, page reco
 func (s *listStore) ListTrash(_ context.Context, _ iam.Principal, _ string, page records.ListOptions) ([]records.TrashedRow, error) {
 	s.page = page
 	return []records.TrashedRow{}, nil
+}
+
+func (s *listStore) ListConflicts(_ context.Context, _ iam.Principal, _ string, _ bool, limit, offset int) ([]records.UpsertConflict, error) {
+	s.page = records.ListOptions{Limit: limit, Offset: offset}
+	return []records.UpsertConflict{}, nil
+}
+
+func TestRecordPagination(t *testing.T) {
+	for _, path := range []string{"/records/Invoice", "/records/Invoice/trash", "/records/Invoice/conflicts"} {
+		route, _ := Match(path)
+		store := new(listStore)
+		h := Handler{Repository: store}
+		call := func(query string) error {
+			r := httptest.NewRequest("GET", path+"?"+query, nil)
+			_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+			return err
+		}
+		if err := call("limit=200&offset=2147483647"); err != nil || store.page.Limit != 200 || store.page.Offset != 2147483647 {
+			t.Fatalf("%s maximum page: %+v %v", path, store.page, err)
+		}
+		for _, query := range []string{"limit=0", "limit=201", "limit=01", "limit=1&limit=2", "limit=4294967297", "offset=-1", "offset=2147483648", "offset=9223372036854775808"} {
+			if err := call(query); !errors.Is(err, records.ErrInvalid) {
+				t.Errorf("%s accepted %s: %v", path, query, err)
+			}
+		}
+	}
 }
 
 func TestListImageProjection(t *testing.T) {

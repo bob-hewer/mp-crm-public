@@ -39,6 +39,7 @@ func TestNumericCalls(t *testing.T) {
 		{"abs(-1.5) + ROUND(-1.25, 1)", "0.2", True},
 		{"ROUND(2.5)", "3", True},
 		{"ROUND(0.125,2)", "0.13", True},
+		{"ROUND(0.125,24)", "0.125", True},
 		{"mIn(qty, 3, missing)", "2", True},
 		{"MAX(qty, 3.02, -10)", "3.02", True},
 		{"AVG(0,0,1,nullQty)", "0.333333333333333333333333", True},
@@ -82,6 +83,7 @@ func TestNumericCalls(t *testing.T) {
 
 func TestRejectMalformedNumericCalls(t *testing.T) {
 	for _, expr := range []string{
+		"ROUND(1,4294967297)",
 		"SUM()", "SUM(1,)", "SUM(,1)", "SUM(1 2)", "SUM(1", "SUM(1))", "ABS(1,2)", "ROUND(1,-1)", "ROUND(2,25)", "ROUND(x,2.1)", "ROUND(x,y)", "ROUND(2,1+1)", "ROUND(1,2,3)", "SUM(" + strings.Repeat("x,", 16) + "x)", strings.Repeat("ABS(", 10) + "x" + strings.Repeat(")", 10),
 	} {
 		raw := json.RawMessage(fmt.Sprintf(`{"expr":%q,"op":"eq","value":1}`, expr))

@@ -68,7 +68,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 			if len(keys) == 1 {
 				key = keys[0]
 			}
-			rt.streamImport(w, r, p, object, int(batch), key)
+			rt.streamImport(w, r, p, object, batch, key)
 			return
 		}
 		kind := bulk.ImportKind
@@ -131,7 +131,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		reject(w, 503, "jobs_unavailable")
 		return
 	}
-	after, err := jobNumber(q, "after", 0, 0, math.MaxInt64)
+	after, err := jobCursor(q, "after", 0, math.MaxInt64)
 	if err != nil {
 		jobError(w, err)
 		return

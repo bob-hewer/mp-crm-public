@@ -37,7 +37,7 @@ func (r *RecordRepository) ListConflicts(ctx context.Context, p access.Principal
 			return err
 		}
 		defer rows.Close()
-		out = make([]records.UpsertConflict, 0, limit)
+		out = []records.UpsertConflict{}
 		for rows.Next() {
 			var item records.UpsertConflict
 			var raw []byte

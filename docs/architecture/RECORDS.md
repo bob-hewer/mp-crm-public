@@ -57,6 +57,8 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 GET requests for active records, individual relations and the trash list accept `includeAvatar` (default `true`) and `includeCover` (default `false`) as query parameters. For example, `GET /records/Invoice?limit=20&includeAvatar=false&includeCover=true` requests covers and skips avatars. Look for an optional `avatar` or `cover` beside each row's `values`. See [record images in collections](GO_IMAGES.md#record-images-in-collections) for the download contract.
 
+The [shared HTTP handler](../../mp-backend/internal/api/recordhttp/handler.go) validates pagination for active records, trash and integration conflicts before calling the repository. Supply `limit` and `offset` at most once each, as decimal digits without signs or leading zeroes. The offset defaults to 0 and can reach 2,147,483,647 on every supported integer width. Invalid parameters return HTTP 400. The trash and conflict lists allocate space as they read results, so an empty page needs no storage for the requested page size.
+
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
 The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).

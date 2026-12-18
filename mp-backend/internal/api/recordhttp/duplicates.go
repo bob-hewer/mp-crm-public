@@ -84,15 +84,14 @@ func (h *Handler) conflicts(ctx context.Context, p iam.Principal, path Route, q 
 		row, err := repo.ResolveConflict(ctx, p, path.Object, path.ID, target, values)
 		return Result{http.StatusOK, row}, err
 	}
-	limit, validLimit := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
-	offset, validOffset := number(q, "offset", 0, 0, 1<<31-1)
-	if !onlyQuery(q, "state", "limit", "offset") || !validLimit || !validOffset {
+	limit, offset, valid := recordPagination(q)
+	if !onlyQuery(q, "state", "limit", "offset") || !valid {
 		return Result{}, records.ErrInvalid
 	}
 	if state, exists := q["state"]; exists && (len(state) != 1 || state[0] != "open" && state[0] != "resolved") {
 		return Result{}, records.ErrInvalid
 	}
-	items, err := repo.ListConflicts(ctx, p, path.Object, q.Get("state") == "resolved", int(limit), int(offset))
+	items, err := repo.ListConflicts(ctx, p, path.Object, q.Get("state") == "resolved", limit, offset)
 	if err != nil {
 		return Result{}, err
 	}
@@ -101,7 +100,7 @@ func (h *Handler) conflicts(ctx context.Context, p iam.Principal, path Route, q 
 	}
 	return Result{http.StatusOK, struct {
 		Items  []records.UpsertConflict `json:"items"`
-		Limit  int64                    `json:"limit"`
-		Offset int64                    `json:"offset"`
+		Limit  int                      `json:"limit"`
+		Offset int                      `json:"offset"`
 	}{items, limit, offset}}, nil
 }
