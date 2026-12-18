@@ -32,8 +32,9 @@ run(
     'node_modules/@playwright/test/cli.js',
     'test',
     '--forbid-only',
-    // Let both Playwright workers share large specs within a hosted shard.
-    // The separate installation check keeps its own execution policy.
+    // Share large specs between the two workers used for the timing data.
+    // CPU-based defaults can overload a single Vite server on larger hosts.
+    '--workers=2',
     '--fully-parallel',
     '--global-timeout=2400000',
     '--reporter=list,json',
