@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -183,8 +183,19 @@ test('native discovery includes new and nested tests; unsupported test entry poi
     const [found] = inventory(temp);
     assert.equal(found.path, nested);
     assert.equal(found.priority, 'P0');
-    writeFileSync(join(temp, 'unregistered.test.ts'), 'export {};\n');
-    assert.throws(() => inventory(temp), /unregistered.test.ts/);
+    for (const path of [
+      'unregistered.test.ts',
+      'app/client/unknown.spec.ts',
+      'deploy/tests/unknown.py',
+    ]) {
+      const file = join(temp, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, '');
+      assert.throws(() => inventory(temp), {
+        message: 'Unregistered test entry point: ' + path,
+      });
+      rmSync(file);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -197,7 +208,7 @@ test('documentation changes skip runtime unless expanded; unmapped changes and a
     undefined,
     [],
     ['new/config.toml'],
-    ['app/server/tests/conftest.py'],
+    ['app/server/pyproject.toml'],
     ['scripts/ci/test-selection.mjs'],
   ]) {
     const broad = plan(paths);

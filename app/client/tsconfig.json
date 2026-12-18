@@ -46,9 +46,6 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "../resources/client/**/*.json",
-    "vite.config.ts",
-    "tests/**/*.ts",
-    "vitest.config.ts",
-    "playwright.config.ts"
+    "vite.config.ts"
   ]
 }

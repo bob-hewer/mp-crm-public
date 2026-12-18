@@ -11,7 +11,6 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@tanstack/query-core@5.103.0'
   - '@tanstack/vue-query@5.103.0'
-  - '@vue/test-utils@2.5.1'
 patchedDependencies:
   '@vue/runtime-dom@3.5.47': patches/@vue__runtime-dom@3.5.47.patch
   # ScrollArea thumb idle fix from reka-ui #3036. Remove when Nuxt UI and the app share a fixed release.

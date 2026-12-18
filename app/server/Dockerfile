@@ -16,14 +16,6 @@ COPY resources/server/metadata/system /build/resources/server/metadata/system
 COPY resources/client/i18n /build/resources/client/i18n
 COPY resources/client/calculations /build/resources/client/calculations
 
-FROM base AS development
-COPY server/tests ./tests
-COPY server/scripts/export_predicates.py server/scripts/export_backup_feed_fields.sql ./scripts/
-COPY client/tests/fixtures /build/client/tests/fixtures
-COPY client/src/core/filters/predicate-program.json /build/client/src/core/filters/predicate-program.json
-RUN uv sync --locked --no-editable
-CMD ["uv", "run", "--locked", "pytest"]
-
 FROM base AS builder
 RUN uv sync --locked --no-dev --no-editable
 

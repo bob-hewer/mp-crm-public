@@ -25,7 +25,7 @@ COPY app/resources/client ./resources/client
 COPY app/eslint.config.mjs app/.prettierrc.json app/.prettierignore ./
 
 FROM source AS checks
-RUN pnpm prepare:ui && pnpm architecture:check && pnpm typecheck && pnpm lint && pnpm test && pnpm test:server
+RUN pnpm prepare:ui && pnpm architecture:check && pnpm typecheck && pnpm lint
 
 FROM checks AS build
 RUN pnpm build \

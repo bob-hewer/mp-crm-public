@@ -310,6 +310,8 @@ The test suite must have a clear structure that makes it possible to locate test
 
 Test names must reflect the behavior or contract being verified.
 
+The Go and React suites cover the current application. The Python and Vue source under `app/` serves as a migration reference. The [test planner](../scripts/ci/test-model.mjs) checks the entire repository for unregistered tests, including `app/`. The Python tests in the active suite cover the installer, Go backup tools and table benchmark.
+
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
 Go tests live in `*_test.go` files alongside the package under test. From `mp-backend/`, use `go list ./...` for the package inventory and `go test -list '^(Test|Example|Fuzz)' ./internal/postgres` to inspect the top-level entries in one package. The [runner](../scripts/ci/test-go.sh) discovers packages for `core` and test names for `postgres`. The `application` group explicitly runs `./cmd` and `./internal/app`. Check the runner when changing package boundaries or the required fixtures. Criticality is a coverage requirement. The planner selects jobs by paths and packages and does not infer a P0 classification for each test.
