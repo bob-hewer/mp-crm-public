@@ -16,7 +16,7 @@ import { BuilderRules } from './BuilderRules'
 import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, relationType, setting, typeOf,
+  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, primaryCardFields, relationType, setting, typeOf,
   captionTarget, taskScopeProblem, withTaskFieldScope, withFieldTranslation,
   type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
 } from './builder-model'
@@ -34,6 +34,7 @@ type Props = {
   editCatalog?: (id: string, options: CatalogOption[]) => void
   renderRelation?: (field: FieldSummary, close: () => void) => ReactNode
   paired?: Set<string>
+  backgroundControl?: ReactNode
 }
 
 const typeLabels = new Set<string>(fieldKinds)
@@ -67,8 +68,10 @@ export function PublishedFields(props: Props) {
   const pipeline = objectValue(draft.settings?.pipeline)
   const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
     pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
-  const description = draft.fields?.description
-  if (description?.type === 'rich_text' && !description.settings?.archived) locked.add('description')
+  for (const { key, type } of primaryCardFields) {
+    const field = draft.fields?.[key]
+    if (field?.type === type && !field.settings?.archived) locked.add(key)
+  }
   function allowed(field: FieldSummary, property: 'archived' | 'deleted') {
     const link = related(field, draft)
     if (link && (props.paired?.has(field.key) ||
@@ -124,7 +127,7 @@ export function PublishedFields(props: Props) {
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
@@ -163,7 +166,7 @@ function FieldDialog({ dark, csrfToken, item, objects, catalogs, fieldTypes, dra
   const options = edits ?? catalogOptions(Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options ?? [])
   const optionValues = choice ? options.map(option => ({ ...option, label: optionLabel(option, i18n.locale) })) : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
-  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
+  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues, backgroundControl,
     stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   function configured() {
     const next = { ...settings }

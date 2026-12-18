@@ -1,18 +1,54 @@
-import { IconPlus } from '@tabler/icons-react'
+import { IconFilter, IconTrash } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
 import { ExpressionField } from '../ui/ExpressionField'
 import { Alert } from '../ui/feedback/Feedback'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
-import type { FieldParameters } from './BuilderParameters'
+import { declaredMembers, type FieldParameters } from './BuilderParameters'
 import { Choice, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { computed, formulaSource, objectValue, setting, withSetting, type Settings } from './builder-model'
 import { useExpressionCatalog } from './expression-catalog'
+import { Filter, FilterTags } from './Filter'
 import { useInputLabels } from './input-labels'
+import { schemaQuery, useSubject } from './runtime'
+
+function RollupFilter(props: FieldParameters & { member: { object: string; maxHops: number } }) {
+  const { dark, csrfToken, settings, update } = props
+  const { action, b, i18n, problem, t } = useBuilderLabels(dark)
+  const calculation = objectValue(settings.calculation)
+  const { member } = props
+  const [open, show] = useState(false)
+  const query = useQuery(schemaQuery(useSubject(), member.object, i18n.locale))
+  const schema = query.data && { ...query.data, maxHops: Math.min(query.data.maxHops, member.maxHops) }
+  const value = calculation.filter ? objectValue(calculation.filter) : undefined
+  function apply(filter?: object) {
+    const next = filter && z.record(z.string(), z.json()).parse(filter)
+    update({ ...settings, calculation: withSetting(calculation, 'filter', next) })
+    show(false)
+  }
+  const label = b('rollupFilter')
+  return <section className="grid min-w-0 gap-1">
+    <div className="flex flex-wrap items-center gap-2">
+      <ButtonControl label={label} appearance={action} leading={<IconFilter />} disabled={!schema} onClick={() => show(true)} />
+      {value && <ButtonControl label={t('clear') + ' · ' + label} iconOnly appearance={action} leading={<IconTrash />}
+        onClick={() => apply()} />}
+    </div>
+    {query.isError && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="warning" title={problem(query.error)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={() => void query.refetch()} />
+    </div>}
+    {schema && value && <FilterTags dark={dark} schema={schema} active={[]} favorites={[]} value={value}
+      edit={() => show(true)} change={({ filter }) => apply(filter)} />}
+    {schema && open && <Filter dark={dark} csrfToken={csrfToken} schema={schema} title={label} deterministic
+      value={value} onClose={() => show(false)} onApply={apply} />}
+  </section>
+}
 
 export function BuilderCalculation(props: FieldParameters) {
   const { dark, type, field, settings, update } = props
-  const { action, b, i18n, problem } = useBuilderLabels(dark)
+  const { b, i18n, problem } = useBuilderLabels(dark)
   const { t } = useInputLabels(i18n.locale === 'en' ? 'en' : 'ru')
   const ordinary = !computed.has(type)
   const formula = objectValue(settings.formula)
@@ -22,11 +58,16 @@ export function BuilderCalculation(props: FieldParameters) {
   const catalog = useExpressionCatalog(expression && active && !!editable, 'sql')
   const calculation = objectValue(settings.calculation)
   const current = String(calculation.path ?? '')
-  const [picked, pick] = useState('')
-  const [path, follow] = useState(() => current.split('.').slice(0, -1).join('.'))
-  const { fields, kinds, paths, prefix, through } = calculationPaths(props, path)
-  const aggregates = aggregateChoices(kinds.get(current))
+  const { fields, kinds, through, labels, branches, branch, targets, member, memberFor } = calculationPaths(props, current,
+    role => b('calculationPart.' + role))
+  const paths = branch ? branches.get(branch) ?? [] : []
+  const available = paths.filter(key => key !== branch)
+  const countMembers = branch && paths.includes(branch)
+  const whole = countMembers && current === branch
+  const aggregates = [...aggregateChoices(kinds.get(current))]
+  if (countMembers && !whole) aggregates.push('countRecords')
   const aggregate = String(calculation.aggregate ?? 'count')
+  const unavailable = b('calculationUnavailable')
   const template = objectValue(settings.expressionTemplate)
   const tagged = objectValue(formula.expression)
   const source = ordinary ? formulaSource(settings) : typeof template.source === 'string' ? template.source : ''
@@ -47,12 +88,20 @@ export function BuilderCalculation(props: FieldParameters) {
   const mode = typeof calculation.mode === 'string' ? calculation.mode : 'sync'
   const capture = type === 'lookup' && mode !== 'sync'
   const setTemplate = (value: Settings) => update({ ...settings, expressionTemplate: value })
-  const bind = (value: string) => update({ ...settings, calculation: {
-    ...calculation, path: value, ...(type === 'rollup' && !calculation.aggregate && { aggregate: 'count' }),
-  } })
+  function bind(path: string, operation = aggregate) {
+    const next: Settings = { ...calculation, path }
+    if (type === 'rollup') {
+      next.aggregate = aggregateChoices(kinds.get(path)).includes(operation) ? operation : 'count'
+      // The condition belongs to the collection, independently of the
+      // attribute selected on it or a subsequent single-record relation.
+      if (next.filter && (!member || memberFor(path)?.object !== member.object)) delete next.filter
+    }
+    update({ ...settings, calculation: next })
+  }
   return <section className="grid gap-3">
     {setting(field, 'materialized')?.editable && !capture && <Toggle dark={dark} label={b('storeResult')}
       checked={settings.materialized === true} change={materialized => update({ ...settings, materialized })} />}
+    {editable && !ordinary && !capture && settings.materialized === true && props.backgroundControl}
     {editable && ordinary && <>
       <Toggle dark={dark} label={b('automaticFormula')} checked={active} disabled={blocked}
         change={enabled => changeFormula(enabled, source)} />
@@ -65,30 +114,28 @@ export function BuilderCalculation(props: FieldParameters) {
           fields={fields} formulas={catalog.formulas(t('formula'))}
           value={source} onValueChange={source => ordinary ? changeFormula(true, source) : setTemplate({ ...template, source })} />
         {!!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
-      </> : <TextEntry dark={dark} label={b('path')} value={current} change={value => {
-        bind(value)
-        follow(value.split('.').slice(0, -1).join('.'))
-        pick('')
-      }} description={b(type === 'rollup' ? 'collectionHint' : 'lookupHint')}
-        issue={type === 'rollup' && !aggregates.includes(aggregate) ? b('mismatchedAggregate') : undefined} />}
-      {!expression && <div className="flex flex-wrap items-end gap-2">
-        {through.length > 0 && <div className="min-w-40 flex-1">
-          <Choice dark={dark} label={b('through')} value={prefix.slice(0, -1) || '$here'}
-            items={['$here', ...through]} display={id => id === '$here' ? b('sameObject') : id}
-            change={v => { follow(v === '$here' ? '' : v); pick('') }} />
-        </div>}
-        {paths.length > 0 && <div className="min-w-40 flex-1">
-          <Choice dark={dark} label={b('availableField')} value={picked} items={paths} change={pick} />
-        </div>}
-        {paths.length > 0 && <ButtonControl label={b('insert')} appearance={action} leading={<IconPlus />} disabled={!picked}
-          onClick={() => bind(picked)} />}
-      </div>}
+      </> : <>
+        <div className="grid min-w-0 gap-2.5 @min-[26rem]:grid-cols-2">
+          <Choice dark={dark} label={b('through')} value={branch && paths.length ? branch : ''} items={[...branches.keys()]} disabled={!branches.size}
+            display={key => key === '$here' ? b('sameObject') : targets.get(key)?.label ?? unavailable}
+            change={key => {
+              const first = branches.get(key)?.[0]
+              if (first && (key !== branch || !labels.has(current))) bind(first)
+            }} />
+          <Choice dark={dark} label={b('availableField')} value={whole ? '' : current} items={available} disabled={!available.length}
+            display={key => labels.get(key) ?? unavailable} change={bind} />
+        </div>
+        {current && !labels.has(current) ? <Alert tone="warning" dark={dark} title={unavailable} /> :
+          !branches.size && <p className="text-sm text-muted">{b(type === 'rollup' ? 'collectionHint' : 'lookupHint')}</p>}
+      </>}
       {type === 'lookup' && <Choice dark={dark} label={b('lookupMode')} items={['sync', 'copy_once', 'copy_on_relation_change']}
         value={mode} display={b} change={mode => update({ ...settings, ...(mode !== 'sync' && { materialized: true }),
           calculation: { ...calculation, mode } })} />}
-      {type === 'rollup' && <Choice dark={dark} label={b('aggregate')} items={aggregates}
-        value={aggregate} display={name => b('aggregate.' + name)}
-        change={aggregate => update({ ...settings, calculation: { ...calculation, aggregate } })} />}
+      {type === 'rollup' && <Choice dark={dark} label={b('aggregate')} items={aggregates} disabled={!labels.has(current)}
+        value={labels.has(current) ? aggregate : ''} display={name => b('aggregate.' + (whole && name === 'count' ? 'countRecords' : name))}
+        change={operation => operation === 'countRecords' && branch ? bind(branch, 'count') : bind(current, operation)} />}
+      {type === 'rollup' && member && Object.hasOwn(declaredMembers(field, 'calculation'), 'filter') &&
+        <RollupFilter {...props} member={member} />}
       {expression && !ordinary && <>
         <Toggle dark={dark} label={b('serial')} checked={serial >= 0} change={enabled => {
           if (enabled) setTemplate({ ...template, tags: [...tags, { kind: 'number', id: 'serial', digits: 6 }] })

@@ -5,7 +5,7 @@ import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { FieldCatalog, catalogOptions } from './BuilderOptions'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
-import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
+import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
@@ -61,18 +61,6 @@ export function Toggle({ checked, change, ...props }: {
   </CrmField>
 }
 
-function FieldTypeChoice({ dark, value, items, change }: Omit<Entry, 'label'> & { items: string[] }) {
-  const { b, i18n } = useBuilderLabels(dark)
-  const lower = (text: string) => text.trim().toLocaleLowerCase(i18n.locale)
-  const about = (key: string) => b('about.' + key)
-  return <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={b('type')}>
-    {control => <ComboboxControl {...control} items={items} value={value} width="full" emptyLabel={b('noType')}
-      itemToStringLabel={b} itemDescription={about}
-      filter={(key, query) => lower([b(key), key, about(key)].join(' ')).includes(lower(query))}
-      onValueChange={key => { if (key && key !== value) change(key) }} />}
-  </CrmField>
-}
-
 export function Description({ value, change, ...props }: Entry) {
   return <CrmField {...props} standalone widthUnits="full" fieldType="long_text">
     {control => <TextareaControl {...control} value={value} onValueChange={change} />}
@@ -111,7 +99,7 @@ export function DraftRequired({ dark, field, conditions, update }: {
 }
 
 export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, fieldTypes,
-  drafts, local, allowPipeline, problem, conditions, apply, close, title }: {
+  drafts, local, backgroundControl, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
   initial: DraftField
@@ -123,6 +111,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   drafts?: DraftField[]
   local: string[]
   catalogs: Manager['optionCatalogs']
+  backgroundControl?: ReactNode
   allowPipeline: boolean
   problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
@@ -148,7 +137,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const optionValues = options ? entries.map(item => ({ ...item, label: optionLabel(item, i18n.locale) })) : undefined
   const descriptor = fieldTypes.find(type => type.key === field.type)
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
-  const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings,
+  const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings, backgroundControl,
     update: settings => update({ settings }), object, objects, fieldTypes, drafts, local, creating: true,
     stage: field.pipeline, required: field.required || !!field.when }
   const catalog = catalogs[field.catalog]
@@ -162,7 +151,8 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
       <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} value={field.key}
         change={key => update({ key })} />
       <TextEntry dark={dark} label={b('fieldName')} value={field.label} change={label => update({ label })} />
-      <FieldTypeChoice dark={dark} items={types} value={field.type} change={type => {
+      <Choice dark={dark} label={b('type')} items={types} display={b} value={field.type} change={type => {
+        if (type === field.type) return
         setChanged(undefined)
         setBlocked(false)
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }

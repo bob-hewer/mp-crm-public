@@ -4,7 +4,7 @@ import { ColorIconField } from '../ui/ColorIconField'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  captionTarget, compileFields, fieldCaption, newField, objectValue,
+  captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
   priorityCatalog, scheduleFieldMatches, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
@@ -24,6 +24,7 @@ type Props = {
   item?: ObjectSummary
   draft: Definition
   fields: DraftField[]
+  submittedFields?: DraftField[]
   catalogs: Manager['optionCatalogs']
   allowed: Set<string>
   object: string
@@ -39,7 +40,7 @@ type Props = {
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, object, name, checked, keyIssue,
+export function BuilderSettings({ dark, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
   const { action, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
@@ -76,29 +77,35 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
   const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
   const start = definition.fields[text('scheduleStartField')]?.type
   const canCreate = !item || item.addFields
-  const pendingDescription = fields.find(field => field.automaticName === 'description')
-  const publishedDescription = item?.fields?.find(field => field.key === 'description')
-  const description = draft.fields?.description
-  const options = description?.settings
-  const presentation = objectValue(options?.presentation)
-  const richDescription = description?.type === 'rich_text' && !options?.archived && !options?.deleted && !options?.hidden
-  const hasDescription = !!pendingDescription || richDescription &&
-    (presentation.create !== false || presentation.compact !== false)
-  const canAddDescription = canCreate && allowed.has('rich_text') && !publishedDescription &&
-    !definition.fields.description && (!!item || firstTitle.key !== 'description')
-  const canChangeDescription = richDescription && publishedDescription?.open && setting(publishedDescription, 'presentation')?.editable
-
-  function toggleDescription(enabled: boolean) {
-    // Cancel an unsubmitted addition. Once published, keep the same column,
-    // rules and permissions so re-enabling it restores the stored documents.
-    if (pendingDescription) return addFields(fields.filter(field => field !== pendingDescription))
-    if (canAddDescription && enabled) {
-      return addFields([...fields, { ...newField(), type: 'rich_text', key: 'description',
-        label: b('description'), automaticName: 'description', settings: { presentation: { layoutEditor: false } } }])
+  function cardToggle({ key, type }: typeof primaryCardFields[number]) {
+    const pending = fields.find(field => field.key === key)
+    const published = item?.fields?.find(field => field.key === key)
+    const field = pending ?? draft.fields?.[key]
+    const options = field?.settings
+    const presentation = objectValue(options?.presentation)
+    const active = field?.type === type && !options?.archived && !options?.deleted && !options?.hidden
+    // The factory Task projects its fixed fields outside the editable overrides.
+    const fixed = !field && item?.key === 'Task' && !!published && !published.open
+    const available = canCreate && allowed.has(type)
+    if (!active && !fixed && !available) return null
+    const canAdd = available && !published && !field && (!!item || firstTitle.key !== key)
+    const canChange = active && (pending ? !submittedFields?.some(field => field.key === key) :
+      published?.open && setting(published, 'presentation')?.editable)
+    function toggle(enabled: boolean) {
+      if (canAdd && enabled) {
+        return addFields([...fields, { ...newField(), type, key, label: b(key), automaticName: key,
+          settings: { presentation: { layoutEditor: false } } }])
+      }
+      if (!field || !canChange) return
+      // Only a switch-created addition can be cancelled before publication.
+      // Preserve manually configured fields, stored values, rules and grants.
+      if (pending?.automaticName === key) return addFields(fields.filter(field => field !== pending))
+      const settings = { ...options, presentation: { ...presentation, create: enabled, compact: enabled, detail: enabled } }
+      if (pending) return addFields(fields.map(field => field === pending ? { ...field, settings } : field))
+      update({ ...draft, fields: { ...draft.fields, [key]: { ...field, settings } } })
     }
-    if (!description || !canChangeDescription) return
-    const settings = { ...options, presentation: { ...presentation, create: enabled, compact: enabled, detail: enabled } }
-    update({ ...draft, fields: { ...draft.fields, description: { ...description, settings } } })
+    return <Toggle key={key} dark={dark} label={b(key)} change={toggle} disabled={!canAdd && !canChange}
+      checked={fixed || active && (presentation.create !== false || presentation.compact !== false)} />
   }
   function toggleSchedule(task: boolean, enabled: boolean) {
     const patch: Settings = task ? { tasksEnabled: enabled } : { calendarEnabled: enabled }
@@ -182,9 +189,7 @@ export function BuilderSettings({ dark, item, draft, fields, catalogs, allowed, 
     <div className={columns}>
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
-      {(pendingDescription || richDescription || canCreate && allowed.has('rich_text')) && <Toggle dark={dark}
-        label={b('description')} checked={hasDescription} change={toggleDescription}
-        disabled={!pendingDescription && !canAddDescription && !canChangeDescription} />}
+      {primaryCardFields.map(cardToggle)}
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={value => toggleSchedule(false, value)} />}

@@ -8,7 +8,7 @@ import { indexes } from './BuilderIndexes'
 import { optionLabel } from '../ui/catalog-model'
 import { catalogOptions } from './BuilderOptions'
 import { PipelineDirectory, PipelineHeading } from './BuilderPipelines'
-import { caption, catalogLabels, objectValue, pluralCaption, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
+import { caption, catalogLabels, objectValue, pluralCaption, primaryCardFields, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 import { projectedText } from './Operations'
 import { pipelineRows, readGraph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
@@ -22,8 +22,8 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
     {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
-    {object && item.key === 'Task' && item.fields?.some(field => field.key === 'description') &&
-      <CrmValue fieldType="text" widthUnits="full" label={b('description')} value={b('enabled')} framed />}
+    {object && item.key === 'Task' && primaryCardFields.map(({ key }) => item.fields?.some(field => field.key === key) &&
+      <CrmValue key={key} fieldType="text" widthUnits="full" label={b(key)} value={b('enabled')} framed />)}
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)

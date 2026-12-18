@@ -1,9 +1,13 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ControlDisabledContext, GroupSegment } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import { FeedbackLayer } from './feedback/FeedbackLayer'
 import { workspaceSideInset } from './workspace-spacing'
+
+// A parent draft can postpone publication while a nested dialog owns
+// uncommitted input. Register even when the dialog renders in a portal.
+export const ModalActivity = createContext<(() => () => void) | null>(null)
 
 type ModalProps = {
   open: boolean
@@ -71,6 +75,8 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
 
 export function Modal({ open, onClose, title, anchor, initialFocus, variant, children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
+  const register = useContext(ModalActivity)
+  useLayoutEffect(() => open ? register?.() : undefined, [open, register])
   return (
     <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next, details) => {
       // A child editor or keyboard drag can consume Escape before the dialog handles it.

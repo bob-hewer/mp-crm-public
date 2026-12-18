@@ -15,8 +15,10 @@ export function savedDealEntry(document: Definition) {
 
 // Keep the manager and the exported source on the same revision when the
 // editor refreshes in place, including the first load after object creation.
-export async function saveDeal(page: Page, { ru, tab, destination = '/crm/settings/Deal' }: {
-  ru?: boolean; tab?: string; destination?: string
+// Register the handlers before editing an existing object. Its last change
+// starts publication without a separate button click.
+export async function saveDeal(page: Page, { ru, tab, fieldTypes = [], destination = '/crm/settings/Deal', change }: {
+  ru?: boolean; tab?: string; fieldTypes?: object[]; destination?: string; change?: () => Promise<void>
 } = {}) {
   const path = '**/api/web/admin/metadata'
   const revision = 'b'.repeat(64)
@@ -26,15 +28,19 @@ export async function saveDeal(page: Page, { ru, tab, destination = '/crm/settin
   } }) : route.fallback())
   await page.route(path, route => {
     if (route.request().method() === 'GET') return document ? route.fulfill({ json: {
-      revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(document)],
+      revision, relationTargets: [], fieldTypes, objects: [savedDealEntry(document)],
     } }) : route.fallback()
     document = route.request().postDataJSON().objects.Deal
     return route.fulfill({ json: { revision } })
   })
-  const saved = page.waitForResponse(response => response.url().endsWith('/api/web/admin/metadata') &&
-    response.request().method() === 'POST')
-  await page.getByRole('button', { name: ru ? 'Сохранить' : 'Save', exact: true }).click()
-  const request = (await saved).request()
+  const save = page.getByRole('button', { name: ru ? 'Сохранить' : 'Save', exact: true })
+  if (change) await expect(save).toHaveCount(0)
+  const [saved] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/web/admin/metadata') &&
+      response.request().method() === 'POST'),
+    change ? change() : save.click(),
+  ])
+  const request = saved.request()
   expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
   const body = request.postDataJSON()
   expect(body.revision).toBe('a'.repeat(64))
@@ -42,5 +48,6 @@ export async function saveDeal(page: Page, { ru, tab, destination = '/crm/settin
   await expect(page.getByText(ru ? 'Изменения сохранены' : 'Changes saved', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(destination)
   if (tab) await expect(page.getByRole('tab', { name: tab, exact: true, selected: true })).toBeVisible()
+  await expect(save).toHaveCount(0)
   return body.objects.Deal
 }

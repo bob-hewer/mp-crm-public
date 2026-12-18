@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArrowLeft, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError, request } from '../records'
@@ -9,7 +9,7 @@ import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
 import { CrmValue } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { Modal, ModalActivity } from '../ui/Modal'
 import { Alert, MessageDialog, NotificationProvider, useNotification } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
@@ -31,11 +31,11 @@ import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
 import { defaultPipelineLabel } from './pipeline'
 import { defaultAssignee } from './pipeline-editor'
-import { FieldEditor, useBuilderLabels } from './BuilderFields'
+import { FieldEditor, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
   applyFieldCaptions, manager, managerCaptions, multipleRelation, newField, policy, relationType, setting,
-  captionTarget, titleName, withTranslation, type NewTitle,
+  captionTarget, primaryCardFields, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
   type CatalogEdits,
 } from './builder-model'
@@ -61,7 +61,9 @@ type Props = {
 const path = 'admin/metadata'
 const editing = { ...quiet, staleTime: Infinity }
 
-function Failure({ dark, error, reload, deleting }: { dark: boolean; error: unknown; reload: () => void; deleting?: boolean }) {
+function Failure({ dark, error, reload, deleting, retry }: {
+  dark: boolean; error: unknown; reload: () => void; deleting?: boolean; retry?: () => void
+}) {
   const { action, b, t, problem } = useBuilderLabels(dark)
   const issue = error instanceof RecordRequestError ? error.issues[0] : undefined
   const message = issue?.code === 'migration_required' ? b('migrationRequired') :
@@ -71,7 +73,10 @@ function Failure({ dark, error, reload, deleting }: { dark: boolean; error: unkn
   return <div className="grid gap-2">
     <Alert dark={dark} tone="error" title={message ?? (error instanceof ImpreciseSource ? b('precisionRisk') : issue ? b('invalidChange') : problem(error))}
       description={issue && !message ? [issue.path || issue.field, issue.code].filter(Boolean).join(' · ') : undefined} />
-    <div><ButtonControl appearance={action} label={t('reload')} onClick={reload} /></div>
+    <div className="flex gap-2">
+      {retry && <ButtonControl appearance={action} label={t('retry')} onClick={retry} />}
+      <ButtonControl appearance={action} label={t('reload')} onClick={reload} />
+    </div>
   </div>
 }
 
@@ -172,7 +177,7 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
               reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
-            <Existing {...props} onPublished={saved} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} reload={reload} />}
+            <Existing {...props} paused={!!pending} onPublished={saved} leave={leave} onDirty={setDirty} key={[selected, generation, admin, canManage].join(':')} data={data} item={current} localization={Boolean(languageObject)} reload={reload} />}
         {target && operation && data && <ObjectActionDialog key={data.revision} {...props} item={target} revision={data.revision}
           deleting={operation.deleting} close={() => setOperation(undefined)} reload={reload} />}
         {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
@@ -187,7 +192,7 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
   </FieldSet>
 }
 
-type EditorProps = Props & { admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
+type EditorProps = Props & { paused?: boolean; admin: boolean; canManage: boolean; data: Manager; reload: () => void; localization?: boolean; onDirty: (dirty: boolean) => void }
 
 function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, onPublished, deleting }: Props & {
   item: ObjectSummary; revision: string; close: () => void; reload: () => void; deleting: boolean
@@ -287,13 +292,14 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
   </Tabs.Root>
 }
 
-function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPublished, reload, onDirty, tab: existingTab }: EditorProps & {
+function Editor({ data, source, item, paused, dark, csrfToken, admin, canManage, onPublished, reload, onDirty, tab: existingTab }: EditorProps & {
   source: Definition; item?: ObjectSummary; tab?: string
 }) {
   const { t, b, action, primary, problem, i18n: { locale } } = useBuilderLabels(dark)
   const [key, setKey] = useState(item?.key ?? '')
   const lastDistinctKey = useRef(key)
-  const [draft, setDraft] = useState(source)
+  const [original] = useState(source)
+  const [draft, setDraft] = useState(original)
   const [editedName, setName] = useState<string>()
   const name = editedName ?? (item ? caption(item) : '')
   const [firstTitle, setTitle] = useState<NewTitle>({ key: 'name' })
@@ -350,9 +356,24 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (typeof id === 'string' && catalogs[id]) catalogs[id] = { ...catalogs[id], pipelineBound: true }
   }
   const [checked, check] = useState(false)
-  const definitionDirty = peerDirty || !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
+  const definitionDirty = peerDirty || !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== original :
     Boolean(name || key || firstTitle.key !== 'name' || firstTitle.label !== undefined || Object.keys(draft).length))
-  const dirty = definitionDirty || placements.size > 0
+  // Object tabs share one publication. Only changes to the draft create a
+  // new attempt. A re-render, a failed request or a dismissed confirmation
+  // must never resubmit the same change.
+  const snapshot = useMemo(() => ({ draft, name, changes, fields, tables, relationEdits }),
+    [draft, name, changes, fields, tables, relationEdits])
+  const latest = useRef(snapshot)
+  const attempted = useRef<typeof snapshot | undefined>(undefined)
+  const revision = useRef(data.revision)
+  const [accepted, accept] = useState<typeof snapshot>()
+  const [dialogs, setDialogs] = useState(0)
+  const register = useCallback(() => {
+    setDialogs(count => count + 1)
+    return () => setDialogs(count => count - 1)
+  }, [])
+  useLayoutEffect(() => { latest.current = snapshot }, [snapshot])
+  const dirty = !!editingField || (accepted ? accepted !== snapshot : definitionDirty || placements.size > 0)
   const plan = useBuilderPlan(item?.key, csrfToken)
   useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
   const existing = existingFieldKeys(draft, item)
@@ -375,12 +396,17 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     return onPublished(object)
   }
   const tablesPublication = useTablePublication(key, csrfToken, canEditLayouts, placements, locale, object => {
-    setTables(new Map())
-    setRelationEdits(new Map())
+    accept(attempted.current)
     return saved(object)
   })
-  const publish = usePublication(key, csrfToken, (object, revision) =>
-    placements.size ? tablesPublication.mutate(revision) : saved(object))
+  const publish = usePublication(key, csrfToken, (object, nextRevision) => {
+    revision.current = nextRevision
+    if (placements.size) return tablesPublication.mutate(nextRevision)
+    accept(attempted.current)
+    // Keep a change typed during the request. Refreshing the manager now
+    // would remount the editor and replace the newer input with the receipt.
+    if (latest.current === attempted.current) return saved(object)
+  })
   const submitted = publish.variables
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
@@ -388,6 +414,17 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   const confirm = migration && migration.object === key && submitted?.objects[key]?.fields?.[migration.field] &&
     !approved.some(item => item.field === migration.field)
   const busy = publish.isPending || plan.start.isPending || tablesPublication.isPending
+  const conflict = publish.error instanceof RecordRequestError && publish.error.status === 409
+  const canRetry = publish.isError && (!(publish.error instanceof RecordRequestError) || publish.error.status >= 500)
+  const [prepare, setPrepare] = useState(false)
+  const autosave = useEffectEvent(() => submit(prepare && !!background))
+  const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id &&
+    !tablesPublication.isError && !conflict && !confirm
+  useEffect(() => {
+    if (!waiting || attempted.current === snapshot) return
+    const timer = setTimeout(autosave, 650)
+    return () => clearTimeout(timer)
+  }, [waiting, snapshot])
   function revise() {
     publish.reset()
     plan.forget()
@@ -411,7 +448,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   }
   const relations = tab === 'relations'
   const pendingFields = fields.map((field, index) => ({ field, index }))
-    .filter(({ field }) => field.automaticName !== 'description' && relationType(field.type) === relations)
+    .filter(({ field }) => !primaryCardFields.some(({ key }) => field.automaticName === key) && relationType(field.type) === relations)
   function definitionWithPipeline() {
     const doc = compileFields(draft, name, drafts)
     if (drafts.some(field => field.pipeline)) {
@@ -542,7 +579,8 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   function submit(inBackground = false) {
     check(true)
     if (busy || keyIssue || titleIssue || !name.trim() || problems.some(Boolean)) return
-    if (!definitionDirty && placements.size) return tablesPublication.mutate(data.revision)
+    attempted.current = snapshot
+    if (!definitionDirty && placements.size) return tablesPublication.mutate(revision.current)
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
     if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title)
@@ -555,7 +593,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (doc.settings?.tasksEnabled === false && doc.settings.bookingEnabled === true) doc.settings.bookingEnabled = false
     const used = new Set(Object.values(doc.fields ?? {}).map(field => objectValue(field.settings?.optionSource).catalogId))
     const catalogOptions = Object.fromEntries(Object.entries(changes).filter(([id]) => used.has(id)))
-    const body = { revision: data.revision, objects: relationDocuments(key, doc, relationEdits, data, locale),
+    const body = { revision: revision.current, objects: relationDocuments(key, doc, relationEdits, data, locale),
       ...(Object.keys(catalogOptions).length > 0 && { catalogOptions }) }
     if (inBackground) {
       publish.reset()
@@ -567,13 +605,24 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   }
   const relationProps = { dark, csrfToken, admin, object: key, name, draft, drafts, data: { ...data, optionCatalogs: catalogs },
     targets, edits: relationEdits, tables: canEditLayouts ? tables : undefined }
-  const content = <fieldset disabled={busy} className="@container grid min-w-0 gap-4">
+  // The job preference must be available before applying the field or index.
+  // It belongs to this editor session and never enters the object definition.
+  const backgroundControl = item && <div className="grid gap-1">
+    <Toggle dark={dark} label={b('planStart')} checked={prepare} change={setPrepare} />
+    {prepare && <p className="text-sm text-muted">{b('planHint')}</p>}
+  </div>
+  const typing = item && (tab === 'settings' || tab === 'translations') && publish.isPending && !placements.size && !approved.length
+  const content = <fieldset disabled={busy && !typing} className="@container grid min-w-0 gap-4">
     {item && tab === 'translations' && <BuilderLocalization dark={dark} item={item} draft={draft} update={setDraft} />}
-    {item && tab === 'indexes' && <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />}
+    {item && tab === 'indexes' && <>
+      {backgroundControl}
+      <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />
+    </>}
     {tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
       allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
       definition={definitionWithPipeline()} onChange={changePipeline} />}
     {tab === 'settings' && <BuilderSettings dark={dark} item={item} draft={draft} fields={fields} catalogs={catalogs}
+      submittedFields={publish.isPending ? fields.filter(field => submitted?.objects[key]?.fields?.[field.key]) : accepted?.fields}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}
       setKey={renameObject} setName={setName} update={setDraft} addFields={setFields} />}
@@ -582,7 +631,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
         <ButtonControl appearance={primary} leading={<IconPlus />} label={b(relations ? 'addRelation' : 'add')}
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
-      {item && <PublishedFields fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+      {item && <PublishedFields backgroundControl={backgroundControl} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
         paired={paired} renderRelation={relations ? (published, close) => <BuilderRelationDialog {...relationProps}
           published={published} close={close} apply={applyRelation} /> : undefined}
         objects={data.objects} draft={draft} drafts={fields} update={setDraft} editCatalog={editCatalog} />}
@@ -602,7 +651,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
       </RecordList>}
       {editingField && relations && <BuilderRelationDialog {...relationProps} initial={fields[editingField.index]}
         apply={(field, relation) => replacePending(editingField.index, field, relation)} close={() => edit(undefined)} />}
-      {editingField && !relations && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
+      {editingField && !relations && <FieldEditor backgroundControl={backgroundControl} dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
         title={b(editingField.index < fields.length ? 'editField' : 'add')}
         object={key} objects={data.objects} fieldTypes={data.fieldTypes} drafts={drafts}
         local={[...Object.keys(draft.fields ?? {}), ...drafts.map(f => f.key)]}
@@ -623,16 +672,18 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
       cancelLabel={t('cancel')} onClose={() => publish.reset()}
       confirm={{ label: b('confirmPublish'), onClick: () => publish.mutate({ ...submitted,
         retypes: [...approved, { object: key, field: migration.field, ...migration.params }] }) }} /> :
-      publish.isError && <Failure error={publish.error} dark={dark} reload={reload} />}
-    {background && <p className="text-sm text-muted">{b('planHint')}</p>}
+      publish.isError && <Failure error={publish.error} dark={dark} reload={reload}
+        retry={item && canRetry ? () => submit() : undefined} />}
     {planError && (code === 'schema_plan_limit' || code === 'schema_plan_unsupported' ?
       <Alert dark={dark} tone="error" title={b(code)} /> : <Failure error={planError} dark={dark} reload={reload} />)}
-    <div className="flex flex-wrap justify-end gap-2">
-      {background && <ButtonControl label={b('planStart')} appearance={action} disabled={busy} onClick={() => submit(true)} />}
+    {planError && <div className="flex justify-end">
+      <ButtonControl label={b('planForeground')} appearance={action} disabled={busy} onClick={() => submit()} />
+    </div>}
+    {!item && <div className="flex justify-end">
       <ButtonControl label={b('save')} leading={<IconCheck />} appearance={primary} onClick={() => submit()} disabled={busy} />
-    </div>
+    </div>}
   </fieldset>
-  if (item) return content
+  if (item) return <ModalActivity.Provider value={register}>{content}</ModalActivity.Provider>
   return <Tabs.Root value={newTab} onValueChange={setNewTab} className="@container grid min-w-0 gap-4">
     <ViewTabList label={t('builder')} dark={dark}>
       {['settings', 'fields', 'relations', ...(allowed.has('enum') ? ['pipelineTab'] : [])].map(id =>

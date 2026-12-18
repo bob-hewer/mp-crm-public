@@ -167,11 +167,16 @@ function text(value: Settings[string] | undefined) {
   return typeof value === 'string' ? value : undefined
 }
 
+export const primaryCardFields = [
+  { key: 'description', type: 'rich_text' },
+  { key: 'checklist', type: 'checklist' },
+] as const
+
 function generatedCaptions(locale: string) {
   const b = locale === 'ru' ? ruBuilder : enBuilder
   const pipeline = locale === 'ru' ? ruPipelines : enPipelines
   return {
-    description: b['builder.description'],
+    description: b['builder.description'], checklist: b['builder.checklist'],
     scheduleStart: b['builder.scheduleStartField'], scheduleEnd: b['builder.scheduleEndField'],
     scheduleDuration: b['builder.scheduleDurationField'], scheduleAllDay: b['builder.scheduleAllDayField'],
     scheduleDeadline: b['builder.taskDeadlineField'], priority: b['builder.priorityEnabled'], stage: pipeline.stage, pipeline: pipeline.title,

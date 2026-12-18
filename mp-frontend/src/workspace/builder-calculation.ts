@@ -1,5 +1,6 @@
 import type { ExpressionItem } from '../ui/expression'
-import { caption, relation, setting, typeOf, type DraftField, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
+import { englishOptionName } from '../ui/catalog-model'
+import { caption, pluralCaption, relation, setting, typeOf, type DraftField, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 
 type Context = {
   type: string
@@ -22,41 +23,63 @@ export function aggregateChoices(kind: string | undefined) {
   return counts
 }
 
-// Lookup and rollup follow the selected branch. Expressions expose the same
-// paths as a nested menu. Both cap expansion at two fixed links and one
-// collection across the whole path, as in metadata.resolveFieldPath.
-export function calculationPaths(context: Context, path: string) {
+// Build the expression menu and calculation selectors from the same authorized
+// attributes. A branch is selectable only if it leads to a valid terminal
+// value within the two links and one collection allowed by resolveFieldPath.
+export function calculationPaths(context: Context, path: string, partLabel?: (role: string) => string) {
   const { type, field, object, local, drafts = [] } = context
   const types = new Map(context.fieldTypes.map(item => [item.key, item.composition]))
   const objects = new Map(context.objects.map(item => [item.key, item]))
-  const targets = new Map<string, { target: string; projected: boolean }>()
+  const targets = new Map<string, { label: string; member?: { object: string; maxHops: number } }>()
+  const labels = new Map<string, string>()
+  const branches = new Map<string, string[]>()
+  function label(name: string, role?: string) {
+    return role && ['currency', 'kind', 'label'].includes(role) && partLabel ? name + ' · ' + partLabel(role) : name
+  }
   const kinds = new Map<string, string | undefined>()
   const entries: ExpressionItem[] = []
   function visit(name: string, prefix: string, depth: number, projected: boolean, menu?: ExpressionItem[]) {
     const fields = objects.get(name)?.fields ?? []
-    function add(key: string, kind: string | undefined, collection: boolean, label = key) {
+    function add(key: string, kind: string | undefined, collection: boolean, label = key, branch = prefix.slice(0, -1) || '$here') {
       if (projected && collection) return
       if (type === 'rollup' && !projected && !collection) return
       if (type === 'lookup' && (!depth || projected || collection)) return
       if (kind && !primitives.has(kind) || kinds.has(prefix + key)) return
       kinds.set(prefix + key, kind)
+      if (type === 'lookup' || type === 'rollup') {
+        labels.set(prefix + key, label === key ? englishOptionName(key) : label)
+        const options = branches.get(branch) ?? []
+        options.push(prefix + key)
+        branches.set(branch, options)
+      }
       menu?.push({ kind: 'field', key: prefix + key, label, palette: 'sky' })
     }
     function link(key: string, target: string, many: boolean, label: string) {
       if (!target || depth >= 2 || many && (projected || type === 'lookup')) return
-      if (many) add(key, 'uuid', true, label)
-      targets.set(prefix + key, { target, projected: projected || many })
+      // The unprojected path counts members, including those with no value.
+      if (many) add(key, 'uuid', true, label, prefix + key)
+      const parent = targets.get(prefix.slice(0, -1))
+      const related = objects.get(target)
+      const title = label !== key ? label : !related ? englishOptionName(key) : many ? pluralCaption(related) : caption(related)
+      targets.set(prefix + key, {
+        label: parent ? parent.label + '.' + title : title,
+        member: many ? { object: target, maxHops: 1 - depth } : parent?.member,
+      })
       if (menu) {
         const items: ExpressionItem[] = []
         visit(target, prefix + key + '.', depth + 1, projected || many, items)
         if (items.length) menu.push({ kind: 'group', key: prefix + key + '.', label, items })
+      } else if (type === 'rollup' || type === 'lookup') {
+        visit(target, prefix + key + '.', depth + 1, projected || many)
       }
     }
     for (const f of fields) {
-      if (!f.open || setting(f, 'archived')?.value || setting(f, 'deleted')?.value || name === object && f.key === field.key) continue
+      if (!f.open || setting(f, 'archived')?.value || setting(f, 'deleted')?.value || setting(f, 'workflowService')?.value ||
+          name === object && f.key === field.key) continue
       const key = typeOf(f)
       const composition = types.get(key)
-      const binding = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
+      const raw = f.properties?.find(p => p.path === '/relation')?.value
+      const binding = raw && relation.safeParse(raw).data
       if (binding) {
         const cardinality = composition?.relation ?? (key === 'relation' ? 'one' : key === 'relation_many' ? 'many' : '')
         if ((cardinality === 'one' || cardinality === 'many') && binding.targets.length === 1) {
@@ -65,11 +88,16 @@ export function calculationPaths(context: Context, path: string) {
         continue
       }
       const collection = composition?.collection ?? collections.has(key)
-      const attributes = f.attributes ?? []
-      if (collection && (composition?.attributes.length ?? attributes.length) !== 1) continue
+      // Attribute.open governs editing the storage descriptor. Most shipped
+      // fields hide it. The published type declares the usable value roles
+      // for an open field, just as it does for a field in a new draft.
+      const attributes = composition?.attributes.map(attr => ({ ...attr, key: f.key + attr.suffix }))
+        ?? f.attributes?.filter(attr => attr.open) ?? []
+      if (collection && attributes.length !== 1) continue
       for (const attr of attributes) {
-        if (!attr.open || attr.storage && attr.storage !== 'column' && attr.kind !== 'result') continue
-        add(attr.key, attr.kind === 'result' ? f.program?.result : attr.kind, collection, attr.key === f.key ? caption(f) : attr.key)
+        if (attr.storage && attr.storage !== 'column' && attr.kind !== 'result') continue
+        if (attr.kind === 'result' && !f.program?.result) continue
+        add(attr.key, attr.kind === 'result' ? f.program?.result : attr.kind, collection, label(caption(f), attr.role))
       }
     }
     if (name !== object) return
@@ -79,15 +107,15 @@ export function calculationPaths(context: Context, path: string) {
       known.add(draft.key)
       const key = draft.type
       const composition = types.get(key)
-      const label = draft.label || draft.key
-      if (key === 'relation' || key === 'relation_many') link(draft.key, draft.target, key === 'relation_many', label)
+      const title = draft.label || draft.key
+      if (key === 'relation' || key === 'relation_many') link(draft.key, draft.target, key === 'relation_many', title)
       else if (!key.startsWith('parent')) {
         const collection = composition?.collection ?? collections.has(key)
         if (!composition) {
-          if (!compoundCollections.has(key)) add(draft.key, collection ? 'text' : undefined, collection, label)
+          if (!compoundCollections.has(key)) add(draft.key, collection ? 'text' : undefined, collection, title)
         } else if (!collection || composition.attributes.length === 1) {
           for (const attr of composition.attributes) {
-            if (attr.storage === 'column') add(draft.key + attr.suffix, attr.kind, collection, attr.suffix ? draft.key + attr.suffix : label)
+            if (attr.storage === 'column') add(draft.key + attr.suffix, attr.kind, collection, label(title, attr.role))
           }
         }
       }
@@ -98,14 +126,16 @@ export function calculationPaths(context: Context, path: string) {
   }
 
   visit(object, '', 0, false, type === 'expression' ? entries : undefined)
-  let prefix = ''
-  for (const key of path ? path.split('.') : []) {
-    const next = prefix + key
-    const target = targets.get(next)
-    if (!target) break
-    prefix = next + '.'
-    visit(target.target, prefix, next.split('.').length, target.projected)
+  function branchFor(key: string) {
+    if (targets.has(key)) return key
+    const dot = key.lastIndexOf('.')
+    return dot < 0 ? '$here' : key.slice(0, dot)
   }
+  const branch = path ? branchFor(path) : undefined
+  const prefix = branch && branch !== '$here' ? branch + '.' : ''
   const paths = [...kinds.keys()].filter(key => key.startsWith(prefix) && !key.slice(prefix.length).includes('.'))
-  return { kinds, paths, prefix, through: [...targets.keys()], fields: entries }
+  // The member remains the object at the plural hop even when a projection
+  // continues through a single-record link.
+  const memberFor = (key: string) => targets.get(branchFor(key))?.member
+  return { kinds, paths, through: [...targets.keys()], fields: entries, member: memberFor(path), memberFor, branches, branch, targets, labels }
 }

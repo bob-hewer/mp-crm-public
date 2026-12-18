@@ -174,7 +174,7 @@ it('saves the draft in one step through the existing object builder, including a
   fireEvent.click(await screen.findByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '5' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   const submit = calls.mock.calls.at(-1)!
   expect(submit[0]).toBe('/api/web/admin/metadata')
@@ -216,7 +216,7 @@ it('renames a published selector option in the same save while preserving option
   fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'Service' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   expect(screen.getByRole('row', { name: /Service.*support/ })).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await waitFor(() => expect(calls.mock.calls.at(-1)?.[0]).toBe('/api/web/admin/metadata'))
   expect(JSON.parse(String(calls.mock.calls.at(-1)![1].body))).toEqual({
     revision, objects: { Order: object },
