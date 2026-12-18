@@ -233,10 +233,10 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   return !options.hidden?.some(key => !allowed.has(key))
 }
 
-export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | `relatedTable.${string}` | 'calendar' | 'cardSections' | 'taskNavigation' | 'taskViews', model: z.ZodType<T>,
+export function usePersonalDocument<T extends object>(key: `recordViews.${string}` | `relatedTable.${string}` | 'calendar' | 'cardSections' | 'taskNavigation' | 'taskViews' | 'sidebarFolders', model: z.ZodType<T>,
   preferences?: WorkspacePreferences) {
   const snapshot = preferences?.read.data
-  const raw = snapshot?.personal.values[key] ?? (key === 'calendar' ? snapshot?.workspace.values[key] : undefined)
+  const raw = snapshot?.personal.values[key] ?? (key === 'calendar' || key === 'sidebarFolders' ? snapshot?.workspace.values[key] : undefined)
   const parsed = useMemo(() => model.safeParse(raw === undefined ? {} : raw), [model, raw])
   const [draft, display] = useState<T>()
   const pending = useRef<T>(undefined)
@@ -283,6 +283,14 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
         }
       }
     } catch (error) {
+      // The sidebar reports a failed disclosure save and returns to the
+      // server state. Other editors keep their unsaved draft for review.
+      if (key === 'sidebarFolders') {
+        pending.current = undefined
+        display(undefined)
+        void preferences?.read.refetch()
+        return
+      }
       setFailure(error)
     } finally {
       writing.current = false

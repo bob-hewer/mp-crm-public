@@ -14,8 +14,10 @@ test('the layout editor moves menu items between sections and folders and keeps 
     personal: { revision: 2, values: { accentColor: 'blue' } as Record<string, unknown> }, canManage: true,
   }
   const writes: string[] = []
+  let releaseDisclosure!: () => void
+  const pendingDisclosure = new Promise<void>(resolve => { releaseDisclosure = resolve })
   let published = false
-  await page.route(/\/api\/web\/(admin\/)?workspace(\/preferences)?$/, route => {
+  await page.route(/\/api\/web\/(admin\/)?workspace(\/preferences)?$/, async route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: snapshot })
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
@@ -40,6 +42,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
     } else {
       expect(data).toMatchObject({ workspaceRevision: 2, revision: 2, values: { accentColor: 'blue' } })
       expect(Object.values(data.values.sidebarFolders)).toEqual([false])
+      await pendingDisclosure
       snapshot.personal = { revision: 3, values: data.values }
     }
     return route.fulfill({ json: snapshot })
@@ -311,8 +314,15 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await cancel.click()
   await expect(layout).toHaveCount(0)
   await button('Expand menu').click()
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
   await folder.click()
+  await expect.poll(() => writes.at(-1)).toBe('/api/web/workspace/preferences')
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
+  await expect(folder).toBeEnabled()
+  await expect(folder).toHaveCSS('cursor', 'pointer')
+  await expect(order).toHaveCount(0)
+  releaseDisclosure()
+  await saved
   await page.reload()
   await expect(folder).toHaveAttribute('aria-expanded', 'false')
   await expect(order).toHaveCount(0)

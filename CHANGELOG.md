@@ -117,6 +117,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- CRM menu folders respond immediately to repeated clicks while their open or closed state saves in the background.
 - [Trash](docs/architecture/NAVIGATION.md) can again restore deleted tasks with the required permissions, including from a direct link.
 - Board move errors appear above the workspace. Click the message to open the affected record. Alerts leave the layout in place.
 - [Workspace navigation](docs/architecture/RECORD_VIEWS.md#connected-workspace) keeps the table background in place during object changes. Import and export keep their positions while the next table loads. Pending reads no longer flash loading labels. Dashboard widgets open at their measured positions.

@@ -34,7 +34,7 @@ function Workspace({ settings }: { settings: boolean }) {
     {menu.groups.map(group => <section key={group.id}>
       {group.editor}{group.actions}
       {group.items.map(row => <div key={row.id}>
-        {row.editor ?? <button aria-expanded={row.expanded} onClick={row.select}>{row.label}</button>}{row.actions}
+        {row.editor ?? <button aria-expanded={row.expanded} disabled={row.disabled} onClick={row.select}>{row.label}</button>}{row.actions}
       </div>)}
     </section>)}
   </WorkspaceLayouts>
@@ -73,6 +73,40 @@ it('opens the current folder by default and stores a collapse only for this acco
   expect(url).toBe('/api/web/workspace/preferences')
   expect(JSON.parse(String(init.body))).toEqual({ revision: 7, workspaceRevision: 3,
     values: { accentColor: 'blue', sidebarFolders: { [id]: false } } })
+})
+
+it('toggles a folder immediately and saves the latest click against the acknowledged revision', async () => {
+  const calls = mount(false, false)
+  const folder = await screen.findByRole('button', { name: 'Sales' })
+  let release!: () => void
+  const saving = new Promise<void>(resolve => { release = resolve })
+  const respond = calls.getMockImplementation()!
+  calls.mockImplementationOnce(async (url, init) => {
+    await saving
+    return respond(url, init)
+  })
+  await userEvent.click(folder)
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  expect(folder).toHaveAttribute('aria-expanded', 'false')
+  expect(folder).toBeEnabled()
+  await userEvent.click(folder)
+  expect(folder).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('Order')).toBeVisible()
+  expect(calls).toHaveBeenCalledTimes(2)
+  release()
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({ revision: 8, workspaceRevision: 3,
+    values: { accentColor: 'blue', sidebarFolders: { [id]: true } } })
+})
+
+it('restores disclosure from the server on a rejected personal save', async () => {
+  const calls = mount(false, false, true)
+  await click('Sales')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your folder preference')
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(calls.mock.calls[2][1].method).toBe('GET')
+  expect(await screen.findByText('Order')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Sales' })).toBeEnabled()
 })
 
 it('saves an explicit object placement without removing an inaccessible entry or another workspace setting', async () => {

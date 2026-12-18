@@ -10,6 +10,7 @@ import { buildEntries, linkTarget, moveEntry, navigationDocument, type Navigatio
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { useDraftGuard } from '../unsaved'
 import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
+import { usePersonalDocument } from './record-view-settings'
 import { useLabels } from './runtime'
 import type { CatalogItem } from './schema'
 
@@ -36,7 +37,7 @@ function parseNavigation(data?: WorkspaceSnapshot) {
   return navigationDocument.safeParse(stored === undefined ? [] : stored)
 }
 
-const disclosures = z.record(z.string(), z.boolean())
+const disclosures = z.record(z.string(), z.boolean()).catch({})
 
 export function useNavigation({ preferences, items, current, go, iconFor, label, enabled, dark }: Props) {
   const { i18n, t, problem } = useLabels(dark)
@@ -55,7 +56,8 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
   const creating = editing && !rows.some(row => row.id === editing.row.id)
   const entries = creating
     ? moveEntry([...rows, editing.row], editing.row.id, editing.row.parentId, editing.before) : rows
-  const folders = disclosures.safeParse(data?.personal.values.sidebarFolders ?? data?.workspace.values.sidebarFolders ?? {}).data ?? {}
+  const disclosure = usePersonalDocument('sidebarFolders', disclosures, preferences)
+  const folders = disclosure.current ?? {}
   const [saving, setSaving] = useState(false)
   const disabled = saving || save.isPending || read.isFetching
   const resetOnly = !!draft && !draft.change && !parseNavigation(draft.base).success
@@ -190,12 +192,11 @@ export function useNavigation({ preferences, items, current, go, iconFor, label,
           label: i18n._('builder.icon') + ' · ' + entry.label, value: entry.icon,
           select: value => change(rows.map(row => row.id === entry.id ? { ...entry, icon: value ?? 'folder-open' } : row)),
         } : undefined,
-        expanded, disabled,
+        expanded, disabled: !!draft && disabled,
         select: () => {
-          if (!data || disabled) return
+          if (!data || draft && disabled) return
           if (draft) return disclose(entry.id, !expanded)
-          save.mutate({ base: data, layer: 'personal', patch: { sidebarFolders: { ...folders, [entry.id]: !expanded } } },
-            { onError: () => { void read.refetch() } })
+          disclosure.setDraft(previous => ({ ...(previous ?? folders), [entry.id]: !expanded }))
         },
       })
       if (expanded) group.items.push(...members)
