@@ -419,7 +419,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 						}
 					}
 					if a.Role == "id" && metadata.QueryEnabled(f, "filter") {
-						info.Operators = []string{"has"}
+						info.Operators = []string{"has", "isNull"}
 					}
 				} else {
 					info.Sortable = !ft.Collection && elementCast[info.Kind] != "" && metadata.QueryEnabled(f, "sort")
@@ -438,7 +438,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 // of oneOf is a list, while the value to the right of contains is scalar.
 func fieldOperators(kind string) []string {
 	var supported []string
-	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "notContains", "startsWith", "oneOf", "notOneOf", "isNull"} {
+	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "notContains", "startsWith", "endsWith", "oneOf", "notOneOf", "isNull"} {
 		rhs := strings.TrimSuffix(kind, "[]")
 		switch op {
 		case "oneOf", "notOneOf":

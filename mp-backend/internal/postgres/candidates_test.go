@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -69,8 +70,11 @@ func TestCandidateQueryHonorsFilterSourceAndCursor(t *testing.T) {
 func TestCandidateInverseFiltersAndOneToOne(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Permit.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"car","unique":true}]}},"fields":{"rating":{"type":"integer"},"car":{"type":"relation","settings":{"filters":{"Car":[{"field":"cost","op":"lte","value":{"source":"rating"}},{"field":"name","op":"oneOf","value":{"source":"models"}}]}}},"models":{"type":"string_array"}},"relations":{"car":{"targets":["Car"]}}}`)},
-		"definition/objects/Car.json":    {Data: []byte(`{"fields":{"cost":{"type":"integer"},"permit":{"type":"relation"}},"relations":{"permit":{"targets":["Permit"],"inverseOf":"car"}}}`)},
+		"definition/objects/Permit.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"car","unique":true}]}},"fields":{"rating":{"type":"integer"},"car":{"type":"relation","settings":{"filters":{"Car":[
+			{"field":"cost","op":"lte","value":{"source":"rating"}},{"field":"name","op":"oneOf","value":{"source":"models"}},
+			{"field":"flags","op":"isNull"},{"field":"replacement","op":"isNull"}
+		]}}},"models":{"type":"string_array"}},"relations":{"car":{"targets":["Car"]}}}`)},
+		"definition/objects/Car.json": {Data: []byte(`{"fields":{"cost":{"type":"integer"},"flags":{"type":"string_array"},"replacement":{"type":"relation"},"permit":{"type":"relation"}},"relations":{"permit":{"targets":["Permit"],"inverseOf":"car"},"replacement":{"targets":["Car"]}}}`)},
 	})
 	create := func(object string, v map[string]any) records.Row {
 		t.Helper()
@@ -106,6 +110,8 @@ func TestCandidateInverseFiltersAndOneToOne(t *testing.T) {
 		}
 	}
 	check(car.ID, good.ID)
+	check(create("Car", map[string]any{"name": "A", "cost": 9, "flags": []any{"blocked"}}).ID)
+	check(create("Car", map[string]any{"name": "A", "cost": 9, "replacementId": other.ID}).ID)
 	if _, err := repo.Update(ctx, p, "Permit", good.ID, records.Change{Version: good.Version, Values: map[string]any{"carId": other.ID}}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +161,7 @@ func TestContactTupleQueryAndSharedChoices(t *testing.T) {
 			value = a
 		}
 	}
-	if len(attrs) != 3 || value.Key != "contactsValue" || len(value.Operators) != 2 || value.Sortable {
+	if len(attrs) != 3 || value.Key != "contactsValue" || !slices.Equal(value.Operators, []string{"contains", "notContains", "isNull"}) || value.Sortable {
 		t.Fatal(attrs)
 	}
 	row, err := repo.Create(ctx, p, "Deal", records.Change{Values: map[string]any{

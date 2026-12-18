@@ -136,11 +136,11 @@ func (in *ruleInputs) impact(g *recordGraph, ref records.Ref, rule expressions.F
 		if !ok {
 			return nil
 		}
-		for _, dep := range calc.Program.Dependencies {
-			input, err := in.t.cat.CalculationPath(r.Object, dep)
-			if err != nil {
-				return err
-			}
+		paths, err := calc.InputPaths(in.t.cat, r.Object)
+		if err != nil {
+			return err
+		}
+		for _, input := range paths {
 			if err = walk(r, input, calc.Mode != "sync"); err != nil {
 				return err
 			}

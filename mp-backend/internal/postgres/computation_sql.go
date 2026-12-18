@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/schema"
@@ -61,7 +62,7 @@ func (compiler *fieldSQL) computation(object string, calc metadata.Computation, 
 		}
 		return compiler.scalar(row, path)
 	}
-	value, err := compiler.result(object, row, root)
+	value, err := compiler.result(object, row, calc)
 	return value, "NULL::jsonb", err
 }
 
@@ -108,15 +109,20 @@ func anyFailure(predicates []string) string {
 
 // Normalize each arithmetic result at its field boundary, including inlined
 // virtual programs. A direct reference retains the source field's scale.
-func (c *fieldSQL) result(object, row string, root *formula.Instruction) (fieldTerm, error) {
-	value, err := c.compile(object, row, root)
+func (c *fieldSQL) result(object, row string, calc metadata.Computation) (fieldTerm, error) {
+	filter, err := expressions.RollupPredicate(c.catalog, calc.Filter)
+	if err != nil {
+		return fieldTerm{}, err
+	}
+	root := calc.Program.Root
+	value, err := c.compile(object, row, root, filter)
 	if value.kind == "decimal" && root.Op != "field" {
 		value.sql = "trim_scale(" + value.sql + ")"
 	}
 	return value, err
 }
 
-func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTerm, error) {
+func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *expressions.Predicate) (fieldTerm, error) {
 	// Acyclic virtual definitions can still expand exponentially when a
 	// dependency is referenced several times at every level.
 	c.nodes++
@@ -140,7 +146,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 			return fieldTerm{}, err
 		}
 		if strings.HasSuffix(path.Kind, "[]") {
-			return c.collection(row, path)
+			return c.collection(row, path, filter)
 		}
 		value, _, err := c.scalar(row, path)
 		return value, err
@@ -149,7 +155,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	failures := make([]string, len(n.Args))
 	kinds := make([]string, len(n.Args))
 	for i, arg := range n.Args {
-		v, err := c.compile(object, row, arg)
+		v, err := c.compile(object, row, arg, filter)
 		if err != nil {
 			return fieldTerm{}, err
 		}
@@ -288,7 +294,7 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (fieldTerm, strin
 		if calc.Stored && c.staging[calculationKey{path.Object, path.Attribute.Field}] {
 			value.sql = p.row + "." + pendingColumn(schema.AttributeColumn(path.Attribute.Field))
 		} else if !calc.Stored {
-			v, err := c.result(path.Object, p.row, calc.Program.Root)
+			v, err := c.result(path.Object, p.row, calc)
 			if err != nil {
 				return fieldTerm{}, "", err
 			}
@@ -306,7 +312,7 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (fieldTerm, strin
 	return value, fingerprint, nil
 }
 
-func (c *fieldSQL) collection(row string, path metadata.FieldPath) (fieldTerm, error) {
+func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expressions.Predicate) (fieldTerm, error) {
 	p := c.prefix(row, path.Steps)
 	if path.Attribute.Storage != "reference" {
 		list := queryList{operand: operand{kind: path.Kind, sql: p.selectValue(p.row + "." + attr(path.Attribute.Field))}}
@@ -343,8 +349,24 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath) (fieldTerm, e
 		return fieldTerm{}, formula.ErrInvalid
 	}
 	tail := " FROM " + from + " WHERE " + where
+	var filterFailure string
+	if filter != nil {
+		condition, err := c.rollupCondition(member, filter.Inputs, filter.Tree)
+		if err != nil {
+			return fieldTerm{}, err
+		}
+		// Every active member must have a valid predicate. Only matching
+		// members need a valid projected value.
+		if condition.failure != "" {
+			filterFailure = "EXISTS(SELECT" + tail + " AND " + condition.failure + ")"
+		}
+		tail += " AND (" + condition.sql + ")"
+	}
 	if value.failure != "" {
 		value.failure = "EXISTS(SELECT" + tail + " AND " + value.failure + ")"
+	}
+	if filterFailure != "" {
+		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
 	value.sql = "SELECT " + value.sql + tail
 	value.kind = path.Kind

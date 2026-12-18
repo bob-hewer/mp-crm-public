@@ -112,7 +112,9 @@ func TestLegacyCardAnalyticsRejectsChangedSelection(t *testing.T) {
 	// current card's relation would exceed the predicate limit.
 	const term = `{"field":"name","op":"not_contains","value":"x"}`
 	half := "[" + strings.Repeat(term+",", 5) + term + "]"
-	const membership = `{"field":"manager","op":"has","value":{"$context":"current_user"}}`
+	// Each to-many predicate needs its own subquery. A repeated single
+	// link would share one authorized join and stay within the budget.
+	const membership = `{"field":"others","op":"is_null"}`
 	full := "[" + strings.Repeat(membership+",", 7) + membership + "]"
 	large := records.NewID()
 	source := map[string][]byte{

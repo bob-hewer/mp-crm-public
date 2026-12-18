@@ -197,8 +197,8 @@ func (p *schemaPlan) bindFields(active, next *metadata.Catalog, before, after sc
 		if !ok {
 			return
 		}
-		for _, dep := range calc.Program.Dependencies {
-			path, _ := next.CalculationPath(key.object, dep)
+		paths, _ := calc.InputPaths(next, key.object)
+		for _, path := range paths {
 			for part := &path; part != nil; part = part.Projection {
 				objects[part.Object] = true
 				if part.Target != "" {

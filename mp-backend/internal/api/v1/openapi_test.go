@@ -214,6 +214,22 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 
 }
 
+func TestOpenAPISmartFilters(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	constraints := []any{map[string]any{"$ref": "#/components/schemas/SmartFilterConstraints"}}
+	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["allOf"], constraints) {
+			t.Errorf("%s missing smart filter constraints", name)
+		}
+		for _, key := range []string{"smartFilter", "replaceFilter"} {
+			if flag := objectAt(t, schema, "properties", key); flag["type"] != "boolean" || flag["default"] != false {
+				t.Errorf("unexpected %s.%s flag %v", name, key, flag)
+			}
+		}
+	}
+}
+
 func TestOpenAPIWorkflowContracts(t *testing.T) {
 	doc := openAPI(t)
 	key := objectAt(t, doc, "components", "parameters", "WorkflowRequestKey")
@@ -313,7 +329,7 @@ func TestOpenAPITypedComparisons(t *testing.T) {
 		t.Fatalf("invalid expression contract: %v", expression)
 	}
 	condition := objectAt(t, schemas, "QueryExpressionComparison")
-	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith"}) {
+	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "endsWith"}) {
 		t.Fatal("expression comparison operators")
 	}
 	variants, ok := objectAt(t, schemas, "QueryFilter")["oneOf"].([]any)

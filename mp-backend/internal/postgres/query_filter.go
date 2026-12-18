@@ -349,6 +349,8 @@ func comparisonSQL(op string, left, right operand) string {
 	switch op {
 	case "contains":
 		return "COALESCE(strpos(" + lowerQueryText(a) + "," + lowerQueryText(b) + ") > 0,FALSE)"
+	case "endsWith":
+		return "COALESCE(starts_with(reverse(" + lowerQueryText(a) + "),reverse(" + lowerQueryText(b) + ")),FALSE)"
 	case "startsWith":
 		return "COALESCE(starts_with(" + lowerQueryText(a) + "," + lowerQueryText(b) + "),FALSE)"
 	}

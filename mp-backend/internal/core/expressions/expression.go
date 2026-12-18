@@ -97,7 +97,7 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 			n.Args = append(n.Args, arg)
 		}
 		return n, nil
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "has", "isNull", "oneOf", "notOneOf", "notContains":
+	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "endsWith", "has", "isNull", "oneOf", "notOneOf", "notContains":
 	default:
 		return nil, records.ErrInvalid
 	}
@@ -182,6 +182,9 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 // The right kind of isNull is empty. Numeric promotion is never implicit.
 func Validate(op, leftKind, rightKind string) error {
 	if item, ok := strings.CutSuffix(leftKind, "[]"); ok {
+		if op == "isNull" && rightKind == "" {
+			return Validate("eq", item, item)
+		}
 		if (op == "contains" || op == "notContains") && item == rightKind {
 			return Validate("eq", item, rightKind)
 		}
@@ -189,7 +192,7 @@ func Validate(op, leftKind, rightKind string) error {
 	}
 	switch leftKind {
 	case "relation":
-		if op == "has" && rightKind == "uuid" {
+		if op == "has" && rightKind == "uuid" || op == "isNull" && rightKind == "" {
 			return nil
 		}
 		return records.ErrInvalid
@@ -213,7 +216,7 @@ func Validate(op, leftKind, rightKind string) error {
 		if leftKind != "boolean" && leftKind != "uuid" && leftKind != "objectType" {
 			return nil
 		}
-	case "startsWith", "contains":
+	case "startsWith", "endsWith", "contains":
 		if leftKind == "text" {
 			return nil
 		}

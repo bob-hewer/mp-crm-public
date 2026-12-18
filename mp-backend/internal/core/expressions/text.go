@@ -19,7 +19,7 @@ var filterToken = regexp.MustCompile(`^(?:\$context\.[a-z][a-zA-Z]*|` + formula.
 
 var textOperators = map[string]string{
 	"==": "eq", "=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
-	"contains": "contains", "startswith": "startsWith", "has": "has",
+	"contains": "contains", "startswith": "startsWith", "endswith": "endsWith", "has": "has",
 	"oneof": "oneOf", "notoneof": "notOneOf", "notcontains": "notContains",
 }
 

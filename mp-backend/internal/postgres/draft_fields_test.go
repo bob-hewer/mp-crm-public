@@ -25,6 +25,8 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
  "locked":{"type":"boolean","settings":{"defaultValue":false}},
  "net":{"type":"expression","settings":{"expressionTemplate":{"source":"{priceValue} * {qty}"}}},
  "sum":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items.net","aggregate":"sum"}}},
+ "filtered":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items.net","aggregate":"sum","filter":{"op":"and","args":[
+  {"field":"stage","op":"contains","value":"a"},{"field":"qty","op":"gt","value":{"field":"parent.qty"}}]}}}},
  "address":{"type":"lookup","settings":{"calculation":{"path":"parent.mail"}}},
  "child":{"type":"short_text","settings":{"rules":{"visible":[{"field":"qty","op":"eq","value":2}]}}},
  "items":{"type":"relation_many"},"parent":{"type":"relation"}
@@ -41,6 +43,15 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 		t.Fatal(projection)
 	}
 	values := projection.Preview[0].Values
+	if values["filtered"] != "9.75" {
+		t.Fatal("filter missed matching draft member", values)
+	}
+	excluded := item
+	excluded.Values = map[string]any{"parentId": root.ID, "qty": 2}
+	changed, err := repo.ProjectDraft(ctx, p, root, []records.Node{excluded}, nil)
+	if err != nil || len(changed.Preview) != 2 || changed.Preview[0].Values["filtered"] != "0" || changed.Preview[0].Values["sum"] != "6.5" {
+		t.Fatal("unexpected filtered draft preview", changed, err)
+	}
 	if values["name"] != "New" || values["mail"] != "a@example.test" || values["qty"] != int64(2) || values["priceValue"] != "3.25" || values["priceCurrency"] != "RUB" || values["locked"] != false || !reflect.DeepEqual(values["stage"], []any{"a"}) || values["net"] != "6.5" || values["sum"] != "9.75" {
 		t.Errorf("wrong projected defaults and calculations %+v", values)
 	}
@@ -58,7 +69,7 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := repo.Create(ctx, p, root.Object, records.Change{ID: root.ID, Related: related})
-	if err != nil || saved.Values["mail"] != "a@example.test" || saved.Values["sum"] != "9.75" || saved.Values["name"] != "New" {
+	if err != nil || saved.Values["mail"] != "a@example.test" || saved.Values["sum"] != "9.75" || saved.Values["filtered"] != "9.75" || saved.Values["name"] != "New" {
 		t.Fatal(saved, err)
 	}
 	child, err := repo.Get(ctx, p, item.Object, item.ID)

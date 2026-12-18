@@ -91,6 +91,20 @@ func (env Environment) Evaluate(root *Node, resolve func(string) (Value, error))
 		if left.Inaccessible {
 			return Unknown, nil
 		}
+		// Null collections and empty arrays have no members. A projected
+		// null is still a member, just as it is for COUNTBLANK.
+		if left.Kind == "relation" || strings.HasSuffix(left.Kind, "[]") {
+			switch items := left.Data.(type) {
+			case nil:
+				return True, nil
+			case []string:
+				return truth(len(items) == 0), nil
+			case []any:
+				return truth(len(items) == 0), nil
+			default:
+				return Unknown, records.ErrInvalid
+			}
+		}
 		return truth(left.Data == nil), nil
 	}
 	var right Value
@@ -146,10 +160,13 @@ func compareValues(op string, left, right Value) (Truth, error) {
 	if !ok {
 		return Unknown, records.ErrInvalid
 	}
-	if op == "contains" || op == "startsWith" {
+	if op == "contains" || op == "startsWith" || op == "endsWith" {
 		x, y := strings.ToLower(a.(string)), strings.ToLower(b.(string))
 		if op == "contains" {
 			return truth(strings.Contains(x, y)), nil
+		}
+		if op == "endsWith" {
+			return truth(strings.HasSuffix(x, y)), nil
 		}
 		return truth(strings.HasPrefix(x, y)), nil
 	}

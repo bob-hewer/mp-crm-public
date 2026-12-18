@@ -4282,6 +4282,7 @@
                   "gte",
                   "contains",
                   "startsWith",
+                  "endsWith",
                   "has",
                   "notContains"
                 ],
@@ -5464,7 +5465,8 @@
               "gt",
               "gte",
               "contains",
-              "startsWith"
+              "startsWith",
+              "endsWith"
             ]
           },
           "expr": {
@@ -6072,10 +6074,64 @@
           "processed"
         ]
       },
+      "SmartFilterConstraints": {
+        "type": "object",
+        "if": {
+          "properties": {
+            "smartFilter": {
+              "const": true
+            }
+          },
+          "required": [
+            "smartFilter"
+          ]
+        },
+        "then": {
+          "required": [
+            "filter"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "sort"
+                ]
+              },
+              {
+                "required": [
+                  "columns"
+                ]
+              }
+            ]
+          }
+        },
+        "else": {
+          "properties": {
+            "replaceFilter": {
+              "const": false
+            }
+          }
+        }
+      },
       "ViewSpec": {
         "type": "object",
         "additionalProperties": false,
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SmartFilterConstraints"
+          }
+        ],
         "properties": {
+          "smartFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show this predicate as a smart filter. Requires filter and excludes sort and columns. The definition kind is immutable."
+          },
+          "replaceFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Preserves a legacy replacement preference. Favorite tags in the CRM always combine with AND."
+          },
           "name": {
             "type": "string",
             "minLength": 1,
@@ -6155,7 +6211,22 @@
       "ReplaceView": {
         "type": "object",
         "additionalProperties": false,
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SmartFilterConstraints"
+          }
+        ],
         "properties": {
+          "smartFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show this predicate as a smart filter. Requires filter and excludes sort and columns. The definition kind is immutable."
+          },
+          "replaceFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Preserves a legacy replacement preference. Favorite tags in the CRM always combine with AND."
+          },
           "name": {
             "type": "string",
             "minLength": 1,
@@ -6239,7 +6310,22 @@
       "SavedView": {
         "type": "object",
         "additionalProperties": false,
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SmartFilterConstraints"
+          }
+        ],
         "properties": {
+          "smartFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show this predicate as a smart filter. Requires filter and excludes sort and columns. The definition kind is immutable."
+          },
+          "replaceFilter": {
+            "type": "boolean",
+            "default": false,
+            "description": "Preserves a legacy replacement preference. Favorite tags in the CRM always combine with AND."
+          },
           "name": {
             "type": "string",
             "minLength": 1,
@@ -6345,6 +6431,7 @@
             "uniqueItems": true
           },
           "defaultId": {
+            "description": "ID of a view tab. A smart filter cannot be the default tab.",
             "$ref": "#/components/schemas/RecordId"
           }
         },

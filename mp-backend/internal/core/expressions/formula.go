@@ -36,7 +36,7 @@ func CallResult(name string, kinds []string) (string, error) {
 
 func parseFormula(raw any, op string, nodes *int) (*Formula, error) {
 	switch op {
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "isNull":
+	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "endsWith", "isNull":
 	default:
 		return nil, records.ErrInvalid
 	}

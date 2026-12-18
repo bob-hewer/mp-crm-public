@@ -68,6 +68,11 @@ func TestViewRequest(t *testing.T) {
 		`"columns":[{"field":"name","width":0}]`, `"columns":[{"field":"name","width":4097}]`,
 		`"columns":[{"field":"name","hidden":null}]`, `"columns":[{"field":"name","pinned":"top"}]`,
 		`"columns":[{"field":"name"},{"field":"name"}]`,
+		`"smartFilter":true`, `"smartFilter":null`, `"replaceFilter":"true"`,
+		`"replaceFilter":true,"filter":{"field":"name","op":"isNull"}`,
+		`"smartFilter":true,"filter":{"field":"name","op":"isNull"},"sort":[]`,
+		`"smartFilter":true,"filter":{"field":"name","op":"isNull"},"sort":[{"field":"name"}]`,
+		`"smartFilter":true,"filter":{"field":"name","op":"isNull"},"columns":[{"field":"name"}]`,
 	} {
 		if _, err := call("POST", base, `{`+spec+`,`+extra+`}`); !errors.Is(err, records.ErrInvalid) {
 			t.Error(extra, err)
@@ -76,5 +81,18 @@ func TestViewRequest(t *testing.T) {
 	out, err := call("POST", base, `{`+spec+`,"filter":{"field":"name","op":"isNull"},"sort":[{"field":"name","desc":true}],"columns":[{"field":"name","pinned":"right","width":128}]}`)
 	if err != nil || out.Status != 201 || len(store.got.Filter) == 0 || len(store.got.Sort) != 1 || !store.got.Sort[0].Desc || len(store.got.Columns) != 1 || store.got.Columns[0].Width != 128 || store.got.Columns[0].Pinned != "right" {
 		t.Fatal(out, err)
+	}
+	for _, tc := range []struct {
+		flags          string
+		smart, replace bool
+	}{
+		{"", false, false},
+		{`,"smartFilter":true`, true, false},
+		{`,"smartFilter":true,"replaceFilter":true`, true, true},
+	} {
+		out, err := call("POST", base, `{`+spec+`,"filter":{"field":"name","op":"isNull"}`+tc.flags+`}`)
+		if err != nil || out.Status != 201 || store.got.SmartFilter != tc.smart || store.got.ReplaceFilter != tc.replace || !store.got.FilterOnly() {
+			t.Fatal(tc, store.got, err)
+		}
 	}
 }

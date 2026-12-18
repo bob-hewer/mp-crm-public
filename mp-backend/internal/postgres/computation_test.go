@@ -12,11 +12,21 @@ func TestComputedGraphLifecycle(t *testing.T) {
 		"definition/objects/Customer.json": {Data: []byte(`{"fields":{
  "orders":{"type":"relation_many"},
  "total":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"orders.cost","aggregate":"sum"}}},
+ "valid":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"orders.cost","aggregate":"sum",
+  "filter":{"op":"and","args":[{"field":"qty","op":"gt","value":{"field":"minimum"}},
+   {"op":"or","args":[{"field":"labels","op":"contains","value":"A'\\; --"},{"field":"customer.name","op":"oneOf","value":["B","C"]}]}]}}}},
+ "matching":{"type":"rollup","settings":{"calculation":{"path":"orders","aggregate":"count","filter":{"op":"not","args":[{"field":"name","op":"endsWith","value":"p"}]}}}},
+ "completed":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"orders","aggregate":"count","filter":{"field":"tasksChecked","op":"contains","value":true}}}},
+ "untagged":{"type":"rollup","settings":{"calculation":{"path":"orders","aggregate":"count","filter":{"field":"labels","op":"isNull"}}}},
+ "visibleCount":{"type":"expression","settings":{"expressionTemplate":{"source":"{matching} + 1"}}},
  "display":{"type":"expression","settings":{"expressionTemplate":{"source":"Total {{ {total} }}"}}}
  },"relations":{"orders":{"targets":["Purchase"],"inverseOf":"customer"}}}`)},
 		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
  "customer":{"type":"relation"},
  "qty":{"type":"integer"},
+ "minimum":{"type":"integer"},
+ "labels":{"type":"string_array"},
+ "tasks":{"type":"checklist"},
  "cost":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * 2"}}},
  "first":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.name","mode":"copy_once"}}},
  "captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.name","mode":"copy_on_relation_change"}}},
@@ -51,19 +61,27 @@ func TestComputedGraphLifecycle(t *testing.T) {
 	}
 	a := create("Customer", "A", map[string]any{})
 	b := create("Customer", "B", map[string]any{})
-	order := create("Purchase", "P", map[string]any{"customerId": a.ID, "qty": 3})
+	order := create("Purchase", "P", map[string]any{"customerId": a.ID, "qty": 3, "minimum": 3, "labels": []any{`A'\; --`}})
 	if order.Values["cost"] != "6" {
 		t.Fatal(order)
 	}
-	check("Customer", a.ID, map[string]any{"total": "6", "display": "Total 6"})
+	check("Customer", a.ID, map[string]any{"total": "6", "display": "Total 6", "valid": "0", "matching": "0", "visibleCount": "1"})
+	update("Purchase", order.ID, map[string]any{"tasks": []any{map[string]any{"text": "Ready", "checked": true}}})
+	check("Customer", a.ID, map[string]any{"completed": "1"})
+	update("Purchase", order.ID, map[string]any{"minimum": 2, "name": "Included"})
+	check("Customer", a.ID, map[string]any{"valid": "6", "matching": "1", "visibleCount": "2", "untagged": "0"})
+	update("Purchase", order.ID, map[string]any{"labels": []any{}})
+	check("Customer", a.ID, map[string]any{"valid": "0", "untagged": "1"})
+	update("Customer", a.ID, map[string]any{"name": "C"})
+	check("Customer", a.ID, map[string]any{"valid": "6"})
 	update("Customer", a.ID, map[string]any{"name": "Renamed"})
 	update("Purchase", order.ID, map[string]any{"qty": 4})
 	check("Purchase", order.ID, map[string]any{"live": "Renamed", "first": "A", "captured": "A", "cost": "8"})
-	check("Customer", a.ID, map[string]any{"total": "8"})
+	check("Customer", a.ID, map[string]any{"total": "8", "valid": "0"})
 	update("Purchase", order.ID, map[string]any{"customerId": b.ID})
 	check("Purchase", order.ID, map[string]any{"live": "B", "first": "A", "captured": "B"})
 	check("Customer", a.ID, map[string]any{"total": "0"})
-	check("Customer", b.ID, map[string]any{"total": "8"})
+	check("Customer", b.ID, map[string]any{"total": "8", "valid": "8"})
 	update("Purchase", order.ID, map[string]any{"customerId": nil})
 	check("Purchase", order.ID, map[string]any{"live": nil, "first": "A", "captured": nil})
 	update("Purchase", order.ID, map[string]any{"customerId": a.ID})

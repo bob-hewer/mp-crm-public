@@ -475,13 +475,23 @@ func TestShareSavedView(t *testing.T) {
 		}
 		return v
 	}
-	source := create(sender, records.ViewSpec{Name: "Mine", Scope: records.PersonalView, Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`)})
+	source := create(sender, records.ViewSpec{
+		Name: "Mine", Scope: records.PersonalView, SmartFilter: true, ReplaceFilter: true,
+		Filter: json.RawMessage(`{"field":"name","op":"eq","value":"ok"}`),
+	})
 	source.Name = "Edited"
 	source, err = repo.ReplaceView(ctx, sender, "Deal", source.ID, 1, source.ViewSpec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{Favorites: []string{source.ID}, DefaultID: source.ID}); err != nil {
+	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{DefaultID: source.ID}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("smart filter accepted as default tab", err)
+	}
+	tab := create(sender, records.ViewSpec{Name: "Tab", Scope: records.PersonalView})
+	if _, err := repo.ReplaceView(ctx, sender, "Deal", tab.ID, tab.Version, source.ViewSpec); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("changed the kind of a saved definition", err)
+	}
+	if _, err := repo.SetViewPreferences(ctx, sender, "Deal", records.ViewPreferences{Favorites: []string{source.ID}, DefaultID: tab.ID}); err != nil {
 		t.Fatal(err)
 	}
 	share := func(p iam.Principal, v records.SavedView, to string, want error) {
@@ -531,7 +541,8 @@ func TestShareSavedView(t *testing.T) {
 		t.Fatal("unexpected recipient settings", list, err)
 	}
 	received := list.Items[0]
-	if received.ID == source.ID || received.Scope != records.PersonalView || !received.Editable || received.Version != 1 || received.Name != source.Name || string(received.Filter) != string(source.Filter) {
+	if received.ID == source.ID || received.Scope != records.PersonalView || !received.Editable || received.Version != 1 ||
+		!received.SmartFilter || !received.ReplaceFilter || received.Name != source.Name || string(received.Filter) != string(source.Filter) {
 		t.Fatal("wrong personal copy", received)
 	}
 	if err := repo.DeleteView(ctx, sender, "Deal", received.ID, received.Version); !errors.Is(err, records.ErrNotFound) {
@@ -542,7 +553,11 @@ func TestShareSavedView(t *testing.T) {
 		t.Fatal(err)
 	}
 	original, err := repo.Views(ctx, sender, "Deal")
-	if err != nil || len(original.Items) != 1 || original.Items[0].Name != source.Name || original.Items[0].Version != source.Version || original.Preferences.DefaultID != source.ID {
+	if err != nil || len(original.Items) != 2 || original.Preferences.DefaultID != tab.ID ||
+		!slices.Equal(original.Preferences.Favorites, []string{source.ID}) ||
+		!slices.ContainsFunc(original.Items, func(item records.SavedView) bool {
+			return item.ID == source.ID && item.Name == source.Name && item.Version == source.Version && item.SmartFilter
+		}) {
 		t.Fatal("original changed", original, err)
 	}
 	// A reader who lost access to a filter cannot relay it to an administrator.

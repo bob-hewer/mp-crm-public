@@ -88,12 +88,13 @@ func TestComputedFieldBindings(t *testing.T) {
 	  "qty":{"type":"integer"},
 	  "parent":{"type":"relation"},
 	  "children":{"type":"relation_many"},
+	  "subject":{"type":"parent"},
 	  "parentQty":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"parent.qty","mode":"copy_on_relation_change"}}},
 	  "parentOnce":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"parent.qty","mode":"copy_once"}}},
 	  "live":{"type":"lookup","settings":{"calculation":{"path":"parent.qty"}}},
 	  "sum":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"children.qty","aggregate":"sum"}}},
 	  "total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{sum} + {parentQty}"}}}
-	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"},"subject":{"targets":["Item","User"]}}}`
 	load := func(text string) (*Catalog, error) {
 		return Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": text}))
 	}
@@ -146,11 +147,76 @@ func TestComputedFieldBindings(t *testing.T) {
 		t.Fatal("program disclosed a protected source")
 	}
 	rollup, _ := c.AvailableTypeSettings("rollup")
-	if _, ok := rollup["calculation"].Shape.Properties["filter"]; ok {
-		t.Fatal("unsupported aggregate filter is advertised")
+	if rollup["calculation"].Shape.Properties["filter"].Kind != "document" {
+		t.Fatal("missing member filter in rollup declaration")
 	}
 	if _, err := load(strings.Replace(doc, `"aggregate":"sum"`, `"aggregate":"sum","filter":"false"`, 1)); err == nil {
 		t.Fatal("unsupported filter silently ignored")
+	}
+	filtered := func(predicate string) (*Catalog, error) {
+		return load(strings.Replace(doc, `"aggregate":"sum"`, `"aggregate":"sum","filter":`+predicate, 1))
+	}
+	limited, err := filtered(`{"op":"gt","field":"qty","value":{"field":"parent.qty"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg, _ := limited.Computation("Item", "sum")
+	if limited.VisibleProgram("Item", "sum") != nil || agg.Filter == nil || agg.Filter.Object != "Item" || len(agg.Filter.Inputs) != 2 {
+		t.Fatal("filtered aggregate exposed an incomplete program or lost its member inputs")
+	}
+	if !limited.CalculationSourceVisible("Item", "sum") {
+		t.Fatal("visible predicate blocked source subscriptions")
+	}
+	hidden := limited.Definitions()
+	hidden.Protection["objects/Item"].Fields["sum"].Settings["/settings/calculation/filter"] = SettingAccess{}
+	private, err := Compile(hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if private.CalculationSourceVisible("Item", "sum") {
+		t.Fatal("protected predicate exposed source dependencies")
+	}
+	agg.Filter.Inputs[0].Projection.Attribute.Key = "other"
+	agg.Filter.Raw[0] = 0
+	fresh, _ := limited.Computation("Item", "sum")
+	if fresh.Filter.Inputs[0].Projection.Attribute.Key != "qty" || fresh.Filter.Raw[0] != '{' {
+		t.Fatal("member filter aliases catalog")
+	}
+	for _, predicate := range []string{
+		`{"op":"isNull","field":"parent"}`,
+		`{"op":"has","field":"parent","value":"12345678-1234-4234-8234-123456789abc"}`,
+	} {
+		withLink, err := filtered(predicate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rollup, _ := withLink.Computation("Item", "sum")
+		input := rollup.Filter.Inputs[0].Projection
+		if input.Kind != "relation" || input.Object != "Item" || input.Target != "Item" || input.Attribute.Key != "parentId" {
+			t.Fatalf("missing member link dependency: %+v", input)
+		}
+	}
+	tooDeep := strings.Replace(doc, `"path":"children.qty"`, `"path":"parent.children.qty","filter":{"op":"isNull","field":"parent"}`, 1)
+	if _, err := load(tooDeep); err == nil {
+		t.Fatal("terminal relation exceeded the rollup hop limit")
+	}
+	for _, invalid := range []string{
+		`{"op":"isNull","field":"children"}`,
+		`{"op":"isNull","field":"subject:Item"}`,
+		`{"op":"has","field":"parent","value":{"context":"actor"}}`,
+		`{"op":"has","field":"parent","value":{"field":"parent"}}`,
+		`{"op":"eq","field":"qty","value":{"field":"parent"}}`,
+		`{"op":"eq","field":"sum","value":"1"}`,
+		`{"op":"eq","field":"qty","value":{"field":"total"}}`,
+		`{"op":"isNull","field":"parent.parent.qty"}`,
+		`{"op":"isNull","field":"children.qty"}`,
+		`{"op":"isNull","field":"missing"}`,
+		`{"op":"eq","field":"qty","value":{"expr":"1"}}`,
+		`{"op":"eq","field":"createdAt","value":{"context":"now"}}`,
+	} {
+		if _, err := filtered(invalid); err == nil {
+			t.Errorf("accepted rollup filter %s", invalid)
+		}
 	}
 	for _, bad := range [][2]string{
 		{`"materialized":true`, `"materialized":false`},

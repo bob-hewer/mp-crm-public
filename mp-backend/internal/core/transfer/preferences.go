@@ -728,19 +728,17 @@ func (b *presentationBuilder) personal(data []byte, sections map[string][]byte, 
 			}
 			conditions := viewFilter{presentationBuilder: b, object: row.Object, allowLinks: true}
 			filter, valid := conditions.convert(list)
-			if !valid {
+			if !valid || len(filter) == 0 {
 				b.warn("legacy_filter_preset")
 				continue
-			}
-			// V1's default and the quick-filter bar both append conditions.
-			// A preset that replaced the selection now needs an explicit action.
-			if row.Incremental != nil && !*row.Incremental {
-				b.warn("legacy_filter_incremental")
 			}
 			if conditions.linked {
 				b.viewLinks[row.ID] = true
 			}
-			spec := records.ViewSpec{Name: row.Name, Scope: records.PersonalView, Filter: filter}
+			spec := records.ViewSpec{
+				Name: row.Name, Scope: records.PersonalView, Filter: filter, SmartFilter: true,
+				ReplaceFilter: row.Incremental != nil && !*row.Incremental,
+			}
 			if row.Shared {
 				spec.Scope = records.SharedView
 				row.Owner = ""

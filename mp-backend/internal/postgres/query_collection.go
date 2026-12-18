@@ -8,30 +8,47 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-// Membership always compares one scalar and one collection. Both directions
-// share the same predicate. Apply negation inside authorization so a hidden
-// collection or scalar is still unknown after NOT.
+// Presence and membership share the same authorization guards and collection
+// rows. A hidden input stays unknown, including under NOT.
 func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
-	switch n.Op {
-	case "has":
-		if c.inverse != nil {
-			// has always takes a literal ID. The open card therefore supplies
-			// this entire leaf and it can be evaluated once for every page.
-			ref := c.inputs.graph.Root().Ref()
-			in := c.tx.ruleInputs(c.inputs.graph)
-			if err := in.load([]records.Ref{ref}); err != nil {
-				return "", true, err
-			}
-			path := c.inverse.Inputs[n.Field]
-			match, err := in.match(ref, records.Ref{}, &expressions.Predicate{Tree: n, Inputs: map[string]expressions.Path{n.Field: path}})
-			if err != nil {
-				return "", true, err
-			}
-			if match {
-				return "TRUE", true, nil
-			}
-			return "FALSE", true, nil
+	if c.inverse != nil && (n.Op == "has" || n.Op == "isNull") && c.inverse.Inputs[n.Field].Kind == "relation" {
+		// The open card supplies this whole leaf. Preserve unknown until the
+		// enclosing SQL expression has applied its grouping and negations.
+		ref := c.inputs.graph.Root().Ref()
+		in := c.tx.ruleInputs(c.inputs.graph)
+		if err := in.load([]records.Ref{ref}); err != nil {
+			return "", true, err
 		}
+		path := c.inverse.Inputs[n.Field]
+		condition := &expressions.Predicate{Tree: n, Inputs: map[string]expressions.Path{n.Field: path}}
+		match, err := in.evaluateInputs(ref, records.Ref{}, condition, nil)
+		if err != nil {
+			return "", true, err
+		}
+		switch match {
+		case expressions.True:
+			return "TRUE", true, nil
+		case expressions.False:
+			return "FALSE", true, nil
+		default:
+			return "NULL::boolean", true, nil
+		}
+	}
+	switch n.Op {
+	case "isNull":
+		if c.inverse == nil {
+			if link, single, err := c.singleLink(n.Field); err != nil {
+				return "", true, err
+			} else if single {
+				return guarded(link.guard, link.alias+".id IS NULL"), true, nil
+			}
+		}
+		rows, _, guard, err := c.aggregateInput(n.Field, false)
+		if rows == "" || err != nil {
+			return "", false, err
+		}
+		return guarded(guard, "NOT EXISTS ("+rows+")"), true, nil
+	case "has":
 		pred, err := c.has(n.Field, []any{n.Value})
 		return pred, true, err
 	case "oneOf", "notOneOf", "contains", "notContains":
@@ -126,17 +143,24 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 	return guarded(combineGuards(list.guard, item.guard), pred), true, nil
 }
 
+// Reuse the authorized path join. A missing FK or an archived target is
+// empty. An active but hidden or mismatched target stays unknown under NOT.
+func (c *filterCompiler) singleLink(field string) (pathSource, bool, error) {
+	_, target, single := c.tx.cat.DisplayLink(c.object, field)
+	if !single {
+		return pathSource{}, false, nil
+	}
+	a, err := expressions.LinkAttribute(c.tx.cat, c.object, field)
+	if err != nil {
+		return pathSource{}, true, err
+	}
+	joined, err := c.join(pathSource{alias: "o", guard: "TRUE"}, expressions.Step{Object: c.object, Link: a, Target: target})
+	return joined, true, err
+}
+
 // Alternatives for a single authorized link share the target subquery.
 // Validate every literal before binding the array, including actor values.
 func (c *filterCompiler) has(field string, values []any) (string, error) {
-	a, err := expressions.LinkAttribute(c.tx.cat, c.object, field)
-	if err != nil {
-		return "", err
-	}
-	guard, err := c.tx.queryVisibility(c.object, a, c.args)
-	if err != nil {
-		return "", err
-	}
 	ids := make([]string, len(values))
 	for i, value := range values {
 		id, err := c.tx.environment().Literal("has", "relation", value)
@@ -150,6 +174,19 @@ func (c *filterCompiler) has(field string, values []any) (string, error) {
 		needle = addArg(c.args, ids[0]) + "::text::uuid"
 	} else {
 		needle = "ANY(" + addArg(c.args, ids) + "::text[]::uuid[])"
+	}
+	if link, single, err := c.singleLink(field); err != nil {
+		return "", err
+	} else if single {
+		return guarded(link.guard, "COALESCE("+link.alias+".id="+needle+",FALSE)"), nil
+	}
+	a, err := expressions.LinkAttribute(c.tx.cat, c.object, field)
+	if err != nil {
+		return "", err
+	}
+	guard, err := c.tx.queryVisibility(c.object, a, c.args)
+	if err != nil {
+		return "", err
 	}
 	_, target, _ := strings.Cut(field, ":")
 	pred, err := c.memberOfLink(queryList{object: c.object, field: a.Field, alias: "o", target: target}, needle)
@@ -213,6 +250,10 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 	if list.object != "" {
 		return c.memberOfLink(list, item.sql)
 	}
+	return includesJSON(list, item)
+}
+
+func includesJSON(list queryList, item operand) (string, error) {
 	rows, err := jsonListRows(list)
 	if err != nil {
 		return "", err
@@ -222,6 +263,14 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
 	}
 	return "COALESCE(" + item.sql + " IN (" + rows + "),FALSE)", nil
+}
+
+func emptyJSON(list queryList) (string, error) {
+	rows, err := jsonListRows(list)
+	if err != nil {
+		return "", err
+	}
+	return "NOT EXISTS (" + rows + ")", nil
 }
 
 func jsonListRows(list queryList) (string, error) {

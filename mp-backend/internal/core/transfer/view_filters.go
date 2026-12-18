@@ -36,10 +36,15 @@ func (f *viewFilter) valid(raw json.RawMessage, cardScope bool) bool {
 		return false
 	}
 	paths := map[string]bool{}
-	for _, path := range p.Inputs {
+	for key, path := range p.Inputs {
 		if len(path.Steps) > 0 {
 			step := path.Steps[0]
 			paths[step.Link.Key+":"+step.Target] = true
+		} else if path.Kind == "relation" {
+			_, target, _ := f.cat.DisplayLink(f.object, key)
+			paths[path.Attribute.Key+":"+target] = true
+		} else if path.Kind == "objectType" {
+			paths[path.Attribute.Key] = true
 		}
 	}
 	joins := len(paths) + membershipChecks(p.Tree, p.Inputs)
@@ -50,11 +55,9 @@ func (f *viewFilter) valid(raw json.RawMessage, cardScope bool) bool {
 }
 
 func membershipChecks(n *expressions.Node, inputs map[string]expressions.Path) int {
-	if field, _ := n.MembershipList(); field != "" {
-		return 1
-	}
 	// Binding rewrites has on a to-many link into contains on the ID list.
-	if n.Op == "has" || n.Op == "contains" && inputs[n.Field].Attribute.Role == "id" {
+	path := inputs[n.Field]
+	if path.Attribute.Storage == "reference" && strings.HasSuffix(path.Kind, "[]") && (n.Op == "contains" || n.Op == "isNull") {
 		return 1
 	}
 	count := 0
@@ -119,13 +122,15 @@ func (f *viewFilter) condition(raw, op string, value any) map[string]any {
 	if field == "" {
 		return nil
 	}
-	negated := op == "is_not_null" || op == "not_contains" || op == "not_starts_with"
+	negated := op == "is_not_null" || op == "not_contains" || op == "not_starts_with" || op == "not_ends_with"
 	switch op {
 	case "eq", "ne", "gt", "gte", "lt", "lte", "contains":
 	case "not_contains":
 		op = "contains"
 	case "starts_with", "not_starts_with":
 		op = "startsWith"
+	case "ends_with", "not_ends_with":
+		op = "endsWith"
 	case "in":
 		op = "oneOf"
 	case "not_in":
@@ -247,6 +252,19 @@ func (f *viewFilter) link(key, target string) string {
 func (f *viewFilter) relation(key, op string, raw any) map[string]any {
 	items := []any{raw}
 	switch op {
+	case "is_null", "is_not_null":
+		// The old unqualified check covered every allowed target. Testing
+		// the discriminator keeps that scope on a polymorphic relation.
+		field := f.link(key, "")
+		if binding, ok := f.cat.RelationBinding(f.object, key); ok && binding.TargetObject == "" {
+			for _, a := range f.cat.Attributes(f.object) {
+				if a.Field == key && a.Role == "type" {
+					field = a.Key
+					break
+				}
+			}
+		}
+		return negateCondition(map[string]any{"op": "isNull", "field": field}, op == "is_not_null")
 	case "has", "not_has":
 	case "eq", "ne", "in", "not_in":
 		if !f.cat.SingularLink(f.object, key) {

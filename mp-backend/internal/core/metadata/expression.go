@@ -15,6 +15,7 @@ import (
 type Computation struct {
 	Program   *formula.Program
 	Numerator formula.NumberTag
+	Filter    *RollupFilter
 	// SettingKind is the bound calculation setting. A free expression has none.
 	SettingKind string
 	Stored      bool
@@ -56,6 +57,7 @@ func (c *Catalog) Computation(object, key string) (Computation, bool) {
 	}
 	result := entry.Computation
 	result.Program = result.Program.Clone()
+	result.Filter = result.Filter.clone()
 	return result, true
 }
 
@@ -122,6 +124,7 @@ func calculationSource(f Field, result *Computation) (string, string, error) {
 	const path = "/settings/calculation/path"
 	var setting struct {
 		Path, Mode, Aggregate string
+		Filter                json.RawMessage
 	}
 	if err := json.Unmarshal(raw, &setting); err != nil || !formula.ValidPath(setting.Path) {
 		return "", path, formula.ErrInvalid
@@ -140,6 +143,9 @@ func calculationSource(f Field, result *Computation) (string, string, error) {
 		}
 		return source, path, nil
 	case RollupCalculation:
+		if setting.Filter != nil {
+			result.Filter = &RollupFilter{Raw: setting.Filter}
+		}
 		// The setting declaration restricts aggregate to a known function name.
 		return strings.ToUpper(setting.Aggregate) + "(" + source + ")", path, nil
 	}
@@ -259,6 +265,18 @@ func (c *Catalog) compileExpressions() error {
 					err = checkFormulaTarget(f, c.definitions.FieldTypes[f.Type], result.Program.Result, currency)
 				}
 				size = expandedNodes(result.Program.Root, costs)
+				if err == nil && result.Filter != nil {
+					member, resolveErr := c.calculationPath(object, result.Program.Root.Args[0].Path, bind)
+					if resolveErr == nil {
+						resolveErr = result.Filter.bind(c, member, bind, &size)
+					}
+					if resolveErr != nil {
+						if _, ok := ObjectChangeIssue(resolveErr); ok {
+							return "", resolveErr
+						}
+						return "", AtObjectSource(object, AtSourcePath(wireRule(key, "/settings/calculation/filter"), InvalidSetting("invalid_condition", nil, resolveErr)))
+					}
+				}
 				if size > MaxExpandedNodes {
 					err = fmt.Errorf("expanded program exceeds %d nodes", MaxExpandedNodes)
 				}
@@ -283,17 +301,27 @@ func (c *Catalog) compileExpressions() error {
 	return nil
 }
 
-// Manager projections must never reveal a hidden source via dependencies or
-// text literals. This check is independent of permission to read record data.
-func (c *Catalog) VisibleProgram(object, key string) *formula.Program {
+// CalculationSourceVisible checks metadata protection before exposing source
+// dependencies or instructions. Callers must also check record permissions.
+func (c *Catalog) CalculationSourceVisible(object, key string) bool {
 	entry, ok := c.programs[relationKey{object, key}]
 	if !ok || entry.Numerator.Tag != "" || !c.FieldSetting(object, key, entry.path).Visible {
-		return nil
+		return false
 	}
 	if strings.HasPrefix(entry.path, "/settings/formula/") && !c.FieldSetting(object, key, "/settings/formula/enabled").Visible {
-		return nil
+		return false
 	}
 	if entry.Program.Root.Op == "call" && entry.path == "/settings/calculation/path" && !c.FieldSetting(object, key, "/settings/calculation/aggregate").Visible {
+		return false
+	}
+	return entry.Filter == nil || c.FieldSetting(object, key, "/settings/calculation/filter").Visible
+}
+
+// VisibleProgram withholds filtered rollups because a standalone formula
+// program cannot represent the member predicate.
+func (c *Catalog) VisibleProgram(object, key string) *formula.Program {
+	entry := c.programs[relationKey{object, key}]
+	if entry.Filter != nil || !c.CalculationSourceVisible(object, key) {
 		return nil
 	}
 	return entry.Program.Clone()

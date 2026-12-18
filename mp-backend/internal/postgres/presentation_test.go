@@ -781,16 +781,27 @@ func TestPresentationPermissions(t *testing.T) {
 func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
-		"definition/objects/Company.json": {Data: []byte(`{"fields":{"limit":{"type":"integer"}}}`)},
+		"definition/objects/Company.json": {Data: []byte(`{"fields":{
+			"limit":{"type":"integer"},"purchases":{"type":"relation_many"},
+			"activeCount":{"type":"rollup","settings":{"calculation":{"path":"purchases","aggregate":"count",
+				"filter":{"field":"product.active","op":"eq","value":true}}}}
+		},"relations":{"purchases":{"targets":["Purchase"],"inverseOf":"customer"}}}`)},
+		"definition/objects/Product.json": {Data: []byte(`{"fields":{"active":{"type":"boolean"}}}`)},
 		"definition/objects/Purchase.json": {Data: []byte(`{"fields":{
-			"day":{"type":"date"},"customer":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
+			"day":{"type":"date"},"customer":{"type":"relation"},"product":{"type":"relation"},"phase":{"type":"enum","settings":{"options":["new","done"]}},
 			"customerLimit":{"type":"lookup","settings":{"calculation":{"path":"customer.limit","mode":"sync"}}},
 			"doubled":{"type":"expression","settings":{"expressionTemplate":{"source":"{customerLimit} * 2"}}},
 			"captured":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"customer.limit","mode":"copy_once"}}}
-		},"relations":{"customer":{"targets":["Company"]}}}`)},
+		},"relations":{"customer":{"targets":["Company"]},"product":{"targets":["Product"]}}}`)},
 	})
 	customer := fCreate(t, repo, admin, "Company", map[string]any{"name": "Supplier", "limit": 2})
-	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "phase": "new"})
+	product := fCreate(t, repo, admin, "Product", map[string]any{"name": "Item", "active": false})
+	purchase := fCreate(t, repo, admin, "Purchase", map[string]any{"name": "Order", "day": "2026-03-01", "customerId": customer.ID, "productId": product.ID, "phase": "new"})
+	// Creating the purchase also changes the customer's inverse relation.
+	customer, err := repo.Get(ctx, admin, "Company", customer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader, role := costActor(t, repo, admin)
 	grant := records.RoleGrant{RoleID: role, Action: "read", Scope: "all"}
 	publish := func(object string, g records.RoleGrant) {
@@ -801,6 +812,7 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 	}
 	publish("Company", grant)
 	publish("Purchase", grant)
+	publish("Product", grant)
 	metric := presentation.Dataset{Kind: "metric", Object: "Purchase", Measures: []presentation.Measure{{Op: "sum", Field: "customerLimit"}}}
 	read := func(d presentation.Dataset, want ...string) presentation.DatasetPage {
 		t.Helper()
@@ -875,7 +887,24 @@ func TestPresentationScopeFollowsReadableVirtualInputs(t *testing.T) {
 		t.Fatal("board projection", board, err)
 	}
 
+	// Product is only referenced by the member predicate.
+	count := presentation.Dataset{Kind: "metric", Object: "Company", Measures: []presentation.Measure{{Op: "sum", Field: "activeCount"}}}
+	if got := read(count, "Company", "Product", "Purchase").Groups[0].Values[0]; got != "0" {
+		t.Fatal("inactive product counted", got)
+	}
+	if _, err := repo.Update(ctx, admin, "Product", product.ID, records.Change{Version: product.Version, Values: map[string]any{"active": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(count, "Company", "Product", "Purchase").Groups[0].Values[0]; got != "1" {
+		t.Fatal("active product not counted", got)
+	}
+
 	// A readable result does not entitle the reader to discover its inputs.
+	grant.FieldAccess = map[string]metadata.AccessLevel{"active": metadata.AccessNone}
+	publish("Product", grant)
+	if got := read(count, "Company").Groups[0].Values[0]; got != "1" {
+		t.Fatal("private predicate changed independent result access", got)
+	}
 	grant.FieldAccess = map[string]metadata.AccessLevel{"limit": metadata.AccessNone}
 	publish("Company", grant)
 	if related := read(rows, "Company", "Purchase").Records.Items[0].RelatedValues; len(related) != 1 || related["customer.name"] != "Supplier" {

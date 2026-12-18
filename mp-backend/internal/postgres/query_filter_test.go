@@ -85,6 +85,7 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 	for _, tc := range []struct{ expr, want string }{
 		{`age >= 42 and active = true and day < "2026-01-01" and price > "99.99"`, b.ID},
 		{`name startsWith "root" and name contains "_%ёжик"`, b.ID},
+		{`name endsWith "%ёжик" and not name endsWith "Root"`, b.ID},
 		{`not age = 42`, a.ID},
 		{`not (age = 41 or name = "Root_%ЁЖИК")`, a.ID},
 		{`age = 42 and not name = "root_%ёжик"`, b.ID},
@@ -93,6 +94,10 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 		{`previous has "` + a.ID + `"`, b.ID},
 		{`children has "` + b.ID + `"`, a.ID},
 		{`markers has "` + a.ID + `"`, b.ID},
+		{`previous isNull`, a.ID},
+		{`not previous isNull`, b.ID},
+		{`children isNull`, b.ID},
+		{`not markers isNull`, b.ID},
 	} {
 		page, err := repo.Query(ctx, p, "Note", records.Query{FilterText: tc.expr, IncludeTotal: true, Fields: []string{"name"}})
 		if err != nil || len(page.Items) != 1 || page.Items[0].ID != tc.want || page.Total == nil || *page.Total != 1 {
@@ -175,7 +180,7 @@ func TestQueryMembershipAlternatives(t *testing.T) {
 		}
 		plan := tx.baseSelection("Deal")
 		stmt, err := tx.queryFilter("Deal", filter, "", &plan)
-		if err != nil || strings.Count(stmt, "members WHERE") != 1 {
+		if err != nil || strings.Count(plan.tables, " AS query_scope ") != 1 || strings.Count(stmt, "ANY(") != 1 {
 			t.Errorf("expected a single authorized membership check: %s (%v)", stmt, err)
 		}
 		return nil

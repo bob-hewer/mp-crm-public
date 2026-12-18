@@ -66,7 +66,7 @@ The following fragment defines fields on a purchase with an existing single `cus
 }
 ```
 
-With a reciprocal collection called `purchases`, the customer can have this field.
+With a reciprocal collection called `purchases`, this field totals the customer's purchases that have a positive amount.
 
 ```json
 {
@@ -74,13 +74,27 @@ With a reciprocal collection called `purchases`, the customer can have this fiel
     "type": "rollup",
     "settings": {
       "materialized": true,
-      "calculation": {"path": "purchases.amount", "aggregate": "sum"}
+      "calculation": {
+        "path": "purchases.amount",
+        "aggregate": "sum",
+        "filter": {"field": "amount", "op": "gt", "value": "0"}
+      }
     }
   }
 }
 ```
 
-Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. The setting has no nested filter. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+
+### Filtering a Rollup
+
+The optional `settings.calculation.filter` is one [condition tree](QUERY_FILTERS_GO.md#shared-evaluation-contract) evaluated for each active member of the to-many relation. For `purchases`, `purchases.amount` and `purchases.product.price` the condition starts at each purchase. The [builder](../../mp-frontend/src/workspace/BuilderCalculation.tsx) uses that object's authorized schema and clears the condition when switching to another member object. Omit the setting to include all members. A primitive array has no member record and cannot carry this setting.
+
+Combine AND and OR groups with typed comparisons against literals or compatible fields, including membership in a member's scalar list or one role of a collection. The overall two-hop limit includes the route to the member. If one hop remains, a condition can follow a fixed single relation or check its active target using `has` with a specific UUID or `isNull`. The smart filter selector omits an entire preset if any condition depends on the viewer, the current time or another unsupported input. Each input must allow both calculation and filtering. Additional plural relations, polymorphic paths, formula operands, request context and source-card values are excluded. Both stored and virtual results must depend only on inputs tracked by the calculation graph.
+
+The [catalog](../../mp-backend/internal/core/metadata/rollup_filter.go) binds both sides of comparisons into the dependency graph so cycles and excessive expansion fail early. The [rule compiler](../../mp-backend/internal/core/expressions/rules.go) checks the predicate types before publication. Changing the predicate rebuilds affected stored results. [SQL](../../mp-backend/internal/postgres/computation_filter.go) and [draft evaluation](../../mp-backend/internal/postgres/rule_inputs.go) filter before projecting and reducing the selected values. The standalone formula program cannot express this step, so the record schema withholds it for filtered Rollups. Use the server result and the private draft preview.
+
+A virtual Rollup can still expose its [subscription sources](GO_PRESENTATION.md#shared-selection-and-invalidation). These include objects referenced only by the member condition, so changing a product's active flag can refresh a count of qualifying purchases. The server includes these dependencies only when the path, aggregate and filter settings are visible and the reader has access to every input across all rows. Hiding a source leaves access to the result under the Rollup field's own read policy.
 
 ### Storage and capture
 
