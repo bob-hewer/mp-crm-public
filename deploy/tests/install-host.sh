@@ -22,16 +22,22 @@ expect_status() {
 }
 
 docker() {
+  local pattern
   case "$1 $2" in
     'ps --format')
       [[ ${BROKEN_DAEMON:-0} == 0 ]] || return 1
-      echo '3080/tcp, 0.0.0.0:33331-33332->3300-3301/tcp, [::]:33331->3300/tcp'
+      printf '%s\n' "$published_ports"
       ;;
     'ps -aq'|'volume ls'|'network ls')
       [[ ${BROKEN_DAEMON:-0} == 0 ]] || return 1
-      if [[ $* == *'project=occupied'* && $1 == volume ]]; then echo old-volume; fi
-      if [[ $* == *'name=^unlabelledvolume_'* && $1 == volume ]]; then echo unlabelledvolume_postgres-data; fi
-      if [[ $* == *'name=^unlabellednetwork_'* && $1 == network ]]; then echo unlabellednetwork_default; fi
+      local filter=${!#}
+      if [[ $filter == 'label=com.docker.compose.project=occupied' && $1 == volume ]]; then echo old-volume; fi
+      if [[ $filter == 'label=com.docker.compose.project=stopped' && $1 == ps ]]; then echo stopped-container; fi
+      if [[ $filter == name=* ]]; then
+        pattern=${filter#name=}
+        if [[ $1 == volume && ${VOLUME_NAME:-} =~ $pattern ]]; then echo "$VOLUME_NAME"; fi
+        if [[ $1 == network && unlabellednetwork_default =~ $pattern ]]; then echo unlabellednetwork_default; fi
+      fi
       ;;
     *) echo "Unexpected command: $*" >&2; return 2 ;;
   esac
@@ -39,15 +45,25 @@ docker() {
 
 host_check_project available
 expect_status 2 host_check_project occupied
-expect_status 2 host_check_project unlabelledvolume
+expect_status 2 host_check_project stopped
+for volume in postgres-data redis-data state install-state control caddy-data caddy-config; do
+  VOLUME_NAME="mp-crm_${volume}" expect_status 2 host_check_project mp-crm
+done
+VOLUME_NAME=mp-crm-2_state host_check_project mp-crm
+VOLUME_NAME=mp-crm_state-old host_check_project mp-crm
 expect_status 2 host_check_project unlabellednetwork
 expect_status 1 host_check_project 'invalid value'
 BROKEN_DAEMON=1 expect_status 1 host_check_project available
+published_ports=
 free_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 host_check_port 127.0.0.1 "$free_port"
 BROKEN_DAEMON=1 expect_status 1 host_check_port 127.0.0.1 "$free_port"
+published_ports='8080/tcp, 0.0.0.0:33331-33332->3300-3301/tcp, [::]:33331->3300/tcp
+127.0.0.1:33333->8080/tcp, 127.0.0.1:3200->80/tcp'
 expect_status 2 host_check_port 127.0.0.1 33331
 expect_status 2 host_check_port 127.0.0.1 33332
+expect_status 2 host_check_port 127.0.0.1 33333
+expect_status 2 host_check_port 127.0.0.1 3200
 expect_status 1 host_check_port 127.0.0.1 65536
 expect_status 1 host_check_port 'bad-bind-address' "$free_port"
 

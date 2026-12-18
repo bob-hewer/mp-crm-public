@@ -284,7 +284,7 @@ def unpack(version, assets, destination, allow_local):
             )
         compose = (stage / "compose.yaml").read_text().splitlines()
         pins = [line for line in compose if line.startswith("x-crm-image:")]
-        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 2:
+        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 3:
             raise ValueError(
                 message(
                     "Production Compose must select the verified image",

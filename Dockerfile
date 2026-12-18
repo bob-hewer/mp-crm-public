@@ -60,6 +60,7 @@ FROM caddy:2.11.9-alpine AS caddy
 FROM go-production AS production
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY deploy/licenses/Caddy.txt /usr/share/licenses/caddy/LICENSE
+COPY deploy/go-dev/initialize.sh deploy/go-dev/probe-proxy.sh /opt/mpcrm/
 COPY deploy/go-production/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/go-production/catalog.json /usr/share/mpcrm/catalog.json
 COPY --from=web-build /workspace/mp-frontend/dist/ /usr/share/mpcrm/web/
@@ -73,7 +74,7 @@ RUN apk add --no-cache ca-certificates rclone tzdata
 RUN addgroup -g 10001 crm && adduser -D -u 10001 -G crm crm \
     && install -d -o crm -g crm -m 0700 /run/mpcrm \
     && mkdir -p /var/lib/mpcrm
-COPY deploy/go-dev/entrypoint.sh deploy/go-dev/probe-proxy.sh /opt/mpcrm/
+COPY deploy/go-dev/entrypoint.sh deploy/go-dev/initialize.sh deploy/go-dev/probe-proxy.sh /opt/mpcrm/
 COPY --chmod=0755 deploy/go-dev/mpcrm /usr/local/bin/mpcrm
 COPY Dockerfile /opt/mpcrm/build-recipe
 RUN --network=none mpcrm help >/dev/null \

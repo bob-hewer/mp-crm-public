@@ -161,11 +161,27 @@ sys.stdout.buffer.write((base / file).read_bytes())
   );
   assert.deepEqual(Object.keys(config.services).sort(), [
     'db',
+    'install',
     'proxy',
     'redis',
     'server',
   ]);
-  const { proxy, server } = config.services;
+  const { proxy, server, install } = config.services;
+  assert.equal(install.image, candidate);
+  assert.equal(install.restart, 'no');
+  assert.equal(install.network_mode, 'none');
+  assert.equal(install.depends_on.server.condition, 'service_started');
+  assert.equal(
+    proxy.depends_on.install.condition,
+    'service_completed_successfully',
+  );
+  assert.equal(install.volumes.length, 1);
+  assert.equal(install.volumes[0].target, '/run/mpcrm');
+  assert.equal(install.volumes[0].read_only, true);
+  assert.equal(
+    install.volumes[0].source,
+    server.volumes.find((v) => v.target === '/run/mpcrm').source,
+  );
   assert.equal(proxy.image, candidate);
   assert.equal(server.image, candidate);
   assert.equal(

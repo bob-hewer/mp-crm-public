@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
 import { stageDeployment } from './deployment-files.mjs';
@@ -81,25 +80,27 @@ export async function verifyInstallation(directory, image, liveSpecs) {
   );
   const config = JSON.parse(compose('config', '--format', 'json'));
   assert.equal(config.name, project);
-  for (const name of ['proxy', 'server'])
+  for (const name of ['proxy', 'server', 'install'])
     assert.equal(config.services[name].image, image);
-  try {
-    start();
+  const startAndCheck = (migrations) => {
+    start('--wait', '--wait-timeout', '600');
+    const id = compose('ps', '-aq', 'install');
+    assert.equal(
+      exec('inspect', '-f', '{{.State.Status}} {{.State.ExitCode}}', id),
+      'exited 0',
+    );
+    const log = compose('logs', '--no-log-prefix', '--no-color', 'install');
+    assert.equal(
+      log.split(
+        'Applying installation migrations through mpcrm migrate --start.',
+      ).length - 1,
+      migrations,
+    );
     assert.equal(compose('port', 'proxy', '8080'), address);
-    const deadline = Date.now() + 180_000;
-    while (true) {
-      try {
-        if (cli('migrate', 'status') === 'required') break;
-      } catch {
-        // The control socket opens before migration and HTTP readiness.
-      }
-      if (Date.now() > deadline)
-        throw new Error('Expected a new installation awaiting migration');
-      await delay(1000);
-    }
-    cli('migrate', '--start');
-    start('--wait', '--wait-timeout', '180');
     assert.equal(cli('migrate', 'status'), 'current');
+  };
+  try {
+    startAndCheck(1);
     const page = await fetch(origin + '/reset-password');
     assert.equal(page.status, 200);
     const html = await page.text();
@@ -122,8 +123,7 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     );
     verifyData('setup');
     stop();
-    start('--wait', '--wait-timeout', '180');
-    assert.equal(cli('migrate', 'status'), 'current');
+    startAndCheck(0);
     verifyData('restart');
     if (liveSpecs) {
       const report = join(directory, 'browser-results.json');
@@ -151,6 +151,13 @@ export async function verifyInstallation(directory, image, liveSpecs) {
       );
       verifyBrowserReport(report, liveSpecs);
     }
+    cli('maintenance', 'enter');
+    start('install');
+    assert.equal(exec('wait', compose('ps', '-aq', 'install')), '1');
+    assert.match(
+      cli('--output', 'ndjson', 'status'),
+      /"applicationState":"maintenance"/,
+    );
   } finally {
     stop('--volumes');
   }

@@ -145,6 +145,7 @@ test('classifications mirror native discovery and distinguish live sessions from
     'browser-fixtures',
   );
   assert.equal(item('deploy/tests/go_backup.py').priority, 'P0');
+  assert.equal(item('deploy/tests/installer.py').operation, 'contracts');
   assert.equal(item('scripts/dev/test_benchmark_tables.py').runner, 'python');
 });
 

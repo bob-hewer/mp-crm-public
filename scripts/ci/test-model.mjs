@@ -33,6 +33,7 @@ export function consumers(areas) {
 
 const operations = {
   'deploy/tests/go_backup.py': ['python', 'contracts', 'recovery'],
+  'deploy/tests/installer.py': ['python', 'contracts', 'deployment'],
   'scripts/dev/test_benchmark_tables.py': ['python', 'contracts', 'server'],
   'scripts/ci/installed-release.mjs': [
     'workflow',
@@ -98,8 +99,6 @@ const retired = new Set([
   'deploy/tests/caddy.test.mjs',
   'deploy/tests/compose-contract.sh',
   'deploy/tests/compose-single-owner.sh',
-  'deploy/tests/install-host.sh',
-  'deploy/tests/installer.py',
   'deploy/tests/launcher-development.sh',
   'deploy/tests/storage_snapshot.py',
   'deploy/tests/test-stands.py',
@@ -107,6 +106,8 @@ const retired = new Set([
 ]);
 
 export function isTestCandidate(path) {
+  // The host checks run inside the interactive installer suite.
+  if (path === 'deploy/tests/install-host.sh') return false;
   // app/ is retained as a migration reference, outside the active product.
   if (path.startsWith('app/') || retired.has(path)) return false;
   return (
