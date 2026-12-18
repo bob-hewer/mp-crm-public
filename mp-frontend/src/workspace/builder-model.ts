@@ -21,6 +21,7 @@ const managerField = z.object({
     key: z.string(), role: z.string(), open: z.boolean(), kind: z.string().optional(), storage: z.string().optional(),
   }).array().optional(),
   program: z.object({ result: z.string() }).optional(),
+  calculationKind: z.string().optional(),
   scopeTarget: z.enum(['User', 'Group']).optional(),
 })
 const values = z.record(z.string(), z.json())

@@ -35,7 +35,7 @@
   "source": "Current card",
   "related": "Related fields",
   "noMatches": "No compatible fields",
-  "noRollupPresets": "No compatible smart filters. Rollups use fields and fixed values independent of the current user or date.",
+  "noRollupPresets": "No compatible smart filters.",
   "removeGroup": "Remove group",
   "isNull": "Empty",
   "gt": "Greater than",

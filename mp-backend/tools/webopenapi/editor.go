@@ -83,8 +83,9 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "path", "kind", "editable"))
 	fields := array(object(obj{
 		"key": text, "open": boolean, "properties": properties, "program": obj{"type": "object"},
-		"scopeTarget": obj{"type": "string", "enum": []string{"User", "Group"}},
-		"attributes":  array(object(obj{"key": text, "role": text, "open": boolean, "kind": text, "storage": text}, "key", "role", "open")),
+		"scopeTarget":     obj{"type": "string", "enum": []string{"User", "Group"}},
+		"calculationKind": obj{"type": "string", "description": "Scalar calculation input available at this field key when its settings are closed."},
+		"attributes":      array(object(obj{"key": text, "role": text, "open": boolean, "kind": text, "storage": text}, "key", "role", "open")),
 	}, "key", "open"))
 	s["ManagerObject"] = object(obj{
 		"key": text, "open": boolean, "addFields": boolean, "addRelations": boolean, "fields": fields, "properties": properties,

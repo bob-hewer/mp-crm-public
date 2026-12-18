@@ -2297,6 +2297,26 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
   ])
 })
 
+it('offers only published calculation inputs through a relation to a closed object', () => {
+  const artist = { ...entry, key: 'Artist', fields: [{ key: 'assignee', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/relation', editable: true, value: { targets: ['User'] } },
+  ] }] }
+  const user = { ...entry, key: 'User', open: false, fields: [
+    { key: 'name', open: false, calculationKind: 'text' },
+    { key: 'userType', open: false },
+  ] }
+  const metadata = { type: 'lookup', object: 'Artist', objects: [artist, user], local: [],
+    field: { key: 'responsibleName', open: true }, fieldTypes: [] }
+  const lookup = calculationPaths(metadata, 'assignee.name')
+  expect(lookup.branches.get('assignee')).toEqual(['assignee.name'])
+  expect(lookup.kinds.get('assignee.name')).toBe('text')
+  expect(calculationPaths({ ...metadata, type: 'rollup' }, '').branches.size).toBe(0)
+  expect(calculationPaths({ ...metadata, type: 'expression' }, '').fields).toMatchObject([
+    { kind: 'group', key: 'assignee.', items: [{ key: 'assignee.name' }] },
+  ])
+})
+
 it('reopens a lookup by caption and keeps the selected capture mode while changing the field', async () => {
   const calculation = { path: 'company.external', mode: 'copy_once' }
   const lookup = { type: 'lookup', settings: { label: 'Company code', calculation, materialized: true } }

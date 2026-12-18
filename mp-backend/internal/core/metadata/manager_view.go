@@ -38,12 +38,13 @@ type ManagerObjectView struct {
 	Fields         []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
-	ScopeTarget string                 `json:"scopeTarget,omitempty"`
-	Program     *formula.Program       `json:"program,omitempty"`
-	Key         string                 `json:"key"`
-	Open        bool                   `json:"open"`
-	Properties  []ManagerProperty      `json:"properties,omitempty"`
-	Attributes  []ManagerAttributeView `json:"attributes,omitempty"`
+	CalculationKind string                 `json:"calculationKind,omitempty"`
+	ScopeTarget     string                 `json:"scopeTarget,omitempty"`
+	Program         *formula.Program       `json:"program,omitempty"`
+	Key             string                 `json:"key"`
+	Open            bool                   `json:"open"`
+	Properties      []ManagerProperty      `json:"properties,omitempty"`
+	Attributes      []ManagerAttributeView `json:"attributes,omitempty"`
 }
 type ManagerAttributeView struct {
 	Key     string `json:"key"`
@@ -162,6 +163,15 @@ func (c *Catalog) ManagerView() ManagerView {
 							entry.ScopeTarget = target
 							break
 						}
+					}
+				}
+			} else if !obj.Inactive() && !c.definitions.FieldTypes[f.Type].Collection {
+				// Closed settings do not preclude a lookup such as assignee.name.
+				// Only describe a usable scalar at the already listed field key.
+				use := c.AttributeUse(key, field)
+				if use.Visible && use.Calculable && !use.ComponentOnly {
+					if path, err := c.CalculationPath(key, field); err == nil && path.Attribute.Field == field {
+						entry.CalculationKind = path.Kind
 					}
 				}
 			}

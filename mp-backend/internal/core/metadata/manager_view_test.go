@@ -251,6 +251,45 @@ func TestManagerViewIsCallerOwnedAndDeterministic(t *testing.T) {
 	}
 }
 
+func TestManagerLookupThroughClosedTarget(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Artist.json": `{
+			"fields": {
+				"assignee": {"type":"relation"},
+				"responsibleName": {"type":"lookup","settings":{"calculation":{"path":"assignee.name"}}}
+			},
+			"relations": {"assignee":{"targets":["User"]}}
+		}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range c.ManagerView().Objects {
+		if object.Key != "User" {
+			continue
+		}
+		kinds := map[string]string{}
+		for _, field := range object.Fields {
+			if field.Open || len(field.Properties) != 0 {
+				t.Fatal("exposed closed user settings", field)
+			}
+			if field.CalculationKind == "" {
+				continue
+			}
+			path, err := c.CalculationPath("Artist", "assignee."+field.Key)
+			if err != nil || path.Kind != field.CalculationKind {
+				t.Fatalf("invalid lookup candidate %s: %v", field.Key, err)
+			}
+			kinds[field.Key] = field.CalculationKind
+		}
+		if kinds["name"] != "text" || kinds["login"] != "text" || kinds["userType"] != "" {
+			t.Fatalf("unexpected user calculation fields %v", kinds)
+		}
+		return
+	}
+	t.Fatal("missing user object")
+}
+
 func TestManagerScopeTargetsFollowPublishedEligibility(t *testing.T) {
 	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
 		"definition/objects/Proposal.json": `{"fields":{"assignee":{"type":"relation"},"editors":{"type":"relation_many"},"teams":{"type":"relation_many"}},"relations":{"assignee":{"targets":["User"]},"editors":{"targets":["User"]},"teams":{"targets":["Group"]}}}`,

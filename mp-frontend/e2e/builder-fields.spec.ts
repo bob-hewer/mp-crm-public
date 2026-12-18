@@ -178,7 +178,7 @@ test('rollup filters stay with the collection when editing its path', async ({ p
   await expect(page.getByText('Invoice payment · Empty')).toHaveCount(0)
   await open.click()
   await presets.click()
-  await expect(page.getByText(/No compatible smart filters/)).toBeVisible()
+  await expect(page.getByText('No compatible smart filters.', { exact: true })).toBeVisible()
   await expect(page.getByRole('option', { name: 'Today' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Clear', exact: true }).click()
@@ -217,19 +217,26 @@ test('lookup selects related fields by their localized names', async ({ page }) 
     { path: '/type', editable: false, value: 'short_text' },
     { path: '/settings/label', editable: true, value: label },
   ], attributes: [{ key, role: 'value', kind: 'text', storage: 'column', open: true }] })
-  const deal = { ...object, key: 'Deal', fields: [link('artist', 'Artist', 'Artist')], properties: [
-    { path: '/settings/translations', editable: true, value: { ru: { fields: { artist: 'Артист' } } } },
+  const deal = { ...object, key: 'Deal', fields: [link('artist', 'Artist', 'Artist'), link('assignee', 'User', 'Assignee')], properties: [
+    { path: '/settings/translations', editable: true, value: { ru: { fields: { artist: 'Артист', assignee: 'Ответственный' } } } },
   ] }
   const artist = { ...object, key: 'Artist', fields: [text('alias', 'Псевдоним'), link('manager', 'Person', 'Менеджер')] }
   const person = { ...object, key: 'Person', fields: [text('surname', 'Фамилия'), text('phone', 'Телефон')] }
+  const user = { key: 'User', open: false, addFields: false, addRelations: false, fields: [
+    { key: 'login', open: false, calculationKind: 'text' },
+    { key: 'name', open: false, calculationKind: 'text' },
+    { key: 'userType', open: false },
+  ] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, objects: [deal, artist, person], relationTargets: ['Artist', 'Person'],
-    fieldTypes: [{ key: 'short_text', instanceOpen: true }, { key: 'lookup', instanceOpen: true,
-      properties: [{ path: '/settings/calculation', editable: true }] }],
+    revision, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
+    fieldTypes: [{ key: 'short_text', instanceOpen: true }, ...['lookup', 'rollup'].map(key => ({
+      key, instanceOpen: true, properties: [{ path: '/settings/calculation', editable: true }],
+    }))],
   } }))
   await page.route('**/configuration/export', route => route.fulfill({ json: {
     format: 'mpcrm.configuration', version: 1, objects: { Deal: {
-      fields: { artist: { type: 'relation' } }, relations: { artist: { targets: ['Artist'] } },
+      fields: { artist: { type: 'relation' }, assignee: { type: 'relation' } },
+      relations: { artist: { targets: ['Artist'] }, assignee: { targets: ['User'] } },
     } }, records: [],
   } }))
   await page.goto('/crm/settings/Deal')
@@ -239,14 +246,22 @@ test('lookup selects related fields by their localized names', async ({ page }) 
   await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Телефон менеджера')
   await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('managerPhone')
   await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
-  await page.getByRole('option', { name: /Lookup/ }).click()
+  await expect(page.getByRole('option', { name: /Роллап/ })).toBeVisible()
+  await page.getByRole('option', { name: /Лукап/ }).click()
   await expect(dialog.getByRole('textbox', { name: 'Путь вычисления' })).toHaveCount(0)
   await expect(dialog.getByRole('combobox', { name: 'Операция агрегации' })).toHaveCount(0)
+  await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
+  await page.getByRole('option', { name: 'Ответственный', exact: true }).click()
+  const value = dialog.getByRole('combobox', { name: 'Поле объекта' })
+  await value.click()
+  await expect(page.getByRole('option')).toHaveText(['Логин', 'Имя'])
+  await page.getByRole('option', { name: 'Имя', exact: true }).click()
+  await expect(value).toHaveText('Имя')
   await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
   await page.getByRole('option', { name: 'Артист.Менеджер' }).click()
   await dialog.getByRole('combobox', { name: 'Поле объекта' }).click()
   await page.getByRole('option', { name: 'Телефон', exact: true }).click()
-  await dialog.getByRole('combobox', { name: 'Режим подстановки' }).click()
+  await dialog.getByRole('combobox', { name: 'Режим лукапа' }).click()
   await page.getByRole('option', { name: 'Скопировать один раз' }).click()
   const saved = await saveDeal(page, { ru: true, tab: 'Поля',
     change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })

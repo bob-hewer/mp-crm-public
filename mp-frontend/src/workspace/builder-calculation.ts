@@ -74,8 +74,12 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
       }
     }
     for (const f of fields) {
-      if (!f.open || setting(f, 'archived')?.value || setting(f, 'deleted')?.value || setting(f, 'workflowService')?.value ||
+      if (setting(f, 'archived')?.value || setting(f, 'deleted')?.value || setting(f, 'workflowService')?.value ||
           name === object && f.key === field.key) continue
+      if (!f.open) {
+        if (f.calculationKind) add(f.key, f.calculationKind, false, caption(f))
+        continue
+      }
       const key = typeOf(f)
       const composition = types.get(key)
       const raw = f.properties?.find(p => p.path === '/relation')?.value
