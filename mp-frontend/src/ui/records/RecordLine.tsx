@@ -62,9 +62,9 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   )
   const checkbox = lineCheck(selection)
   const fixedFields = reference !== undefined || detail !== undefined || person !== undefined || date !== undefined || amount !== undefined
-  // Center the branch chevron under the checkbox in both two-line layouts.
+  // Align the branch button's leading icon slot with the checkbox glyph.
   const lower = (selection || completion) && branch
-    ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]'
+    ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-sm))/2)]'
     : selection || completion ? 'col-start-2' : ''
   if (!fixedFields || tags !== undefined || topRight || bottomRight || completion) {
     const controls = selection || completion

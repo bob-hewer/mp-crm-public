@@ -495,7 +495,8 @@ test('one schedule replaces saved date fields in the task list and summary board
 
 test('summary boards group tasks independently without loading or changing actual boards', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  const scopes = ['all', 'inbox', 'mine', 'today', 'week', 'overdue']
+  const filters = { all: 'All tasks', inbox: 'Inbox', mine: 'My tasks', today: 'Today', week: 'Week', overdue: 'Overdue' }
+  const scopes = Object.keys(filters)
   const taskViews = Object.fromEntries(scopes.map(scope => [scope, ['board']]))
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: { taskViews } }, canManage: false }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
@@ -535,8 +536,13 @@ test('summary boards group tasks independently without loading or changing actua
   const grouping = page.getByRole('combobox', { name: 'Group by' })
   const board = page.getByRole('tab', { name: 'Board', exact: true })
   const column = (name: string) => page.locator('[data-column][aria-label="' + name + '"]')
-  for (const scope of scopes) {
-    await page.goto('/crm/tasks/' + scope)
+  await page.goto('/crm/tasks/all')
+  const menu = page.locator('[data-shell=menu]')
+  for (const [scope, label] of Object.entries(filters)) {
+    if (scope !== 'all') {
+      await menu.getByRole('button', { name: label, exact: true }).click()
+      await expect(page).toHaveURL('/crm/tasks/' + scope)
+    }
     await board.click()
     await expect(grouping).toHaveText('State')
     await expect(page.getByRole('button', { name: 'New board' })).toHaveCount(0)
