@@ -12,10 +12,9 @@ import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } from './BuilderParameters'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
-import { BuilderRelationTables } from './BuilderRelationTables'
 import { TaskFieldScope } from './TaskFieldScope'
 import {
-  destinations, generated, multipleRelation, relation, relationType, setting, taskScopeProblem, withSetting,
+  destinations, generated, setting, taskScopeProblem, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -80,12 +79,12 @@ export function Description({ value, change, ...props }: Entry) {
   </CrmField>
 }
 
-export function FieldDialogFrame({ dark, title, children, close, save, blocked }: {
-  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean
+export function FieldDialogFrame({ dark, title, children, close, save, blocked, wide }: {
+  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean; wide?: boolean
 }) {
   const { action, primary, t, b } = useBuilderLabels(dark)
   return <Modal title={title} open onClose={close} initialFocus="dialog">
-    <section className="@container flex max-h-[calc(100dvh-20px)] w-[630px] max-w-full flex-col gap-2.5 p-1.25">
+    <section className={`@container flex max-h-[calc(100dvh-20px)] max-w-full flex-col gap-2.5 p-1.25 ${wide ? 'w-[970px]' : 'w-[630px]'}`}>
       <header className="flex items-center justify-between gap-2">
         <h2 className="truncate px-1 font-semibold">{title}</h2>
         <ButtonControl label={t('close')} appearance={{ ...action, variant: 'ghost' }} iconOnly leading={<IconX />} onClick={close} />
@@ -99,14 +98,25 @@ export function FieldDialogFrame({ dark, title, children, close, save, blocked }
   </Modal>
 }
 
-export function FieldEditor({ dark, csrfToken, initial, types, targets, object, objects, catalogs, fieldTypes,
-  drafts, local, allowPipeline, allowCardTables, problem, conditions, apply, close, title }: {
+export function DraftRequired({ dark, field, conditions, update }: {
+  dark: boolean; field: DraftField; conditions: Map<string, string>; update: (patch: Partial<DraftField>) => void
+}) {
+  const { b } = useBuilderLabels(dark)
+  return conditions.size || field.when ?
+    <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
+      display={key => key === '$yes' ? b('always') : key === '$no' ? b('optional') : b('if') + ' ' + conditions.get(key)}
+      value={field.when || (field.required ? '$yes' : '$no')}
+      change={key => update({ required: key === '$yes', when: key.startsWith('$') ? '' : key })} /> :
+    <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />
+}
+
+export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, fieldTypes,
+  drafts, local, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
   initial: DraftField
   title: string
   types: string[]
-  targets: string[]
   object: string
   objects: ObjectSummary[]
   fieldTypes: Manager['fieldTypes']
@@ -114,7 +124,6 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
   local: string[]
   catalogs: Manager['optionCatalogs']
   allowPipeline: boolean
-  allowCardTables?: boolean
   problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
   apply: (next: DraftField, changed?: CatalogOption[]) => void
@@ -144,16 +153,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
     stage: field.pipeline, required: field.required || !!field.when }
   const catalog = catalogs[field.catalog]
   const requiredControl = !generated.has(field.type) && field.type !== 'image' && setting(summary, 'required')?.editable !== false &&
-    (conditions.size || field.when ?
-      <Choice dark={dark} label={b('required')} items={['$no', '$yes', ...conditions.keys()]}
-        display={key => key === '$yes' ? b('always') : key === '$no' ? b('optional') : b('if') + ' ' + conditions.get(key)}
-        value={field.when || (field.required ? '$yes' : '$no')}
-        change={key => update({ required: key === '$yes', when: key.startsWith('$') ? '' : key })} /> :
-      <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />)
-  const owners = objects.find(o => o.key === field.target)?.fields?.filter(f => {
-    const value = relation.safeParse(f.properties?.find(p => p.path === '/relation')?.value).data
-    return value?.targets.includes(object) && !value.inverseOf
-  }).map(f => f.key) ?? []
+    <DraftRequired dark={dark} field={field} conditions={conditions} update={update} />
   return <FieldDialogFrame dark={dark} title={title} close={close} blocked={blocked || !!scopeIssue} save={() => {
     check(true)
     if (!issue && !blocked) apply(field, changed)
@@ -167,27 +167,12 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
         setBlocked(false)
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
         const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
-        update({ type, settings: commonSettings(field.settings, target), target: '', targets: [],
-          catalog: '', inverse: '', cascade: false, cardTable: undefined, pipeline: false, reopen: false, moves: new Map(),
+        update({ type, settings: commonSettings(field.settings, target), catalog: '', pipeline: false, reopen: false, moves: new Map(),
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
     {scoped && field.settings.hidden !== true && <TaskFieldScope dark={dark} csrfToken={csrfToken} value={field.taskScope} issue={scopeIssue}
       change={taskScope => update({ taskScope })} />}
-    {field.type.startsWith('relation') && <Choice dark={dark} label={b('target')} items={targets} value={field.target}
-      change={target => update({ target, inverse: '' })} />}
-    {field.type.startsWith('parent') && <CrmField standalone dark={dark} widthUnits="full"
-      fieldType="multi_enum" label={b('targets')} required>
-      {control => <MultiChoiceControl {...control} items={targets} value={field.targets}
-        emptyLabel={b('missingTarget')} removeLabel={b('removeTarget')} onValueChange={targets => update({ targets })} />}
-    </CrmField>}
-    {owners.length > 0 && <Choice dark={dark} label={b('inverse')} items={['$owner', ...owners]}
-      display={key => key === '$owner' ? b('independent') : key} value={field.inverse || '$owner'}
-      change={value => update({ inverse: value === '$owner' ? '' : value })} />}
-    {relationType(field.type) && <Toggle dark={dark} label={b('cascade')} checked={field.cascade}
-      change={cascade => update({ cascade })} />}
-    {allowCardTables && multipleRelation(field.type) && !field.settings.hidden &&
-      <BuilderRelationTables dark={dark} value={field.cardTable} change={cardTable => update({ cardTable })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
     {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}
@@ -224,8 +209,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, targets, object, 
     {descriptor && <BuilderParameters {...parameters} />}
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
       settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
-        ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }}
-      targets={field.target ? [field.target] : field.targets} />}
+        ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }} />}
     {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
   </FieldDialogFrame>
 }

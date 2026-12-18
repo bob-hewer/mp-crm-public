@@ -1,6 +1,7 @@
 import { expect, test } from './iam'
 import { saveDeal } from './object-save'
 import type { Layout } from '../src/workspace/schema'
+import type { Definition } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -374,4 +375,116 @@ test('finds a field type by its description and tries local choices without chan
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),
   } })
+})
+
+test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
+    key, instanceOpen: true,
+    properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
+      .map(name => ({ path: '/settings/' + name, editable: true, ...(name === 'editability' &&
+        { declaration: { choices: ['editable', 'read_only'] } }) })),
+  }))
+  const settings = (label: string, pluralLabel: string) => ({
+    label, pluralLabel, translations: { ru: { label, pluralLabel } },
+  })
+  const objects: Record<string, Definition> = {
+    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
+    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
+  }
+  let saves = 0
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.route('**/admin/configuration/export', route => {
+    const [key] = route.request().postDataJSON().objects
+    return route.fulfill({ json: { format: 'mpcrm.configuration', version: 1, records: [], objects: { [key]: objects[key] } } })
+  })
+  await page.route('**/admin/metadata', route => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON()
+      expect(body.revision).toBe(versions[saves])
+      Object.assign(objects, body.objects)
+      return route.fulfill({ json: { revision: versions[++saves] } })
+    }
+    return route.fulfill({ json: {
+      revision: versions[saves], fieldTypes: types, relationTargets: Object.keys(objects),
+      objects: Object.entries(objects).map(([key, doc]) => ({
+        key, open: true, instance: true, addFields: true, addRelations: true,
+        properties: Object.entries(doc.settings!).map(([name, value]) => ({ path: '/settings/' + name, editable: true, value })),
+        fields: Object.entries(doc.fields!).map(([key, field]) => ({
+          key, open: true, properties: [
+            { path: '/type', editable: false, value: field.type },
+            { path: '/settings/label', editable: true, value: field.settings?.label },
+            { path: '/relation', editable: true, value: doc.relations?.[key] },
+          ],
+        })),
+      })),
+    } })
+  })
+  await page.route('**/records/*/schema', route => route.fulfill({ json: {
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {},
+  } }))
+  const dialog = page.getByRole('dialog')
+  const left = dialog.getByRole('region', { name: 'Текущий объект' })
+  const right = dialog.getByRole('region', { name: 'Целевой объект' })
+  const middle = dialog.getByRole('region', { name: 'Связь', exact: true })
+  const key = 'Ключ поля'
+  const name = 'Название поля'
+  const cascade = 'Каскадное удаление'
+  const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить связь' }).click()
+  await dialog.getByRole('combobox', { name: 'Связанный объект' }).click()
+  await page.getByRole('option', { name: 'Контакты', exact: true }).click()
+  await expect(left.getByRole('textbox', { name: key })).toHaveValue('contact2')
+  await expect(left.getByRole('textbox', { name })).toHaveValue('Контакт')
+  await expect(right.getByRole('textbox', { name: key })).toHaveValue('invoices')
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Счета')
+  expect((await dialog.boundingBox())!.width).toBe(980)
+  expect((await left.boundingBox())!.x).toBeLessThan((await middle.boundingBox())!.x)
+  expect((await middle.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await right.getByRole('textbox', { name }).fill('Документы')
+  await dialog.getByRole('combobox', { name: 'Тип связи' }).click()
+  await page.getByRole('option', { name: 'Многие ко многим' }).click()
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
+  await expect(left.getByRole('textbox', { name: key })).toHaveValue('contacts')
+  await expect(left.getByRole('textbox', { name })).toHaveValue('Контакты')
+  await left.getByRole('switch', { name: cascade }).click()
+  await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
+  await apply.click()
+  expect(saves).toBe(0)
+  await page.getByRole('button', { name: 'Контакты · contacts' }).click()
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
+  await right.getByRole('textbox', { name }).fill('Отмена')
+  await page.keyboard.press('Escape')
+  await save.click()
+  await expect.poll(() => saves).toBe(1)
+  expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
+  expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
+  expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
+    invoices: { type: 'relation_many', settings: { label: 'Документы' } } })
+  await page.goto('/crm/settings/Contact')
+  await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+  await page.getByRole('cell', { name: 'Документы', exact: true }).click()
+  await expect(left.getByRole('heading', { name: 'Контакты' })).toBeVisible()
+  await expect(right.getByRole('heading', { name: 'Счета' })).toBeVisible()
+  await expect(right.getByRole('switch', { name: cascade })).toBeChecked()
+  await expect(dialog.getByRole('textbox', { name: key })).toHaveCount(0)
+  await right.getByRole('switch', { name: cascade }).click()
+  await left.getByRole('switch', { name: cascade }).click()
+  await right.getByRole('textbox', { name }).fill('Получатели')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await expect.poll(async () => (await middle.boundingBox())!.y < (await left.boundingBox())!.y).toBe(true)
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await apply.click()
+  await save.click()
+  await expect.poll(() => saves).toBe(2)
+  expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
+  expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
+  expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
 })

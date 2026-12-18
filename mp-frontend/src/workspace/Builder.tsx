@@ -24,6 +24,8 @@ import { BuilderIndexes } from './BuilderIndexes'
 import { BuilderPlan, preparationAvailable, useBuilderPlan } from './BuilderPlan'
 import { CatalogDirectory, SharedOptions, TagOptions, catalogOptions, serializeOptions } from './BuilderOptions'
 import { PublishedFields } from './BuilderPublished'
+import { BuilderRelationDialog } from './BuilderRelationDialog'
+import { peerChanged, relationDocuments, updateSide, type RelationEdit, type RelationEdits } from './builder-relations'
 import { TableReview, useTablePublication, type TableChanges } from './BuilderRelationTables'
 import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
@@ -270,7 +272,9 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
         <Alert dark={dark} tone="info" title={b(!canManage ? 'readOnly' : admin ? 'unavailable' : 'delegate')} />
         <BuilderOverview dark={dark} item={item} tab={tab} catalogs={data.optionCatalogs} />
         {(tab === 'fields' || tab === 'relations') && <PublishedFields fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
-          dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} relations={tab === 'relations'} />}
+          dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} renderRelation={tab === 'relations' ? (field, close) =>
+            <BuilderRelationDialog dark={dark} csrfToken={csrfToken} data={data} object={item.key} name={caption(item)}
+              draft={{}} drafts={[]} targets={data.relationTargets} published={field} close={close} /> : undefined} />}
       </div> : source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
         !definition ? <ShellLoading>{t('loading')}</ShellLoading> :
           <Editor {...props} key={data.revision} onPublished={saved} source={definition} tab={tab} />}
@@ -288,6 +292,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
 }) {
   const { t, b, action, primary, problem, i18n: { locale } } = useBuilderLabels(dark)
   const [key, setKey] = useState(item?.key ?? '')
+  const lastDistinctKey = useRef(key)
   const [draft, setDraft] = useState(source)
   const [editedName, setName] = useState<string>()
   const name = editedName ?? (item ? caption(item) : '')
@@ -304,15 +309,37 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   const [editingField, edit] = useState<{ index: number; initial: DraftField }>()
   const [fields, setFields] = useState<DraftField[]>([])
   const [tables, setTables] = useState<TableChanges>(() => new Map())
+  const [relationEdits, setRelationEdits] = useState<RelationEdits>(() => new Map())
   const canEditLayouts = admin && canManage
-  const placements = new Map(tables)
-  for (const name of placements.keys()) {
+  const localTables = new Map(tables)
+  for (const name of localTables.keys()) {
     const options = draft.fields?.[name]?.settings
-    if (options?.hidden || options?.archived || options?.deleted) placements.delete(name)
+    if (options?.hidden || options?.archived || options?.deleted) localTables.delete(name)
   }
   for (const field of fields) {
     if (multipleRelation(field.type) && !field.settings.hidden && field.cardTable) {
-      placements.set(field.key, field.cardTable)
+      localTables.set(field.key, field.cardTable)
+    }
+  }
+  const placements = new Map<string, TableChanges>()
+  if (localTables.size) placements.set(key, localTables)
+  const paired = new Set<string>()
+  const existingPeers = new Set<string>()
+  let peerDirty = false
+  for (const [name, { peer }] of relationEdits) {
+    if (!peer) continue
+    paired.add(name)
+    if (peer.object === key) {
+      paired.add(peer.value.key)
+      if (!peer.published) existingPeers.add(peer.value.key)
+    }
+    const target = data.objects.find(obj => obj.key === peer.object)
+    if (peer.object === key && peer.published) continue
+    if (peerChanged(peer, target, locale)) peerDirty = true
+    if (!peer.value.settings.hidden && peer.value.cardTable) {
+      const changes = placements.get(peer.object) ?? new Map()
+      changes.set(peer.value.key, peer.value.cardTable)
+      placements.set(peer.object, changes)
     }
   }
   const pipeline = objectValue(settings.pipeline)
@@ -323,13 +350,14 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (typeof id === 'string' && catalogs[id]) catalogs[id] = { ...catalogs[id], pipelineBound: true }
   }
   const [checked, check] = useState(false)
-  const definitionDirty = !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
+  const definitionDirty = peerDirty || !!editingField || Object.keys(changes).length > 0 || fields.length > 0 || (item ? name !== caption(item) || draft !== source :
     Boolean(name || key || firstTitle.key !== 'name' || firstTitle.label !== undefined || Object.keys(draft).length))
   const dirty = definitionDirty || placements.size > 0
   const plan = useBuilderPlan(item?.key, csrfToken)
   useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
   const existing = existingFieldKeys(draft, item)
   if (!item) existing.add(firstTitle.key)
+  for (const name of existingPeers) existing.add(name)
   const allowed = new Set(data.fieldTypes.filter(type => type.instanceOpen).map(type => type.key))
   const fieldTypes = creationTypes(data.fieldTypes, tab === 'relations')
   const targets = !item && objectKey.safeParse(key).success ? [...data.relationTargets, key] : data.relationTargets
@@ -348,6 +376,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   }
   const tablesPublication = useTablePublication(key, csrfToken, canEditLayouts, placements, locale, object => {
     setTables(new Map())
+    setRelationEdits(new Map())
     return saved(object)
   })
   const publish = usePublication(key, csrfToken, (object, revision) =>
@@ -423,14 +452,51 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     const settings = withSetting(draft.settings ?? {}, 'pipeline', next.settings?.pipeline)
     setDraft({ ...draft, fields: existing, settings })
   }
-  function replacePending(index: number, field?: DraftField) {
+  function renameObject(next: string) {
+    setKey(next)
+    // While typing, the key can temporarily equal a real target. Keep that target
+    // separate from references to the new object until the keys differ again.
+    if (data.objects.some(item => item.key === next)) return
+    const previous = lastDistinctKey.current
+    lastDistinctKey.current = next
+    if (!relationEdits.size) return
+    setFields(fields.map(field => {
+      if (!relationType(field.type)) return field
+      if (field.type.startsWith('parent')) return { ...field, targets: field.targets.map(target => target === previous ? next : target) }
+      return field.target === previous ? { ...field, target: next } : field
+    }))
+    const edits = new Map(relationEdits)
+    for (const [name, edit] of edits) {
+      const peer = edit.peer
+      if (peer) edits.set(name, { ...edit, peer: { ...peer, object: peer.object === previous ? next : peer.object,
+        value: { ...peer.value, target: next } } })
+    }
+    setRelationEdits(edits)
+  }
+  function replacePending(index: number, field?: DraftField, relation?: RelationEdit) {
     const prior = fields[index]
     const next = fields.slice()
     if (field) next[index] = field
     else next.splice(index, 1)
     setFields(next)
+    if (relation || prior && relationEdits.has(prior.key)) {
+      const edits = new Map(relationEdits)
+      if (prior) edits.delete(prior.key)
+      if (field && relation) edits.set(field.key, relation)
+      setRelationEdits(edits)
+    }
+    const peer = relation?.peer
+    let updated = draft
+    if (item && peer?.object === key && peer.published) {
+      updated = updateSide(draft, item, peer.published, peer.value, locale)
+      const changes = new Map(tables)
+      if (peer.value.cardTable) changes.set(peer.value.key, peer.value.cardTable)
+      else changes.delete(peer.value.key)
+      setTables(changes)
+      setDraft(updated)
+    }
     if (!prior || prior.key === field?.key) return
-    const bindings = { ...settings }
+    const bindings = { ...updated.settings }
     for (const binding of [...scheduleFields, 'priorityField', 'kanbanField', 'kanbanTotalField', 'titleField']) {
       if (bindings[binding] !== prior.key) continue
       if (field) bindings[binding] = field.key
@@ -446,9 +512,32 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
         }
       }
     }
-    setDraft({ ...draft, settings: bindings })
+    setDraft({ ...updated, settings: bindings })
   }
-  const background = item && definitionDirty && !placements.size && !Object.keys(changes).length &&
+  function applyRelation(value: DraftField, edit: RelationEdit) {
+    if (!item) return
+    const field = item.fields?.find(f => f.key === value.key)
+    if (!field) return
+    let next = updateSide(draft, item, field, value, locale)
+    const changes = new Map(tables)
+    function place(field: DraftField) {
+      if (field.cardTable) changes.set(field.key, field.cardTable)
+      else changes.delete(field.key)
+    }
+    place(value)
+    const edits = new Map(relationEdits)
+    const peer = edit.peer
+    if (peer && peer.object === key && peer.published) {
+      // Both rows of a published self relation edit this same draft.
+      next = updateSide(next, item, peer.published, peer.value, locale)
+      place(peer.value)
+    } else if (peer) edits.set(value.key, edit)
+    else edits.delete(value.key)
+    setRelationEdits(edits)
+    setTables(changes)
+    setDraft(next)
+  }
+  const background = item && definitionDirty && !peerDirty && !placements.size && !Object.keys(changes).length &&
     !problems.some(Boolean) && preparationAvailable(source, definitionWithPipeline())
   function submit(inBackground = false) {
     check(true)
@@ -466,7 +555,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     if (doc.settings?.tasksEnabled === false && doc.settings.bookingEnabled === true) doc.settings.bookingEnabled = false
     const used = new Set(Object.values(doc.fields ?? {}).map(field => objectValue(field.settings?.optionSource).catalogId))
     const catalogOptions = Object.fromEntries(Object.entries(changes).filter(([id]) => used.has(id)))
-    const body = { revision: data.revision, objects: { [key]: doc },
+    const body = { revision: data.revision, objects: relationDocuments(key, doc, relationEdits, data, locale),
       ...(Object.keys(catalogOptions).length > 0 && { catalogOptions }) }
     if (inBackground) {
       publish.reset()
@@ -476,6 +565,8 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
       publish.mutate(body)
     }
   }
+  const relationProps = { dark, csrfToken, admin, object: key, name, draft, drafts, data: { ...data, optionCatalogs: catalogs },
+    targets, edits: relationEdits, tables: canEditLayouts ? tables : undefined }
   const content = <fieldset disabled={busy} className="@container grid min-w-0 gap-4">
     {item && tab === 'translations' && <BuilderLocalization dark={dark} item={item} draft={draft} update={setDraft} />}
     {item && tab === 'indexes' && <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />}
@@ -485,15 +576,16 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     {tab === 'settings' && <BuilderSettings dark={dark} item={item} draft={draft} fields={fields} catalogs={catalogs}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}
-      setKey={setKey} setName={setName} update={setDraft} addFields={setFields} />}
+      setKey={renameObject} setName={setName} update={setDraft} addFields={setFields} />}
     {(tab === 'fields' || relations) && <>
       {(!item || (relations ? item.addRelations : item.addFields)) && fieldTypes.length > 0 && <div className="flex justify-end">
         <ButtonControl appearance={primary} leading={<IconPlus />} label={b(relations ? 'addRelation' : 'add')}
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
       {item && <PublishedFields fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
-        tables={canEditLayouts && relations ? { revision: data.revision, changes: tables, update: setTables } : undefined}
-        objects={data.objects} draft={draft} drafts={fields} update={setDraft} relations={relations} editCatalog={editCatalog} />}
+        paired={paired} renderRelation={relations ? (published, close) => <BuilderRelationDialog {...relationProps}
+          published={published} close={close} apply={applyRelation} /> : undefined}
+        objects={data.objects} draft={draft} drafts={fields} update={setDraft} editCatalog={editCatalog} />}
       {!item && !relations && <p className="text-sm text-muted">{b('defaultFields')}</p>}
       {!!pendingFields.length && <RecordList readOnly label={b(tab)} emptyLabel={t('empty')} data={pendingFields}
         rowId={row => String(row.index)}>
@@ -508,12 +600,13 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
               appearance={{ ...action, variant: 'ghost' }} onClick={() => replacePending(index)} />}
         </div>}
       </RecordList>}
-      {editingField && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
-        allowCardTables={canEditLayouts}
-        title={b(editingField.index < fields.length ? 'editField' : relations ? 'addRelation' : 'add')}
+      {editingField && relations && <BuilderRelationDialog {...relationProps} initial={fields[editingField.index]}
+        apply={(field, relation) => replacePending(editingField.index, field, relation)} close={() => edit(undefined)} />}
+      {editingField && !relations && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
+        title={b(editingField.index < fields.length ? 'editField' : 'add')}
         object={key} objects={data.objects} fieldTypes={data.fieldTypes} drafts={drafts}
         local={[...Object.keys(draft.fields ?? {}), ...drafts.map(f => f.key)]}
-        catalogs={catalogs} targets={targets} problem={field => fieldProblem(field,
+        catalogs={catalogs} problem={field => fieldProblem(field,
           fields.filter((_, index) => index !== editingField.index), existing, conditions)}
         conditions={new Map([...conditions].filter(([key]) => key !== editingField.initial.key))}
         allowPipeline={!item && !draft.settings?.pipeline && !fields.some(f => f !== editingField.initial && f.pipeline)}

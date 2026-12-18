@@ -6,6 +6,7 @@ import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Builder } from './Builder'
+import { canCascade, kindFor, relationDocuments, suggestedKey } from './builder-relations'
 import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
@@ -187,6 +188,186 @@ it('publishes the new relation first and retries just the shared card with the n
     expect(body.content[0].groups.at(-1)).toMatchObject({ widget: 'relations', hideTitle: true,
       rows: [['lines']], settings: { lines: { relationView: 'table' } } })
   }
+})
+
+const linkTypes = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({ key, instanceOpen: true }))
+
+async function selectRelation(name: string, value: string) {
+  await userEvent.click(screen.getByRole('combobox', { name }))
+  await userEvent.click(await screen.findByRole('option', { name: value }))
+}
+
+it('disambiguates relation keys, handles acronyms and respects endpoint restrictions', () => {
+  const descriptor = { key: 'relation', instanceOpen: true, composition: {
+    attributes: [{ kind: 'uuid', storage: 'reference', suffix: 'Id' }],
+  } }
+  expect(suggestedKey('CRMAccount', 'relation', new Set(['crmAccountId', 'crmAccount2']), [descriptor])).toBe('crmAccount3')
+  expect(suggestedKey('URL', 'relation_many', new Set(), [])).toBe('urls')
+  expect(suggestedKey('A'.repeat(90), 'relation', new Set(['a'.repeat(63)]), [])).toBe('a'.repeat(62) + '2')
+  expect(kindFor('relation_many', 'relation')).toBe('oneToMany')
+  expect(kindFor('relation', 'relation_many')).toBe('manyToOne')
+  expect(kindFor('parent_many')).toBe('parent_many')
+  for (const key of ['User', 'Role', 'Group']) expect(canCascade(key)).toBe(false)
+  const properties = [{ path: '/relation', editable: true }]
+  expect(canCascade('Order', { key: 'createdBy', open: true, properties })).toBe(false)
+  expect(canCascade('Order', { key: 'items', open: true, properties: [
+    ...properties, { path: '/settings/systemManaged', editable: false, value: true },
+  ] })).toBe(false)
+})
+
+it('preserves implicit contact suggestions and explicit indexes on a new one-to-one relation', () => {
+  const owner = { fields: { phone: { type: 'phone' }, email: { type: 'email' }, permit: { type: 'relation' } } }
+  const peer = { object: 'Permit', source: {}, manual: {},
+    value: { ...newField(), type: 'relation', key: 'order', target: 'Order', inverse: 'permit', label: 'Order' } }
+  const links = new Map([['permit', { kind: 'oneToOne' as const, manual: {}, peer }]])
+  const data = { ...metadata, optionCatalogs: {} }
+  expect(relationDocuments('Order', owner, links, data, 'en').Order.settings?.indexes).toEqual({ fields: [
+    { field: 'email', dedup: true }, { field: 'phone', dedup: true }, { field: 'permit', unique: true },
+  ] })
+  const indexes = { fields: [{ field: 'email', unique: true }], groups: [{ fields: ['email', 'phone'], unique: true }] }
+  const doc = relationDocuments('Order', { ...owner, settings: { indexes } }, links, data, 'en')
+  expect(doc.Order.settings?.indexes).toEqual({ ...indexes, fields: [...indexes.fields, { field: 'permit', unique: true }] })
+  expect(doc.Permit.relations).toEqual({ order: { targets: ['Order'], inverseOf: 'permit' } })
+})
+
+it('keeps self relation fields distinct and publishes one document under the new object key', async () => {
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET' ? { ...metadata, fieldTypes: linkTypes } : { revision: candidate }))
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Order')
+  await selectRelation('Relation type', 'One to one')
+  const keys = screen.getAllByRole('textbox', { name: 'Field key' })
+  expect(keys[0]).toHaveValue('order')
+  expect(keys[1]).toHaveValue('order2')
+  fireEvent.change(keys[1], { target: { value: 'order' } })
+  expect(keys[0]).toHaveValue('order2')
+  fireEvent.change(keys[0], { target: { value: 'order' } })
+  await click('Apply changes')
+  for (const name of ['Current object', 'Target object']) {
+    expect(within(screen.getByRole('region', { name })).getByRole('alert')).toHaveTextContent('This key is already in use')
+  }
+  fireEvent.change(keys[0], { target: { value: 'primaryOrder' } })
+  await click('Apply changes')
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+  await input('Object key', 'Invoice')
+  await click('Save')
+  const body = JSON.parse(String(calls.mock.calls.at(-1)![1].body))
+  expect(Object.keys(body.objects)).toEqual(['Invoice'])
+  expect(body.objects.Invoice.relations).toEqual({
+    primaryOrder: { targets: ['Invoice'] }, order: { targets: ['Invoice'], inverseOf: 'primaryOrder' },
+  })
+  expect(body.objects.Invoice.settings.indexes).toEqual({ fields: [{ field: 'primaryOrder', unique: true }] })
+})
+
+it('retains the right side when adding an inverse to a published self relation', async () => {
+  const link = { targets: ['Order'] }
+  const published = { key: 'parent', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/settings/label', editable: true, value: 'Parent' }, { path: '/relation', editable: true, value: link },
+  ] }
+  const source = { fields: { parent: { type: 'relation', settings: { label: 'Parent' } } }, relations: { parent: link } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: source }, records: [] })
+    return Response.json(init.method === 'GET' ? { ...metadata, fieldTypes: linkTypes, relationTargets: ['Order'],
+      objects: [{ ...entry, fields: [published] }] } : { revision: candidate })
+  }, 'Order')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  await selectRelation('Relation type', 'One to many')
+  await selectRelation('Inverse field', 'Parent · parent')
+  const right = within(screen.getByRole('region', { name: 'Target object' }))
+  fireEvent.click(right.getByRole('switch', { name: 'Cascade delete' }))
+  fireEvent.change(right.getByRole('textbox', { name: 'Field name' }), { target: { value: 'Original' } })
+  await click('Apply changes')
+  await click('Save')
+  const doc = JSON.parse(String(calls.mock.calls.at(-1)![1].body)).objects.Order
+  expect(doc.fields.parent.settings.label).toBe('Original')
+  expect(doc.relations).toEqual({ parent: { ...link, cascadeDelete: true }, orders: { ...link, inverseOf: 'parent' } })
+})
+
+it('publishes the two ends of multiple relations to one target without replacing its other fields', async () => {
+  const line = { ...entry, key: 'Line', properties: [{ path: '/settings/label', editable: true, value: 'Line' }] }
+  const source = { fields: { code: { type: 'integer' } } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Line: source }, records: [] })
+    return Response.json(init.method === 'GET' ? { ...metadata, objects: [line], fieldTypes: linkTypes,
+      relationTargets: ['Line'] } : { revision: candidate })
+  }, 'new')
+  await input('Object key', 'Order')
+  await input('Singular name', 'Order')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  for (const kind of ['One to many', 'Many to many']) {
+    await click('Add relation')
+    await selectRelation('Relation type', kind)
+    await selectRelation('Related object', 'Line')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
+    await click('Apply changes')
+  }
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+  await input('Object key', 'Line')
+  await input('Object key', 'LineOrder')
+  await click('Save')
+  const docs = JSON.parse(String(calls.mock.calls.at(-1)![1].body)).objects
+  expect(docs.LineOrder.relations).toEqual({ lines: { targets: ['Line'], inverseOf: 'order' }, lines2: { targets: ['Line'] } })
+  expect(docs.Line.relations).toEqual({ order: { targets: ['LineOrder'] }, orders: { targets: ['LineOrder'], inverseOf: 'lines2' } })
+  expect(docs.Line.fields.code).toEqual(source.fields.code)
+  expect(docs.Line.fields.order.type).toBe('relation')
+})
+
+it('allows a delegate to create a one-sided relation without trying to export the target', async () => {
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET' ?
+    { ...metadata, fieldTypes: linkTypes, objects: [entry], relationTargets: ['Order'] } :
+    { revision: candidate }), 'new', { admin: false })
+  await input('Object key', 'Line')
+  await input('Singular name', 'Line')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  expect(screen.queryByRole('combobox', { name: 'Inverse field' })).toBeNull()
+  expect(screen.getAllByRole('textbox', { name: 'Field key' })).toHaveLength(1)
+  await click('Apply changes')
+  await click('Save')
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path])
+  const docs = JSON.parse(String(calls.mock.calls[1][1].body)).objects
+  expect(Object.keys(docs)).toEqual(['Line'])
+  expect(docs.Line.relations).toEqual({ order: { targets: ['Order'] } })
+})
+
+it('retries a failed target read and publishes a new relation table only on the opposite object', async () => {
+  let attempts = 0
+  const { calls, published } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [entry],
+      relationTargets: ['Order'], fieldTypes: linkTypes })
+    if (url.endsWith('/export')) {
+      if (++attempts === 1) return new Response(null, { status: 503 })
+      return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] })
+    }
+    if (url === path) return Response.json({ revision: candidate })
+    if (url.endsWith('/schema')) return Response.json({ ...sourceSchema, revision: candidate, fields: {
+      lines: { ...sources, type: 'relation_many', relation: 'many', settings: { label: 'Lines' }, targets: ['Line'] },
+    } })
+    if (init.method === 'GET') return new Response(null, { status: 404 })
+    return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
+  }, 'new')
+  await input('Object key', 'Line')
+  await input('Singular name', 'Line')
+  await input('Plural name', 'Lines')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
+  await click('Refresh')
+  fireEvent.click(await screen.findByRole('switch', { name: 'Related table in a separate section' }))
+  await click('Apply changes')
+  await click('Save')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Line'))
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes.map(([url]) => url)).toEqual(['/api/web/records/Order/layouts/compact'])
+  expect(JSON.parse(String(writes[0][1].body))).toMatchObject({ fields: ['lines'], revision: candidate })
 })
 
 it('resolves a shared catalog default in the live field without copying the options into the schema', async () => {

@@ -84,7 +84,7 @@ export function AddBoardDialog({ allowed, groups, initialName, pending, error, a
     for (const [id, options] of Object.entries(draft?.catalogOptions ?? {})) catalogs[id] = { ...catalogs[id], options }
     return <FieldSet usage="admin" locale={i18n.locale}>
       <FieldEditor dark={dark} csrfToken={csrfToken} title={b(draft ? 'editField' : 'add')}
-        initial={initial} types={['enum']} allowPipeline={false} targets={data.relationTargets}
+        initial={initial} types={['enum']} allowPipeline={false}
         object={object} objects={data.objects} fieldTypes={data.fieldTypes} catalogs={catalogs}
         local={Object.keys(definition.fields ?? {})} conditions={conditions}
         problem={field => fieldProblem(field, [], keys, conditions) ??

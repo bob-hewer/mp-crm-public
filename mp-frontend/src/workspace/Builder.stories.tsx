@@ -64,7 +64,7 @@ function Example({ dark, locale, screen }: { dark: boolean; locale: 'ru' | 'en';
             <ButtonControl label={title} appearance={dialogSecondary(dark)} onClick={() => show(true)} />}
           {screen !== 'settings' && open && <FieldEditor key={screen} dark={dark} title={title} csrfToken="" fieldTypes={fieldTypes}
             types={creationTypes(fieldTypes, false)} initial={field ?? { ...newField(), type: screen }}
-            objects={[]} object={key} local={[]} catalogs={catalogs} targets={[]} allowPipeline={false} conditions={new Map()}
+            objects={[]} object={key} local={[]} catalogs={catalogs} allowPipeline={false} conditions={new Map()}
             problem={next => fieldProblem(next, [], new Set(), new Map())} close={() => show(false)}
             apply={(next, options) => {
               if (options && next.catalog) setCatalogs({ ...catalogs, [next.catalog]: { ...catalogs[next.catalog], options } })

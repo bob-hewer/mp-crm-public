@@ -78,7 +78,7 @@ function applyChanges(layout: Layout, schema: Schema, version: number, changes: 
   return next
 }
 
-export function useTablePublication(object: string, csrfToken: string, admin: boolean, changes: TableChanges,
+export function useTablePublication(object: string, csrfToken: string, admin: boolean, changes: Map<string, TableChanges>,
   locale: string, onPublished: (key: string) => void) {
   const client = useQueryClient()
   const subject = useSubject()
@@ -88,26 +88,30 @@ export function useTablePublication(object: string, csrfToken: string, admin: bo
       if (!admin) throw new RecordRequestError(403)
       // The metadata publication can add the field and change the catalog
       // revision. Read its new schema before updating the shared card.
-      const source = await client.fetchQuery({ ...schemaQuery(subject, object, locale), staleTime: 0 })
-      if (source.revision !== revision) throw new RecordRequestError(409)
-      const schema = translateSchema(source, locale)
-      const query = layoutQuery(schema, 'compact')
-      const { layout, version } = await client.fetchQuery({ ...quiet, ...query, staleTime: 0 })
-      if (!layout) throw new RecordRequestError(409)
-      const next = applyChanges(layout, schema, version, changes)
-      if (next === layout) return
-      if (!publishable(next, schema)) throw new RecordRequestError(400)
-      await publishLayout(client, schema, csrfToken, layoutPath(schema, 'compact'),
-        { layout: next, revision, version, queryKey: query.queryKey })
+      for (const [target, fields] of changes) {
+        const source = await client.fetchQuery({ ...schemaQuery(subject, target, locale), staleTime: 0 })
+        if (source.revision !== revision) throw new RecordRequestError(409)
+        const schema = translateSchema(source, locale)
+        const query = layoutQuery(schema, 'compact')
+        const { layout, version } = await client.fetchQuery({ ...quiet, ...query, staleTime: 0 })
+        if (!layout) throw new RecordRequestError(409)
+        const next = applyChanges(layout, schema, version, fields)
+        if (next === layout) continue
+        if (!publishable(next, schema)) throw new RecordRequestError(400)
+        await publishLayout(client, schema, csrfToken, layoutPath(schema, 'compact'),
+          { layout: next, revision, version, queryKey: query.queryKey })
+      }
     },
     onSuccess: () => onPublished(object),
   })
 }
 
-export function TableReview({ dark, changes }: { dark: boolean; changes: TableChanges }) {
+export function TableReview({ dark, changes }: { dark: boolean; changes: Map<string, TableChanges> }) {
   const { b } = useBuilderLabels(dark)
   return <section>
     <h3 className="font-semibold">{b('cardTables')}</h3>
-    {[...changes].map(([name, change]) => <p key={name}>{name} · {b(change.visible ? 'enabled' : 'disabled')}</p>)}
+    {[...changes].map(([object, fields]) => <div key={object}>
+      {[...fields].map(([name, change]) => <p key={name}>{object}.{name} · {b(change.visible ? 'enabled' : 'disabled')}</p>)}
+    </div>)}
   </section>
 }
