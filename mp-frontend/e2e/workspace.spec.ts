@@ -1592,15 +1592,17 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     requestAnimationFrame(sample)
     return watch
   })
+  // The loaded table version lets the incoming session request grants
+  // in parallel with its first snapshot, even when paging via the header.
+  const pending = page.waitForRequest(request => request.url().endsWith('/capabilities') &&
+    request.postDataJSON().ids.join() === second)
   if (source === 'table') await page.getByRole('table').getByRole('link', { name: 'Second', exact: true }).click()
   else await next.click()
   await expect.poll(() => !!sendSnapshot).toBe(true)
   await expect(title).toHaveValue('First')
   expect(await title.evaluate(node => !!node.closest('[inert]'))).toBe(true)
-  const pending = page.waitForRequest(request => request.url().endsWith('/capabilities') &&
-    request.postDataJSON().ids.join() === second)
-  sendSnapshot()
   await pending
+  sendSnapshot()
   await expect(more).toBeVisible()
   expect(await more.evaluate(node => !!node.closest('[inert]'))).toBe(true)
   await expect(title).toHaveValue('First')
@@ -4213,6 +4215,7 @@ test('one live row can be selected in a table and opened from the line or galler
   const panel = page.getByRole('tabpanel').filter({ has: page.locator('article, table, [role=listitem]') }).first()
   await expect(panel).toHaveCSS('padding-top', '5px')
   await expect(panel).toHaveCSS('padding-left', '10px')
+  const fullWidth = (await panel.boundingBox())!.width
   const inset = await panel.evaluate(node => getComputedStyle(node).paddingBottom)
   expect(inset).toBe('5px')
   // Give the selected palette a predictable RGB serialization independent of Tailwind's OKLCH values.
@@ -4223,6 +4226,8 @@ test('one live row can be selected in a table and opened from the line or galler
   await link.hover()
   await expect(link).not.toHaveCSS('color', 'rgb(16, 128, 96)')
   await expect(link).toHaveCSS('text-decoration-line', 'none')
+  // Return as soon as the URL changes. The card session can have started
+  // even when the router has yet to commit the record page.
   await link.press('Enter')
   await expect(page).toHaveURL('/crm/Order/record/' + id)
   await page.goBack()
@@ -4233,6 +4238,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await list.click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
   await expect(row).toBeVisible()
+  await expect(page.locator('[data-record-panel]')).toHaveCount(0)
   await expect(panel).toHaveCSS('padding-top', inset)
   await expect(row.getByRole('checkbox')).toHaveCount(0)
   await list.hover()
@@ -4270,7 +4276,9 @@ test('one live row can be selected in a table and opened from the line or galler
   await card.getByRole('checkbox').uncheck()
   await expect(card).not.toContainText(id.slice(0, 8))
   const { width, height } = (await card.boundingBox())!
+  await expect(page.locator('[data-record-panel]')).toHaveCount(0)
   const area = (await panel.boundingBox())!.width
+  expect(area).toEqual(fullWidth)
   await card.getByRole('button', { name: 'First' }).click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
   await expect(page.getByRole('region', { name: 'Record' })).toBeVisible()

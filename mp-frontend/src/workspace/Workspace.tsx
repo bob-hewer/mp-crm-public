@@ -4,7 +4,7 @@ import {
   IconActivity, IconAdjustments, IconHome, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
   IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { Activity, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
+import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -600,15 +600,15 @@ type CardTarget = { id: string; opening: ReturnType<typeof recordOpening> }
 // Start the actual card session in the click update, without waiting for the
 // router to reconcile the whole workspace. The next location takes ownership
 // of the same keyed session, including its subscriptions and permissions.
-function CardOutlet({ start, location, children }: {
+function CardOutlet({ start, children }: {
   start: RefObject<((target: CardTarget) => void) | null>
-  location: string
   children: (target?: CardTarget) => ReactNode
 }) {
-  const [pending, setPending] = useState<CardTarget & { location: string }>()
-  useImperativeHandle(start, () => target => setPending({ ...target, location }), [location])
-  if (pending && pending.location !== location) setPending(undefined)
-  return <AnimatePresence>{children(pending?.location === location ? pending : undefined)}</AnimatePresence>
+  // Back can restore the original location key before the route commits.
+  // Limit the preview to the opening transition so it cannot outlive it.
+  const [pending, setPending] = useOptimistic<CardTarget | undefined>(undefined)
+  useImperativeHandle(start, () => setPending, [setPending])
+  return <AnimatePresence>{children(pending)}</AnimatePresence>
 }
 
 function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
@@ -667,13 +667,13 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   function open(id: string) {
     if (section === 'record' && id === key) return
     const entry = cardEntry(viewSource.current, !card)
-    const show = () => {
+    const show = () => startTransition(() => {
       if (!card && !covered && versions?.[order.indexOf(id)] !== undefined) {
         const opening = recordOpening(preferences.read.data, object, entry, false)
         if (opening.mode === 'panel') startCard.current?.({ id, opening })
       }
       void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
-    }
+    })
     if (requestLeave.current) requestLeave.current(show)
     else show()
   }
@@ -712,7 +712,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
       </Suspense>
     </div>}
     <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>
-      <CardOutlet start={startCard} location={location.key}>{editor}</CardOutlet>
+      <CardOutlet start={startCard}>{editor}</CardOutlet>
     </Activity>
   </div>
 }

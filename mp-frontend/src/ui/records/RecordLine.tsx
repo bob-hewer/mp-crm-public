@@ -62,12 +62,12 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   )
   const checkbox = lineCheck(selection)
   const fixedFields = reference !== undefined || detail !== undefined || person !== undefined || date !== undefined || amount !== undefined
+  // Center the branch chevron under the checkbox in both two-line layouts.
+  const lower = (selection || completion) && branch
+    ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]'
+    : selection || completion ? 'col-start-2' : ''
   if (!fixedFields || tags !== undefined || topRight || bottomRight || completion) {
     const controls = selection || completion
-    // The second row starts at the left edge of the first checkbox glyph.
-    const lower = controls && branch
-      ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-sm))/2)]'
-      : controls ? 'col-start-2' : ''
     return (
       <div className={`@container/line grid min-w-0 flex-1 items-center gap-1 whitespace-nowrap ${controls ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>
         {controls && <div className="flex gap-1">{checkbox}{lineCheck(completion)}</div>}
@@ -100,8 +100,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         <span className="max-w-1/4 shrink-0 sm:max-w-none">{status}</span>
         <span className="ms-auto shrink-0 font-semibold tabular-nums">{amount}</span>
       </div>
-      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${selection
-        ? branch ? 'col-span-2 ps-[calc((var(--spacing-control-md)-var(--spacing-icon-2xs))/2)]' : 'col-start-2' : ''}`}>
+      <div className={`flex min-w-0 items-center gap-2 text-muted ${textClasses('small')} ${lower}`}>
         {branch}
         <span className="hidden shrink-0 tabular-nums sm:inline">{reference}</span>
         <span className="truncate">{detail}</span>

@@ -119,6 +119,19 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   // can take longer than a frame, especially when the list is expensive.
   const [closing, setClosing] = useState(false)
   useImperativeHandle(beginClose, () => () => { if (compact) setClosing(true) }, [compact])
+  // Start the slide on the first frame the browser can paint. Starting its
+  // clock at render time can spend the whole duration mounting the fields.
+  useLayoutEffect(() => {
+    if (!entering) return
+    if (!compact || closing || !present) return setEntering(false)
+    const slide = panel.current!.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], {
+      duration: 180, easing: 'ease-out',
+    })
+    // Closing or expanding during entry cancels the animation and rejects
+    // its completion promise. Only a completed slide reserves the dock.
+    void slide.finished.then(() => setEntering(false), () => {})
+    return () => slide.cancel()
+  }, [entering, compact, closing, present])
   // Slide over the full list and reserve the dock width only at rest.
   // On exit the list fills the workspace before the panel starts moving.
   const overlay = compact && (entering || closing || !present)
@@ -149,9 +162,8 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
           (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
       <motion.section ref={panel} id={panelId} aria-label={modal ? undefined : label}
         data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={closing || !present}
-        initial={entering ? offscreen : false}
+        initial={false}
         animate={closing ? offscreen : { x: 0 }} exit={compact ? offscreen : undefined}
-        onAnimationComplete={() => setEntering(false)}
         transition={{ duration: 0.18, ease: 'easeOut' }}
         style={frameStyle}
         className={'relative min-h-0 max-w-full ' + transition +
