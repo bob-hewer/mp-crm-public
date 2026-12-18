@@ -12,9 +12,10 @@
 - [Features](#features)
 - [Project Status](#project-status)
 - [Quick start](#quick-start)
+  - [Production installation](#production-installation)
   - [Development setup](#development-setup)
   - [Storybook](#storybook)
-  - [Application image and backend preview](#application-image-and-backend-preview)
+  - [Standalone backend preview](#standalone-backend-preview)
 - [Disposable test stands](#disposable-test-stands)
 - [Technology Stack](#technology-stack)
 - [Documentation](#documentation)
@@ -76,6 +77,14 @@ The branch builds a full application image and a separate Linux backend preview.
 
 ## Quick start
 
+### Production installation
+
+Run this command in an interactive terminal and follow the [installer prompts](deploy/INSTALL.md#interactive-installation).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
+```
+
 ### Development setup
 
 Use Linux or WSL with Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build downloads images and dependencies. Docker supplies the Go and React toolchains, PostgreSQL, Redis and Caddy.
@@ -110,9 +119,7 @@ pnpm storybook
 
 Open [Storybook](http://localhost:6006). Start with **Workspace → Shell** for navigation and palettes, **Foundations → Fields** for editing, or **Components → Records → Virtual Table** for a 25,000-row example. Changes to example records stay in the preview.
 
-### Application image and backend preview
-
-The [production build](docs/RELEASING.md#application-image-and-deployment-archive) packages Go, compiled React and Caddy into one image. The [deployment archive](deploy/INSTALL.md#install-the-application-archive) uses that image for the server, proxy and one-shot installer. The [interactive installer](deploy/INSTALL.md#interactive-installation) prepares the configuration, starts Compose and leaves first administrator registration to the browser. Caddy serves the client and forwards API traffic to Go. The release workflow checks a fresh installation from the archive before publication. Use these instructions only for releases that include the application archive.
+### Standalone backend preview
 
 For backend work, [GitHub Actions](.github/workflows/go-backend.yml) also builds a standalone container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run and follow the [preview installation guide](deploy/INSTALL.md#standalone-backend-preview). The standalone preview requires an explicit first migration.
 
@@ -160,7 +167,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | [Go backend](mp-backend/README.md) and [React client](mp-frontend/README.md) | Component-specific builds, configuration and checks |
 | [Client runtime](docs/architecture/CLIENT_RUNTIME.md) | Connected routes, component conventions, editing and live data |
 | [CLI reference](docs/architecture/GO_CLI.md) | Commands, states, output and exit codes |
-| [Operations](docs/OPERATIONS.md) | Installation, diagnostics, maintenance and recovery |
+| [Installation](deploy/INSTALL.md) and [Operations](docs/OPERATIONS.md) | Interactive and manual installation, diagnostics, maintenance and recovery |
 | [Testing](docs/TESTING.md) | Focused checks, CI jobs and performance measurements |
 | [Releasing](docs/RELEASING.md) and [changelog](CHANGELOG.md) | Preview artifacts, release policy and version history |
 
