@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
@@ -79,6 +80,55 @@ func TestTaskCRMRoot(t *testing.T) {
 	}
 	if list, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: "Deal"}); err != nil || len(list.Items) != 1 || list.Items[0].ID != root.ID {
 		t.Fatal(list, err)
+	}
+}
+
+func TestTaskCRMRootWithoutReopenTransition(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(scheduledDeal, `,{"from":"won","to":"new"}`, "", 1)
+	r, _, p := aclRecordFixture(t, pipelineFiles(spec))
+	deal := fCreate(t, r, p, "Deal", map[string]any{"name": "Session"})
+	page, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	root := page.Items[0]
+	complete := tasks.Edit{ID: root.ID, Version: root.Version, Values: map[string]any{"status": "completed"}}
+	page, err = r.TaskPlan(ctx, p, []tasks.Edit{complete}, false)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	completed := page.Items[0]
+	reopen := tasks.Edit{ID: root.ID, Version: completed.Version, Values: map[string]any{"status": "open"}}
+	actor := discussionMember(t, r, p, "reviewer@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"key": "reviewer", "name": "Reviewer", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}
+	if err := r.publishACL(ctx, p, "Task", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishACL(ctx, p, "Deal", records.ObjectACL{Grants: grants[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TaskPlan(ctx, actor, []tasks.Edit{reopen}, false); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("expected access denial for a read-only deal", err)
+	}
+	if err := r.publishACL(ctx, p, "Deal", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.TaskPlan(ctx, actor, []tasks.Edit{reopen}, false)
+	problem := recordhttp.Failure(err)
+	if problem.Status != 400 || len(problem.Issues) != 1 {
+		t.Fatalf("expected a pipeline reopen issue, got %+v", problem)
+	}
+	issue := problem.Issues[0]
+	if issue.Object != "Task" || issue.ID != root.ID || issue.Field != "status" || issue.Code != "task_pipeline_reopen" {
+		t.Fatal(issue)
+	}
+	if row, err := r.Get(ctx, p, "Task", root.ID); err != nil || row.Version != completed.Version || row.Values["status"] != "completed" {
+		t.Fatal(row, err)
+	}
+	if row, err := r.Get(ctx, p, "Deal", deal.ID); err != nil || row.Values["stage"] != "won" {
+		t.Fatal(row, err)
 	}
 }
 

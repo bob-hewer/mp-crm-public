@@ -205,6 +205,7 @@ export function useReferenceOptions(targets: readonly string[], parent: boolean,
   const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
   const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
   return {
+    canCreate: (object: string) => !!objectInfo(object)?.actions.includes('create'),
     labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
       close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
     recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
@@ -225,12 +226,14 @@ function Relation(props: Props & {
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
-  const { t } = useInputLabels()
+  const { t, locale } = useInputLabels()
+  const subject = useSubject()
+  const display = useFieldDisplay()
   const fallback = t('recordLabel')
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
-  const references = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
+  const { canCreate, ...references } = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
   const binding = relationBinding(name, { ...field, relation: parent ? 'parent' : 'one', update: editable })
   const read = (source: RecordProjection) => {
     if (multiple) {
@@ -248,12 +251,52 @@ function Relation(props: Props & {
         return { ...member, id: value.id, object: parent ? String(value.parentType) : undefined, canOpen: false }
       })
     }
+    if (mode === 'create' || mode === 'createMember') {
+      const id = binding.id && source.values[binding.id]
+      const object = binding.type ? source.values[binding.type] : target
+      const child = !source.relationAccess?.[name] && props.relatedDrafts?.find(item => item.id === id && item.object === object)
+      if (child) return [{ id: child.id, object: parent ? child.object : undefined, label: fallback, canOpen: true }]
+    }
     const value = readRelation(source, binding, fallback)
     return value ? [value] : []
   }
   const values = read(row)
+  // Only an opened chooser needs the target schema. A reopened root draft
+  // also needs the title field for each of its linked, unsaved children.
+  const [requested, requestCreation] = useState(false)
+  const search = useCallback((text: string, object: string, filter?: object) => {
+    requestCreation(true)
+    onSearch(text, object, filter)
+  }, [onSearch])
+  const ordinary = props.relationView !== 'table'
+  const createMember = ordinary && editable && props.allowAdd !== false && requested && props.createMember
+  const targets = ordinary ? (field.targets ?? []).filter(key => {
+    if (createMember && canCreate(key)) return true
+    return props.relatedDrafts?.some(child => child.object === key && child.id !== props.pinnedMember?.id &&
+      values.some(member => member.canOpen && member.id === child.id && (member.object ?? target) === key))
+  }) : []
+  const results = useQueries({ queries: targets.map(object => schemaQuery(subject, object, locale)) })
+  const schemas = new Map(results.flatMap(result => result.isSuccess ? [[result.data.object, taskFieldSchema(result.data, {})] as const] : []))
+  const creations = createMember ? [...schemas].flatMap(([object, schema]) => {
+    const command = canCreate(object) && createMember(schema)
+    return command ? [{ ...command, object }] : []
+  }) : undefined
+  function draftMember(member: RelationValue): RelationValue {
+    if (!member.canOpen) return member
+    const key = member.object ?? target
+    if (props.pinnedMember?.id === member.id && props.pinnedMember.object === key) return { ...member, removable: false }
+    const draft = props.relatedDrafts?.find(child => child.object === key && child.id === member.id)
+    const schema = key && schemas.get(key)
+    if (!draft || !schema) return member
+    const title = schema.titleField
+    const caption = title && schema.fields[title] && draft.ruleStates?.[title]?.visible !== false &&
+      display(schema.fields[title], draft.values, title)
+    return { ...member, label: caption || member.label,
+      editDraft: editable && props.onEditMember ? () => props.onEditMember?.(schema, draft.id) : undefined }
+  }
   const option = {
-    ...control, onSearch, readOnly: !editable || !field.targets?.length,
+    ...control, onSearch: ordinary && props.createMember ? search : onSearch, creations,
+    readOnly: !editable || !field.targets?.length || !multiple && !!props.pinnedMember,
     renderFilter: (params: CandidateFilterProps) => <CandidateFilter {...params} object={target ?? params.object}
       source={props.candidateSource?.object ?? row.object} cardSchema={props.cardSchema} dark={props.dark} csrfToken={props.csrfToken} />,
     // Preserve unprojected saved links after a draft reload. The picker
@@ -279,12 +322,12 @@ function Relation(props: Props & {
     if (multiple && Array.isArray(raw)) {
       return next.map((item, index) => {
         const value = raw[index]
-        if (!value || Array.isArray(value) || typeof value !== 'object' || 'canOpen' in value) return item
+        if (item.canOpen || !value || Array.isArray(value) || typeof value !== 'object' || 'canOpen' in value) return item
         return original.current.find(record => record.id === value.id && (!parent || record.object === value.parentType)) ?? item
       })
     }
     const selected = original.current[0]
-    if (!multiple && !source.relationAccess?.[name] && selected?.id && binding.id && selected.id === source.values[binding.id] &&
+    if (!multiple && !next[0]?.canOpen && !source.relationAccess?.[name] && selected?.id && binding.id && selected.id === source.values[binding.id] &&
       (!binding.type || selected.object === source.values[binding.type])) return [selected]
     return next
   }, undefined, { field: name, local: mode !== 'saved' ? { row, onChange(selected) {
@@ -313,7 +356,7 @@ function Relation(props: Props & {
       ? <EditableRelationCollection {...collection} field={name} target={target} fallback={fallback} initialValues={values} />
       : <EditableRelation {...option} binding={binding} fallback={fallback} initialValue={values[0] ?? null} />
   } else {
-    const selected = mode === 'saved' ? values : local
+    const selected = mode === 'saved' ? values : local.map(draftMember)
     content = multiple
       ? <RelationCollection {...collection} values={selected} onValuesChange={change}
           readOnly={collection.readOnly || selected.some(item => !item.id || parent && !item.object)} />
@@ -404,7 +447,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       const result = records.get(member.id)
       const row = drafts.get(member.id) ?? (!result?.isError && result?.data)
       if (row && row.ruleStates?.[id]?.visible === false) return ''
-      if (id === schema.titleField && !drafts.has(member.id)) return member.label
+      if (id === schema.titleField && (!drafts.has(member.id) || props.pinnedMember?.id === member.id)) return member.label
       if (!row) return result?.isError ? '' : '…'
       return display(selection.fields[id], displayValues(row, id, selection.fields[id]), id)
     },
@@ -495,7 +538,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
             records.get(id)?.data?.ruleStates?.[column]?.visible === false) return edit.cell(member, column, value)
           // A child draft belongs to this card and has no record URL yet.
           if (relatedDrafts?.some(item => item.id === id && item.object === key)) {
-            if (!onEditMember || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
+            if (!props.editable || !onEditMember || props.pinnedMember?.id === id || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
             return <Button className={textClasses('link', 'sm')}
               onClick={() => schema?.object === key ? onEditMember(schema, id) : choose(key)}>{value}</Button>
           }
@@ -508,7 +551,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
           columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
         rowActions={remove ? {
           label: t('relationActions'),
-          render: ({ member }) => !edit.active && member.id && member.canOpen &&
+          render: ({ member }) => !edit.active && member.id && member.canOpen && member.removable !== false &&
             <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
               onClick={() => remove(member)} />,
         } : undefined} />

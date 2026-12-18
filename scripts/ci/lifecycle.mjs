@@ -9,7 +9,7 @@ import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
 import { stageDeployment } from './deployment-files.mjs';
 import { root, run } from './check-environment.mjs';
 
-export async function verifyInstallation(directory, image, liveSpecs) {
+export function installation(directory, imageSettings) {
   const project = 'mpcrm-ci-' + randomUUID();
   const probe = join(root, 'scripts/dev/go_install_probe.py');
   const port = execFileSync('python3', ['-I', probe, 'port'], {
@@ -19,6 +19,7 @@ export async function verifyInstallation(directory, image, liveSpecs) {
   const host = 'localhost:' + port;
   const origin = 'http://' + host;
   const settings = {
+    ...imageSettings,
     COMPOSE_PROJECT_NAME: project,
     DB_NAME: 'mpcrm',
     DB_USER: 'mpcrm',
@@ -37,17 +38,25 @@ export async function verifyInstallation(directory, image, liveSpecs) {
   );
   const env = {
     ...process.env,
-    ...settings,
     COMPOSE_FILE: join(directory, 'compose.yaml'),
   };
   for (const key of [
+    ...Object.keys(settings),
+    'MP_CRM_IMAGE_REPOSITORY',
+    'MP_CRM_IMAGE_TAG',
+    'COMPOSE_DISABLE_ENV_FILE',
     'COMPOSE_ENV_FILES',
     'COMPOSE_PROFILES',
     'DB_PORT',
     'REDIS_PORT',
   ])
     delete env[key];
-  const options = { cwd: directory, env, encoding: 'utf8' };
+  const options = {
+    cwd: directory,
+    env,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  };
   const exec = (...args) => execFileSync('docker', args, options).trim();
   const compose = (...args) => exec('compose', ...args);
   const cli = (...args) => compose('exec', '-T', 'server', 'mpcrm', ...args);
@@ -78,12 +87,57 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     ),
     '',
   );
+  return {
+    project,
+    compose,
+    exec,
+    cli,
+    verifyData,
+    start,
+    stop,
+    origin,
+    address,
+  };
+}
+
+export async function verifyInstallation(directory, image, liveSpecs) {
+  // A release candidate is available by digest before the public tag exists.
+  // Never overwrite an operator's tag while testing the tagged Compose file.
+  const pinned = image.includes('@');
+  const split = image.lastIndexOf(':');
+  const repository = pinned
+    ? 'mpcrm-verify-' + randomUUID()
+    : image.slice(0, split);
+  const tag = pinned
+    ? JSON.parse(readFileSync(join(root, 'package.json'))).version
+    : image.slice(split + 1);
+  const selected = repository + ':' + tag;
+  const {
+    project,
+    compose,
+    exec,
+    cli,
+    verifyData,
+    start,
+    stop,
+    origin,
+    address,
+  } = installation(directory, {
+    MP_CRM_IMAGE_REPOSITORY: repository,
+    MP_CRM_IMAGE_TAG: tag,
+  });
   const config = JSON.parse(compose('config', '--format', 'json'));
   assert.equal(config.name, project);
   for (const name of ['proxy', 'server', 'install'])
-    assert.equal(config.services[name].image, image);
+    assert.equal(config.services[name].image, selected);
+  if (pinned && !exec('image', 'ls', '-q', image)) exec('pull', image);
+  const imageId = exec('image', 'inspect', '--format', '{{.Id}}', image);
   const startAndCheck = (migrations) => {
     start('--wait', '--wait-timeout', '600');
+    for (const service of ['server', 'install', 'proxy']) {
+      const container = compose('ps', '-aq', service);
+      assert.equal(exec('inspect', '-f', '{{.Image}}', container), imageId);
+    }
     const id = compose('ps', '-aq', 'install');
     assert.equal(
       exec('inspect', '-f', '{{.State.Status}} {{.State.ExitCode}}', id),
@@ -99,6 +153,7 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     assert.equal(compose('port', 'proxy', '8080'), address);
     assert.equal(cli('migrate', 'status'), 'current');
   };
+  if (pinned) exec('image', 'tag', image, selected);
   try {
     startAndCheck(1);
     const page = await fetch(origin + '/reset-password');
@@ -159,7 +214,11 @@ export async function verifyInstallation(directory, image, liveSpecs) {
       /"applicationState":"maintenance"/,
     );
   } finally {
-    stop('--volumes');
+    try {
+      stop('--volumes');
+    } finally {
+      if (pinned) exec('image', 'rm', selected);
+    }
   }
 }
 
@@ -173,7 +232,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     stageDeployment(
       (path) => readFileSync(join(root, path), 'utf8'),
       directory,
-      image,
     );
     await verifyInstallation(directory, image, liveSpecs);
   } finally {

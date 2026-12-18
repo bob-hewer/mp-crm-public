@@ -73,7 +73,7 @@ The [component catalog](mp-frontend/README.md#component-previews) provides inter
 
 Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems. Check the [integration changes](CHANGELOG.md#breaking-changes-and-upgrade-notes) before updating clients that use tags, task descriptions or pipelines.
 
-The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. No cross-version upgrade or rollback path has been qualified for this stack. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
+The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. For the alpha.3 to alpha.4 transition see [updating with Compose](deploy/INSTALL.md#update-from-alpha3). See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
 ## Quick start
 

@@ -9,6 +9,7 @@ import {
   resolvePublishedRelease,
 } from './previous-release.mjs';
 import { compareVersions, releaseChannel } from './version.mjs';
+import { verifyComposeTransition } from './upgrade-compose.mjs';
 
 export const deploymentProtocolFloor = '0.1.0-alpha.3';
 export const catalogPath = 'deploy/go-production/catalog.json';
@@ -123,6 +124,31 @@ export function releaseCatalog() {
   return JSON.parse(readFileSync(catalogFile, 'utf8'));
 }
 
+// Only this pair has been evaluated for a tag-only change in both directions.
+// A new route or migration needs its own failure and recovery scenario.
+export function composeTransition(version, catalog) {
+  const cases = upgradeQualification(version, catalog);
+  if (!cases.length && compareVersions(version, deploymentProtocolFloor) <= 0)
+    return;
+  const [route] = cases;
+  const [edge] = catalog.transitions;
+  if (
+    cases.length !== 1 ||
+    version !== '0.1.0-alpha.4' ||
+    route.source !== deploymentProtocolFloor ||
+    route.forward !== version ||
+    route.rollback !== route.source
+  )
+    throw new Error('Unsupported Compose transition matrix');
+  for (const step of [edge.forward, edge.reverse])
+    assert.deepEqual(
+      step.migrations,
+      [],
+      'A tag-only change cannot run migrations',
+    );
+  return route;
+}
+
 export function releaseCompatibility(candidateVersion, catalogBytes) {
   const catalog = JSON.parse(catalogBytes);
   const { floor } = transitionGraph(candidateVersion, catalog);
@@ -189,7 +215,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
   const version = JSON.parse(readFileSync(packageFile, 'utf8')).version;
   const bytes = readFileSync(catalogFile, 'utf8');
-  const cases = upgradeQualification(version, JSON.parse(bytes));
+  const route = composeTransition(version, JSON.parse(bytes));
+  const cases = route ? [route] : [];
   const compatibility = releaseCompatibility(version, bytes);
   const embedded = run('docker', [
     'run',
@@ -208,20 +235,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const images = transitionImages(run, candidate, version, cases);
   mkdirSync(reportDirectory, { recursive: true });
-  // Lifecycle and isolated restore are mandatory on the exact image before
-  // this evidence can be published. Never pass an unsupported migration by
-  // invoking the retired host installer against a new installation.
-  if (cases.length || compareVersions(version, deploymentProtocolFloor) > 0)
-    throw new Error(
-      'Go release transition requires an explicit qualified upgrade and rollback drill',
-    );
+  const evidence = route
+    ? await verifyComposeTransition(
+        run,
+        images.get(route.source),
+        images.get(route.forward),
+      )
+    : undefined;
   const result = {
     candidate,
     version,
     compatibility,
     images: [...images.values()],
     cases,
-    interruptedTransition: null,
+    interruptedTransition: evidence?.interruptedTransition ?? null,
+    ...(evidence && { verification: evidence.verification }),
     legacyConversion: null,
     configuredS3WithoutObjectChanges: null,
   };

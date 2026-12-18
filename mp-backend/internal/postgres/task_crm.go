@@ -345,7 +345,14 @@ func (t *recordTx) mirrorFromTask(source records.Ref, node *plannedRecord, s met
 				}
 			}
 			if to == "" {
-				return records.ErrForbidden
+				if kind != "" {
+					return records.ErrForbidden
+				}
+				if err := t.checkAccess(source, "update", []string{state.Field}); err != nil {
+					return err
+				}
+				// Missing and role-restricted reopen transitions must look alike.
+				return fieldIssue(endpoint{node.ref, "status"}, "task_pipeline_reopen")
 			}
 			_, err = repo.Transition(t.ctx, t.actor, source, pipelines.Command{To: to, Values: patch, Version: state.Version, ModelRevision: state.ModelRevision}, false)
 			return err

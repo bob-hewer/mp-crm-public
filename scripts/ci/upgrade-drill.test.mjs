@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  composeTransition,
   releaseCompatibility,
   transitionImages,
   upgradeQualification,
@@ -24,6 +25,45 @@ const edge = (from, to, reversible = true) => ({
 test('the first Compose protocol release advertises no legacy rollback paths', () => {
   assert.deepEqual(upgradeQualification(v3, catalog([])), []);
   assert.deepEqual(upgradeQualification('0.1.0-alpha.2', catalog([])), []);
+  assert.equal(composeTransition(v3, catalog([])), undefined);
+});
+
+test('the tag-only drill requires the exact two-way route and explicit empty migration plans', () => {
+  const transition = {
+    from: v3,
+    to: v4,
+    forward: { migrations: [] },
+    reverse: { migrations: [] },
+  };
+  assert.deepEqual(composeTransition(v4, catalog([transition])), {
+    source: v3,
+    forward: v4,
+    rollback: v3,
+  });
+  for (const direction of ['forward', 'reverse']) {
+    for (const plan of [{}, { migrations: ['change-storage'] }]) {
+      assert.throws(
+        () =>
+          composeTransition(
+            v4,
+            catalog([{ ...transition, [direction]: plan }]),
+          ),
+        /cannot run migrations/,
+      );
+    }
+  }
+  assert.throws(
+    () => composeTransition(v4, catalog([edge(v3, v4, false)])),
+    /Unsupported Compose transition/,
+  );
+  assert.throws(
+    () => composeTransition(v5, catalog([transition, edge(v4, v5)])),
+    /Unsupported Compose transition/,
+  );
+  assert.throws(
+    () => composeTransition(v5, catalog([], v5)),
+    /Unsupported Compose transition/,
+  );
 });
 
 test('qualification covers every forward and reverse pair, including a skipped intermediate', () => {

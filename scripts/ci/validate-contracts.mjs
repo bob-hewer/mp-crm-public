@@ -59,6 +59,8 @@ function verifyTemplate(file, required, defaults = {}) {
 verifyTemplate('.env.example', ['DB_PASSWORD', 'REDIS_PASSWORD'], devDefaults);
 verifyTemplate('deploy/go-production/.env.example', [
   'COMPOSE_PROJECT_NAME',
+  'MP_CRM_IMAGE_REPOSITORY',
+  'MP_CRM_IMAGE_TAG',
   'DB_NAME',
   'DB_USER',
   'DB_PASSWORD',

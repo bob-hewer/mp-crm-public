@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from install_i18n import tr
+from release import IMAGE_VARIABLES, PINNED_COMPOSE_VERSION, image_settings, version_key
 
 TOOLS = Path(__file__).resolve().parent
 REPO = "https://github.com/bob-hewer/mp-crm-public.git"
@@ -93,6 +94,12 @@ def host_available(name, *args):
 
 def release(command, *args):
     return run([sys.executable, TOOLS / "release.py", command, *args], capture=True)
+
+
+def release_image(version, stage, assets):
+    if assets:
+        return release("unpack", version, assets, stage)
+    return release("fetch", version, stage)
 
 
 def env_line(key, value):
@@ -219,16 +226,41 @@ def production_configuration(root, state):
         run(["docker", "compose", "config", "--format", "json"], cwd=root, capture=True)
     )
     services = config["services"]
+    image = services["server"]["image"]
     if (
         config["name"] != state["project"]
         or set(services) != {"db", "redis", "server", "install", "proxy"}
-        or any(services[key]["image"] != state["image"] for key in ("server", "install", "proxy"))
+        or any(services[key]["image"] != image for key in ("install", "proxy"))
     ):
         raise ValueError("The Compose configuration does not match this installation.")
     (port,) = services["proxy"]["ports"]
     if port["host_ip"] != "127.0.0.1" or port["target"] != 8080:
         raise ValueError("Unexpected proxy binding.")
+    if image != state["image"]:
+        state["reference"] = updated_release(state, image)
+        state["image"] = image
     return services["server"]["environment"]["HTTP_TRUSTED_ORIGIN"], int(port["published"])
+
+
+def updated_release(state, image):
+    # Compose can be updated by hand. Verify the new tag once without replacing
+    # the operator's files or requiring the original image to remain on disk.
+    repository, _, tag = image.rpartition(":")
+    previous = state.get("reference", state["image"])
+    if (
+        state["mode"] != "prod"
+        or state["phase"] != "ready"
+        or repository != previous.partition("@")[0]
+        or version_key(tag) < version_key(PINNED_COMPOSE_VERSION)
+    ):
+        raise ValueError("The Compose configuration does not match this installation.")
+    if tag == PINNED_COMPOSE_VERSION and state["image"] == previous:
+        return previous
+    with tempfile.TemporaryDirectory() as temporary:
+        reference = release_image(tag, Path(temporary), os.environ.get("MP_CRM_RELEASE_ASSETS"))
+    if reference.partition("@")[0] != repository:
+        raise ValueError("The Compose configuration does not match this installation.")
+    return reference
 
 
 def registration_state(origin, listen):
@@ -247,8 +279,15 @@ def registration_state(origin, listen):
         connection.close()
 
 
-def start(root, state):
-    origin, listen = production_configuration(root, state)
+def prepare_start(root, state):
+    configuration = production_configuration(root, state)
+    if state["mode"] == "prod":
+        acquire_image(state.get("reference", state["image"]), state["image"])
+    return configuration
+
+
+def start(root, state, configuration=None):
+    origin, listen = configuration or prepare_start(root, state)
     say("Starting the application and checking installation.")
     run(
         ["bash", "scripts/dev/test-up.sh", "--no-build", "--wait", "--wait-timeout", "600"],
@@ -450,8 +489,6 @@ def choose_version(mode):
     local = os.environ.get("MP_CRM_RELEASE_ASSETS") or None
     if local:
         evidence = json.loads((Path(local) / "release-artifact.json").read_text())
-        from release import version_key
-
         version_key(evidence["version"])
         say(tr("Trusted local release kit: {version}", version=evidence["version"]))
         rows = [(evidence["version"], "")]
@@ -816,20 +853,24 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
         return
 
     if mode == "prod":
-        # release.py verifies and unpacks the image-pinned Compose file directly.
-        image = (
-            release("unpack", version, assets, stage)
-            if assets
-            else release("fetch", version, stage)
-        )
-        acquire_image(image)
+        reference = release_image(version, stage, assets)
+        repository = reference.partition("@")[0]
+        image = reference if version == PINNED_COMPOSE_VERSION else f"{repository}:{version}"
+        settings.update(image_settings(repository, version))
     elif mode == "source":
-        image = f"{project}-production:{revision}"
+        repository = f"{project}-production"
+        image = f"{repository}:{revision}"
         build_production(stage, image, revision)
         # Keep the development manifest intact in the source checkout.
+        compose = (stage / "deploy/go-production/compose.yaml").read_text()
         with (stage / "compose.yaml").open("x") as out:
-            out.write((stage / "deploy/go-production/compose.yaml").read_text())
-        settings.update(COMPOSE_FILE="compose.yaml", MP_CRM_IMAGE=image)
+            out.write(compose)
+        settings["COMPOSE_FILE"] = "compose.yaml"
+        if IMAGE_VARIABLES in compose:
+            settings.update(image_settings(repository, revision))
+        else:
+            # Source revisions through alpha.3 require a single image variable.
+            settings["MP_CRM_IMAGE"] = image
 
     write_env(stage, settings)
     if mode != "dev":
@@ -840,7 +881,9 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
             "image": image,
             "root": str(root.resolve()),
         }
-        production_configuration(stage, state)
+        if mode == "prod":
+            state["reference"] = reference
+        configuration = prepare_start(stage, state)
         store_state(stage, state)
 
     if existing:
@@ -852,7 +895,7 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
     if mode == "dev":
         development_prepared(root, True)
     else:
-        start(root, state)
+        start(root, state, configuration)
 
 
 def build_production(stage, image, revision):
@@ -1013,14 +1056,25 @@ def clone_source(stage, version, revision=None):
         return revision
 
 
-def acquire_image(reference):
-    present = subprocess.run(
-        ["docker", "image", "inspect", reference],
-        stdout=subprocess.DEVNULL,
+def local_image(reference, image):
+    result = subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image],
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    if present.returncode:
+    if result.returncode:
+        return False
+    if reference not in (json.loads(result.stdout) or []):
+        raise ValueError("The local Docker image does not match the verified release.")
+    return True
+
+
+def acquire_image(reference, image):
+    # Never move an existing tag. A cached digest can supply a missing tag.
+    if local_image(reference, image):
+        return
+    if image == reference or not local_image(reference, reference):
         try:
             run(["docker", "pull", reference])
         except subprocess.CalledProcessError:
@@ -1028,6 +1082,10 @@ def acquire_image(reference):
                 "Cannot pull the pinned release image. Check registry access and platform support, "
                 "or select a production build from source."
             ) from None
+    if image != reference:
+        run(["docker", "image", "tag", reference, image])
+    if not local_image(reference, image):
+        raise ValueError("The local Docker image does not match the verified release.")
 
 
 def publish_tree(stage, root):

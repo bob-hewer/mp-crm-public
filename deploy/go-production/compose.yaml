@@ -1,6 +1,6 @@
-# The release packager pins the client, server and installer to one image.
+# The client, server and installer share the release selected in .env.
 name: ${COMPOSE_PROJECT_NAME:?Choose a dedicated project name}
-x-crm-image: &crm-image ${MP_CRM_IMAGE:?Provide a production image}
+x-crm-image: &crm-image ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
 
 services:
   db:

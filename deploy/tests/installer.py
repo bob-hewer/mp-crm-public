@@ -1,6 +1,7 @@
 """Public pipe/terminal contract and private configuration encoding."""
 
 import importlib
+import io
 import json
 import os
 import pty
@@ -10,15 +11,17 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
 installer = importlib.import_module("install")
+releases = importlib.import_module("release")
 
 
 class InstallTests(unittest.TestCase):
@@ -524,10 +527,11 @@ esac
         self.assertEqual(settings["MP_CRM_HOST"], "crm.example.test")
         self.assertNotIn("HTTP_PORT", settings)
         self.assertEqual(
-            set(settings),
+            set(settings) | {"MP_CRM_IMAGE_REPOSITORY", "MP_CRM_IMAGE_TAG"},
             {
                 line.split("=")[0]
                 for line in (DEPLOY / "go-production/.env.example").read_text().splitlines()
+                if line and not line.startswith("#")
             },
         )
         self.assertNotEqual(settings["DB_PASSWORD"], settings["REDIS_PASSWORD"])
@@ -543,13 +547,23 @@ esac
             self.assertIsNone(installer.normalized_web_origin(url, "https"))
 
     def test_checked_out_source_uses_production_image_and_keeps_secrets_private(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.configure_source(legacy)
+
+    def configure_source(self, legacy):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "instance"
             stage = Path(directory) / "stage"
             stage.mkdir()
             source = stage / "deploy/go-production"
             source.mkdir(parents=True)
-            shutil.copyfile(DEPLOY / "go-production/compose.yaml", source / "compose.yaml")
+            compose = (DEPLOY / "go-production/compose.yaml").read_text()
+            if legacy:
+                compose = compose.replace(
+                    installer.IMAGE_VARIABLES, "${MP_CRM_IMAGE:?Provide a production image}"
+                )
+            (source / "compose.yaml").write_text(compose)
             shutil.copyfile(DEPLOY.parent / "docker-compose.yaml", stage / "docker-compose.yaml")
             shutil.copyfile(DEPLOY.parent / "package.json", stage / "package.json")
             revision = "f" * 40
@@ -573,7 +587,7 @@ esac
                 build.assert_called_once_with(stage, image, revision)
                 marker = installer.state_file(root).read_text()
                 state = json.loads(marker)
-                start.assert_called_once_with(root, state)
+                start.assert_called_once_with(root, state, ("http://localhost:3200", 3200))
                 self.assertEqual(state["image"], image)
                 self.assertEqual(
                     installer.production_configuration(root, state), ("http://localhost:3200", 3200)
@@ -584,16 +598,154 @@ esac
             self.assertEqual(env.stat().st_mode & 0o777, 0o600)
             self.assertFalse((root / ".runtime/initial-password").exists())
             self.assertFalse((root / ".crm-options").exists())
-            self.assertEqual(
-                (root / "compose.yaml").read_bytes(),
-                (DEPLOY / "go-production/compose.yaml").read_bytes(),
-            )
+            self.assertEqual((root / "compose.yaml").read_text(), compose)
+            if legacy:
+                self.assertIn(f'MP_CRM_IMAGE="{image}"', env.read_text())
+                self.assertNotIn("MP_CRM_IMAGE_TAG=", env.read_text())
+            else:
+                self.assertIn('MP_CRM_IMAGE_REPOSITORY="mp-crm-2-production"', env.read_text())
+                self.assertIn(f'MP_CRM_IMAGE_TAG="{revision}"', env.read_text())
+                self.assertNotIn("MP_CRM_IMAGE=", env.read_text())
             with self.assertRaises(FileExistsError):
                 installer.write_env(root, {})
             for line in env.read_text().splitlines():
                 name, value = line.split("=", 1)
                 if name.endswith("_PASSWORD"):
                     self.assertNotIn(value.strip('"'), marker + str(say.call_args_list))
+
+    def local_release(self, assets, repository, version, digest):
+        image = f"{repository}@{digest}"
+        commit = "f" * 40
+        name = releases.archive_name(version)
+        compose = (DEPLOY / "go-production/compose.yaml").read_text()
+        template = "".join(f"{key}=\n" for key in sorted(releases.REQUIRED_SETTINGS))
+        files = set(releases.REQUIRED)
+        if version == "0.1.0-alpha.3":
+            compose = compose.replace(installer.IMAGE_VARIABLES, image)
+        else:
+            files.add("deploy/crm.sh")
+            template += f"MP_CRM_IMAGE_REPOSITORY={repository}\nMP_CRM_IMAGE_TAG={version}\n"
+        manifest = {"version": version, "commit": commit, "image": image}
+        overrides = {
+            ".env.example": template,
+            "compose.yaml": compose,
+            "deploy/release.json": json.dumps(manifest),
+        }
+        with tarfile.open(assets / name, "w:gz") as archive:
+            for path in sorted(files - overrides.keys()):
+                archive.add(DEPLOY.parent / path, arcname=path)
+            for path, content in overrides.items():
+                entry = tarfile.TarInfo(path)
+                entry.size = len(content.encode())
+                archive.addfile(entry, io.BytesIO(content.encode()))
+        checksum = releases.checksum((assets / name).read_bytes())
+        (assets / f"{name}.sha256").write_text(f"{checksum[7:]}  {name}\n")
+        evidence = {
+            "version": version,
+            "commit": commit,
+            "candidate": image,
+            "digest": digest,
+            "deployment": {"name": name, "checksum": checksum},
+        }
+        (assets / "release-artifact.json").write_text(json.dumps(evidence))
+        return image
+
+    def test_release_and_manual_update_verify_the_selected_tag(self):
+        repository = "localhost:5042/mp-crm"
+        version = "0.1.0-alpha.4"
+        image = f"{repository}:{version}"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            assets = Path(directory)
+            previous = self.local_release(assets, repository, "0.1.0-alpha.3", "sha256:" + "b" * 64)
+            legacy = assets / "legacy"
+            self.assertEqual(installer.release("unpack", "0.1.0-alpha.3", assets, legacy), previous)
+            self.assertIn(previous, (legacy / "compose.yaml").read_text())
+            self.assertFalse((legacy / "deploy/crm.sh").exists())
+            reference = self.local_release(assets, repository, version, "sha256:" + "a" * 64)
+            root = Path(directory) / "instance"
+            stage = Path(directory) / "stage"
+            stage.mkdir()
+            for name in installer.conflicting_environment():
+                os.environ.pop(name)
+            os.environ["MP_CRM_RELEASE_ASSETS"] = directory
+            with (
+                patch.object(installer, "host_available", return_value=True),
+                patch.object(installer, "ask", side_effect=["3300", "local", "yes"]),
+                patch.object(installer, "say"),
+                patch.object(installer, "start") as start,
+                patch.object(installer, "release", wraps=installer.release) as release,
+                patch.object(installer, "acquire_image") as acquire,
+            ):
+                installer.configure_project(
+                    root, stage, "prod", version, None, directory, "mp-crm"
+                )
+                release.assert_called_once_with("unpack", version, directory, stage)
+                state = json.loads(installer.state_file(root).read_text())
+                self.assertEqual((state["image"], state["reference"]), (image, reference))
+                self.assertTrue(os.access(root / "deploy/crm.sh", os.X_OK))
+                acquire.assert_called_once_with(reference, image)
+                configuration = ("http://localhost:3300", 3300)
+                start.assert_called_once_with(root, state, configuration)
+                env = (root / ".env").read_text()
+                self.assertIn(f'MP_CRM_IMAGE_REPOSITORY="{repository}"', env)
+                self.assertIn(f'MP_CRM_IMAGE_TAG="{version}"', env)
+                self.assertNotIn("MP_CRM_IMAGE=", env)
+
+                # The same Compose and .env also result from a manual alpha.3
+                # update. Its original installer saved only the pinned image.
+                old = {**state, "image": previous}
+                del old["reference"]
+                release.reset_mock()
+                acquire.reset_mock()
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    installer.prepare_start(root, old)
+                old["phase"] = "ready"
+                self.assertEqual(installer.prepare_start(root, old), configuration)
+                self.assertEqual(old, {**state, "phase": "ready"})
+                self.assertEqual(release.call_args.args[:3], ("unpack", version, directory))
+                acquire.assert_called_once_with(reference, image)
+                self.assertEqual(installer.prepare_start(root, old), configuration)
+                self.assertEqual(release.call_count, 1)
+                self.assertEqual((root / ".env").read_text(), env)
+                (root / ".env").write_text(env.replace(repository, "localhost:5043/mp-crm"))
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    installer.prepare_start(root, old)
+                # Returning to the previous release uses its own verified digest.
+                self.local_release(assets, repository, "0.1.0-alpha.3", "sha256:" + "b" * 64)
+                (root / ".env").write_text(env.replace(version, "0.1.0-alpha.3"))
+                acquire.reset_mock()
+                self.assertEqual(installer.prepare_start(root, old), configuration)
+                acquire.assert_called_once_with(previous, f"{repository}:0.1.0-alpha.3")
+
+    def test_release_digest_and_local_tag_must_match(self):
+        repository = "ghcr.io/bob-hewer/mp-crm-public"
+        image = f"{repository}:0.1.0-alpha.4"
+        reference = f"{repository}@sha256:" + "a" * 64
+        missing = subprocess.CompletedProcess([], 1)
+        present = subprocess.CompletedProcess([], 0, json.dumps([reference]))
+        wrong = subprocess.CompletedProcess([], 0, json.dumps([reference[:-1] + "b"]))
+        pull = call(["docker", "pull", reference])
+        tag = call(["docker", "image", "tag", reference, image])
+        for responses, expected in (
+            ([present], []),
+            ([missing, present, present], [tag]),
+            ([missing, missing, present], [pull, tag]),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(installer.subprocess, "run", side_effect=responses) as inspect,
+                patch.object(installer, "run") as docker,
+            ):
+                installer.acquire_image(reference, image)
+                self.assertEqual(docker.call_args_list, expected)
+                self.assertEqual(inspect.call_args.args[0][-1], image)
+        with (
+            patch.object(installer.subprocess, "run", return_value=wrong),
+            patch.object(installer, "run") as docker,
+            self.assertRaisesRegex(ValueError, "does not match"),
+        ):
+            installer.acquire_image(reference, image)
+        docker.assert_not_called()
 
     def test_dev_prepares_only_the_local_env(self):
         with tempfile.TemporaryDirectory() as directory:

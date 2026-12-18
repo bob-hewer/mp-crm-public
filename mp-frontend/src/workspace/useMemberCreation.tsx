@@ -1,126 +1,63 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useState } from 'react'
+import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useState } from 'react'
 import { z } from 'zod'
 import {
-  linkedMemberPatch, recordDraft, recordNeedsReload, RecordRequestError, request,
-  type DraftNode, type MemberLink, type RecordProjection, type RecordValues,
+  linkedMemberPatch, recordDraft, recordNeedsReload, RecordRequestError,
+  type DraftNode, type MemberBinding, type MemberLink, type RecordProjection, type RecordValues,
 } from '../records'
-import { readRelationMembers } from '../relations'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { CardSchedule } from '../ui/card/CardSchedule'
-import { cardSchedule } from './card-schedule'
-import { scheduleText } from './schedule'
-import { PreferencesContext } from './preferences'
-import { Modal } from '../ui/Modal'
-import { Alert } from '../ui/feedback/Feedback'
-import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
-import { useRecordEditor } from '../ui/field-edit'
-import { FieldSet } from '../ui/field-presentation'
+import { readRelation, readRelationMembers, relationBinding } from '../relations'
+import { DraftFields, useRecordEditor } from '../ui/field-edit'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useDraftGuard } from '../unsaved'
-import { RecordInput, type RecordInputProps } from './RecordInput'
-import { fieldVisible, type catalog, type Schema } from './schema'
+import { fieldVisible, relationCreationAllowed, type catalog, type Schema } from './schema'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
+
+const MemberCard = lazy(() => import('./MemberCard'))
 
 export type MemberPatch = ReturnType<typeof linkedMemberPatch> & { revision: number }
 
-// Remove only a node unlinked by this edit. A second relation may still use it.
-export function detachedMembers(schema: Schema, draft: z.infer<typeof recordDraft>, changes: RecordValues) {
-  const changed = Object.keys(changes).filter(name => ['many', 'parents'].includes(schema.fields[name]?.relation ?? ''))
-  if (!changed.length || !draft.related?.length) return []
-  const after = { ...draft.values, ...changes }
-  const links = Object.entries(schema.fields).flatMap(([name, field]) => {
-    if (!field.relation) return []
-    if (field.relation === 'many' || field.relation === 'parents') return [name]
-    return field.attributes.filter(attribute => attribute.role === 'id').map(attribute => attribute.key)
-  })
-  const referenced = (value: RecordValues[string], id: string) => value === id || Array.isArray(value) &&
-    value.some(item => !!item && typeof item === 'object' && !Array.isArray(item) && item.id === id)
-  return draft.related.filter(({ id }) =>
-    changed.some(name => referenced(draft.values[name], id)) &&
-    !links.some(key => referenced(after[key], id)) &&
-    // Other nodes can have different schemas. Retain the node if another
-    // accepted input could be a back-reference.
-    !draft.related?.some(other => other.id !== id && Object.values(other.values).some(value => referenced(value, id))),
-  ).map(node => node.id)
+export function mergeNodes(nodes: readonly DraftNode[], changes: readonly DraftNode[]) {
+  const merged = new Map(nodes.map(node => [node.id, node]))
+  for (const node of changes) {
+    const previous = merged.get(node.id)
+    merged.set(node.id, previous ? { ...node, values: { ...previous.values, ...node.values } } : node)
+  }
+  return [...merged.values()]
 }
 
-// Candidate filters are evaluated against a server-side source. A graph
-// node's UUID is neither a saved record nor a root draft. Keep a separate
-// private draft for queries only, serializing revisions and final disposal.
-function candidateDraft(object: string, csrfToken: string, initial?: RecordValues) {
-  const path = 'records/' + object + '/drafts'
-  const idempotencyKey = crypto.randomUUID()
-  let current: z.infer<typeof recordDraft> | undefined
-  let uncertain = false
-  let queue = Promise.resolve()
-  async function reconcile() {
-    if (!uncertain || !current) return
-    current = recordDraft.extend({ id: z.literal(current.id) }).parse(await request(path + '/' + current.id, { method: 'GET' }))
-    uncertain = false
+// Follow the root's published link attributes. Other nodes may have different
+// schemas, so conservatively retain any matching raw ID or collection member.
+export function draftBranch(schema: Schema, values: RecordValues, nodes: readonly DraftNode[], keep: string[] = []) {
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const ids = new Set(keep)
+  function collect(value: RecordValues[string]) {
+    if (typeof value === 'string' && byId.has(value)) ids.add(value)
+    if (Array.isArray(value)) for (const item of value) {
+      if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string' && byId.has(item.id)) ids.add(item.id)
+    }
   }
-  function sync(changes: RecordValues) {
-    const job = queue.then(async () => {
-      await reconcile()
-      current ??= recordDraft.parse(await request(path, { method: 'POST', csrfToken, idempotencyKey }))
-      const values = { ...initial, ...changes }
-      if (Object.keys(values).length) {
-        current = recordDraft.extend({ id: z.literal(current.id) }).parse(await request(path + '/' + current.id,
-          { method: 'PATCH', csrfToken, body: { revision: current.revision, values } }))
-      }
-      return { object, id: current.id, draftRevision: current.revision }
-    })
-    // A lost PATCH response may have advanced the revision. Read it again
-    // before retrying or discarding this private source.
-    queue = job.then(() => {}, error => { uncertain = !(error instanceof RecordRequestError) || recordNeedsReload(error) })
-    return job
+  for (const [name, field] of Object.entries(schema.fields)) {
+    if (!field.relation) continue
+    if (field.relation === 'many' || field.relation === 'parents') collect(values[name])
+    else for (const attribute of field.attributes) if (attribute.role === 'id') collect(values[attribute.key])
   }
-  function close() {
-    void queue.then(async () => {
-      await reconcile()
-      if (current) await request(path + '/' + current.id + '?revision=' + current.revision, { method: 'DELETE', csrfToken })
-    }).catch(() => { /* An unreachable private draft expires on the server. */ })
-  }
-  return { sync, close }
+  // Set iteration visits newly reached nodes once, including in cycles.
+  for (const id of ids) Object.values(byId.get(id)?.values ?? {}).forEach(collect)
+  return nodes.filter(node => ids.has(node.id))
 }
 
-type Draft = {
-  field: string
-  version: number
-  target: Schema
-  polymorphic: boolean
-  members: MemberLink[]
-  child: RecordProjection
-  existing: boolean
-  changes: RecordValues
-  candidates?: ReturnType<typeof candidateDraft>
-  invalid: Record<string, string | undefined>
-}
-
-function useMemberCandidates({ candidates, changes }: Partial<Draft>) {
-  const [attempt, retry] = useState(0)
-  const [status, report] = useState<{
-    changes: RecordValues
-    source?: RecordInputProps['candidateSource']
-    error?: unknown
-  }>()
-  useEffect(() => () => candidates?.close(), [candidates])
-  useEffect(() => {
-    if (!candidates || !changes) return
-    let active = true
-    const timer = setTimeout(() => {
-      void candidates.sync(changes).then(
-        source => { if (active) report({ changes, source }) },
-        error => { if (active) report({ changes, error }) },
-      )
-    }, Object.keys(changes).length ? 160 : 0)
-    return () => { active = false; clearTimeout(timer) }
-  }, [candidates, changes, attempt])
-  const current = status?.changes === changes ? status : undefined
-  return { ...current, retry: () => retry(previous => previous + 1) }
+export function detachedMembers(schema: Schema, draft: z.infer<typeof recordDraft>, changes: RecordValues, related: DraftNode[] = []) {
+  if (!draft.related?.length) return []
+  const before = draftBranch(schema, draft.values, draft.related)
+  const keep = draft.related.filter(node => !before.includes(node)).map(node => node.id)
+  const after = draftBranch(schema, { ...draft.values, ...changes }, mergeNodes(draft.related, related), keep)
+  const retained = new Set(after.map(node => node.id))
+  return before.filter(node => !retained.has(node.id)).map(node => node.id)
 }
 
 type Props = Screen & {
   row: RecordProjection
+  member?: { owner: RecordProjection }
   revision?: number
   relatedDrafts?: readonly RecordProjection[]
   relatedInputs?: readonly DraftNode[]
@@ -130,31 +67,41 @@ type Props = Screen & {
   writable: boolean
 }
 
+type Draft = {
+  field: string
+  version: number
+  binding: MemberBinding
+  target: Schema
+  child: RecordProjection
+  existing: boolean
+  initialName?: string
+}
+
 const draftLink = z.object({ id: z.guid(), parentType: z.string().optional(), canOpen: z.literal(true).optional() })
 
 // A new linked row and its link must commit together. The picker for existing
 // records can still use deltas when some saved identities are unavailable.
 export function useMemberCreation(props: Props) {
   const { schema, dark, csrfToken, disabled, writable, revision, relatedDrafts, onPatchMember } = props
-  const { t, i18n, primary, problem } = useLabels(dark)
-  const { timeZone } = useContext(PreferencesContext)
+  const { t } = useLabels(dark)
   const editor = useRecordEditor()
   const catalogData = useQueryClient().getQueryData<z.infer<typeof catalog>>(['crm', 'catalog', useSubject()])
   const [draft, setDraft] = useState<Draft>()
-  const candidates = useMemberCandidates(draft ?? {})
   useDraftGuard(!!draft)
   const save = useMutation({
     ...quiet,
-    mutationFn: async ({ field, version, members, child, changes, polymorphic }: Draft) => {
-      const node = { object: child.object, id: child.id, values: changes }
+    mutationFn: async ({ values, related }: Omit<MemberPatch, 'revision'>) => {
+      if (!draft) return
+      const { version, child, binding } = draft
+      const patch = linkedMemberPatch(binding, { object: child.object, id: child.id, values }, related)
       if (onPatchMember) {
-        await onPatchMember({ ...linkedMemberPatch(field, members, node, polymorphic), revision: version })
+        await onPatchMember({ ...patch, revision: version })
         return
       }
       if (!editor || editor.paused) throw new RecordRequestError(409)
       const release = editor.track()
       try {
-        const saved = await editor.save.createMember(field, version, members, node, polymorphic)
+        const saved = await editor.save.createMember(version, patch)
         if (saved) editor.diagnostics(saved)
       } finally {
         release()
@@ -163,105 +110,78 @@ export function useMemberCreation(props: Props) {
     onSuccess: () => setDraft(undefined),
     onError: reason => { if (recordNeedsReload(reason)) editor?.failure(reason) },
   })
-  function membership(field: string, target: Schema, existing?: string) {
+  function membership(field: string, target: Schema, existing?: string): Pick<Draft, 'version' | 'binding'> | undefined {
     const row = onPatchMember ? props.row : editor?.snapshot
+    const version = onPatchMember ? revision : editor?.snapshot?.version
     const source = schema.fields[field]
     const hints = row?.ruleStates?.[field]
-    if (!row || !source || !(onPatchMember ? source.create : writable && source.update) || source.settings?.allowCreate === false ||
-      !source.targets?.includes(target.object) || !['many', 'parents'].includes(source.relation ?? '') ||
+    if (!row || !version || !source || !(onPatchMember ? source.create : writable && source.update && fieldVisible(source, 'inlineEditable')) ||
+      !relationCreationAllowed(source.settings?.allowCreate) || !source.targets?.includes(target.object) ||
       hints?.visible === false || hints?.editable === false || target.revision !== schema.revision ||
-      !catalogData?.items.some(item => item.object === target.object && item.actions.includes('create'))) return
+      !catalogData?.items.some(item => item.object === target.object && item.actions.includes('create')) ||
+      !existing && (props.relatedInputs?.length ?? 0) >= 127) return
+    if (source.relation === 'one' || source.relation === 'parent') {
+      const binding = relationBinding(field, { ...source, relation: source.relation })
+      if (!binding.id || binding.parent && !binding.type) return
+      if (existing && (row.values[binding.id] !== existing || binding.type && row.values[binding.type] !== target.object)) return
+      if (!onPatchMember) {
+        const previous = readRelation(row, binding, '')
+        if (existing || previous === undefined || previous && !previous.canOpen) return
+      }
+      return { version, binding: { idKey: binding.id, typeKey: binding.type } }
+    }
+    if (source.relation !== 'many' && source.relation !== 'parents') return
     const polymorphic = source.relation === 'parents'
     if (onPatchMember) {
       // Raw draft links contain only IDs. Carry them through without turning
       // them into a navigation grant for saved records.
       const members = draftLink.array().safeParse(row.values[field] ?? []).data
-      if (!revision || !members || polymorphic && members.some(item => !item.parentType)) return
+      if (!members || polymorphic && members.some(item => !item.parentType)) return
       if (existing ? !members.some(item => item.id === existing && (!polymorphic || item.parentType === target.object)) :
-        members.length >= 2048 || (relatedDrafts?.length ?? 0) >= 127) return
-      return { version: revision, members, polymorphic }
+        members.length >= 2048) return
+      return { version, binding: { field, members, polymorphic } }
     }
-    const values = readRelationMembers(row, field, polymorphic ? 'parents' : 'many', '')
-    if (!editor?.snapshot || existing || !values || values.length >= 2048) return
+    const values = readRelationMembers(row, field, source.relation, '')
+    if (existing || !values || values.length >= 2048) return
     const members: MemberLink[] = []
     for (const member of values) {
       if (!member.canOpen || !member.id || polymorphic && !member.object) return
       members.push({ id: member.id, parentType: member.object })
     }
-    return { version: editor.snapshot.version, members, polymorphic }
+    return { version, binding: { field, members, polymorphic } }
   }
   function command(field: string, target: Schema, existing?: string) {
     const links = membership(field, target, existing)
     if (!links) return
-    const same = (node: DraftNode | RecordProjection) => node.id === existing && node.object === target.object
-    const child = relatedDrafts?.find(same)
+    const child = relatedDrafts?.find(item => item.id === existing && item.object === target.object)
     if (existing && !child) return
-    const filters = Object.values(target.fields).some(field => field.create && field.relation && fieldVisible(field, 'create'))
-    // Keep an authorized command in place during an unrelated autosave.
-    // Always use the current membership and version when the guard lifts.
     const pending = !!(disabled || editor?.paused)
-    return { pending, open() {
+    return { pending, open(initialName?: string) {
       if (pending) return
       save.reset()
-      setDraft({ field, ...links, target, invalid: {}, existing: !!child, changes: {},
-        candidates: filters ? candidateDraft(target.object, csrfToken, props.relatedInputs?.find(same)?.values) : undefined,
+      setDraft({ field, ...links, target, existing: !!child, initialName,
         child: child ?? { object: target.object, id: crypto.randomUUID(), values: {} } })
     } }
   }
 
   if (!draft) return { command }
-  const { target, child, invalid, existing } = draft
-  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = feedbackLabels(locale)
-  const dates = cardSchedule({ schema: target, row: child, draft: true, grants: [] }, timeZone)
-  function change(values: RecordValues) {
-    setDraft(prev => prev ? { ...prev, changes: { ...prev.changes, ...values },
-      child: { ...prev.child, values: { ...prev.child.values, ...values } } } : prev)
-  }
+  const { target, child, existing } = draft
   // A permissions change may alter the projection without advancing the source version.
   const current = membership(draft.field, target, existing ? child.id : undefined)
-  const stale = !current || draft.version !== current.version || recordNeedsReload(save.error) ||
-    current.members.length !== draft.members.length || current.members.some((item, index) =>
-      item.id !== draft.members[index].id || item.parentType !== draft.members[index].parentType)
-  function close() { if (!save.isPending) setDraft(undefined) }
+  // A nested form only stages local edits. Refreshes of its parent's private
+  // preview can advance that revision without changing the actual binding.
+  const stale = !current || !props.member && draft.version !== current.version || recordNeedsReload(save.error) ||
+    hashKey([current.binding]) !== hashKey([draft.binding])
   const title = t(existing ? 'edit' : onPatchMember ? 'addToDraft' : 'create')
-  const issues = save.error instanceof RecordRequestError ? save.error.issues : props.issues
-  const dialog = <Modal open onClose={close} title={title}>
-    <FieldSet usage="admin" layout="tile">
-      <div className="grid w-xl max-w-full grid-cols-1 gap-2 p-3" inert={save.isPending}>
-        <h2 className="font-semibold">{title}</h2>
-        {onPatchMember && <p className="text-sm text-muted">{t('memberDraftHint')}</p>}
-        {dates && <CardSchedule dark={dark} locale={locale} value={dates.value} available={dates.available}
-          disabled={!dates.available.interval && !dates.available.deadline}
-          summary={scheduleText(dates.parts, dates.display, locale, timeZone)}
-          onChange={next => change(dates.changes(next))} />}
-        <div className="flex flex-wrap">
-          {Object.entries(target.fields).map(([name, field]) => {
-            if (!field.create || field.componentOnly || !fieldVisible(field, 'create')) return null
-            const feedback = fieldFeedback(issues, {
-              object: child.object, id: child.id, field: name, attributes: field.attributes.map(attr => attr.key),
-            }, labels)
-            return <RecordInput key={name} mode="createMember" field={field} name={name}
-              row={child} csrfToken={csrfToken} dark={dark} {...feedback} candidateSource={candidates.source}
-              onInvalid={(key, message) => setDraft(prev => prev?.child.id === child.id ?
-                { ...prev, invalid: { ...prev.invalid, [key]: message } } : prev)}
-              onChange={values => setDraft(prev => prev?.child.id === child.id ? { ...prev,
-                changes: { ...prev.changes, ...values },
-                child: { ...prev.child, values: { ...prev.child.values, ...values } } } : prev)} />
-          })}
-        </div>
-        {!!candidates.error && <>
-          <Alert tone="error" dark={dark} title={problem(candidates.error)} />
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('retry')} onClick={candidates.retry} />
-        </>}
-        {(stale || save.isError) && <Alert tone="error" dark={dark} title={stale ? t('conflict') : problem(save.error)} />}
-        <div className="flex justify-end gap-2">
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={close} />
-          <ButtonControl appearance={primary} label={existing ? t('apply') : title}
-            disabled={disabled || stale || Object.values(invalid).some(Boolean)} onClick={() => save.mutate(draft)} />
-        </div>
-      </div>
-    </FieldSet>
-  </Modal>
+  const dialog = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+    <DraftFields>
+      <MemberCard key={child.id} schema={target} dark={dark} csrfToken={csrfToken} title={title}
+        submitLabel={existing ? t('apply') : title} initialName={draft.initialName} child={child}
+        owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={schema.fields[draft.field]?.inverseField}
+        inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues}
+        stale={stale} disabled={disabled || save.isPending} error={save.error}
+        close={() => { if (!save.isPending) setDraft(undefined) }} submit={save.mutate} />
+    </DraftFields>
+  </Suspense>
   return { command, dialog }
 }

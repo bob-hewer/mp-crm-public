@@ -65,6 +65,7 @@ RU = {
     "Start/resume and check readiness?": "Запустить или продолжить установку и проверить готовность?",
     "Invalid source revision.": "Недопустимая версия исходников.",
     "Control characters are unsupported.": "Управляющие символы недопустимы.",
+    "The local Docker image does not match the verified release.": "Локальный образ Docker не совпадает с проверенным образом релиза.",
     "Cannot pull the pinned release image. Check registry access and platform support, or select a production build from source.": "Не удалось загрузить образ выбранного релиза. Проверьте доступ к реестру и поддержку платформы или выберите production-сборку из исходников.",
     "Installation stopped. {reason}": "Установка остановлена. {reason}",
     "Invalid value. Please try again.": "Недопустимое значение. Повторите ввод.",

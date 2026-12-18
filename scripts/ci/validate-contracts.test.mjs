@@ -76,6 +76,8 @@ test('example gate accepts only empty operator fields', () => {
       template + 'EXTRA=\n',
       template.replace('DB_USER=', 'DB_USER=operator'),
       template.replace('REDIS_PASSWORD=', ''),
+      template.replace('MP_CRM_IMAGE_TAG=', 'MP_CRM_IMAGE_TAG=latest'),
+      template.replace('MP_CRM_IMAGE_REPOSITORY=', ''),
     ]) {
       writeFileSync(production, changed);
       assert.notEqual(check().status, 0);

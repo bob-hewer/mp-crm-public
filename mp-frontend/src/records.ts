@@ -43,6 +43,9 @@ export const recordDraft = recordRow.pick({ id: true, values: true, ruleStates: 
 })
 export type DraftNode = z.infer<typeof draftNode>
 export type MemberLink = { id: string; parentType?: string }
+export type MemberBinding =
+  | { field: string; members: MemberLink[]; polymorphic: boolean }
+  | { idKey: string; typeKey?: string }
 
 // Keep computed values and visibility hints in the projection only. A draft
 // PATCH sends the user's changed attributes, never this merged snapshot.
@@ -152,12 +155,19 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
 
 const relationKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
 
-export function linkedMemberPatch(field: string, members: MemberLink[], child: DraftNode, polymorphic: boolean) {
+export function linkedMemberPatch(binding: MemberBinding, child: DraftNode, nested: DraftNode[] = []) {
+  const related = draftNode.array().max(127).parse([child, ...nested])
+  const values: RecordValues = {}
+  if ('idKey' in binding) {
+    values[relationKey.parse(binding.idKey)] = child.id
+    if (binding.typeKey) values[relationKey.parse(binding.typeKey)] = child.object
+    return { values, related }
+  }
+  const { field, members, polymorphic } = binding
   const link = record.pick({ id: true })
   const next = members.some(member => member.id === child.id) ? members : [...members, { id: child.id, parentType: child.object }]
-  const links = polymorphic ? link.extend({ parentType: record.shape.object }).array().parse(next) : link.array().parse(next)
-  const values: RecordValues = { [relationKey.parse(field)]: links }
-  return { values, related: [draftNode.parse(child)] }
+  values[relationKey.parse(field)] = polymorphic ? link.extend({ parentType: record.shape.object }).array().parse(next) : link.array().parse(next)
+  return { values, related }
 }
 
 type ReadOptions = ImageOptions & (
@@ -368,8 +378,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
 
   // The graph endpoint replaces the link set. Unlike a membership delta this
   // command is safe only with the complete membership at the observed version.
-  async function createMember(field: string, expectedVersion: number, members: MemberLink[], child: DraftNode, polymorphic: boolean) {
-    return enqueue('PATCH', path, linkedMemberPatch(field, members, child, polymorphic), undefined, expectedVersion)
+  async function createMember(expectedVersion: number, patch: ReturnType<typeof linkedMemberPatch>) {
+    return enqueue('PATCH', path, patch, undefined, expectedVersion)
   }
 
   return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })

@@ -23,6 +23,7 @@ const codes = [
   'invalid_boolean', 'invalid_text', 'expected_array', 'missing_attribute', 'unknown_option', 'option_unavailable',
   'duplicate_option', 'duplicate_attachment',
   'not_editable', 'relation_filtered', 'resource_category_wip', 'resource_category_kind', 'task_performer_wip',
+  'task_pipeline_reopen',
 ] as const
 
 // Display only the specific parameter authorized by the diagnostic code. Never

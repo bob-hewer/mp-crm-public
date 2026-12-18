@@ -78,16 +78,25 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const commit = 'a'.repeat(40);
   // Archive only the operational files, using the same relative paths as a release.
   const archive = join(temp, name);
-  const paths = stageDeployment(
-    (file) => readFileSync(file, 'utf8'),
-    temp,
-    candidate,
-  );
+  const paths = stageDeployment((file) => readFileSync(file, 'utf8'), temp, {
+    repository: `ghcr.io/${project}`,
+    version,
+  });
   writeFileSync(
     join(temp, 'deploy/release.json'),
     JSON.stringify({ version, commit, image: candidate }),
   );
-  const blankTemplate = readFileSync(join(temp, '.env.example'), 'utf8');
+  const releaseTemplate = readFileSync(join(temp, '.env.example'), 'utf8');
+  const selected = `ghcr.io/${project}:${version}`;
+  assert.equal(
+    releaseTemplate,
+    readFileSync('deploy/go-production/.env.example', 'utf8')
+      .replace(
+        'MP_CRM_IMAGE_REPOSITORY=',
+        'MP_CRM_IMAGE_REPOSITORY=ghcr.io/' + project,
+      )
+      .replace('MP_CRM_IMAGE_TAG=', 'MP_CRM_IMAGE_TAG=' + version),
+  );
   const packageWithTemplate = (template) => {
     writeFileSync(join(temp, '.env.example'), template);
     execFileSync('tar', [
@@ -114,7 +123,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
       }),
     );
   };
-  packageWithTemplate(blankTemplate);
+  packageWithTemplate(releaseTemplate);
   const files = [name, name + '.sha256', 'release-artifact.json'];
   const tag = {
     ...releases(version),
@@ -138,6 +147,8 @@ sys.stdout.buffer.write((base / file).read_bytes())
   }
   const settings = {
     COMPOSE_PROJECT_NAME: 'mpcrm-archive-test',
+    MP_CRM_IMAGE_REPOSITORY: 'ghcr.io/' + project,
+    MP_CRM_IMAGE_TAG: version,
     DB_NAME: 'mpcrm',
     DB_USER: 'mpcrm',
     DB_PASSWORD: 'db-test',
@@ -167,7 +178,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
     'server',
   ]);
   const { proxy, server, install } = config.services;
-  assert.equal(install.image, candidate);
+  assert.equal(install.image, selected);
   assert.equal(install.restart, 'no');
   assert.equal(install.network_mode, 'none');
   assert.equal(install.depends_on.server.condition, 'service_started');
@@ -182,8 +193,8 @@ sys.stdout.buffer.write((base / file).read_bytes())
     install.volumes[0].source,
     server.volumes.find((v) => v.target === '/run/mpcrm').source,
   );
-  assert.equal(proxy.image, candidate);
-  assert.equal(server.image, candidate);
+  assert.equal(proxy.image, selected);
+  assert.equal(server.image, selected);
   assert.equal(
     server.environment.HTTP_TRUSTED_ORIGIN,
     settings.HTTP_TRUSTED_ORIGIN,
@@ -201,7 +212,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
   }
   assert.equal(
     readFileSync(join(destination, '.env.example'), 'utf8'),
-    blankTemplate,
+    releaseTemplate,
   );
   assert.deepEqual(
     JSON.parse(readFileSync(join(destination, 'deploy/release.json'))),
@@ -231,16 +242,27 @@ sys.stdout.buffer.write((base / file).read_bytes())
 
   const compose = join(temp, 'compose.yaml');
   const original = readFileSync(compose, 'utf8');
-  writeFileSync(compose, original.replace(candidate, 'mp-crm:latest'));
-  packageWithTemplate(blankTemplate);
+  writeFileSync(
+    compose,
+    original.replace(
+      '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
+      'mp-crm:latest',
+    ),
+  );
+  packageWithTemplate(releaseTemplate);
   assert.match(
     command('unpack', version, temp, join(temp, 'invalid')).stderr,
     /verified image/,
   );
   writeFileSync(compose, original);
   for (const invalidTemplate of [
-    blankTemplate + 'MP_CRM_IMAGE=\n',
-    blankTemplate.replace('DB_PASSWORD=', 'DB_PASSWORD=filled'),
+    releaseTemplate.replace(
+      'MP_CRM_IMAGE_TAG=' + version,
+      'MP_CRM_IMAGE_TAG=latest',
+    ),
+    releaseTemplate.replace('ghcr.io/' + project, 'example.org/other'),
+    releaseTemplate + 'MP_CRM_IMAGE=\n',
+    releaseTemplate.replace('DB_PASSWORD=', 'DB_PASSWORD=filled'),
     'MP_CRM_IMAGE=mp-crm:latest\n',
   ]) {
     packageWithTemplate(invalidTemplate);
