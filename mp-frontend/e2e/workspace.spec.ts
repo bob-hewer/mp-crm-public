@@ -3553,10 +3553,16 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
   await finished.getByRole('listitem').hover()
   await expect(finished.locator('[data-drop-slot]')).toHaveCount(0)
   await page.mouse.up()
+  // The rejected move keeps the same row order while dnd-kit still owns
+  // the pointer slot. Wait for release before starting a keyboard drag.
+  await expect(source).not.toHaveAttribute('data-drop-slot', 'true')
+  await expect(page.locator('[data-row-preview]')).toHaveCount(0)
   await expect(visible).toHaveText(['Second', 'Third', 'First', 'Fourth'])
   expect(snapshot.personal.revision).toBe(revision)
   await source.press('Space')
   await expect(active.locator('[data-drop-slot]')).toBeVisible()
+  await expect(source).toHaveAttribute('data-drop-slot', 'true')
+  await expect(source).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(active.getByRole('listitem').last()).toHaveAttribute('data-record', rows[1].id)
   await page.keyboard.press('Space')
