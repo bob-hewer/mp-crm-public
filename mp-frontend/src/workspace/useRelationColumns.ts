@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { schemaQuery, useSubject } from './runtime'
 import { fieldVisible, label, objectKey, relationColumns, type RelationTable, type Schema } from './schema'
+import { projectionKeys } from './display-path'
 import { taskFieldSchema } from './task-fields'
 
 export type RelationPreference = `relatedTable.${string}`
@@ -30,15 +31,18 @@ export function useRelationPreference(scope: string | undefined, field: string, 
 }
 
 export function setRelationColumns(settings: RelationTable = {}, expanded: boolean,
-  selection: { available: string[]; columns: string[] }, fields: string[], styles?: ColumnLayout,
+  selection: { available: string[]; columns: string[]; fields?: Schema['fields'] }, fields: string[], styles?: ColumnLayout,
   measures?: RelationTable['totals']): RelationTable {
   // An inaccessible column is not an explicit removal. Keep its slot,
   // width and total even if a linked schema is temporarily unavailable.
   const visible = new Set(selection.available)
+  // A legacy component name is an alias of the visible schedule. Keeping
+  // it as an unavailable column would restore a schedule just removed.
+  const offered = selection.fields ? new Set([...visible, ...projectionKeys(selection.available, { fields: selection.fields })]) : visible
   const previous = expanded ? settings.expandedColumns ?? settings.columns : settings.columns
   const sizes = expanded ? settings.expandedWidths ?? settings.widths : settings.widths
   const retained = [...fields]
-  previous?.forEach((key, index) => { if (!visible.has(key)) retained.splice(index, 0, key) })
+  previous?.forEach((key, index) => { if (!offered.has(key)) retained.splice(index, 0, key) })
   const widths = { ...sizes }
   if (styles) for (const key of fields) {
     const width = styles[key]?.width
@@ -118,13 +122,15 @@ export function useRelatedFields(schema: Schema | undefined, paths: readonly str
         if (source.titleField && Object.hasOwn(source.fields, source.titleField)) titles[name] = source.titleField
         for (const key of relationColumns(source).available) {
           const path = name + '.' + key
-          if (key.includes('.') || name !== include && !selected.has(path)) continue
           const field = source.fields[key]
-          if (field.relation || !field.attributes.length) continue
+          if (key.includes('.') || field.relation || !field.attributes.length && !field.schedule) continue
+          const schedule = field.schedule && Object.fromEntries(Object.entries(field.schedule)
+            .map(([role, part]) => [role, name + '.' + part]))
+          if (name !== include && !selected.has(path) && !Object.values(schedule ?? {}).some(part => selected.has(part))) continue
           // The server returns prefixed attributes in relatedValues. Never
           // propagate local sort, filter or write capabilities to these paths.
           fields[path] = {
-            ...field, create: false, update: false,
+            ...field, schedule, create: false, update: false,
             settings: { ...field.settings, label: label(name, schema.fields[name]) + '.' + label(key, field) },
             attributes: field.attributes.map(({ key, role, kind }) => ({ key: name + '.' + key, role, kind, sortable: false })),
           }
@@ -143,6 +149,6 @@ export function useRelationColumns(schema: Schema | undefined, settings: Relatio
   if (!source) return
   const selection = relationColumns(source, active)
   return {
-    ...selection, ...status, fields: source.fields, relatedFields: selection.columns.filter(key => key.includes('.')),
+    ...selection, ...status, fields: source.fields, relatedFields: projectionKeys(selection.columns, source).filter(key => key.includes('.')),
   }
 }

@@ -105,6 +105,16 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 		if t.actor.KeyID == "" && key == "description" && field.Type == "rich_text" {
 			view.DescriptionField = key
 		}
+		// Project each role only after the actual field has passed the
+		// reader's grants. Partial schemas may expose a single endpoint.
+		if field.ComponentOnly {
+			if role := t.cat.ScheduleRole(object, key); role != "" {
+				if view.Schedule == nil {
+					view.Schedule = make(map[string]string)
+				}
+				view.Schedule[role] = key
+			}
+		}
 		view.Fields[key] = field
 		if partial {
 			if field.Program != nil {
@@ -365,6 +375,11 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 				out.Update = false
 			}
 			continue
+		}
+		// A restriction on the only scalar also limits its field. A single
+		// role of an existing compound field cannot hide the entire group.
+		if t.actor.KeyID == "" && use.ComponentOnly && (len(attrs) == 1 || t.cat.FieldUse(object, key).ComponentOnly) {
+			out.ComponentOnly = true
 		}
 		info := records.AttributeDescription{Key: a.Key, Role: a.Role, Kind: a.Kind}
 		if a.Kind == "result" {

@@ -3,7 +3,8 @@ import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query
 import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
-import { fieldVisible, type RelationTable } from './schema'
+import { displayProjection, displayValues } from './display-path'
+import { displayKeys, listFields, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
 import { recordRow, RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -101,7 +102,7 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   const display = useFieldDisplay()
   const records = workspaceEntries(sources, pages, timeZone, (source, row, key) => {
     const field = schemas.find(schema => schema.object === source.object)?.fields[key]
-    return field ? display(field, row.values, key) : ''
+    return field ? display(field, displayValues(row, key, field), key) : ''
   }).map(entry => {
     const editable = !move.isPending && entry.fieldsEditable && allowed.get(entry.object + ':' + entry.recordId) === entry.version
     return { ...entry, editable, durationEditable: editable && !entry.point }
@@ -178,8 +179,9 @@ export function Calendar(props: Props) {
   const mapping = props.options?.calendar ?? defaultMapping(schema)
   const taskScope = props.taskScope && props.taskScope !== 'all' ? props.taskScope : undefined
   const source = taskScope ? taskCalendarSource(schema, taskScope, mapping) : mapping && configuredSource(schema, mapping)
-  const extra = props.membersOf && props.options?.extra?.filter(key => key !== mapping?.titleField &&
-    Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list'))
+  const columns = props.membersOf && props.options?.extra && new Set(listFields(schema))
+  const extra = columns && displayKeys(schema, props.options?.extra ?? []).filter(key => key !== mapping?.titleField && columns.has(key))
+  const extraFields = extra && displayProjection(extra, schema).fields
   const order = props.membersOf && props.order && calendarTerms(schema, props.order)
   const canPlan = !taskScope && !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
   const member = props.membersOf
@@ -201,7 +203,7 @@ export function Calendar(props: Props) {
           onClick={() => setPlanning(true)} />
       </div>}
       {canPlan && (planning || !mapping) ? <Planning {...props} calendarKey={calendarKey + '.planning'} /> : source
-        ? <ObjectCalendar {...props} calendarKey={calendarKey} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, order }} />
+        ? <ObjectCalendar {...props} calendarKey={calendarKey} source={{ ...source, criteria: props.criteria, membersOf: props.membersOf, extra, extraFields, order }} />
         : <Alert dark={dark} tone="warning" title={t('missingField')} />}
     </div>
   </FieldSet>

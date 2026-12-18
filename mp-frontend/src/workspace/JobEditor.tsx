@@ -37,7 +37,7 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
       const [row, schema] = await Promise.all([getRecord(object, target),
         request('records/' + object + '/schema', { method: 'GET' }).then(raw => recordSchema.extend({ object: z.literal(object) }).parse(raw))])
       const fields = Object.entries(translateSchema(schema, i18n.locale).fields).filter(([name, field]) =>
-        field.update && !['attachments', 'image'].includes(field.component ?? field.type) &&
+        field.update && !field.componentOnly && !['attachments', 'image'].includes(field.component ?? field.type) &&
         row.ruleStates?.[name]?.visible !== false && row.ruleStates?.[name]?.editable !== false)
       return { row, fields }
     },

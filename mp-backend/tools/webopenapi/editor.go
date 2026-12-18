@@ -110,7 +110,9 @@ func extendEditorSchemas(s map[string]obj) {
 	change["revision"], change["id"] = text, ref("RecordId")
 	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
-	settings := s["RecordFieldDescription"]["properties"].(obj)["settings"].(obj)["properties"].(obj)
+	field := s["RecordFieldDescription"]["properties"].(obj)
+	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
+	settings := field["settings"].(obj)["properties"].(obj)
 	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{
 		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
@@ -126,6 +128,11 @@ func extendEditorSchemas(s map[string]obj) {
 	s["RecordSchema"]["properties"].(obj)["observeView"] = obj{"type": "boolean", "description": "Signal one view when a saved record card is opened. Do not send on background refresh or prefetch."}
 	s["RecordSchema"]["properties"].(obj)["descriptionField"] = obj{"type": "string", "const": "description",
 		"description": "Authorized rich_text document for the main card block. Apply field presentation and row visibility when rendering."}
+	s["RecordSchema"]["properties"].(obj)["schedule"] = obj{
+		"type": "object", "additionalProperties": false, "minProperties": 1,
+		"description": "Schedule roles mapped to readable field keys in this projection. Check each component's row visibility and access.",
+		"properties":  obj{"start": text, "end": text, "duration": text, "allDay": text, "deadline": text},
+	}
 	s["RecordSchema"]["properties"].(obj)["taskFieldScopes"] = obj{
 		"type": "object", "additionalProperties": text,
 		"description": "Display scope by custom Task field. Missing or all applies everywhere. Other values are inbox, list:<UUID>, board:<UUID> or crm:<Object>. The read-only hidden marker replaces an unavailable target. Scope does not grant record or field access.",

@@ -26,7 +26,7 @@ import {
 import type { WorkspaceSnapshot } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { schemaQuery, useSubject } from './runtime'
-import { listFields, type CatalogItem, type Schema } from './schema'
+import { displayKeys, listFields, type CatalogItem, type Schema } from './schema'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = {
@@ -120,7 +120,7 @@ export function Dashboard(props: Props) {
     const available = listFields(schema)
     if (!available.length) return []
     const title = titleKey(schema)
-    const fields = widget.fields?.length ? widget.fields : title ? [title] : []
+    const fields = widget.fields?.length ? displayKeys(schema, widget.fields) : title ? [title] : []
     const content = <VisibleColumns dark={dark} schema={schema} available={available} fields={fields} disabled={pending}
       change={fields => {
         // A quick change outside the editor must never change the shared layout.

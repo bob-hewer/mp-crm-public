@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
-import { displayPath } from './display-path'
+import { displayPath, projectionKeys } from './display-path'
 import { RecordRequestError } from '../records'
 import { colorAccent } from '../ui/catalog-colors'
 import type { ColumnLayout } from '../ui/records/table-window'
 import type { useWorkspacePreferences, WorkspaceSnapshot } from './preferences'
 import type { Schema } from './schema'
-import { fieldVisible, layoutFields, totalOperation as operation } from './schema'
+import { fieldVisible, layoutFields, listFields, totalOperation as operation, valueFields } from './schema'
 import { layoutQuery } from './card-layout-model'
 import { quiet } from './runtime'
 import { colorPlan, colorSettings, colorTone, type ColorView } from './record-colors'
@@ -177,12 +177,19 @@ export function parentFields(schema: Schema) {
 }
 
 export function tableMeasures(schema: Schema, columns: string[], totals: ViewSettings['totals']) {
-  const visible = new Set(columns)
-  return Object.entries(totals ?? {}).flatMap(([column, op]) => {
-    if (!visible.has(column) || !Object.hasOwn(schema.fields, column)) return []
+  if (!totals) return []
+  // Board totals address scalar fields directly. Table footers can group
+  // several saved totals into the same composite display column.
+  const targets = new Map<string, string>()
+  for (const column of columns) {
+    for (const key of projectionKeys([column], schema)) targets.set(key, column)
+  }
+  return Object.entries(totals).flatMap(([column, op]) => {
+    const target = targets.get(column)
+    if (!target || !Object.hasOwn(schema.fields, column)) return []
     const source = columnTotal(schema.fields[column])
     if (!source?.operations.includes(op)) return []
-    return [{ column, field: source.attr.key, kind: source.attr.kind, op, unit: op === 'count' ? undefined : source.unit }]
+    return [{ column, target, field: source.attr.key, kind: source.attr.kind, op, unit: op === 'count' ? undefined : source.unit }]
   })
 }
 
@@ -198,8 +205,10 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   if (options.calendar && !configuredSource(schema, options.calendar)) return false
   const shared = views.filter(view => view.scope === 'shared')
   if ([options.boardColors, options.tableColors].some(rule => colorPlan(schema, shared, rule).invalid)) return false
-  const visible = Object.entries(schema.fields).filter(([, field]) => fieldVisible(field, 'list'))
-  const names = new Set(visible.map(([name]) => name))
+  const display = listFields(schema)
+  // Restored selections can still refer to authorized component names.
+  const names = new Set([...display, ...projectionKeys(display, schema)])
+  const values = valueFields(schema)
   if (options.listFields) {
     const slots = [...options.listFields.top, ...options.listFields.bottom]
     if (new Set(slots).size !== slots.length || slots.some(key => !names.has(key))) return false
@@ -207,11 +216,11 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
       options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
-      options.sort?.some(term => !visible.some(([, field]) => field.attributes.some(attr => attr.sortable && attr.key === term.field))) ||
+      options.sort?.some(term => !values.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field))) ||
       options.extra?.some(key => !names.has(key)) ||
-      options.analyticsBy && options.analyticsBy !== '$all' && !names.has(options.analyticsBy) ||
-      options.measure && options.measure !== '$count' && !visible.some(([, field]) =>
-        field.attributes.some(attr => attr.key === options.measure))) return false
+      options.analyticsBy && options.analyticsBy !== '$all' && !values.includes(options.analyticsBy) ||
+      options.measure && options.measure !== '$count' && !values.some(key =>
+        schema.fields[key].attributes.some(attr => attr.key === options.measure))) return false
   if (!options.groupBy) return !options.hidden?.length && !options.laneOrder?.length && !options.createInOptions?.length
   if (!boardFields(schema).includes(options.groupBy)) return false
   const allowed = new Set(lanes(schema.fields[options.groupBy], key => key).map(item => item.value))

@@ -26,7 +26,14 @@ export const catalog = z.object({
 })
 export type CatalogItem = z.infer<typeof catalog>['items'][number]
 
+const scheduleParts = z.object({
+  start: z.string().optional(), end: z.string().optional(), duration: z.string().optional(),
+  allDay: z.string().optional(), deadline: z.string().optional(),
+})
+export type ScheduleParts = z.infer<typeof scheduleParts>
+
 const field = z.object({
+  componentOnly: z.boolean().optional(), schedule: scheduleParts.optional(),
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
   calculated: z.boolean().optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
@@ -41,6 +48,7 @@ export function collectionLimit({ settings }: FieldInfo) {
   return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
 }
 export const recordSchema = z.object({
+  schedule: scheduleParts.optional(),
   taskFieldScopes: z.record(z.string(), z.string()).optional(),
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
   descriptionField: z.string().optional(), observeView: z.boolean().optional(),
@@ -173,10 +181,38 @@ export function priorityKey(schema: Schema) {
   if (key && schema.fields[key]?.type === 'enum' && !schema.fields[key].multiple) return key
 }
 
-export function listFields(schema: Schema) {
+export function scheduleKey(schema: Schema) {
+  return Object.keys(schema.fields).find(key => !key.includes('.') && schema.fields[key].schedule)
+}
+
+// A saved preference may still name individual components, including
+// projected fields. Keep unresolved related paths until their schema loads.
+export function displayAliases(schema: Schema) {
+  const members = new Map<string, string>()
+  for (const [key, field] of Object.entries(schema.fields)) {
+    if (field.schedule) for (const part of Object.values(field.schedule)) if (part) members.set(part, key)
+  }
+  return members
+}
+
+export function displayKeys(schema: Schema, keys: readonly string[]) {
+  const members = displayAliases(schema)
+  return [...new Set(keys.flatMap(key => members.get(key) ?? (schema.fields[key]?.componentOnly ? [] : key)))]
+}
+
+function orderedFields(schema: Schema) {
   const hidden = disabledPriorityKey(schema)
   return Object.keys(schema.fields).filter(key => key !== hidden && fieldVisible(schema.fields[key], 'list'))
     .sort((a, b) => Number(b === schema.titleField) - Number(a === schema.titleField))
+}
+
+// Computations consume physical values. Display pickers see the composite.
+export function valueFields(schema: Schema) {
+  return orderedFields(schema).filter(key => !schema.fields[key].schedule)
+}
+
+export function listFields(schema: Schema) {
+  return orderedFields(schema).filter(key => !schema.fields[key].componentOnly)
 }
 
 export function relationColumns(schema: Schema, table?: RelationTable) {
@@ -185,8 +221,13 @@ export function relationColumns(schema: Schema, table?: RelationTable) {
     return (field.component ?? field.type) !== 'rich_text'
   })
   const allowed = new Set(available)
-  const columns = table?.columns?.filter(key => allowed.has(key)) ?? available.slice(0, 3)
-  const widths = Object.fromEntries(Object.entries(table?.widths ?? {}).filter(([key]) => allowed.has(key)))
+  const columns = table?.columns ? displayKeys(schema, table.columns).filter(key => allowed.has(key)) : available.slice(0, 3)
+  const aliases = displayAliases(schema)
+  const widths: Record<string, number> = {}
+  for (const [name, width] of Object.entries(table?.widths ?? {})) {
+    const key = aliases.get(name) ?? name
+    if (allowed.has(key) && (key === name || !Object.hasOwn(widths, key))) widths[key] = width
+  }
   return { available, columns, widths }
 }
 
@@ -362,7 +403,7 @@ export function describeLayout(schema: Schema): Layout {
   const description = descriptionKey(schema)
   const checklist = primaryChecklistKey(schema)
   const fields = Object.keys(schema.fields).filter(name => name !== schema.titleField && name !== schema.tagField &&
-    name !== description && name !== checklist)
+    name !== description && name !== checklist && !schema.fields[name].componentOnly && !schema.fields[name].schedule)
   const style = { title: '', style: 'linear', labelWidth: 160, width: 'full' } as const
   const info = fields.filter(isAuditField)
   const primary: Layout[number] = { title: '', groups: [
@@ -508,6 +549,21 @@ export function translateSchema(data: Schema, locale: string): Schema {
         return { ...color && { color }, ...(option && typeof option === 'object' ? option : {}), key, label: caption }
       })
       fields[key] = { ...field, settings: { ...fields[key].settings, options } }
+    }
+  }
+  if (data.schedule) {
+    // The composite owns no storage attributes. In particular, never
+    // shadow the scalar owner in filters, formulas or the write model.
+    const schedule = Object.fromEntries(Object.entries(data.schedule).filter(([, key]) =>
+      key && Object.hasOwn(fields, key) && fieldVisible(fields[key], 'list')))
+    if (Object.keys(schedule).length) {
+      let key = scheduleKey(data) ?? 'schedule'
+      for (let i = 2; Object.hasOwn(fields, key) && !fields[key].schedule; i++) key = 'schedule' + i
+      fields[key] = {
+        type: 'schedule', create: false, update: false, multiple: false, attributes: [], schedule,
+        settings: { label: (locale === 'ru' ? ruTasks : enTasks)['tasks.quickDates'],
+          presentation: { compact: false, create: false, layoutEditor: false, detail: false, inlineEditable: false } },
+      }
     }
   }
   if (!data.pipelines?.length) return { ...data, fields }

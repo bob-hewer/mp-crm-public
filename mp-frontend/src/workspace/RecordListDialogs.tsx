@@ -10,7 +10,7 @@ import { Choice, TextEntry, Toggle } from './BuilderFields'
 import type { ViewKind } from './record-view-settings'
 import { relatedTargets, useRelatedFields } from './useRelationColumns'
 import { useLabels, type Screen } from './runtime'
-import { label, type Schema } from './schema'
+import { displayKeys, label, type Schema } from './schema'
 
 type Props = { dark: boolean; close: () => void }
 
@@ -183,7 +183,7 @@ export function VisibleColumns({ available, fields, change, ...props }: FieldMen
   change: (fields: string[]) => void
 }) {
   const permitted = new Set(available)
-  const visible = new Set(fields.filter(key => permitted.has(key) || key.includes('.')))
+  const visible = new Set(displayKeys(props.schema, fields).filter(key => permitted.has(key) || key.includes('.')))
   const order = new Set([...visible, ...permitted])
   return <RelatedVisibleFields keepOne max={1000} {...props}
     items={[...order].map(key => ({

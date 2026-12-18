@@ -12,7 +12,7 @@ import { DatasetSubscriptions } from './DatasetSubscriptions'
 import type { Widget } from './dashboard-model'
 import { PreferencesContext, resolvePreferences, useWorkspacePreferences } from './preferences'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
-import type { Schema } from './schema'
+import { translateSchema, type Schema } from './schema'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Deal'] }
@@ -273,6 +273,20 @@ it.each(['list', 'table'] as const)('displays a %s widget with only a related fi
     expect(screen.queryByRole('link', { name: 'Parent deal' })).toBeNull()
   }
   expect(bodies()[0].query).toMatchObject({ fields: [], relatedFields: ['parent.name'] })
+})
+
+it.each(['list', 'table'] as const)('renders one schedule in a %s widget and omits restricted components', async kind => {
+  const source = translateSchema({ ...schema, schedule: { start: 'day', end: 'finish' }, fields: { ...schema.fields,
+    day: { ...schema.fields.day, componentOnly: true },
+    finish: { ...schema.fields.finish, componentOnly: true, type: 'date', attributes: [{ ...attribute, key: 'finish', kind: 'date' }] },
+  } }, 'en')
+  const item = { ...row, values: { ...row.values, day: '2026-03-10', finish: '2026-03-12' }, ruleStates: { finish: { visible: false } } }
+  const { bodies } = mount([{ ...base, kind, fields: ['name', 'day', 'finish'] }],
+    () => ({ records: { items: [item], total: 1 } }), source)
+  expect(await screen.findByText(/03\/10\/2026/)).toBeVisible()
+  expect(screen.queryByText(/03\/12\/2026/)).toBeNull()
+  if (kind === 'table') expect(screen.getByText('Schedule')).toBeVisible()
+  expect(bodies()[0].query.fields).toEqual(['name', 'day', 'finish'])
 })
 
 it.each(['list', 'table'] as const)('pages a projected %s and omits the values hidden on a row by field rules', async kind => {

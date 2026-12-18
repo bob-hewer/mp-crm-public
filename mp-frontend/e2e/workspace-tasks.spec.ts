@@ -436,6 +436,63 @@ test('the task board inherits manual order and can return to the saved automatic
   await expect(page.getByRole('menuitem', { name: 'Move right' })).toBeVisible()
 })
 
+test('one schedule replaces saved date fields in the task list and summary board', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const schedule = { start: 'start', end: 'end', duration: 'duration', allDay: 'allDay', deadline: 'deadline' }
+  const parts = Object.fromEntries(Object.values(schedule).map(key => {
+    const kind = key === 'duration' ? 'integer' : key === 'allDay' ? 'boolean' : 'datetime'
+    return [key, { ...field(key, kind), componentOnly: true, settings: { label: 'Part ' + key },
+      attributes: [{ key, role: 'value', kind, sortable: true }] }]
+  }))
+  const tabs = { list: { listFields: { top: ['start', 'end'], bottom: ['deadline', 'duration'] } },
+    'task:boards:all': { groupBy: 'start', extra: ['start', 'deadline'] } }
+  const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false, personal: { revision: 1,
+    values: { taskViews: { all: ['board'] }, 'recordViews.Task': { tabs } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: [{ object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, schedule, fields: { ...schema.fields, ...parts },
+  } }))
+  const projections: string[][] = []
+  await page.route('**/api/web/tasks/query', route => {
+    const { fields } = route.request().postDataJSON()
+    projections.push(fields)
+    return route.fulfill({ json: { items: [{ id: task, version: 1, values: { name: 'Proofread', status: 'open',
+      start: '2026-04-06T10:00:00Z', end: '2026-04-06T11:00:00Z', duration: 3600, allDay: false,
+    } }] } })
+  })
+  const options = page.getByRole('button', { name: 'View options' })
+  const popup = page.locator('[data-visible-fields]')
+  const selected = popup.getByRole('button', { name: 'Schedule', pressed: true })
+  await page.goto('/crm/tasks/all')
+  const item = page.getByRole('listitem').filter({ hasText: 'Proofread' })
+  await expect(item).toContainText('04/06/2026')
+  await expect(item.getByText(/04\/06\/2026/)).toHaveCount(1)
+  await options.click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  await page.getByRole('group', { name: 'Top row' }).getByRole('button', { name: 'Visible fields' }).click()
+  await expect(selected).toBeVisible()
+  await expect(popup.getByRole('button', { name: /^Part / })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  const lane = page.locator('[data-column][aria-label="Monday"]')
+  await expect(lane).toContainText('Proofread')
+  await expect(lane).toContainText('04/06/2026')
+  await options.click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await expect(selected).toBeVisible()
+  await expect(popup.getByRole('button', { name: /^Part / })).toHaveCount(0)
+  expect(projections.length).toBeGreaterThanOrEqual(2)
+  for (const fields of projections) {
+    expect(fields).toEqual(expect.arrayContaining(Object.values(schedule)))
+    expect(fields).not.toContain('schedule')
+    expect(new Set(fields).size).toBe(fields.length)
+  }
+})
+
 test('summary boards group tasks independently without loading or changing actual boards', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const scopes = ['all', 'inbox', 'mine', 'today', 'week', 'overdue']
@@ -1466,27 +1523,30 @@ test('task card places the default fields and checklist above the description an
 
 test('task card writes only the selected real priority and the changed schedule through the field queue', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  const schedule = { start: 'start', end: 'end', duration: 'duration', deadline: 'deadline' }
+  const component = (key: string, type = 'datetime') => ({ ...field(key, type), componentOnly: true })
   const fields = {
-    ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
-    duration: field('duration', 'integer'),
+    ...schema.fields, start: component('start'), end: component('end'), deadline: component('deadline'),
+    duration: component('duration', 'integer'),
     priority: { ...field('priority', 'enum'), settings: { label: 'Urgency', options: [
       { key: 'p1', label: 'Standard' }, { key: 'p2', label: 'Critical' }, { key: 'p3', label: 'Special' },
     ] } },
   }
   const row = { version: 3, id: task, values: { name: 'Delivery', status: 'open', priority: 'p1', deadline: null,
-    start: '2026-03-20T08:30:00Z', end: '2026-03-20T09:30:00Z', duration: 3600 },
+    start: '2026-03-20T08:30:15Z', end: '2026-03-20T09:30:15Z', duration: 3600 },
     ruleStates: { priority: { optionKeys: ['p1', 'p2'] } } }
   const refresh = await liveTaskCard(page, row, fields)
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
     const req = route.request()
     const reply = (json: object) => route.fulfill({ json })
     switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/records'.length)) {
+      case 'GET /Task/schema': return reply({ ...schema, schedule, fields })
       case 'POST /Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
       case 'PATCH /Task/' + task: {
         const { version, values } = req.postDataJSON()
         expect(version).toBe(row.version)
         expect(req.headers()['idempotency-key']).toBeTruthy()
-        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:10Z', duration: 7210 })
+        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:25Z', duration: 7210 })
         row.version++
         Object.assign(row.values, values)
         refresh()

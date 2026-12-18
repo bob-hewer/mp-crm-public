@@ -1162,7 +1162,9 @@ it('respects priority visibility, record grants and historical choices while all
 it('keeps the task schedule editor through unrelated saves and resets it for new dates or records', () => {
   const client = new QueryClient()
   const i18n = createI18n(['en'])
-  const model = { ...schema, object: 'Task', fields: { title: field('title'), deadline: { ...field('deadline'), type: 'datetime' } } }
+  const model = { ...schema, object: 'Task', schedule: { deadline: 'deadline' }, fields: {
+    title: field('title'), deadline: { ...field('deadline'), type: 'datetime', componentOnly: true },
+  } }
   const initial = { ...row, object: 'Task', version: 1, values: { title: 'Call', deadline: '2026-02-01T10:00:00Z' } }
   const { result, rerender } = renderHook((current: typeof initial) => useTaskHeader({
     dark: false, csrfToken: 'csrf', schema: model, row: current, draft: false, disabled: false, pending: false,

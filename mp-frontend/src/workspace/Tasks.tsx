@@ -16,7 +16,7 @@ import { RecordList } from '../ui/records/RecordList'
 import { Temporal } from 'temporal-polyfill'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import { listFields, type CatalogItem } from './schema'
+import { displayKeys, listFields, scheduleKey, type CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
 import { displayProjection } from './display-path'
@@ -130,7 +130,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
       [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'status', 'parentTask', 'position']
-    return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))])
+    return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))], listSchema)
   }, [listSchema, timeline, selected, listSettings])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
@@ -265,7 +265,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
     ] : [],
     boardModel && boardSelection && boardChoices.length ? [{ id: 'fields', content: <VisibleColumns
       dark={dark} keepOne={false} schema={boardModel} available={boardChoices}
-      fields={boardSettings.extra ?? (usesPresentation ? ['createdBy', 'updatedAt'] : ['deadline'])}
+      fields={displayKeys(boardModel, boardSettings.extra ?? (usesPresentation ? ['createdBy', 'updatedAt'] : [scheduleKey(boardModel) ?? 'deadline']))}
       change={extra => personal.update(boardKey, { extra })} /> }] : [],
     selected === 'board' && usesPresentation ? (['automatic', 'manual'] as const).map(mode => ({
       id: mode, label: i18n._('board.' + mode), disabled: (boardSettings?.boardOrder ?? 'automatic') === mode,

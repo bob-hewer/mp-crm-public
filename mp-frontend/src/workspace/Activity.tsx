@@ -120,7 +120,7 @@ function History({ schema, id, dark, csrfToken }: Props) {
   const items = list.isSuccess ? list.data.pages.flatMap(page => page.items) : []
   return <div className="grid gap-2 text-sm">
     <CardSection title={t('filter')} dark={dark}>
-      <Choice dark={dark} label={p('filterField')} value={field} change={setField} items={['$all', ...Object.keys(schema.fields)]}
+      <Choice dark={dark} label={p('filterField')} value={field} change={setField} items={['$all', ...Object.keys(schema.fields).filter(key => !schema.fields[key].schedule)]}
         display={name => name === '$all' ? p('allFields') : label(name, schema.fields[name])} />
       <Choice dark={dark} label={p('filterAction')} value={event} change={setEvent} items={['$all', ...actions]}
         display={key => key === '$all' ? p('allActions') : t(eventLabels[key])} />

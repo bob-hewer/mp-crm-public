@@ -19,7 +19,7 @@ export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, sele
   const [field, pick] = useState<string>()
   const [values, edit] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState(false)
-  const editable = Object.keys(schema.fields).filter(key => schema.fields[key].update &&
+  const editable = Object.keys(schema.fields).filter(key => schema.fields[key].update && !schema.fields[key].componentOnly &&
     !schema.fields[key].relation && !['attachments', 'image'].includes(schema.fields[key].type))
   const idempotency = useRef<string | undefined>(undefined)
   const path = 'records/' + schema.object

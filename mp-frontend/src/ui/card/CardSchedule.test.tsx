@@ -153,6 +153,22 @@ it('resizes a timed range from its duration, commits on Enter and skips unchange
   expect(change).toHaveBeenCalledTimes(1)
 })
 
+it('edits a partial interval without filling its protected endpoint or dropping seconds', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(<CardSchedule locale="en" dark={false} onChange={change}
+    available={{ interval: true, start: false, end: true, deadline: true }}
+    value={{ ...emptySchedule, timeZone: 'UTC', endpoints: { start: '', end: '2026-03-08 09:30:12' } }} />)
+  await user.click(screen.getByRole('button', { name: 'Dates and reminders' }))
+  expect(await screen.findByRole('textbox', { name: 'Start' })).toBeDisabled()
+  expect(screen.getByRole('textbox', { name: 'End' })).toHaveValue('03/08/2026, 09:30')
+  await user.type(screen.getByRole('textbox', { name: 'Deadline' }), '030920261100')
+  await user.keyboard('{Enter}')
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    endpoints: { start: '', end: '2026-03-08 09:30:12' }, deadline: '2026-03-09 11:00',
+  }))
+})
+
 it('adds and removes reminders independently of the repeat rule', async () => {
   const user = userEvent.setup()
   const change = vi.fn()

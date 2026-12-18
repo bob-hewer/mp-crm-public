@@ -11,6 +11,7 @@ import { Calendar, WorkspaceCalendar } from './Calendar'
 import { Planning } from './Planning'
 import { useWorkspacePreferences } from './preferences'
 import { useCalendarFilters } from './useCalendarFilters'
+import { translateSchema } from './schema'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -158,6 +159,25 @@ it('projects only readable sort fields and shows related calendar events in the 
   expect(request).toMatchObject({ membersOf, query: { fields: ['fee'] } })
   expect(request.query).not.toHaveProperty('sort')
   expect(document.querySelector('.crm-calendar')).not.toHaveTextContent('5.1')
+})
+
+it('keeps the calendar mapping on physical dates while displaying the combined schedule once', async () => {
+  const date = (key: string) => ({ type: 'date', componentOnly: true, multiple: false, create: true, update: false,
+    attributes: [{ key, kind: 'date', role: 'value', sortable: true, operators: ['lt', 'gte', 'gt', 'isNull'] }] })
+  const schema = translateSchema({ object: 'Order', revision: 'v1', maxHops: 2, schedule: { start: 'start', end: 'end' },
+    fields: { start: date('start'), end: date('end') } }, 'en')
+  const membersOf = { object: 'Account', id, version: 1, field: 'orders' }
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { from: start } = JSON.parse(String(init.body))
+    const end = new Date(Date.parse(start) + 2 * 86400000).toISOString().slice(0, 10)
+    const items = [{ source: 0, allDay: true, row: { id, version: 1, values: { start, end } } }]
+    return Response.json({ scope: { objects: [], revision: 'v1', acl: 1, cursor: 1 }, items, sources: [{}] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  mount(<Calendar {...props} schema={schema} open={vi.fn()} membersOf={membersOf} options={{ extra: ['end'] }} />)
+  await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent(/Order · \d\d\/\d\d\/\d\d\d\d/))
+  const [request] = JSON.parse(String(fetcher.mock.calls[0][1].body)).sources
+  expect(request).toMatchObject({ startField: 'start', endField: 'end', query: { fields: ['start', 'end'] } })
 })
 
 it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {

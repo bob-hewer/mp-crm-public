@@ -17,6 +17,7 @@ import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
 import { label } from './schema'
+import { projectionKeys } from './display-path'
 import { quiet, type Screen, useLabels } from './runtime'
 
 const preview = z.object({
@@ -76,14 +77,19 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   // Both jobs keep polling when the dialog is closed or showing the other mode.
   const importJob = useExchangeJob()
   const exportJob = useExchangeJob()
-  const available = Object.keys(schema.fields)
-  const writable = available.filter(name => schema.fields[name].create)
+  const available = Object.keys(schema.fields).filter(key => !schema.fields[key].componentOnly)
+  const writable = Object.keys(schema.fields).filter(name => schema.fields[name].create)
   const allowImport = canImport && (writable.length > 0 || !!admin)
   const importing = importSelected && (allowImport || !!importJob.job)
   const { current, job, setJob, key, status } = importing ? importJob : exportJob
-  const labels = Object.fromEntries(available.map(name => [name, label(name, schema.fields[name])]))
+  const labels = Object.fromEntries(Object.keys(schema.fields).map(name => [name, label(name, schema.fields[name])]))
   const headers: Record<string, string> = { ...labels, id: 'ID' }
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
+  // Exports keep the underlying typed values and separate headers so
+  // dates, booleans and durations remain usable on a subsequent import.
+  const exportColumns = columns.flatMap(key => projectionKeys([key], schema).map(field => ({
+    field, header: key === field || !aliases[key]?.trim() ? heading(field) : heading(key) + ' · ' + heading(field),
+  })))
   const file = files[0]
   const extension = file?.name.split('.').pop()?.toLowerCase()
   const legacyCSV = extension === 'csv' && legacy
@@ -121,7 +127,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
           object: schema.object, format,
           query: scope === 'currentSelection' ? criteria : undefined,
           ids: scope === 'selected' && selected ? [...selected.keys()] : undefined,
-          columns: columns.map(field => ({ field, header: heading(field) })),
+          columns: exportColumns,
         }, true)
         setJob(run.parse(result))
         return
@@ -212,7 +218,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       !item.newField.label.trim() || Array.from(item.newField.label).length > 255 || mapping.some(other => other !== item && other.field === item.field)
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
-  const invalidColumns = !columns.length || columns.length > 512 || columns.some(key => Array.from(heading(key)).length > 255)
+  const invalidColumns = !columns.length || exportColumns.length > 512 || exportColumns.some(({ header }) => Array.from(header).length > 255)
   function move(index: number, destination: number) {
     if (busy || index === destination || destination < 0 || destination >= columns.length) return
     change()
@@ -338,7 +344,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   itemLabels={{ xlsx: 'XLSX', csv: 'CSV' }} onValueChange={value => { change(); setFormat(value ?? 'xlsx') }} />}
               </CrmField>
               <CrmField {...field} fieldType="multi_enum" label={text('columns')}
-                issue={columns.length < 1 || columns.length > 512 ? text('largeSelection') : undefined}>
+                issue={columns.length < 1 || exportColumns.length > 512 ? text('largeSelection') : undefined}>
                 {control => <MultiChoiceControl {...control} items={['id', ...available]} itemLabels={headers}
                   value={columns} onValueChange={value => { change(); setColumns(value) }}
                   emptyLabel={t('empty')} removeLabel={text('remove')} />}

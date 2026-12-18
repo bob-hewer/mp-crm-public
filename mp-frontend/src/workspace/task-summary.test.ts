@@ -1,6 +1,12 @@
 import { Temporal } from 'temporal-polyfill'
 import { expect, it } from 'vitest'
 import type { RecordValues } from '../records'
+import { boardSort, boardTerms, dimensions, measuresFor } from './board-model'
+import { defaultMapping } from './calendar-model'
+import { measureOptions } from './dashboard-model'
+import { displayProjection } from './display-path'
+import { listModel, listProjection } from './list-model'
+import { shareableSettings, tableMeasures } from './record-view-settings'
 import { translateSchema, type Schema } from './schema'
 import { taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
 
@@ -25,6 +31,46 @@ const base = { schema, scope: 'all', group: 'start', b: (key: string) => key,
   timeZone: 'America/Los_Angeles', locale: 'en', weekStart: 'monday' as const,
   today: Temporal.PlainDate.from('2026-03-04') }
 const task = (id: string, values: RecordValues) => ({ id, version: 1, values })
+
+it('projects one schedule in task lists and keeps physical fields for grouping, calendars, sorts and totals', () => {
+  const schedule = { start: 'start', end: 'end', duration: 'duration', allDay: 'allDay', deadline: 'deadline' }
+  const parts = Object.fromEntries(Object.values(schedule).map(key => {
+    const kind = key === 'duration' ? 'integer' : key === 'allDay' ? 'boolean' : 'datetime'
+    return [key, { ...field(key, kind), componentOnly: true, attributes: [
+      { key, kind, role: 'value', sortable: true, operators: ['eq', 'isNull', 'gt', 'lt', 'gte'] },
+    ] }]
+  }))
+  const model = translateSchema({ ...schema, titleField: 'name', schedule, fields: { ...schema.fields, ...parts },
+    views: { scheduleStartField: 'start', scheduleEndField: 'end', scheduleDurationField: 'duration', scheduleAllDayField: 'allDay' },
+  }, 'en')
+  const listFields = { top: ['start', 'end'], bottom: ['duration', 'deadline'] }
+  const list = listModel(model, listFields)
+  expect(list.top).toEqual(['schedule'])
+  expect(list.bottom).toEqual([])
+  expect(listModel(model).bottom).toEqual(['schedule'])
+  for (const key of Object.values(schedule)) expect(list.choices).not.toContain(key)
+  expect(list.choices).toContain('schedule')
+  const { fields } = displayProjection(listProjection(model, { listFields }), model)
+  expect(fields).not.toContain('schedule')
+  expect(fields).toEqual(expect.arrayContaining(Object.values(schedule)))
+  expect(taskGroupings(model)).toContain('start')
+  expect(taskGroupingProjection(model, 'start')).toEqual(['start', 'deadline'])
+  expect(defaultMapping(model)).toMatchObject({ startField: 'start', endField: 'end', durationField: 'duration', allDayField: 'allDay' })
+  expect(dimensions(model)).toEqual(expect.arrayContaining(Object.values(schedule)))
+  expect(dimensions(model)).not.toContain('schedule')
+  expect(measureOptions(model).map(value => value.key)).toEqual(expect.arrayContaining(['start', 'end', 'duration', 'deadline']))
+  expect(measuresFor(model).map(value => value.key)).toEqual(['duration'])
+  const sort = [{ field: 'start', desc: true }]
+  expect(boardSort(model, sort, undefined)).toEqual(sort)
+  expect(boardTerms(model, sort)).toEqual([{ key: 'start', attr: 'start', kind: 'datetime', desc: true }])
+  const totals = { start: 'min', duration: 'sum' } as const
+  expect(tableMeasures(model, ['schedule'], totals)).toMatchObject([
+    { field: 'start', target: 'schedule', op: 'min' }, { field: 'duration', target: 'schedule', op: 'sum' },
+  ])
+  expect(tableMeasures(model, ['name'], totals)).toHaveLength(0)
+  expect(shareableSettings(model, [], { sort, totals, listFields, analyticsBy: 'allDay', measure: 'duration' })).toBe(true)
+  expect(shareableSettings(model, [], { measure: 'schedule' })).toBe(false)
+})
 
 it('offers only visible grouping fields and includes deadline even without start', () => {
   expect(taskGroupings(schema)).toEqual(['status', 'start', 'assignee', 'priority'])

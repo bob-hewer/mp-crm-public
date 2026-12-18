@@ -831,6 +831,52 @@ async function useHeadline(page: Page) {
   return model
 }
 
+test('a CRM schedule edits its mapped date-only interval in the card header without task services', async ({ page }) => {
+  const date = (key: string) => ({
+    type: 'date', multiple: false, create: true, update: true, componentOnly: true,
+    attributes: [{ key, role: 'value', kind: 'date', sortable: true }],
+  })
+  const schedule = { start: 'departure', end: 'arrival', deadline: 'dueOn' }
+  const model = { ...schema, schedule, fields: {
+    ...fields, departure: date('departure'), arrival: date('arrival'), dueOn: date('dueOn'),
+  } }
+  const row = { id, version: 3, values: { name: 'Shipment', stage: 'new',
+    departure: '2026-03-08', arrival: '2026-03-09', dueOn: '2026-03-11' } }
+  const refresh = await liveCard(page, () => row)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: model }))
+  const group = { widget: 'fields', title: '', width: 'full', labelWidth: 160 }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: model, layout: { revision: 'r', version: 3, fields: ['departure', 'stage', 'arrival', 'dueOn'], content: [{
+      title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Old placements', columns: 1 }],
+      groups: [{ ...group, style: 'linear', rows: [['departure'], ['stage']] },
+        { ...group, style: 'tile', section: 1, rows: [['arrival', 'dueOn']] }],
+    }] },
+  } }))
+  await page.route('**/api/web/records/Order/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/' + id, route => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toEqual({ version: 3, values: { arrival: '2026-03-10' } })
+    row.values.arrival = '2026-03-10'
+    row.version++
+    refresh()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const button = page.locator('[data-card-schedule]')
+  await expect(button).toContainText('03/08/2026')
+  await expect(page.locator('[data-card-block=main] [data-placement=stage]')).toBeVisible()
+  await expect(page.locator('[data-placement=departure], [data-placement=arrival], [data-placement=dueOn], [data-placement=schedule]')).toHaveCount(0)
+  await button.click()
+  const dates = page.getByRole('dialog', { name: 'Dates and reminders' })
+  await expect(dates.getByRole('checkbox', { name: 'All day' })).toHaveCount(0)
+  await expect(dates.getByRole('textbox', { name: 'Deadline' })).toHaveValue('03/11/2026')
+  const days = dates.getByRole('textbox', { name: 'Duration in days' })
+  await expect(days).toHaveValue('2')
+  await days.fill('3')
+  await days.press('Enter')
+  await expect(button).toContainText('03/10/2026')
+})
+
 test('relation folders use the localized field and target names while keeping the tree keys', async ({ page, iam }) => {
   iam.preferences = { locale: 'ru' }
   const related = { type: 'relation', multiple: true, create: false, update: false, relation: 'many', attributes: [] }
@@ -1797,12 +1843,12 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
     ...fields.name, type, settings, attributes: [{ ...fields.name.attributes[0], key }],
   })
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, object: 'Task', fields: {
+    ...schema, object: 'Task', schedule: { deadline: 'deadline' }, fields: {
       name: fields.name, status: taskField('status', 'enum', { options: ['open', 'completed'] }),
       priority: taskField('priority', 'enum', { label: 'Urgency', options: [
         { key: 'standard', label: 'Standard' }, { key: 'urgent', label: 'Critical' },
       ] }),
-      deadline: taskField('deadline', 'datetime'),
+      deadline: { ...taskField('deadline', 'datetime'), componentOnly: true },
     },
   } }))
   await page.route('**/api/web/tasks/query', route => {
@@ -3211,6 +3257,53 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
     [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' },
   } } })
 }
+
+test('table and gallery render one schedule per object and request only the underlying fields', async ({ page }) => {
+  await page.setViewportSize({ width: 2090, height: 900 })
+  await savedRowViews(page)
+  const legacy = { visibleFields: ['name', 'pickup', 'buyer.due', 'arrival'] }
+  await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: legacy } } },
+    { 'recordViews.Order': { tabs: { [galleryId]: { ...legacy, mode: 'gallery' } } } })
+  const date = (key: string) => ({ ...fields.name, type: 'date', componentOnly: true, settings: { label: 'Raw ' + key },
+    attributes: [{ key, role: 'value', kind: 'date', sortable: true, operators: ['gte'] }] })
+  const buyer = { ...fields.name, type: 'relation', settings: { label: 'Buyer' }, relation: 'one', targets: ['Person'],
+    attributes: [{ key: 'buyerId', role: 'id', kind: 'uuid', sortable: false }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, schedule: { start: 'pickup', end: 'arrival' }, fields: { ...fields, buyer, pickup: date('pickup'), arrival: date('arrival') },
+  } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', schedule: { deadline: 'due' }, fields: { name: fields.name, due: date('due') },
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      expect(query.fields).not.toContain('schedule')
+      expect(query.relatedFields ?? []).not.toContain('buyer.schedule')
+      const row = { id, version: 1, values: { name: 'Shipment',
+        pickup: query.fields.includes('pickup') ? '2026-03-08' : null,
+        arrival: query.fields.includes('arrival') ? '2026-03-09' : null },
+        relatedValues: query.relatedFields?.includes('buyer.due') ? { 'buyer.due': '2026-03-12' } : undefined }
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 1, selection: ++selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  for (const gallery of [false, true]) {
+    if (gallery) await page.getByRole('tab', { name: 'Gallery' }).click()
+    await expect(page.getByText('03/08/2026 – 03/09/2026', { exact: true })).toBeVisible()
+    await expect(page.getByText('Deadline 03/12/2026', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+    const picker = page.locator('[data-visible-fields]')
+    for (const name of ['Schedule', 'Buyer.Schedule']) {
+      await expect(picker.getByRole('button', { name, exact: true, pressed: true })).toBeVisible()
+    }
+    await expect(picker.getByText(/^Raw /)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+})
 
 test('table and gallery pick related fields from the same menu and preserve independent selections', async ({ page }) => {
   await page.setViewportSize({ width: 2090, height: 900 })
@@ -6170,7 +6263,9 @@ async function memberForm(page: Page, draft: boolean) {
 test('a related draft node can be edited after reload and unlinked before committing the root', async ({ page }) => {
   const { card, table, create } = await memberForm(page, true)
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
-    ...schema, object: 'Person', fields: { name: fields.name },
+    ...schema, object: 'Person', schedule: { deadline: 'due' }, fields: { name: fields.name,
+      due: { ...fields.name, type: 'date', componentOnly: true, settings: { label: 'Raw due' },
+        attributes: [{ key: 'due', role: 'value', kind: 'date', sortable: true }] } },
   } }))
   let revision = 1
   let related: { object: string; id: string; values: { name: string } }[] = []
@@ -6198,6 +6293,8 @@ test('a related draft node can be edited after reload and unlinked before commit
   await page.goto('/crm/Order/draft/' + id)
   await create.click()
   const modal = page.getByRole('dialog')
+  await expect(modal.locator('[data-card-schedule]')).toBeVisible()
+  await expect(modal.getByText('Raw due')).toHaveCount(0)
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New member')
   await modal.getByRole('button', { name: 'Add to draft' }).click()
   await expect(table.getByText('New member')).toBeVisible()

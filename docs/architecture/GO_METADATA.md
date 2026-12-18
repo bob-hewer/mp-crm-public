@@ -217,6 +217,14 @@ For a factory object, set `fields.<key>.visible` in its protection file to contr
 
 To restrict record use separately, set `fields.<key>.use` in the same file. Declare `visible`, `filterable` and `calculable` together. An omitted `use` block inherits the object and type limits. For example, [User](../../mp-backend/resources/metadata/protection/objects/User.json) permits reading and filtering the [account type](IDENTITY.md#account-types) and excludes it from calculations. Password verifiers remain credential-only and unavailable to record projections.
 
+### Components of a displayed field
+
+The optional `use.componentOnly` flag reserves a value for presentation inside a compound field. A type, field or attribute restriction survives any less restrictive policy below it. An omitted flag adds no restriction. The three data-use permissions and all row, field and attribute grants still apply independently. Setting `visible` to false would prevent a client from receiving the value even inside the compound field.
+
+The [Task policy](../../mp-backend/resources/metadata/protection/objects/Task.json) groups `start`, `end`, `duration`, `allDay` and `deadline` as one schedule. The [catalog](../../mp-backend/internal/core/metadata/schedule.go) applies the same presentation restriction to fields explicitly bound to visible schedule settings on other objects. A matching field name alone has no effect. Publishing a changed binding updates the group without moving data. Internal [task synchronization](GO_TASKS.md) can still use bindings withheld from the browser.
+
+Each component retains its scalar type, storage key, validation and calculation dependencies. This preserves existing expressions and permits different access rights on different dates. The [browser schema](QUERY_API_GO.md#record-schema-for-editors) describes the readable part of the group.
+
 ### Identity membership
 
 The factory ships `Role` and `Group` with protected definitions. Both are available as targets for custom relations and omitted from navigation. The following many-to-many fields share one edge table per pair.

@@ -40,6 +40,25 @@ it('keeps mapped datetime events on whole local days across a clock change, incl
   expect(calendarEntry(mapping, { source: 0, row: hidden, allDay: false }, zone)?.point).toBe(true)
 })
 
+it('converts only the mapped inclusive date end to an exclusive calendar boundary, including the move payload', () => {
+  const zone = 'America/New_York'
+  const ends = field('ends')
+  ends.attributes[0].operators = ['gte', 'isNull']
+  const model = { ...schema, schedule: { start: 'starts', end: 'ends' }, fields: { ...schema.fields, ends } }
+  const mapping = configuredSource(model, defaultMapping(model)!)
+  expect(mapping).toMatchObject({ startField: 'starts', endField: 'ends', inclusiveDateEnd: true })
+  expect(defaultCalendarSource(model)?.inclusiveDateEnd).toBe(true)
+  const sameDay = { ...row, values: { ...row.values, ends: row.values.starts } }
+  const event = { source: 0, row: sameDay, allDay: true }
+  const item = calendarEntry(mapping!, event, zone)
+  expect(item).toMatchObject({ date: new Date('2026-03-08T05:00Z'), end: new Date('2026-03-09T04:00Z'), point: false })
+  expect(calendarMove(mapping!, item!, { date: item!.date, end: item!.end, allDay: true }, zone)).toMatchObject({
+    start: '2026-03-08', end: '2026-03-09',
+  })
+  expect(calendarEntry(source, event, zone)).toBeUndefined()
+  expect(calendarFields({ ...model, schedule: undefined }, 'starts')).not.toContain('ends')
+})
+
 it('selects only sortable local dates with the required filter operators', () => {
   const hidden = { ...field('hidden'), attributes: [{ ...field('hidden').attributes[0], operators: ['eq'] }] }
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])

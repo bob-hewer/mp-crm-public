@@ -1,14 +1,14 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordRow, RecordValues } from '../records'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
-import { listFields, type Schema } from './schema'
+import { valueFields, type Schema } from './schema'
 import type { WeekStart } from './task-lists'
 import { editableTaskField } from './task-model'
 
 // Use the protected start field as the preference key, even when only the
 // deadline is visible. This cannot shadow a custom enum called "weekday".
 export function taskGroupings(schema: Schema) {
-  const visible = new Set(listFields(schema))
+  const visible = new Set(valueFields(schema))
   const keys: string[] = []
   const status = schema.fields.status
   if (visible.has('status') && status.type === 'enum' && Array.isArray(status.settings?.options)) keys.push('status')
@@ -18,7 +18,7 @@ export function taskGroupings(schema: Schema) {
 }
 
 export function taskGroupingProjection(schema: Schema, group: string) {
-  const visible = new Set(listFields(schema))
+  const visible = new Set(valueFields(schema))
   const fields = group === 'start' ? ['start', 'deadline'] : [group]
   return fields.filter(name => visible.has(name))
 }

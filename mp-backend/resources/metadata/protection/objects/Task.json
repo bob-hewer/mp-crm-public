@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 11,
+  "RevisionVersion": 12,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -47,23 +47,53 @@
     },
     "start": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "end": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "deadline": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "duration": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "allDay": {
       "visible": true,
-      "open": false
+      "open": false,
+      "use": {
+        "visible": true,
+        "filterable": true,
+        "calculable": true,
+        "componentOnly": true
+      }
     },
     "milestone": {
       "visible": true,

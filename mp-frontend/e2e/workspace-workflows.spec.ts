@@ -1249,10 +1249,13 @@ test('workflow bindings browse previous step results in submenus and save their 
   })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     object, revision: 'a'.repeat(64), maxHops: 1, titleField: 'name',
-    fields: { name: field('name', 'Order number'), memo: field('memo', 'Delivery note') },
+    schedule: { deadline: 'due' },
+    fields: { name: field('name', 'Order number'), memo: field('memo', 'Delivery note'),
+      due: { ...field('due', 'Payment date'), type: 'date', componentOnly: true,
+        attributes: [{ key: 'due', role: 'value', kind: 'date', sortable: true }] } },
   } }))
   const definition = { label: 'Order details', object, scope: 'record', start: 'loadOrder', nodes: {
-    loadOrder: { kind: 'read', label: 'Find order', object, id: { ref: 'context.id' }, fields: ['name', 'memo'], next: 'end' },
+    loadOrder: { kind: 'read', label: 'Find order', object, id: { ref: 'context.id' }, fields: ['name', 'memo', 'due'], next: 'end' },
     end: { kind: 'end' },
   } }
   const saved: unknown[] = []
@@ -1270,6 +1273,7 @@ test('workflow bindings browse previous step results in submenus and save their 
   await insert.click()
   await page.getByRole('menuitem', { name: 'Find order', exact: true }).hover()
   await expect(page.getByRole('menuitem', { name: 'Delivery note', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Payment date', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Order number', exact: true }).click()
   await expect(result).toHaveValue('Find order.Order number')
   await save.click()

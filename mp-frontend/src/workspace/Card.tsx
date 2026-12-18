@@ -24,6 +24,7 @@ import { useCardSize, type CardDefault } from '../ui/card/card-columns'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
 import { useTaskHeader } from './useTaskHeader'
+import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
 import { IdentityActions } from './Identity'
@@ -108,17 +109,19 @@ function WithTaskHeader({ children, crm, ...props }: Parameters<typeof useTaskHe
   const subject = useSubject()
   const enabled = !!crm && !props.draft && !!row
   const model = useQuery({ ...schemaQuery(subject, 'Task', locale), enabled })
+  const headerFields = ['name', 'status', 'priority', ...Object.values(model.data?.schedule ?? {}), 'milestone', 'outcome']
+    .filter(name => model.data?.fields[name])
   const root = useQuery({
     ...quiet, enabled: enabled && !!model.data,
     queryKey: ['crm', 'tasks', schema.object, row?.id, 'root', subject, model.data?.revision, row?.version],
     queryFn: async ({ signal }) => taskPage.parse(await request('tasks/query', {
       method: 'POST', csrfToken, body: { scope: 'root', object: schema.object, id: row!.id, limit: 1,
-        fields: taskHeaderFields.filter(name => model.data!.fields[name]) },
+        fields: headerFields },
     }, signal)).items[0] ?? null,
   })
   const peer = enabled ? root.data : undefined
   const stream = useLiveRecords(peer && model.data ? {
-    object: 'Task', id: peer.id, csrfToken, query: { fields: taskHeaderFields.filter(name => model.data!.fields[name]) },
+    object: 'Task', id: peer.id, csrfToken, query: { fields: headerFields },
     onReset: () => void root.refetch(),
   } : null)
   const current = stream.status === 'ready' ? stream.rows[0] : stream.status === 'connecting' ? peer : undefined
@@ -127,13 +130,12 @@ function WithTaskHeader({ children, crm, ...props }: Parameters<typeof useTaskHe
   const grant = rights.data?.find(entry => entry.id === current?.id && entry.version === current.version)
   const timing = useTaskHeader(current && model.data ? {
     ...props, schema: model.data, row: { ...current, object: 'Task' }, grants: grant?.actions ?? [],
+    owner: row && { schema, row, draft: props.draft, grants: props.grants },
     pending: props.pending || rights.isFetching, linked: true,
   } : props)
   // The task's field keys never suppress unrelated placements on a CRM record.
-  return children(current ? { ...timing, fields: new Set<string>() } : timing)
+  return children(current ? { ...timing, fields: new Set<string>(Object.values(schema.schedule ?? {})) } : timing)
 }
-
-const taskHeaderFields = ['name', 'status', 'priority', 'start', 'end', 'duration', 'deadline', 'milestone', 'allDay', 'outcome']
 
 function CardSession(props: Props & {
   onEnter?: () => void
@@ -181,7 +183,8 @@ function CardSession(props: Props & {
     queryFn: async ({ signal }) => recordDraft.extend({ id: z.literal(id) }).parse(await request(readPath, { method: 'GET' }, signal)),
   })
   const live = useLiveRecords(draft || retry ? null : {
-    object, id, csrfToken, query: { fields: Object.keys(schema.fields), relatedFields: relatedFields ? relatedFields.split(',') : undefined },
+    object, id, csrfToken, query: { fields: projectionKeys(Object.keys(schema.fields), schema),
+      relatedFields: relatedFields ? relatedFields.split(',') : undefined },
     onReset(reason) {
       const refreshed = refresh()
       // Publishing an option can retire the subscription before POST returns.
@@ -440,7 +443,7 @@ function CardSession(props: Props & {
     </>
   }
   function render(projected?: NonNullable<typeof row>) {
-    if (!projected || object !== 'Task' && !props.tasksEnabled && !priorityKey(schema)) return contents(projected)
+    if (!projected || object !== 'Task' && !props.tasksEnabled && !schema.schedule && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       crm={object !== 'Task' && props.tasksEnabled}
       locale={locale} grants={grants} draft={draft} onChange={change} refresh={refresh}

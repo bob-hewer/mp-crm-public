@@ -9,6 +9,7 @@ import { withOptionColor } from './RecordColors'
 import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
 import { colorPlan } from './record-colors'
 import { publishedViewSettings, shareableSettings } from './record-view-settings'
+import { translateSchema } from './schema'
 import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -176,6 +177,18 @@ it('uses the server totals, opens records and continues one column with unchange
   expect(JSON.parse(String(next[1].body))).toMatchObject({ columns: [{ value: 'new', cursor: 'next' }], query: criteria })
 })
 
+it('projects both endpoints when a legacy kanban card only selected one of the schedule fields', async () => {
+  const date = (key: string) => ({ ...common, type: 'date', componentOnly: true, attributes: [{ ...attribute, key, kind: 'date' }] })
+  const source = translateSchema({ ...schema, schedule: { start: 'from', end: 'until' },
+    fields: { ...schema.fields, from: date('from'), until: date('until') } }, 'en')
+  const item = { ...row, values: { ...row.values, from: '2026-03-10', until: '2026-03-12' } }
+  const { fetcher } = mount(Board, () => ({
+    scope, columns: [{ items: [item], total: 1 }, { items: [], total: 0 }, { items: [], total: 0 }],
+  }), { schema: source, options: { extra: ['until'] } })
+  expect(await screen.findByText('03/10/2026 – 03/12/2026')).toBeVisible()
+  expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase', 'from', 'until'])
+})
+
 it('applies the personal width and hides move affordances from readers while keeping the view settings available', async () => {
   const { open } = mount(Board, () => ({ scope, columns: [{ items: [row], total: 1 }, { items: [], total: 0 }, { items: [], total: 0 }] }),
     { kanbanWidth: 420, item: { object: schema.object, navigation: true, actions: ['read'] } })
@@ -316,7 +329,9 @@ it('reorders only visible columns and retains hidden keys when moving a heading'
     { schema: { ...schema, fields: { ...schema.fields, phase } }, options: { groupBy: 'phase', hidden: ['Hidden', null] }, updateSettings })
   const lane = await screen.findByRole('region', { name: 'First' })
   const header = within(lane).getByRole('group', { name: 'First' })
-  fireEvent.keyDown(header, { key: 'ArrowRight', shiftKey: true })
+  const handle = within(header).getByRole('button', { name: 'First', exact: true })
+  expect(handle).toHaveAttribute('aria-keyshortcuts', 'Shift+ArrowLeft Shift+ArrowRight')
+  fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true })
   expect(updateSettings).toHaveBeenCalledWith({ groupBy: 'phase', laneOrder: ['Last', 'Hidden', 'First', null] })
 })
 

@@ -27,6 +27,11 @@ type Repeat = {
 // the account zone. Standalone previews default to the browser's zone.
 export type ScheduleValue = {
   timeZone?: string
+  // Independent controls keep a missing or protected endpoint distinct from
+  // a complete range. A date-only deadline is a calendar day in its own right.
+  endpoints?: { start?: string; end?: string; milestone?: boolean }
+  deadlineDate?: boolean
+  deadlineZone?: string
   range: string
   from: string
   to: string
@@ -67,7 +72,7 @@ export function localInstant(day: string, time: string, zone = Temporal.Now.time
 }
 
 function dateTimeIssue(value: string, zone?: string) {
-  const issue = temporalIssue('datetime', value)
+  const issue = temporalIssue('datetime', value.slice(0, 16))
   if (!value || issue) return issue
   try {
     localInstant(value.slice(0, 10), value.slice(11), zone)
@@ -80,7 +85,7 @@ function elapsed({ range, from, to, allDay, timeZone }: ScheduleDraft) {
   if (!range || temporalIssue('dateRange', range)) return null
   const [first, last] = range.split(rangeSeparator)
   if (allDay) return (Temporal.PlainDate.from(first).until(last).days + 1) * daySeconds
-  if (!from || !to || temporalIssue('time', from) || temporalIssue('time', to.slice(0, 5))) return null
+  if (!from || !to || temporalIssue('time', from.slice(0, 5)) || temporalIssue('time', to.slice(0, 5))) return null
   try {
     const start = localInstant(first, from, timeZone)
     const end = localInstant(last, to, timeZone)
@@ -106,6 +111,11 @@ function readDuration({ duration, allDay }: ScheduleDraft) {
 
 export function changeDates(value: ScheduleDraft, patch: Partial<Pick<ScheduleDraft, 'range' | 'from' | 'to' | 'allDay'>>) {
   const next = { ...value, ...patch }
+  if (value.endpoints && next.allDay !== value.allDay) {
+    const convert = (date: string | undefined, time: string) => date && date.slice(0, 10) + (next.allDay ? '' : ' ' + time)
+    next.endpoints = { ...value.endpoints, start: convert(value.endpoints.start, value.from),
+      end: convert(value.endpoints.end, value.to) }
+  }
   // An estimate entered before the first date can extend a single day.
   // Selecting two distinct dates sets the interval directly.
   if (patch.range && temporalIssue('dateRange', patch.range)) {
@@ -133,10 +143,10 @@ export function changeDuration(value: ScheduleDraft, duration: string) {
     const last = Temporal.PlainDate.from(first).add({ days: seconds / daySeconds - 1 })
     return { ...next, range: first + rangeSeparator + last.toString() }
   }
-  if (!next.from || temporalIssue('time', next.from)) return next
+  if (!next.from || temporalIssue('time', next.from.slice(0, 5))) return next
   try {
     const end = localInstant(first, next.from, next.timeZone).add({ seconds })
-    const to = end.toPlainTime().toString({ smallestUnit: end.second ? 'second' : 'minute' })
+    const to = end.toPlainTime().toString().replace(/:00$/, '')
     return { ...next, range: first + rangeSeparator + end.toPlainDate().toString(), to }
   } catch {
     return next
@@ -157,15 +167,21 @@ export function scheduleIssues(value: ScheduleDraft) {
   const interval = elapsed(value)
   const { seconds, issue } = readDuration(value)
   const { range, allDay, from, to, repeat, deadline } = value
-  const dates = temporalIssue('dateRange', range)
-  const time = !allDay && (!from || !to || temporalIssue('time', from) || temporalIssue('time', to.slice(0, 5)))
+  const start = value.endpoints?.start
+  const finish = value.endpoints?.end
+  const endpointIssue = (date?: string) => date && (allDay ? temporalIssue('date', date) : dateTimeIssue(date, value.timeZone))
+  const dates = temporalIssue('dateRange', range) || endpointIssue(start) || endpointIssue(finish) ||
+    (start && finish && (allDay ? start > finish : start >= finish) ? 'invalidInterval' : undefined)
+  const time = !allDay && (!from || !to || temporalIssue('time', from.slice(0, 5)) || temporalIssue('time', to.slice(0, 5)))
     ? 'calendarTimeFormat' : range && !dates && !interval ? 'invalidInterval' : undefined
   const duration = dates || time ? undefined : issue ?? (interval && interval !== seconds ? 'invalidDuration' : undefined)
-  const end = range.split(rangeSeparator)[1]
+  const end = interval ? range.split(rangeSeparator)[1] + (allDay ? '' : ' ' + to) : finish || start
   // Both inputs use the same local ISO date, so comparing their padded
   // strings also handles an end time with fractional minutes.
-  const beforeEnd = deadline && interval && (allDay ? deadline.slice(0, 10) < end : deadline + ':00' < end + ' ' + to)
-  const deadlineIssue = dateTimeIssue(deadline, value.timeZone) ?? (beforeEnd ? 'earlyDeadline' : undefined)
+  const beforeEnd = deadline && end && (allDay || value.deadlineDate
+    ? deadline.slice(0, 10) < end.slice(0, 10) : deadline.padEnd(19, ':00') < end.padEnd(19, ':00'))
+  const deadlineIssue = (value.deadlineDate ? temporalIssue('date', deadline) : dateTimeIssue(deadline, value.deadlineZone ?? value.timeZone)) ??
+    (beforeEnd ? 'earlyDeadline' : undefined)
   const custom = repeat.preset === 'custom'
   const repeatDate = repeat.preset !== 'none' && !range && !deadline ? 'needAnchor' : undefined
   const repeatInterval = custom && checkInput({ type: 'integer', settings: { required: true, min: 1, max: 365 } }, repeat.interval).status !== 'ok'

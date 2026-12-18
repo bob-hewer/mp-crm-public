@@ -22,6 +22,7 @@ type WorkflowFields struct {
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
 	TaskFieldScopes  map[string]string           `json:"taskFieldScopes,omitempty"`
+	Schedule         map[string]string           `json:"schedule,omitempty"`
 	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`
 	Views            *ViewDefaults               `json:"views,omitempty"`
 	RelatedFields    map[string]FieldDescription `json:"relatedFields,omitempty"`
@@ -71,20 +72,21 @@ type PipelineDescription struct {
 }
 
 type FieldDescription struct {
-	Document    *document.Schema             `json:"document,omitempty"`
-	Type        string                       `json:"type"`
-	Component   string                       `json:"component,omitempty"`
-	Multiple    bool                         `json:"multiple"`
-	Create      bool                         `json:"create"`
-	Update      bool                         `json:"update"`
-	Relation    string                       `json:"relation,omitempty"`
-	Targets     []string                     `json:"targets,omitempty"`
-	Attributes  []AttributeDescription       `json:"attributes"`
-	Settings    map[string]json.RawMessage   `json:"settings,omitempty"`
-	Rules       map[string][]json.RawMessage `json:"rules,omitempty"`
-	OptionRules []OptionRuleDescription      `json:"optionRules,omitempty"`
-	Calculated  bool                         `json:"calculated,omitempty"`
-	Program     *formula.Program             `json:"program,omitempty"`
+	ComponentOnly bool                         `json:"componentOnly,omitempty"`
+	Document      *document.Schema             `json:"document,omitempty"`
+	Type          string                       `json:"type"`
+	Component     string                       `json:"component,omitempty"`
+	Multiple      bool                         `json:"multiple"`
+	Create        bool                         `json:"create"`
+	Update        bool                         `json:"update"`
+	Relation      string                       `json:"relation,omitempty"`
+	Targets       []string                     `json:"targets,omitempty"`
+	Attributes    []AttributeDescription       `json:"attributes"`
+	Settings      map[string]json.RawMessage   `json:"settings,omitempty"`
+	Rules         map[string][]json.RawMessage `json:"rules,omitempty"`
+	OptionRules   []OptionRuleDescription      `json:"optionRules,omitempty"`
+	Calculated    bool                         `json:"calculated,omitempty"`
+	Program       *formula.Program             `json:"program,omitempty"`
 }
 type OptionRuleDescription struct {
 	Conditions []json.RawMessage `json:"conditions"`

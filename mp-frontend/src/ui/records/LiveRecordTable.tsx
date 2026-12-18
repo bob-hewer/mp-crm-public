@@ -31,7 +31,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
-  columns: (RecordColumns<RecordRow>[number] & { id: string; sortAttribute?: string })[]
+  columns: (RecordColumns<RecordRow>[number] & { id: string; projection?: string[]; sortAttribute?: string })[]
   viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout' | 'columnPane'>
   query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
 }
@@ -79,14 +79,16 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   // tables prefetch in groups so crossing one column rarely replaces the query.
   const windowed = !!viewport.columnWidth && (!pageLimit || columns.length > 12)
   const keys = useMemo(() => {
-    if (!windowed) return columns.map(column => column.id)
-    if (!visible || !pageLimit) return visible
+    const project = (selected: typeof columns) => [...new Set(selected.flatMap(column => column.projection ?? [column.id]))]
+    if (!windowed) return project(columns)
+    if (!visible) return
+    if (!pageLimit) return project(columns.filter(column => visible.includes(column.id)))
     const mounted = new Set(visible)
     const groups = new Set<number>()
     columns.forEach(({ id }, index) => {
       if (mounted.has(id)) groups.add(Math.floor(index / 4))
     })
-    return columns.filter((_, index) => groups.has(Math.floor(index / 4))).map(column => column.id)
+    return project(columns.filter((_, index) => groups.has(Math.floor(index / 4))))
   }, [windowed, visible, pageLimit, columns])
   const relatedFields = keys?.filter(key => key.includes('.'))
   const direct = keys?.filter(key => !key.includes('.')) ?? []

@@ -70,7 +70,7 @@ export function ListLine({ row, dark, schema, fields, csrfToken, access, onTagsS
   function content(key: string) {
     if (!visible(key)) return null
     const field = schema?.fields[key]
-    const values = displayValues(row, key)
+    const values = displayValues(row, key, field)
     const raw = values[key]
     if (key === model.priority && field) return <RecordPriority dark={dark} field={field} raw={raw} />
     let text = field && display(field, values, key)

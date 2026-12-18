@@ -1,6 +1,6 @@
 import { titleKey } from './board-model'
 import type { ViewSettings } from './record-view-settings'
-import { listFields, priorityKey, type Schema } from './schema'
+import { displayKeys, listFields, priorityKey, scheduleKey, type Schema } from './schema'
 
 export type ListFields = NonNullable<ViewSettings['listFields']>
 
@@ -18,12 +18,12 @@ export function listModel(schema: Schema, settings?: ListFields) {
   const priority = priorityKey(schema)
   const leading = priority ? [priority] : []
   const defaults = schema.object === 'Task'
-    ? { top: [...leading, 'assignee'], bottom: ['deadline', 'list'] }
+    ? { top: [...leading, 'assignee'], bottom: [scheduleKey(schema) ?? 'deadline', 'list'] }
     : { top: leading, bottom: [] }
   const selected = settings ?? defaults
   const remaining = new Set(choices)
-  const top = selected.top.filter(key => remaining.delete(key)).slice(0, 2)
-  const bottom = selected.bottom.filter(key => remaining.delete(key)).slice(0, 2)
+  const top = displayKeys(schema, selected.top).filter(key => remaining.delete(key)).slice(0, 2)
+  const bottom = displayKeys(schema, selected.bottom).filter(key => remaining.delete(key)).slice(0, 2)
   return { title, tags, status, priority, choices, top, bottom }
 }
 

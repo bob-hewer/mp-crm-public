@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
 import {
   linkedMemberPatch, recordDraft, recordNeedsReload, RecordRequestError, request,
@@ -7,6 +7,10 @@ import {
 } from '../records'
 import { readRelationMembers } from '../relations'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { CardSchedule } from '../ui/card/CardSchedule'
+import { cardSchedule } from './card-schedule'
+import { scheduleText } from './schedule'
+import { PreferencesContext } from './preferences'
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
 import { feedbackLabels, fieldFeedback } from '../ui/feedback/messages'
@@ -133,6 +137,7 @@ const draftLink = z.object({ id: z.guid(), parentType: z.string().optional(), ca
 export function useMemberCreation(props: Props) {
   const { schema, dark, csrfToken, disabled, writable, revision, relatedDrafts, onPatchMember } = props
   const { t, i18n, primary, problem } = useLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
   const editor = useRecordEditor()
   const catalogData = useQueryClient().getQueryData<z.infer<typeof catalog>>(['crm', 'catalog', useSubject()])
   const [draft, setDraft] = useState<Draft>()
@@ -206,7 +211,13 @@ export function useMemberCreation(props: Props) {
 
   if (!draft) return { command }
   const { target, child, invalid, existing } = draft
-  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const labels = feedbackLabels(locale)
+  const dates = cardSchedule({ schema: target, row: child, draft: true, grants: [] }, timeZone)
+  function change(values: RecordValues) {
+    setDraft(prev => prev ? { ...prev, changes: { ...prev.changes, ...values },
+      child: { ...prev.child, values: { ...prev.child.values, ...values } } } : prev)
+  }
   // A permissions change may alter the projection without advancing the source version.
   const current = membership(draft.field, target, existing ? child.id : undefined)
   const stale = !current || draft.version !== current.version || recordNeedsReload(save.error) ||
@@ -220,9 +231,13 @@ export function useMemberCreation(props: Props) {
       <div className="grid w-xl max-w-full grid-cols-1 gap-2 p-3" inert={save.isPending}>
         <h2 className="font-semibold">{title}</h2>
         {onPatchMember && <p className="text-sm text-muted">{t('memberDraftHint')}</p>}
+        {dates && <CardSchedule dark={dark} locale={locale} value={dates.value} available={dates.available}
+          disabled={!dates.available.interval && !dates.available.deadline}
+          summary={scheduleText(dates.parts, dates.display, locale, timeZone)}
+          onChange={next => change(dates.changes(next))} />}
         <div className="flex flex-wrap">
           {Object.entries(target.fields).map(([name, field]) => {
-            if (!field.create || !fieldVisible(field, 'create')) return null
+            if (!field.create || field.componentOnly || !fieldVisible(field, 'create')) return null
             const feedback = fieldFeedback(issues, {
               object: child.object, id: child.id, field: name, attributes: field.attributes.map(attr => attr.key),
             }, labels)

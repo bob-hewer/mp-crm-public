@@ -237,7 +237,7 @@ func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c p
 				return err
 			}
 			allDay[i] = kind == "date"
-			q, err := c.PageQuery(i, loc, allDay[i])
+			q, err := c.PageQuery(i, loc, allDay[i], t.cat)
 			if err != nil {
 				return err
 			}

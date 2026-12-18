@@ -211,7 +211,7 @@ func defaultCustomObject(o Object, d Definitions) ManagerProtection {
 }
 func defaultCustomType() ManagerProtection {
 	full := SettingAccess{true, true}
-	return ManagerProtection{Visible: true, Open: true, Composition: &full, SettingDefault: &full, Use: &UseAccess{true, true, true}}
+	return ManagerProtection{Visible: true, Open: true, Composition: &full, SettingDefault: &full, Use: &UseAccess{Visible: true, Filterable: true, Calculable: true}}
 }
 
 // Convert a field's local metadata-property path to its definition path.

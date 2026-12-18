@@ -20,7 +20,7 @@ import { useRelatedFields } from './useRelationColumns'
 import { pipelineOperations, type CardAnalytics, type PipelineMetric, type WidgetSource } from './dashboard-source'
 import { cardLinks, isChart, metricPipeline, qualifyPipeline, measureOptions, validSummary, widgetKinds, type Measure, type Summary, type Widget } from './dashboard-model'
 import { schemaQuery, useLabels, useSubject } from './runtime'
-import { label, listFields, options as choices, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, options as choices, type CatalogItem, type Schema } from './schema'
 
 export function useDashboardLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -80,7 +80,7 @@ export function WidgetSettings(props: EditorTarget & {
   const measure: Measure = { op, field: op === 'count' ? undefined : draft.field, unit: draft.unit }
   const summary: Summary = draft.summary ?? { groupBy: draft.group ? [draft.group] : [], measures: [measure] }
   const name = schema && titleKey(schema)
-  const fields = draft.fields?.length ? draft.fields : name ? [name] : columns.slice(0, 1)
+  const fields = draft.fields?.length && related.schema ? displayKeys(related.schema, draft.fields) : name ? [name] : columns.slice(0, 1)
   const links = schema && card ? cardLinks(schema, card) : []
   if (object === card) links.unshift({ key: '$self', title: d('currentRecord') })
   const relationField = relation ?? links[0]?.key

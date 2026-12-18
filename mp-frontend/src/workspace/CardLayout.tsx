@@ -164,7 +164,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const { schema } = related
   // Share one display projection across tabs. A missing target must not
   // invalidate an otherwise usable card or become a write dependency.
-  const selectedPaths = displayedPaths.filter(key => Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], variant))
+  const selectedPaths = displayedPaths.filter(key => Object.hasOwn(schema.fields, key) &&
+    !schema.fields[key].componentOnly && fieldVisible(schema.fields[key], variant))
   const selection = selectedPaths.join(',')
   useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
   const editing = !!copy
@@ -192,7 +193,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   function visible(name: string) {
     if (name === selector || name === primary?.field) return false
     const field = schema.fields[name]
-    return field && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
+    return field && !field.componentOnly && !field.schedule && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
   }
   const errors = issues.length ? Object.keys(schema.fields).filter(name => visible(name) &&
     fieldFeedback(issues, { object: row.object, id: row.id, field: name,

@@ -20,7 +20,7 @@ import { Board, ColumnMenu, LoadError, useBoardLabels } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
-import { label, listFields, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, scheduleKey, type CatalogItem, type Schema } from './schema'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
@@ -258,7 +258,7 @@ function useBoardTasks({ scope, weekStart, csrfToken }: Props, boardId: string |
     z.guid().safeParse(scope).success ? { scope: 'list', id: scope } : { scope }
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const fields = [...new Set(['name', 'position', 'status', ...(boardId ? ['stage'] : []), ...extra])].filter(key => schema.fields[key])
-  const filter = { ...selection, ...dates, boardId, ...displayProjection(fields), limit: 50 }
+  const filter = { ...selection, ...dates, boardId, ...displayProjection(fields, schema), limit: 50 }
   return useInfiniteQuery({
     ...quiet, enabled, queryKey: ['crm', 'task-workspace', subject, scope, 'board', filter], initialPageParam: 0,
     queryFn: async ({ pageParam: offset, signal }) => {
@@ -283,10 +283,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const stages = grouping ? [] : setup?.custom ? [...setup.choices.values()] :
     lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
   const backlog = !!id
-  const selected = options?.extra ?? ['deadline']
+  const selected = options?.extra ?? [scheduleKey(schema) ?? 'deadline']
   const related = useRelatedFields(schema, selected)
   const available = new Set(listFields(related.schema))
-  const extra = selected.filter(key => key !== schema.titleField && key !== 'status' && available.has(key))
+  const extra = displayKeys(related.schema, selected).filter(key => key !== schema.titleField && key !== 'status' && available.has(key))
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
   const projection = grouping ? [...taskGroupingProjection(schema, grouping), ...extra] : extra
@@ -423,7 +423,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   function field(row: RecordRow, key: string) {
     const model = unassignedIDs.has(row.id) ? freeSchema : related.schema
     return model.fields[key] && row.ruleStates?.[key]?.visible !== false
-      ? display(model.fields[key], displayValues(row, key), key) : ''
+      ? display(model.fields[key], displayValues(row, key, model.fields[key]), key) : ''
   }
   const name = (row: RecordRow) => field(row, 'name') || t('record')
   const code = transfer.error instanceof RecordRequestError ? transfer.error.code : undefined

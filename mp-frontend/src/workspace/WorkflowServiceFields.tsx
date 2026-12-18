@@ -7,7 +7,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
 import { quiet, useSubject } from './runtime'
-import { objectKey, recordSchema, type Schema } from './schema'
+import { objectKey, recordSchema, scheduleKey, type Schema } from './schema'
 import { Entry, Toggle, useObjectFields, useWorkflowLabels } from './WorkflowFields'
 import { workflowKey } from './workflow-model'
 
@@ -25,7 +25,13 @@ export function serviceFieldsQuery(subject: string | undefined, object: string) 
 
 // Keep filter builders and all ordinary card caches on the public schema.
 export function stepSchema(base?: Schema, service?: z.infer<typeof schema>) {
-  return base && service ? { ...base, fields: { ...base.fields, ...service.fields } } : base
+  if (!base) return
+  const composite = scheduleKey(base)
+  if (!service && !composite) return base
+  // A read step needs keys the API can return and later steps can bind.
+  const fields = { ...base.fields }
+  if (composite) delete fields[composite]
+  return { ...base, fields: { ...fields, ...service?.fields } }
 }
 
 export function useWorkflowFields(object: string) {

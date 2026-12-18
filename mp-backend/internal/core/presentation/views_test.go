@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/resources"
@@ -26,6 +27,63 @@ func TestCalendarDayBoundaries(t *testing.T) {
 		}
 		if got := startOfDay(test.date, loc).UTC().Format(time.RFC3339); got != test.utc {
 			t.Errorf("%s %s: %s", test.zone, test.date, got)
+		}
+	}
+}
+
+func TestCalendarMappedCivilEnd(t *testing.T) {
+	cat, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"from":{"type":"date"},"until":{"type":"date"},"other":{"type":"date"}},
+			"settings":{"scheduleStartField":"from","scheduleEndField":"until"}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"until", "other"} {
+		mapped := field == "until"
+		src := Source{Object: "Deal", StartField: "from", EndField: field}
+		cal := Calendar{From: "2026-03-08", To: "2026-03-09", Sources: []Source{src}}
+		q, err := cal.PageQuery(0, time.UTC, true, cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		filter, err := expressions.Parse(q.Filter, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			start, end string
+			match      bool
+		}{
+			{cal.From, cal.From, mapped},
+			{"2026-03-07", cal.From, mapped},
+			{cal.From, "2026-03-07", false},
+			{cal.From, cal.To, true},
+			{cal.To, "2026-03-10", false},
+		} {
+			match, err := expressions.Evaluate(filter, func(key string) (expressions.Value, error) {
+				value := test.start
+				if key == field {
+					value = test.end
+				}
+				return expressions.Value{Kind: "date", Data: value}, nil
+			})
+			if err != nil || match == expressions.Unknown || (match == expressions.True) != test.match {
+				t.Fatalf("%s overlap %+v: %v %v", field, test, match, err)
+			}
+		}
+		move := CalendarMove{Target: Target{Object: "Deal"}, StartField: "from", EndField: field, Start: cal.From, End: cal.To}
+		change, err := move.Change(cat)
+		want := cal.To
+		if mapped {
+			want = cal.From
+		}
+		if err != nil || change.Values[field] != want || change.Values["from"] != cal.From {
+			t.Fatal(field, change.Values, err)
+		}
+		move.End = cal.From
+		if _, err := move.Change(cat); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("accepted empty move", field, err)
 		}
 	}
 }

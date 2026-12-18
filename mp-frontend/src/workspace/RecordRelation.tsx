@@ -30,6 +30,7 @@ import { publishedViewSettings } from './record-view-settings'
 import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns, useRelationPreference } from './useRelationColumns'
+import { displayValues } from './display-path'
 import { taskFieldSchema } from './task-fields'
 import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
@@ -374,7 +375,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
       if (row && row.ruleStates?.[id]?.visible === false) return ''
       if (id === schema.titleField && !drafts.has(member.id)) return member.label
       if (!row) return result?.isError ? '' : '…'
-      return display(selection.fields[id], id.includes('.') ? row.relatedValues ?? {} : row.values, id)
+      return display(selection.fields[id], displayValues(row, id, selection.fields[id]), id)
     },
   })) : [{ id: 'name', header: t('recordLabel'), enableSorting: false, accessorFn: ({ member }: Row) => member.label }]
   function memberLabel(member: RelationValue) {

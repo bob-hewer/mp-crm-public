@@ -1,15 +1,13 @@
 import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext } from 'react'
-import { Temporal } from 'temporal-polyfill'
 import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
-import { rangeSeparator } from '../ui/calendar-values'
 import type { TaskHeaderData } from '../ui/card/CardHeader'
 import { CardPriority } from '../ui/card/CardPriority'
-import { editSchedule, emptySchedule, localInstant, readSchedule, type ScheduleValue } from '../ui/card/schedule'
 import { Alert } from '../ui/feedback/Feedback'
 import { useRecordEditor } from '../ui/field-edit'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
-import { localDateTime } from './field-display'
+import { cardSchedule, type ScheduleSource } from './card-schedule'
+import { scheduleText } from './schedule'
 import { PreferencesContext } from './preferences'
 import { quiet, useLabels, type Screen } from './runtime'
 import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
@@ -19,6 +17,7 @@ import { taskIssueText } from './TaskPlanReview'
 
 type Props = Screen & {
   linked?: boolean
+  owner?: ScheduleSource
   row?: RecordProjection & { version?: number }
   draft: boolean
   disabled: boolean
@@ -27,40 +26,6 @@ type Props = Screen & {
   grants: string[]
   onChange: (values: RecordValues) => void
   refresh: () => void
-}
-
-// Single-ended intervals, milestones and sub-minute starts cannot be faithfully
-// re-entered through the range mask. Keep their original field placements.
-function intervalValue(values: RecordValues, timeZone: string): ScheduleValue | undefined {
-  const { start, end, duration } = values
-  const base = { ...emptySchedule, timeZone, duration: typeof duration === 'number' ? duration : null }
-  if (start == null && end == null) return readSchedule(editSchedule(base))
-  if (typeof start !== 'string' || typeof end !== 'string') return
-  const a = Temporal.Instant.from(start).toZonedDateTimeISO(timeZone)
-  const b = Temporal.Instant.from(end).toZonedDateTimeISO(timeZone)
-  const seconds = b.since(a).total('seconds')
-  if (a.second || a.millisecond || a.microsecond || a.nanosecond || !Number.isInteger(seconds) || seconds <= 0) return
-  const range = a.toPlainDate().toString() + rangeSeparator + b.toPlainDate().toString()
-  const from = a.toPlainTime().toString({ smallestUnit: 'minute' })
-  const to = b.toPlainTime().toString({ smallestUnit: b.second ? 'second' : 'minute' })
-  return readSchedule(editSchedule({ ...base, range, from, to, duration: base.duration ?? seconds }))
-}
-
-function scheduleChanges(before: ScheduleValue, next: ScheduleValue) {
-  const changes: RecordValues = {}
-  function instant(day: string, time: string) {
-    return localInstant(day, time, before.timeZone).toInstant().toString()
-  }
-  if (before.deadline !== next.deadline) {
-    changes.deadline = next.deadline ? instant(next.deadline.slice(0, 10), next.deadline.slice(11)) : null
-  }
-  if (before.range !== next.range || next.range && (before.from !== next.from || before.to !== next.to)) {
-    const [first, last] = next.range.split(rangeSeparator)
-    changes.start = first ? instant(first, next.from) : null
-    changes.end = last ? instant(last, next.to) : null
-  }
-  if (before.duration !== next.duration) changes.duration = next.duration
-  return changes
 }
 
 export function useTaskHeader(props: Props) {
@@ -136,8 +101,7 @@ export function useTaskHeader(props: Props) {
       return
     }
     for (const [key, value] of Object.entries(changes)) {
-      if (value === values[key] || (schema.object === 'Task' && (key === 'start' || key === 'end') && typeof value === 'string' &&
-        typeof values[key] === 'string' && Temporal.Instant.compare(value, values[key]) === 0)) delete changes[key]
+      if (value === values[key]) delete changes[key]
     }
     const keys = Object.keys(changes)
     if (locked || !keys.length || !keys.every(writable)) return
@@ -166,8 +130,15 @@ export function useTaskHeader(props: Props) {
     {save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
       description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
   </>
-  // Only a task owns the completion command and the schedule model. Other
-  // records can have unrelated fields called status, start, end or deadline.
+  const dates = cardSchedule({ schema, row, draft, grants }, timeZone, props.owner)
+  if (dates) {
+    const { value, available, parts } = dates
+    task.recordKey = hashKey([row.id, value, available, parts])
+    for (const key of Object.values(parts)) if (key) fields.add(key)
+    task.schedule = { value, summary: scheduleText(parts, dates.display, locale, timeZone),
+      disabled: locked || !available.interval && !available.deadline, available,
+      onChange: next => change(dates.changes(next)) }
+  }
   if (schema.object !== 'Task') return { fields, task, feedback, busy }
   const completion = taskCompletion(schema, completionChange.project(row))
   if (completion && (draft || typeof values.status === 'string')) {
@@ -179,21 +150,6 @@ export function useTaskHeader(props: Props) {
       if (draft) change({ status: target })
       else if (row.version) completionChange.toggle({ id: row.id, version: row.version, status: target })
     } }
-  }
-  const interval = visible('start', 'datetime') && visible('end', 'datetime') && visible('duration', 'integer')
-    && !(visible('milestone', 'boolean') && values.milestone) ? intervalValue(values, timeZone) : undefined
-  const canEditInterval = !!interval && ['start', 'end', 'duration'].every(writable)
-  const deadline = visible('deadline', 'datetime')
-  const canEditDeadline = deadline && writable('deadline')
-  const value = { ...interval ?? emptySchedule, timeZone, deadline: deadline && typeof values.deadline === 'string'
-    ? localDateTime(values.deadline, timeZone) : '' }
-  if (canEditInterval || canEditDeadline || value.range || value.deadline) {
-    task.recordKey = hashKey([row.id, value, canEditInterval, canEditDeadline])
-    if (canEditInterval) for (const key of ['start', 'end', 'duration']) fields.add(key)
-    if (canEditDeadline) fields.add('deadline')
-    task.schedule = { value, disabled: locked || !canEditInterval && !canEditDeadline,
-      available: { interval: canEditInterval, deadline: canEditDeadline },
-      onChange: next => change(scheduleChanges(value, next)) }
   }
   return { fields, task, feedback, busy }
 }

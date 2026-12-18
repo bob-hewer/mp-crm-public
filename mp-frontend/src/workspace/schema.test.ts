@@ -1,8 +1,11 @@
 import { expect, it } from 'vitest'
+import { attributes } from './filter-model'
+import { displayProjection, displayValues } from './display-path'
+import { scheduleText } from './schedule'
 import { arrows, elapsed, stageWindow } from '../ui/card/card-stages'
 import {
   catalog, describeLayout, display, options, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
-  translateCatalog, translateSchema,
+  displayKeys, layoutFields, listFields, scheduleKey, translateCatalog, translateSchema, valueFields,
 } from './schema'
 
 it('keeps object palette colors and explicit RGB colors in the same readable catalog', () => {
@@ -353,4 +356,41 @@ it('hides missing shared choices without changing stored keys and restores the c
   expect(display(restored, values)).toBe('Новая проверка')
   expect(display({ ...restored, multiple: true }, values, 'multiple')).toBe('draft, Новая проверка')
   expect(values).toEqual(snapshot)
+})
+
+it('separates schedule display from filterable attributes even when a user field is named schedule', () => {
+  const part = (key: string) => ({
+    type: 'date', create: true, update: true, multiple: false, componentOnly: true,
+    attributes: [{ key, role: 'value', kind: 'date', sortable: true, operators: ['gte'] }],
+  })
+  const raw = recordSchema.parse({ object: 'Order', revision: 'r', maxHops: 1,
+    schedule: { start: 'pickup', end: 'delivery', deadline: 'denied' },
+    fields: { pickup: part('pickup'), delivery: part('delivery'), schedule: { ...part('schedule'), componentOnly: false } },
+  })
+  const model = translateSchema(raw, 'ru')
+  const key = scheduleKey(model)!
+  expect(key).not.toBe('schedule')
+  expect(model.fields[key]).toMatchObject({ type: 'schedule', attributes: [], settings: { label: 'Сроки' } })
+  expect(listFields(model)).toEqual(['schedule', key])
+  expect(valueFields(model)).toEqual(['pickup', 'delivery', 'schedule'])
+  expect([...attributes(model).keys()]).toEqual(['pickup', 'delivery', 'schedule'])
+  expect(layoutFields(describeLayout(model))).toEqual(['schedule'])
+  expect(displayKeys(model, ['delivery', 'schedule', 'pickup', key])).toEqual([key, 'schedule'])
+  expect(relationColumns(model, { columns: ['pickup', 'schedule', 'delivery'] }).columns).toEqual([key, 'schedule'])
+  expect(displayProjection([key, 'pickup'], model)).toEqual({ fields: ['pickup', 'delivery'] })
+  expect(listFields(translateSchema(model, 'en'))).toEqual(['schedule', key])
+  const values = { pickup: '2026-03-01', delivery: '2026-03-02' }
+  const visible = displayValues({ values, ruleStates: { delivery: { visible: false } } }, key, model.fields[key])
+  expect(scheduleText(model.fields[key].schedule!, visible, 'ru', 'UTC')).toBe('Начало 01.03.2026')
+})
+
+it('formats all-day intervals, milestones and deadlines without changing date-only calendar days', () => {
+  const parts = { start: 'from', end: 'to', deadline: 'due', allDay: 'day' }
+  const render = (from: string, to: string) => scheduleText(parts, { from, to, day: true, due: '2026-03-10' },
+    'ru', 'America/New_York')
+  expect(render('2026-03-08', '2026-03-09')).toBe('08.03.2026 – 09.03.2026 · Дедлайн 10.03.2026')
+  expect(render('2026-03-08T05:00:00Z', '2026-03-09T04:00:00Z')).toBe('08.03.2026 · Дедлайн 10.03.2026')
+  expect(render('2026-03-08T05:00:00Z', '2026-03-08T05:00:00Z')).toBe('08.03.2026 · Дедлайн 10.03.2026')
+  expect(scheduleText(parts, { from: '2026-06-02T03:00:01Z', to: '2026-06-02T05:00:00Z' },
+    'ru', 'Europe/Moscow')).toBe('02.06.2026, 06:00:01 – 08:00')
 })

@@ -35,7 +35,7 @@ import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
-import { label, listFields, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, valueFields, type CatalogItem, type Schema } from './schema'
 import { tableMeasures, type ViewSettings } from './record-view-settings'
 import type { ColorPlan } from './record-colors'
 
@@ -97,8 +97,8 @@ function BoardSettings({ schema, dark, options, fixedPipeline = false, fixedGrou
   const selected = creationColumns(schema, groupBy, settings) ?? []
   const creation = groups.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, settings.boardPipeline) ? [group.value] : [])
   const items = listFields(schema).filter(key => key !== groupBy && key !== titleKey(schema))
-  const shown = (settings.extra ?? ['createdBy', 'updatedAt']).filter(key => key.includes('.') || items.includes(key))
-  const totals = Object.keys(schema.fields).filter(key => columnTotal(schema.fields[key]))
+  const shown = displayKeys(schema, settings.extra ?? ['createdBy', 'updatedAt']).filter(key => key.includes('.') || items.includes(key))
+  const totals = valueFields(schema).filter(key => columnTotal(schema.fields[key]))
   const total = settings.boardTotal
   const operations = total && totals.includes(total.field) && columnTotal(schema.fields[total.field])?.operations
   const active = operations && operations.includes(total.op) ? total : undefined
@@ -210,7 +210,8 @@ export function Board(input: Props) {
     input.updateSettings?.({ groupBy, laneOrder })
   })
   const accessible = new Set(listFields(related.schema))
-  const extra = (options.extra ?? ['createdBy', 'updatedAt']).filter(key => key !== groupBy && key !== titleKey(schema) && accessible.has(key))
+  const extra = displayKeys(related.schema, options.extra ?? ['createdBy', 'updatedAt'])
+    .filter(key => key !== groupBy && key !== titleKey(schema) && accessible.has(key))
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
@@ -219,7 +220,7 @@ export function Board(input: Props) {
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
       related.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
-        <Columns {...props} displayFields={related.schema.fields} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
+        <Columns {...props} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
           key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
       </DatasetSubscriptions>}
   </FieldSet>
@@ -235,7 +236,7 @@ type Drop = { row: RecordRow; index: number; slot: number; acl: number; position
 
 function Columns(props: Props & {
   groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
-  displayFields: Schema['fields']
+  displaySchema: Schema
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
@@ -253,12 +254,12 @@ function Columns(props: Props & {
   const title = titleKey(schema)
   const manual = props.options?.boardOrder === 'manual'
   const terms = manual || !canMove ? [] : boardTerms(schema, props.order)
-  const included = [title, groupBy, ...props.extra, ...terms.map(term => term.key)].filter((key): key is string => !!key && !!props.displayFields[key])
-  const projection = [...new Set([...included, ...(props.decoration?.fields ?? [])])]
-  const fits = projection.length <= 1000
+  const included = [title, groupBy, ...props.extra, ...terms.map(term => term.key)].filter((key): key is string => !!key && !!props.displaySchema.fields[key])
+  const projection = displayProjection([...new Set([...included, ...(props.decoration?.fields ?? [])])], props.displaySchema)
+  const fits = projection.fields.length + (projection.relatedFields?.length ?? 0) <= 1000
   const base: BoardRequest = {
     object: schema.object, groupBy, manual: manual || undefined, membersOf: props.membersOf,
-    query: { ...criteria, sort: manual ? undefined : props.order, ...displayProjection(fits ? projection : [...new Set(included)]),
+    query: { ...criteria, sort: manual ? undefined : props.order, ...(fits ? projection : displayProjection([...new Set(included)], props.displaySchema)),
       includeAvatar: false, limit: Math.max(1, Math.min(20, Math.floor(200 / groups.length))) },
   }
   const queryKey = ['crm', 'kanban', schema.revision, base, groups.map(group => group.value)]
@@ -371,8 +372,10 @@ function Columns(props: Props & {
           onClick={() => append([...more.filter(item => item.boardVersion === current.boardVersion), { index, cursor: next, boardVersion: current.boardVersion }])} /> : null,
     }
   })
-  const value = (row: RecordRow, key: string) => row.ruleStates?.[key]?.visible === false ? '' :
-    display(props.displayFields[key], displayValues(row, key), key)
+  const value = (row: RecordRow, key: string) => {
+    const field = props.displaySchema.fields[key]
+    return row.ruleStates?.[key]?.visible === false ? '' : display(field, displayValues(row, key, field), key)
+  }
   const name = (row: RecordRow) => title && value(row, title) || row.id
   return <>
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
@@ -509,7 +512,7 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
 }
 
 export function useDatasetRecords(screen: Screen, criteria: object, fields: string[], recordId?: string, pageSize?: number) {
-  const query = { ...criteria, ...displayProjection(fields), includeAvatar: false, limit: pageSize ?? 50, ...pageSize && { includeTotal: true } }
+  const query = { ...criteria, ...displayProjection(fields, screen.schema), includeAvatar: false, limit: pageSize ?? 50, ...pageSize && { includeTotal: true } }
   return useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, 'records', query, recordId], initialPageParam: '',
     // Table widgets remount on source changes. Within one widget only the size changes.
@@ -529,8 +532,8 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
   const [selected, select] = useState<string[]>()
   const related = useRelatedFields(schema, selected ?? [])
   const available = listFields(related.schema)
-  const fields = selected?.filter(field => available.includes(field)) ?? (key ? [key] : [])
-  const result = useDatasetRecords({ schema, dark, csrfToken }, group.drilldown, fields)
+  const fields = selected ? displayKeys(related.schema, selected).filter(field => available.includes(field)) : key ? [key] : []
+  const result = useDatasetRecords({ schema: related.schema, dark, csrfToken }, group.drilldown, fields)
   const { reload, error } = useDatasetPages(result, csrfToken)
   return <Modal title={title} open onClose={close}>
     <section className="grid max-h-[75dvh] w-xl max-w-full grid-cols-1 gap-3 overflow-auto p-3">
@@ -551,7 +554,7 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
             columns={fields.length ? fields.map(field => ({
               id: field, header: label(field, related.schema.fields[field]),
               accessorFn: (row: RecordRow) => row.ruleStates?.[field]?.visible === false ? '' :
-                display(related.schema.fields[field], displayValues(row, field), field) || (field === key ? row.id : ''),
+                display(related.schema.fields[field], displayValues(row, field, related.schema.fields[field]), field) || (field === key ? row.id : ''),
             })) : [{ id: 'record', header: t('record'), accessorFn: row => row.id }]} />}
       <footer className="flex justify-end gap-2">
         {!error && result.hasNextPage && <ButtonControl appearance={dialogSecondary(dark)} label={b('more')} disabled={result.isFetching}

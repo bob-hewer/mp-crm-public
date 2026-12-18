@@ -566,6 +566,20 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing browser description field")
 	}
 	delete(editor["properties"].(obj), "descriptionField")
+	schedule := editor["properties"].(obj)["schedule"].(obj)
+	if schedule["additionalProperties"] != false || schedule["minProperties"] != 1 {
+		t.Fatal("expected a nonempty schedule mapping")
+	}
+	for _, key := range []string{"start", "end", "duration", "allDay", "deadline"} {
+		if field := schedule["properties"].(obj)[key].(obj); field["type"] != "string" {
+			t.Errorf("missing schedule field key for %s", key)
+		}
+	}
+	if schemas["RecordFieldDescription"]["properties"].(obj)["componentOnly"].(obj)["type"] != "boolean" ||
+		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["componentOnly"] != nil {
+		t.Fatal("componentOnly must be browser-only")
+	}
+	delete(editor["properties"].(obj), "schedule")
 	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||
 		!strings.Contains(dump(schemas["ManagerObject"]), `"overrideSource"`) {
 		t.Fatal("missing task field authoring contract")

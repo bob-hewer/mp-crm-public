@@ -30,7 +30,8 @@ function startOfDay(raw: string, zone: string, offset = 0) {
 }
 export type Source = Mapping & {
   object: string; label?: string; revision?: string; taskScope?: string
-  membersOf?: Membership; extra?: string[]; order?: ReturnType<typeof boardTerms>
+  inclusiveDateEnd?: boolean
+  membersOf?: Membership; extra?: string[]; extraFields?: string[]; order?: ReturnType<typeof boardTerms>
   criteria?: Criteria; colors?: Record<string, string>; color?: string
 }
 const key = z.string().regex(/^[a-z][A-Za-z0-9]{0,127}$/)
@@ -82,6 +83,13 @@ const calendarPage = z.object({
   sources: z.array(z.object({ nextCursor: z.string().optional(), total: z.int().nonnegative().optional() })),
 })
 
+// Only the mapped pair of civil dates stores the last occupied day.
+// Other date pairs and the calendar move API use an exclusive end.
+function inclusiveDateEnd(schema: Schema, start: string, end?: string) {
+  return !!end && schema.schedule?.start === start && schema.schedule.end === end &&
+    schema.fields[start]?.attributes[0]?.kind === 'date'
+}
+
 // The presentation endpoint sorts and filters by a local scalar attribute.
 // An end field is filtered but need not itself be sortable.
 export function calendarFields(schema: Schema, start?: string) {
@@ -91,7 +99,8 @@ export function calendarFields(schema: Schema, start?: string) {
     const { kind, sortable, operators } = attributes[0]
     if (kind !== 'datetime' && kind !== 'date') return false
     return start
-      ? key !== start && schema.fields[start]?.attributes[0]?.kind === kind && operators?.includes('gt') && operators.includes('isNull')
+      ? key !== start && schema.fields[start]?.attributes[0]?.kind === kind &&
+        operators?.includes(inclusiveDateEnd(schema, start, key) ? 'gte' : 'gt') && operators.includes('isNull')
       : sortable && operators?.includes('lt') && operators.includes('gte')
   })
 }
@@ -112,18 +121,21 @@ export function titleFields(schema: Schema) {
 export function defaultCalendarSource(schema: Schema): Source | undefined {
   if (schema.views?.calendarEnabled === false) return
   const starts = calendarFields(schema).filter(key => !auditDates.has(key) && !auditDates.has(schema.fields[key].type))
-  const schedule = schema.views?.scheduleStartField && starts.includes(schema.views.scheduleStartField) ? schema.views : undefined
-  const startField = schedule?.scheduleStartField ?? Array.from(intervalPairs.keys()).find(key => starts.includes(key))
+  const mapped = schema.schedule ?? { start: schema.views?.scheduleStartField, end: schema.views?.scheduleEndField,
+    duration: schema.views?.scheduleDurationField, allDay: schema.views?.scheduleAllDayField }
+  const schedule = mapped.start && starts.includes(mapped.start) ? mapped : undefined
+  const startField = schedule?.start ?? Array.from(intervalPairs.keys()).find(key => starts.includes(key))
     ?? starts.find(key => schema.fields[key].update) ?? starts[0]
   if (!startField) return
-  const end = schedule ? schedule.scheduleEndField : intervalPairs.get(startField)
-  const duration = schedule?.scheduleDurationField
-  const allDay = schedule?.scheduleAllDayField
+  const end = schedule ? schedule.end : intervalPairs.get(startField)
+  const endField = end && calendarFields(schema, startField).includes(end) ? end : undefined
+  const duration = schedule?.duration
+  const allDay = schedule?.allDay
   const titles = titleFields(schema)
   const titleField = [schema.titleField, 'name'].find(key => key && titles.includes(key))
   return {
     object: schema.object, revision: schema.revision, startField, titleField,
-    endField: end && calendarFields(schema, startField).includes(end) ? end : undefined,
+    endField, inclusiveDateEnd: inclusiveDateEnd(schema, startField, endField),
     durationField: duration && timeFields(schema, startField, 'integer').includes(duration) ? duration : undefined,
     allDayField: allDay && timeFields(schema, startField, 'boolean').includes(allDay) ? allDay : undefined,
   }
@@ -163,7 +175,8 @@ export function configuredSource(schema: Schema, mapping: Mapping): Source | und
       allDayField && !timeFields(schema, startField, 'boolean').includes(allDayField) ||
       durationField && !timeFields(schema, startField, 'integer').includes(durationField) ||
       titleField && !titleFields(schema).includes(titleField) || colorField && !enumColors(schema).includes(colorField)) return
-  return { object: schema.object, revision: schema.revision, ...mapping, colors: calendarColors(schema, colorField) }
+  return { object: schema.object, revision: schema.revision, ...mapping, colors: calendarColors(schema, colorField),
+    inclusiveDateEnd: inclusiveDateEnd(schema, startField, endField) }
 }
 
 // Task selections are filtered by their actual schedule on the server.
@@ -195,8 +208,8 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   const body = {
     from: localDay(range.start, range.timeZone), to: localDay(range.end, range.timeZone), timeZone: range.timeZone ?? systemZone,
     sources: streams.map(({ index, cursor, limit }) => {
-      const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria, membersOf, extra, order } = sources[index]
-      const fields = [...new Set([...(extra ?? []), ...(order ?? []).map(term => term.key)])]
+      const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria, membersOf, extraFields, extra, order } = sources[index]
+      const fields = [...new Set([...(extraFields ?? extra ?? []), ...(order ?? []).map(term => term.key)])]
       return { object, membersOf, startField, endField, titleField, colorField, allDayField, durationField, query: {
         search: criteria?.search, filter: criteria?.filter, cursor, limit, fields, includeAvatar: false, includeCover: false,
       } }
@@ -289,7 +302,7 @@ export function calendarEntry(source: Source, { row, allDay }: z.infer<typeof ev
   let end: Date
   let point = false
   if (typeof finish === 'string' && finish) {
-    end = civil ? startOfDay(finish, zone) : parseISO(finish)
+    end = civil ? startOfDay(finish, zone, source.inclusiveDateEnd ? 1 : 0) : parseISO(finish)
   } else if (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0) {
     if (allDay && seconds % 86400 === 0) {
       try {

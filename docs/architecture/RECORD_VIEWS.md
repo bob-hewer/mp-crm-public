@@ -46,6 +46,14 @@ Personal `columnLayouts[tab]` entries hold field keys in display order with opti
 
 An administrator with workspace settings access can choose **Set for everyone** on a built-in tab or an editable shared view. After confirmation this replaces only the active tab’s display defaults and preserves its shared column settings. The common document is visible to the entire workspace. It contains technical field and option keys, conditional coloring rules and references to shared filters. The editor checks those references before publishing and keeps personal tab order, column layouts and private views out of the common document. Personal display options override individual defaults. A different grouping field discards inherited lane choices. **Reset** removes the current user’s display overrides for that tab while keeping its position, filter, saved definition and shared defaults.
 
+### Displaying schedules
+
+The [schema adapter](../../mp-frontend/src/workspace/schema.ts) combines the readable roles from the [editor schema](QUERY_API_GO.md#record-schema-for-editors) into one localized Schedule choice. It uses the key `schedule` or the first free numbered variant if the object already has that key. The choice carries role bindings and owns no storage attributes. The [card header](RECORD_CARDS.md) uses the same bindings. The card layout picker excludes both the components and the composite.
+
+When reading older display preferences, the adapter folds selected components into one entry at the first occupied position. A linked record gets its own prefixed entry. This preserves existing settings without rewriting another user's preferences. Table, gallery, list, board and widget queries [expand the entry](../../mp-frontend/src/workspace/display-path.ts) into distinct authorized field keys. Saved query columns and file exports also retain physical keys so typed values remain available to other clients. Filters, sort terms, substitutions and measures address the original attributes directly.
+
+The [shared formatter](../../mp-frontend/src/workspace/schedule.ts) respects row visibility, uses the account time zone for instants, preserves civil dates and distinguishes the deadline from the interval. A partial interval can display a single endpoint or a duration. The [calendar](GO_PRESENTATION.md#object-and-global-calendars) still uses the typed components for range selection and moves.
+
 ### Object view defaults
 
 The [object settings](../../mp-backend/internal/core/metadata/object_views.go) supply defaults through the [browser record schema](QUERY_API_GO.md#record-schema-for-editors). Without an explicit switch, existing objects keep automatic discovery based on available fields. Switching a view off hides that presentation while retaining its tab settings for later use.

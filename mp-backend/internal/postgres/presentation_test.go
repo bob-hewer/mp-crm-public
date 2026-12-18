@@ -515,6 +515,8 @@ func TestPresentationCalendar(t *testing.T) {
 	r, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Visit.json":   {Data: []byte(`{"fields":{"starts":{"type":"datetime"},"ends":{"type":"datetime"},"color":{"type":"short_text"}}}`)},
 		"definition/objects/Holiday.json": {Data: []byte(`{"fields":{"starts":{"type":"date"},"ends":{"type":"date"}}}`)},
+		"definition/objects/Leave.json": {Data: []byte(`{"fields":{"starts":{"type":"date"},"ends":{"type":"date"}},
+			"settings":{"scheduleStartField":"starts","scheduleEndField":"ends"}}`)},
 	})
 	add := func(object, start, end string) records.Row {
 		t.Helper()
@@ -572,6 +574,28 @@ func TestPresentationCalendar(t *testing.T) {
 	move = `{"object":"Holiday","id":"` + holiday.ID + `","version":1,"startField":"starts","start":"2026-03-09","endField":"ends","end":"2026-03-10"}`
 	row = viewMove(t, r, p, "calendar", move, "day", nil)
 	if row.Values["starts"] != "2026-03-09" || row.Values["ends"] != "2026-03-10" {
+		t.Fatal(row)
+	}
+
+	// Mapped civil end dates include the final day. Check overlap before
+	// paging and the move API's conversion of an exclusive one-day range.
+	lastDay := add("Leave", "2026-03-07", "2026-03-08")
+	oneDay := add("Leave", "2026-03-08", "2026-03-08")
+	add("Leave", "2026-03-09", "2026-03-09")
+	cal.Sources = []presentation.Source{{Object: "Leave", StartField: "starts", EndField: "ends",
+		Query: records.Query{Limit: 1, IncludeTotal: true}}}
+	page, err = r.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != lastDay.ID || page.Sources[0].Total == nil || *page.Sources[0].Total != 2 || page.Sources[0].NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	cal.Sources[0].Query.Cursor = page.Sources[0].NextCursor
+	page, err = r.Calendar(ctx, p, cal)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != oneDay.ID || page.Items[0].Row.Values["ends"] != "2026-03-08" {
+		t.Fatal(page, err)
+	}
+	move = `{"object":"Leave","id":"` + oneDay.ID + `","version":1,"startField":"starts","start":"2026-03-09","endField":"ends","end":"2026-03-10"}`
+	row = viewMove(t, r, p, "calendar", move, "inclusive", nil)
+	if row.Values["starts"] != "2026-03-09" || row.Values["ends"] != "2026-03-09" {
 		t.Fatal(row)
 	}
 }

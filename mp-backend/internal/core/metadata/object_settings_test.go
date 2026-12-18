@@ -333,6 +333,36 @@ func TestRecordScheduleBindings(t *testing.T) {
 	if !c.TasksEnabled("Deal") || !c.BookingEnabled("Deal") || !s.DateOnly || s.Start != "from" || s.End != "until" || s.Deadline != "due" || c.TasksEnabled("Task") {
 		t.Fatal(s)
 	}
+	for object, keys := range map[string]map[string]string{
+		"Task": {"start": "start", "end": "end", "duration": "duration", "allDay": "allDay", "deadline": "deadline"},
+		"Deal": {"from": "start", "until": "end", "due": "deadline"},
+	} {
+		for key, role := range keys {
+			want := UseAccess{Visible: true, Filterable: true, Calculable: true, ComponentOnly: true}
+			if c.ScheduleRole(object, key) != role || c.FieldUse(object, key) != want || c.AttributeUse(object, key) != want {
+				t.Fatal(object, key, c.ScheduleRole(object, key), c.FieldUse(object, key), c.AttributeUse(object, key))
+			}
+			if _, err := c.QueryPath(object, key, false); err != nil {
+				t.Errorf("filter %s.%s: %v", object, key, err)
+			}
+			if _, err := c.CalculationPath(object, key); err != nil {
+				t.Errorf("expression %s.%s: %v", object, key, err)
+			}
+		}
+	}
+	if c.FieldUse("Deal", "seconds").ComponentOnly || c.FieldUse("Task", "milestone").ComponentOnly ||
+		c.FieldUse("Task", "repeat").ComponentOnly || c.FieldUse("Task", "reminderMinutes").ComponentOnly {
+		t.Fatal("standalone fields became schedule components")
+	}
+	d := c.Definitions()
+	d.Protection["objects/Deal"].Settings["/settings/taskDeadlineField"] = SettingAccess{}
+	restricted, err := Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restricted.TaskSchedule("Deal").Deadline != "due" || restricted.ScheduleRole("Deal", "due") != "" || restricted.FieldUse("Deal", "due").ComponentOnly {
+		t.Fatal("a hidden setting must retain the internal binding without revealing it")
+	}
 	for _, invalid := range []string{
 		`"scheduleStartField":"name"`, `"scheduleStartField":"from","scheduleEndField":"due"`, `"taskDeadlineField":"noSuchField"`,
 		`"scheduleStartField":"from","taskDeadlineField":"from"`, `"scheduleEndField":"until"`, `"scheduleStartField":"due","scheduleDurationField":"day"`,

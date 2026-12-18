@@ -4,7 +4,7 @@ import { compareDecimal } from '../ui/feedback/validation'
 import { pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, label, listFields, options, totalOperation as operation, type display as renderField, type FieldInfo, type Schema } from './schema'
+import { fieldVisible, label, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
@@ -16,7 +16,7 @@ type Operation = z.infer<typeof operation>
 export { maxTableMeasures } from './dashboard-source'
 
 export function columnTotal(field?: FieldInfo) {
-  if (!field || field.multiple || field.relation || !fieldVisible(field, 'list')) return
+  if (!field || field.type === 'schedule' || field.multiple || field.relation || !fieldVisible(field, 'list')) return
   const attr = field.attributes.find(item => item.role === 'value' && item.operators?.length)
   if (!attr || !['integer', 'decimal', 'date', 'datetime', 'text', 'boolean', 'uuid'].includes(attr.kind)) return
   const currency = field.settings?.currency
@@ -28,7 +28,7 @@ export function columnTotal(field?: FieldInfo) {
 }
 
 export function dimensions(schema: Schema) {
-  return listFields(schema).filter(key => {
+  return valueFields(schema).filter(key => {
     const field = schema.fields[key]
     const [attr] = field.attributes
     return !field.multiple && field.attributes.length === 1 && attr.key === key &&
@@ -38,8 +38,9 @@ export function dimensions(schema: Schema) {
 }
 
 export function measuresFor(schema: Schema) {
-  return Object.entries(schema.fields).flatMap(([key, field]) => {
-    if (!fieldVisible(field, 'list') || field.multiple || field.type === 'currency' && !field.settings?.currency) return []
+  return valueFields(schema).flatMap(key => {
+    const field = schema.fields[key]
+    if (field.multiple || field.type === 'currency' && !field.settings?.currency) return []
     const value = field.attributes.find(attr => attr.role === 'value' && ['integer', 'decimal'].includes(attr.kind) && attr.operators?.length)
     return value ? [{ key: value.key, label: label(key, field) }] : []
   })
@@ -122,7 +123,7 @@ export function boardSelection(schema: Schema, criteria: Criteria, key?: string)
 
 export function boardSort(schema: Schema, saved: LiveQuery['sort'], fallback: LiveQuery['sort']) {
   if (!saved) return fallback
-  const available = listFields(schema)
+  const available = valueFields(schema)
   const sort = saved.filter(term => available.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field)))
   return sort.length ? sort : undefined
 }
@@ -130,7 +131,7 @@ export function boardSort(schema: Schema, saved: LiveQuery['sort'], fallback: Li
 type BoardTerm = { key: string; attr: string; kind: string; desc?: boolean; ranks?: Record<string, number> }
 
 export function boardTerms(schema: Schema, sort: LiveQuery['sort']): BoardTerm[] {
-  const available = listFields(schema)
+  const available = valueFields(schema)
   return (sort ?? []).flatMap(({ field, desc }) => {
     for (const key of available) {
       const attr = schema.fields[key].attributes.find(item => item.key === field && item.sortable)

@@ -21,7 +21,7 @@ import { displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
-import { fieldVisible, label } from './schema'
+import { displayKeys, label, listFields } from './schema'
 
 type Props = Screen & { recordId?: string; widget: WidgetSource; criteria: Criteria; open: (id: string) => void }
 
@@ -159,10 +159,12 @@ function Rows(props: Props) {
   const related = useRelatedFields(schema, widget.fields ?? [])
   if (related.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   if (related.failed) return <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} onClick={related.retry} />
-  if (widget.fields?.some(key => !Object.hasOwn(related.schema.fields, key) || !fieldVisible(related.schema.fields[key], 'list'))) {
+  const available = new Set(listFields(related.schema))
+  const fields = widget.fields && displayKeys(related.schema, widget.fields)
+  if (fields?.some(key => !available.has(key))) {
     return <Alert tone="warning" dark={dark} title={b('invalidSource')} />
   }
-  return <RecordRows {...props} schema={related.schema} />
+  return <RecordRows {...props} widget={{ ...widget, fields }} schema={related.schema} />
 }
 
 function RecordRows(props: Props) {
@@ -180,8 +182,11 @@ function RecordRows(props: Props) {
   if (error) return <LoadError dark={dark} error={error} reload={reload} />
   if (!pages) return <ShellLoading>{t('loading')}</ShellLoading>
   const rows = pages.flatMap(page => page.records.items)
-  const value = (row: RecordRow, field: string) => row.ruleStates?.[field]?.visible === false ? '' :
-    display(schema.fields[field], displayValues(row, field), field) || (table && field === fallback ? row.id : '')
+  const value = (row: RecordRow, key: string) => {
+    const field = schema.fields[key]
+    return row.ruleStates?.[key]?.visible === false ? '' :
+      display(field, displayValues(row, key, field), key) || (table && key === fallback ? row.id : '')
+  }
   if (table) {
     if (!result.isPlaceholderData && size !== requestedSize) setPage({ size: requestedSize, start: 0 })
     // The analytics API issues cursors, so only cached pages and the next

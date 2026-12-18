@@ -290,7 +290,7 @@ export function eligible(schema: Schema, widget: LayoutGroup, name: string) {
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
   return name !== priority && name !== schema.titleField && name !== schema.tagField && name !== descriptionKey(schema) &&
     name !== primaryChecklistKey(schema) &&
-    name !== schema.pipelines?.[0]?.field && !!field && fieldVisible(field, 'layoutEditor') &&
+    name !== schema.pipelines?.[0]?.field && !!field && !field.componentOnly && !field.schedule && fieldVisible(field, 'layoutEditor') &&
     (widget.widget === 'fields' || widget.widget === 'relations' && !!field.relation)
 }
 

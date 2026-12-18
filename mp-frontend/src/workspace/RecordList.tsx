@@ -17,7 +17,8 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { listFields, type CatalogItem } from './schema'
+import { projectionKeys } from './display-path'
+import { displayAliases, displayKeys, listFields, valueFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
@@ -230,25 +231,36 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
   const { fields, styles } = useMemo(() => {
     const allowed = new Set(available)
     const original: Saved['columns'] = selected ? selected.columns : defaults?.columns
-    const columns = original?.filter(column => allowed.delete(column.field)) ?? []
+    const aliases = displayAliases(displaySchema)
+    // An earlier hidden start must not hide a later visible deadline.
+    const normalized = original?.map(column => ({ ...column, field: aliases.get(column.field) ?? column.field })) ?? []
+    const shown = new Set(normalized.filter(column => !column.hidden).map(column => column.field))
+    const columns = normalized.filter(column => (!column.hidden || !shown.has(column.field)) && allowed.delete(column.field))
     const base = columns.filter(column => !column.hidden).map(column => column.field)
     // Both layers of a legacy import can omit the title. Saved views and
     // explicit visibility choices still decide whether to show it.
     const title = !selected && schema.titleField
     const fallback = base.length || (selected && original) ? base : available
-    const visible = new Set(visibleFields ?? fallback)
+    const visible = new Set(displayKeys(displaySchema, visibleFields ?? fallback))
     if (!visibleFields && title) visible.add(title)
     const first = title ? [title] : []
-    const order = new Set([...(layout ?? []).map(item => item.field), ...first, ...base, ...available, ...visible])
+    const placed = new Set<string>()
+    const positions = (layout ?? []).flatMap(item => {
+      const field = aliases.get(item.field) ?? item.field
+      if (placed.has(field)) return []
+      placed.add(field)
+      return [{ ...item, field }]
+    })
+    const order = new Set([...positions.map(item => item.field), ...first, ...base, ...available, ...visible])
     const offered = new Set(listFields(displaySchema))
     const fields = [...order].filter(key => offered.has(key) && visible.has(key))
-    const styles: ColumnLayout = Object.fromEntries([...columns, ...(layout ?? [])]
+    const styles: ColumnLayout = Object.fromEntries([...columns, ...positions]
       .filter(item => offered.has(item.field)).map(({ field, width, pinned }) => [field, { width, pinned }]))
     return { fields, styles }
   }, [available, defaults?.columns, layout, schema.titleField, selected, visibleFields, displaySchema])
   const initial = useMemo(() => {
     const order = selected ? selected.sort : defaults?.sort?.filter(term =>
-      available.some(name => schema.fields[name].attributes.some(attr => attr.sortable && attr.key === term.field)))
+      valueFields(schema).some(name => schema.fields[name].attributes.some(attr => attr.sortable && attr.key === term.field)))
     return { key, order: order?.length ? order : undefined, filter: selected?.filter }
   }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
@@ -318,8 +330,9 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       if (quick) return view.parse(await request(path, { method: 'POST', csrfToken, body: { name, scope } }))
       const update = dialog === 'update' && selected
       const columns = update && selected.scope === 'shared' ? selected.columns :
-        savedColumns(selected, localFields, available,
-          Object.fromEntries(Object.entries(styles).filter(([key]) => !key.includes('.'))), !!update)
+        savedColumns(selected, projectionKeys(localFields, schema), projectionKeys(available, schema),
+          Object.fromEntries(Object.entries(styles).filter(([key]) => !key.includes('.'))
+            .flatMap(([key, style]) => projectionKeys([key], schema).map(field => [field, style]))), !!update)
       const body = filterOnly ? { name, scope, filter } : { name, scope, sort: order, filter, columns }
       return view.parse(await (update
         ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
@@ -426,7 +439,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       const visibleFields = [...available.filter(key => chosen.has(key)), ...next.filter(key => key.includes('.'))]
       // A missing destination schema must not erase a saved path when
       // the administrator toggles a different field.
-      for (const key of options.visibleFields ?? []) {
+      for (const key of displayKeys(displaySchema, options.visibleFields ?? [])) {
         if (key.includes('.') && !displaySchema.fields[key] && !chosen.has(key)) visibleFields.push(key)
       }
       if (personalView) patch = { visibleFields }
@@ -454,7 +467,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
     disabled: busy, onClick: () => { save.reset(); rename.start(tabName(active)) } })
   const canQuery = !unavailable && (presentation !== 'calendar' || hasDates)
   const sortable = !!(rows || presentation === 'board') &&
-    (!!order?.length || available.some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
+    (!!order?.length || valueFields(schema).some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
   if (canQuery) {
     if (selected) {
       for (const next of modes) if (next !== presentation) modeCommands.push({
@@ -618,7 +631,7 @@ function RecordViews(props: Props & { list: Views; loading: boolean; reload: () 
       {rows && bulk?.dialog}
       {dialog === 'filter' && <Filter {...props} value={current.filter} presets={presets} active={quick}
         onApply={(filter, quick) => change({ filter, quick, checked: undefined })} onClose={close} />}
-      {dialog === 'sort' && <SortDialog {...props} available={available} order={order} close={close}
+      {dialog === 'sort' && <SortDialog {...props} available={valueFields(schema)} order={order} close={close}
         apply={order => {
           if (presentation === 'board') {
             updateSettings({ boardOrder: 'automatic', ...builtInBoard && { sort: [...order ?? []] } })

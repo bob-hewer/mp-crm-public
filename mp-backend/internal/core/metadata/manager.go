@@ -24,6 +24,8 @@ type UseAccess struct {
 	Visible    bool `json:"visible"`
 	Filterable bool `json:"filterable"`
 	Calculable bool `json:"calculable"`
+	// ComponentOnly restricts standalone display, never access to the value.
+	ComponentOnly bool `json:"componentOnly,omitempty"`
 }
 
 // ObjectUseAccess describes independent ways an object can be used by CRM features.
@@ -118,7 +120,12 @@ func (a SettingAccess) intersect(b SettingAccess) SettingAccess {
 	return SettingAccess{a.Visible && b.Visible, a.Editable && b.Editable}
 }
 func (a UseAccess) intersect(b UseAccess) UseAccess {
-	return UseAccess{a.Visible && b.Visible, a.Filterable && b.Filterable, a.Calculable && b.Calculable}
+	return UseAccess{
+		Visible:       a.Visible && b.Visible,
+		Filterable:    a.Filterable && b.Filterable,
+		Calculable:    a.Calculable && b.Calculable,
+		ComponentOnly: a.ComponentOnly || b.ComponentOnly,
+	}
 }
 
 // A configured parent limits all its descendants. An exact leaf can be
@@ -256,9 +263,14 @@ func (c *Catalog) FieldUse(object, field string) UseAccess {
 	// Scope declarations and stored program types still bind to the
 	// archived object's policy. Availability is checked at the object gate.
 	o := c.objectPolicy(object)
-	a := typeUse.intersect(UseAccess{o.Visible, o.Filterable, o.Calculable})
+	a := typeUse.intersect(UseAccess{Visible: o.Visible, Filterable: o.Filterable, Calculable: o.Calculable})
 	if restriction := d.Protection["objects/"+object].Fields[field].Use; restriction != nil {
 		a = a.intersect(*restriction)
+	}
+	// The factory defines Task's components. Other objects opt in by binding
+	// existing fields to schedule roles, which can change on publication.
+	if object != "Task" && c.ScheduleRole(object, field) != "" {
+		a.ComponentOnly = true
 	}
 	// Hiding a record field must leave its manager settings and internal
 	// calculation inputs available under their own policies.

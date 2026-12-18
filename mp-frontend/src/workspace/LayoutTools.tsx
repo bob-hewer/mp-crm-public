@@ -27,7 +27,7 @@ import type { CardAnalytics } from './dashboard-source'
 import { WidgetSettings } from './DashboardSettings'
 import { Filter } from './Filter'
 import { RelatedVisibleFields, SortDialog, VisibleColumns } from './RecordListDialogs'
-import { descriptionKey, label, listFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
+import { descriptionKey, label, listFields, valueFields, objectKey, personalRelationTable, personalTable, type Layout, type LayoutGroup, type Placement, type RelationTable } from './schema'
 import { catalogQuery, schemaQuery, useLabels, useSubject, type Screen } from './runtime'
 import { setRelationColumns, useRelationColumns, type RelationPreference } from './useRelationColumns'
 import { taskFieldSchema } from './task-fields'
@@ -139,7 +139,7 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
           close()
         }} />}
       {editing === 'sort' && <SortDialog dark={dark} csrfToken={csrfToken} schema={schema}
-        available={columns.available.filter(key => !key.includes('.'))} order={settings?.sort}
+        available={valueFields(schema)} order={settings?.sort}
         close={close} apply={sort => { change({ ...settings, sort: sort && [...sort] }); close() }} />}
     </>}
   </>
