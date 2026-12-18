@@ -123,10 +123,11 @@ export function useTaskHeader(props: Props) {
       label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
       onChange={(value: string) => change({ [priority]: value })} />
   }
+  const completionError = completionChange.error
   const feedback = <>
     {editor.content}
-    {completionChange.error && <Alert dark={dark} tone="error" title={problem(completionChange.error)}
-      description={completionChange.error instanceof RecordRequestError ? taskIssueText(completionChange.error.issues, i18n) : undefined} />}
+    {completionError && <Alert dark={dark} tone="error" title={completionError instanceof RecordRequestError && completionError.issues.length
+      ? taskIssueText(completionError.issues, i18n) : problem(completionError)} />}
     {save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
       description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
   </>

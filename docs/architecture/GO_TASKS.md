@@ -72,6 +72,8 @@ The source title maps to the root's `name`, with the object key as the fallback 
 
 With a source pipeline, success completes the root and failure cancels it. Reopening the record reopens a finished task. A change between active stages preserves work in progress. Completing, cancelling or reopening the root requires exactly one authorized transition to the corresponding result or a reopen transition. Missing or ambiguous transitions fail the change. Without a pipeline, the task keeps its own status. The optional `outcome` text holds the user's result and does not determine the pipeline stage.
 
+If the caller can update the source stage but has no available reopen transition, the server returns `task_pipeline_reopen` on `Task.status`. The checkbox restores its previous state and reports that the pipeline has no available transition. The message is the same for absent and role-restricted transitions to keep private rules hidden.
+
 The two writes share the record transaction, caller permissions and preview rollback. The second graph cannot recursively mirror the first. Submitting both ends of a synchronized edit in one graph fails with a conflict. A change to shared fields requires the corresponding access on both sides. A hidden value cannot erase its counterpart. Unrelated edits to an already linked CRM record do not resave the task. A legacy root whose source is in the trash cannot write through to that source.
 
 ## Custom task fields

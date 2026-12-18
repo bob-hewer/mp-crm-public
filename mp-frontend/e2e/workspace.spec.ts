@@ -1776,10 +1776,20 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   expect(mutations).toEqual(['apply'])
   await expect(timing.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
-  await expect(timing.getByRole('checkbox', { name: 'Reopen task' })).toBeChecked()
-  await expect(timing.getByRole('checkbox', { name: 'Reopen task' })).toBeEnabled()
+  const reopen = timing.getByRole('checkbox', { name: 'Reopen task' })
+  await expect(reopen).toBeChecked()
+  await expect(reopen).toBeEnabled()
   expect(mutations).toEqual(['apply', 'apply'])
   expect(root.version).toBe(5)
+  await page.route('**/api/web/tasks/apply', route => {
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: root.id, version: root.version, values: { status: 'open' } }] })
+    return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [
+      { object: 'Task', id: root.id, field: 'status', code: 'task_pipeline_reopen', severity: 'error' },
+    ] } })
+  })
+  await reopen.click()
+  await expect(page.getByRole('alert')).toHaveText('No pipeline transition is available to reopen this task.')
+  await expect(reopen).toBeChecked()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(tab).toHaveText('Tasks1')
   await expect(page).toHaveURL('/crm/Order/record/' + id)
