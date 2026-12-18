@@ -1,10 +1,20 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export function stageDeployment(read, directory, image) {
+export function releaseTemplate(template, repository, version) {
+  return template
+    .replace(
+      /^MP_CRM_IMAGE_REPOSITORY=$/m,
+      'MP_CRM_IMAGE_REPOSITORY=' + repository,
+    )
+    .replace(/^MP_CRM_IMAGE_TAG=$/m, 'MP_CRM_IMAGE_TAG=' + version);
+}
+
+export function stageDeployment(read, directory, release) {
   const paths = [
     'LICENSE',
     'deploy/INSTALL.md',
+    'deploy/crm.sh',
     'deploy/release.py',
     'deploy/go-backup.py',
     'deploy/go-dev/start-postgres.sh',
@@ -20,13 +30,8 @@ export function stageDeployment(read, directory, image) {
       ? 'deploy/go-production/' + path
       : path;
     let data = read(source);
-    if (path === 'compose.yaml') {
-      const pin = 'x-crm-image: &crm-image ';
-      const pattern = /^x-crm-image: &crm-image \$\{MP_CRM_IMAGE:\?[^}]+\}$/m;
-      if (!pattern.test(data))
-        throw new Error('Production image anchor missing');
-      data = data.replace(pattern, pin + image);
-    }
+    if (path === '.env.example' && release)
+      data = releaseTemplate(data, release.repository, release.version);
     const file = join(directory, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data, { mode: path.endsWith('.sh') ? 0o700 : 0o600 });

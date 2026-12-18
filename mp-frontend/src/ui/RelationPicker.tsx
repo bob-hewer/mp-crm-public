@@ -5,6 +5,7 @@ import { IconFilter, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from './ActionControls'
+import { ActionMenu } from './ActionMenu'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { CrmField } from './CrmField'
 import { RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
@@ -17,6 +18,8 @@ import { defaultAppearance } from './control-appearance'
 type RelationLabel = { label: string; avatar?: AvatarValue; object?: string }
 export type RelationRecord = RelationLabel & {
   id: string; canOpen: boolean; preview?: RecordValues
+  /** Private graph nodes can be edited in place but have no saved card URL. */
+  editDraft?: () => void
   /** An existing member may be readable even when its link is protected. */
   removable?: boolean
 }
@@ -38,19 +41,32 @@ export type CandidateFilterProps = {
   change: (filter?: object) => void
 }
 
+// Unlike the local example form, a card creates the record and link atomically.
+export type MemberCreation = { object: string; pending: boolean; open: (initialName: string) => void }
+
 export type Selection = {
   records: readonly RelationRecord[]
   onSearch?: (text: string, object: string, filter?: object) => void
   renderFilter?: (props: CandidateFilterProps) => ReactNode
   polymorphic?: RelationObjects
+  creations?: readonly MemberCreation[]
   labels: Record<'create' | 'clear' | 'search' | 'filters' | 'close' | 'apply' | 'empty', string>
 }
 
-export type Option = RelationValue | { id: null; label: string }
+export type Option = RelationValue | { id: null; label: string; command?: MemberCreation }
+
+export function creationChoices({ creations, labels, polymorphic }: Pick<Selection, 'creations' | 'labels' | 'polymorphic'>, object: string) {
+  return (creations ?? []).filter(command => !object || command.object === object).map(command => {
+    const type = polymorphic?.objects.find(item => item.key === command.object)
+    const label = type && !object ? labels.create + ' · ' + type.label : labels.create
+    return { id: null, label, command }
+  })
+}
 
 // IDs are unique within an object, not across all candidates.
 export function identityFor(polymorphic?: RelationObjects) {
   return (record: Option) => {
+    if (record.id === null) return 'create/' + (record.command?.object ?? '')
     if (!record.id) return ''
     return polymorphic ? record.object + '/' + record.id : record.id
   }
@@ -83,7 +99,7 @@ export function RecordLabel({ record, object, dark, size }: {
   )
 }
 
-export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, onApply, onSearch,
+export function RelationPicker({ records, value, multiple, required, labels, dark, renderCreate, creations, onApply, onSearch,
   renderFilter, polymorphic, initialObject }: Selection & {
   value: readonly RelationRecord[]
   multiple: boolean
@@ -117,6 +133,10 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   const matches = search ? candidates.filter(record => contains(record.label, search.trim())) : candidates
   const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
   const button = { ...row, tone: 'content' } as const
+  const createButton = { ...button, tone: 'accent', variant: 'subtle' } as const
+  const choices = creationChoices({ labels, creations, polymorphic }, object)
+  // The card command leaves this picker. Keep pending choices until Apply or Cancel.
+  const changed = selected.length !== value.length || value.some(record => !selectedKeys.has(recordKey(record)))
 
   if (view === 'create' && renderCreate) {
     return renderCreate({
@@ -162,7 +182,13 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
               onClick={() => setSearch(search === null ? '' : null)} />}
         <div className="ms-auto flex items-center gap-1.25">
           {renderCreate && <ButtonControl label={labels.create} leading={<IconPlus />} autoFocus={view === 'cancelled'}
-            appearance={{ ...button, tone: 'accent', variant: 'subtle' }} onClick={() => setView('create')} />}
+            appearance={createButton} onClick={() => setView('create')} />}
+          {choices.length === 1 && <ButtonControl label={choices[0].label} leading={<IconPlus />} appearance={createButton}
+            disabled={changed || choices[0].command.pending} onClick={() => choices[0].command.open(search?.trim() ?? '')} />}
+          {choices.length > 1 && <ActionMenu label={labels.create} appearance={createButton}
+            trigger={<ButtonControl label={labels.create} leading={<IconPlus />} appearance={createButton} disabled={changed} />}
+            items={choices.map(({ command, label }) => ({ id: command.object, label, disabled: changed || command.pending,
+              onClick: () => command.open(search?.trim() ?? '') }))} />}
           <Dialog.Close render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
         </div>
       </div>

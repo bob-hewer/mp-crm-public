@@ -37,6 +37,7 @@ const field = z.object({
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
   calculated: z.boolean().optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
+  inverseField: z.string().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
@@ -46,6 +47,12 @@ export type FieldInfo = z.infer<typeof field> & { booleanLabels?: Record<'yes' |
 
 export function collectionLimit({ settings }: FieldInfo) {
   return typeof settings?.maxItems === 'number' ? Math.min(2048, settings.maxItems) : 2048
+}
+
+// Existing relations can omit this setting. All presentations and the
+// settings switch share the same default as the original related table.
+export function relationCreationAllowed(value: unknown) {
+  return value === undefined || value === true
 }
 export const recordSchema = z.object({
   schedule: scheduleParts.optional(),

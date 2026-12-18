@@ -1,3 +1,4 @@
+import { Button } from '@base-ui/react/button'
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
 import { IconArrowsMaximize, IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
@@ -14,7 +15,7 @@ import { Modal } from './Modal'
 import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
 import { RelationObjectSelect, type RelationObject } from './RelationObjects'
 import {
-  filterRecords, identityFor, RecordLabel, RelationPicker,
+  creationChoices, filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
 import { Tag, type TagProps } from './Tag'
@@ -83,7 +84,7 @@ export function RelationTableActions({ appearance, expanded, pick, create, attac
     ? { ...action, variant: 'subtle' as const }
     : { ...action, variant: 'ghost' as const, border: { ...action.border, alpha: 0 } }
   return <ControlGroup appearance={segment} segmentBorders={expanded ? undefined : false}>
-    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={create.open}
+    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={() => create.open()}
       disabled={create.pending} className={expanded ? 'data-disabled:opacity-100!' : 'relation-heading-action after:rounded-s-md!'} />
     <ActionMenu appearance={segment} label={moreLabel}
       className={expanded ? undefined : `relation-heading-action after:rounded-e-md! before:absolute before:-start-px
@@ -144,12 +145,15 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
   disabled?: boolean
 }) {
   const href = !disabled && value.canOpen && value.id ? recordHref(value) : undefined
+  const edit = !disabled && value.canOpen && value.editDraft
+  const link = `truncate ${textClasses('link', appearance.fontSize)}`
   return (
     <>
       {value.avatar && <ControlAvatar avatar={value.avatar} className="size-control-xs text-accent" />}
-      <Hint onlyOverflow content={value.label} trigger={href ? (
-        <a className={`truncate ${textClasses('link', appearance.fontSize)}`}
-          href={href}>{value.label}</a>
+      <Hint onlyOverflow content={value.label} trigger={edit ? (
+        <Button data-field-view="" className={link} onClick={edit}>{value.label}</Button>
+      ) : href ? (
+        <a className={link} href={href}>{value.label}</a>
       ) : <span className="truncate">{value.label}</span>} />
     </>
   )
@@ -171,7 +175,8 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
     'memberAccent' in options && value.id ? options.memberAccent?.(value.id) : undefined
   const tone = accent ? 'accent' : palette ? buttonTone(dark, palette) : shape === 'pill' ? 'accent' : 'content'
   const href = !disabled && hasTarget(value, polymorphic) ? recordHref?.(value) : undefined
-  return <Tag shape={shape} label={value.label} avatar={value.avatar} href={href} disabled={disabled}
+  const edit = !disabled && hasTarget(value, polymorphic) && value.editDraft
+  return <Tag shape={shape} label={value.label} avatar={value.avatar} {...edit ? { onClick: edit } : { href }} disabled={disabled}
     labelControl={!disabled && 'renderMemberLabel' in options && hasTarget(value, polymorphic)
       ? options.renderMemberLabel?.(value.id, value.label) : undefined}
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
@@ -203,13 +208,14 @@ export function EditableRelationCollection({
     }
     return visible
   }
+  function sameMembers(left?: RelationValue[], right?: RelationValue[]) {
+    if (!left || !right) return left === right
+    const a = members(left)
+    const b = members(right)
+    return a.size === b.size && [...a.keys()].every(id => b.has(id))
+  }
   const [values, onValuesChange] = useFieldDraft<RelationValue[] | undefined>(initialValues, {
-    sameMembers(left, right) {
-      if (!left || !right) return left === right
-      const a = members(left)
-      const b = members(right)
-      return a.size === b.size && [...a.keys()].every(id => b.has(id))
-    },
+    sameMembers,
     write(save, previous, next) {
       if (!previous || !next) return
       const before = members(previous)
@@ -222,7 +228,11 @@ export function EditableRelationCollection({
     },
   }, row => readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback))
   if (values === undefined) return null
+  // Creating a member replaces the complete saved membership. Wait for
+  // the card snapshot to include any earlier, uncommitted chip edits.
+  const pending = props.presentation !== 'pills' && !!props.creations?.length && !sameMembers(initialValues, values)
   return <RelationCollection {...props} values={values} onValuesChange={onValuesChange}
+    {...pending && { creations: props.creations?.map(command => ({ ...command, pending: true })) }}
     readOnly={props.readOnly || (!target && !polymorphic)} />
 }
 
@@ -413,9 +423,25 @@ function RelationEditor(props: Single | Multiple) {
   }
 
   const { labels, recordHref, allowCreate, renderCreate } = props
-  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : candidates
+  const creations = props.creations?.map(command => ({ ...command, open(initialName: string) {
+    if (command.pending || disabled || readOnly) return
+    setOpen(false)
+    setQuery('')
+    setObject('')
+    setDialog(null)
+    // Clearing a single reference can open these suggestions. Keep the
+    // previous link until the card commits the replacement in one write.
+    field?.finish(multiple)
+    // Restore focus to the lookup button when the modal closes. Returning
+    // to the entry would immediately reopen its list of suggestions.
+    search.current?.focus({ preventScroll: true })
+    command.open(initialName)
+  } }))
+  const choices = creationChoices({ labels, polymorphic, creations }, object)
+  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : [...choices, ...candidates]
 
-  function create() {
+  function create(option: Extract<Option, { id: null }>) {
+    if (option.command) return option.command.open(query.trim())
     setDialog({ initialName: query.trim() })
     setOpen(false)
     setQuery('')
@@ -460,7 +486,7 @@ function RelationEditor(props: Single | Multiple) {
         ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
             onSearch={searchRecords} renderFilter={props.renderFilter}
             multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
-            renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
+            renderCreate={allowCreate ? renderCreate : undefined} creations={creations} onApply={accept} />
         : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
       </FieldSet>
     </Modal>
@@ -499,7 +525,8 @@ function RelationEditor(props: Single | Multiple) {
     <ComboboxPopup emptyLabel={labels.empty}>
       <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
         {(option: Option) => (
-          <Combobox.Item key={recordKey(option)} value={option} className={itemClasses(appearance)}>
+          <Combobox.Item key={recordKey(option)} value={option} disabled={option.id === null && option.command?.pending}
+            className={itemClasses(appearance)}>
             {option.id === null
               ? <><IconPlus aria-hidden />{option.label}</>
               : option.id && <RecordLabel record={option} dark={appearance.dark} size="2xs"
@@ -515,7 +542,7 @@ function RelationEditor(props: Single | Multiple) {
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
-    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate} value={selected}
+    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate && choices.length === 0} value={selected}
       onValueChange={(next, details) => {
         // Base UI focuses the input synchronously after ChipRemove. Preserve
         // focus without opening a chooser the user did not ask for.
@@ -523,9 +550,10 @@ function RelationEditor(props: Single | Multiple) {
           restoringChipFocus.current = true
           queueMicrotask(() => { restoringChipFocus.current = false })
         }
-        if (next.some(item => item.id === null)) {
+        const command = next.find(item => item.id === null)
+        if (command) {
           details.cancel()
-          create()
+          create(command)
           return
         }
         // ChipRemove, Backspace and Delete all arrive here. A missing ID cannot be reconstructed.
@@ -545,6 +573,11 @@ function RelationEditor(props: Single | Multiple) {
               className="inline-flex min-h-lh max-w-full items-center rounded-md"
               onKeyDown={event => {
                 if (event.key === 'Enter' && event.target === event.currentTarget) {
+                  if (!disabled && hasTarget(member, polymorphic) && member.editDraft) {
+                    event.preventBaseUIHandler()
+                    member.editDraft()
+                    return
+                  }
                   const link = event.currentTarget.querySelector('a')
                   if (link) {
                     event.preventBaseUIHandler()
@@ -563,7 +596,7 @@ function RelationEditor(props: Single | Multiple) {
   ) : (
     <Combobox.Root<Option> {...chooser} value={null} onValueChange={option => {
       if (option?.id) add(option)
-      else if (option?.id === null && allowCreate) create()
+      else if (option?.id === null) create(option)
     }}>
       <ComboboxEntry {...entry} addHint={idleRow} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
       {popup}

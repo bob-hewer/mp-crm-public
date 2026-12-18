@@ -1,5 +1,12 @@
 {
   "format": 1,
   "rollback_floor": "0.1.0-alpha.3",
-  "transitions": []
+  "transitions": [
+    {
+      "from": "0.1.0-alpha.3",
+      "to": "0.1.0-alpha.4",
+      "forward": { "migrations": [] },
+      "reverse": { "migrations": [] }
+    }
+  ]
 }

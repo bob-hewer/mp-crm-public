@@ -579,6 +579,10 @@ func TestWebContract(t *testing.T) {
 		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["componentOnly"] != nil {
 		t.Fatal("componentOnly must be browser-only")
 	}
+	if field, ok := schemas["RecordFieldDescription"]["properties"].(obj)["inverseField"].(obj); !ok || field["type"] != "string" ||
+		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["inverseField"] != nil {
+		t.Fatal("inverseField must be a browser-only field key")
+	}
 	delete(editor["properties"].(obj), "schedule")
 	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||
 		!strings.Contains(dump(schemas["ManagerObject"]), `"overrideSource"`) {

@@ -152,6 +152,31 @@ if $development; then export MP_CRM_IMAGE_REF=mp-crm:local; fi
 configuration=$("${compose[@]}" --profile tools config --format json)
 project=$(setting name)
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail 'Invalid Compose project name'
+# The Go package uses a one-shot installer and a single application image.
+# Its data services and volumes stay in the same Compose project on update.
+server_image=$(setting services server image)
+if [[ -n $server_image ]]; then
+  [[ $(setting services install image) == "$server_image" && $(setting services proxy image) == "$server_image" ]] ||
+    fail 'The server, installer and proxy must use the same release'
+  case $command in
+    update)
+      ! $development || fail 'Use reload to rebuild a development checkout'
+      for volume in postgres-data redis-data state; do
+        name=$(setting volumes "$volume" name)
+        [[ -n $name ]] && docker volume inspect "$name" >/dev/null ||
+          fail "Missing installation volume: $volume. Check the project and environment file."
+      done
+      if ! $local_image; then "${compose[@]}" pull; fi
+      "${compose[@]}" up -d --pull never --wait --wait-timeout 600
+      ;;
+    start) "${compose[@]}" up -d --wait --wait-timeout 600 ;;
+    stop) "${compose[@]}" stop ;;
+    status) "${compose[@]}" ps -a ;;
+    compose) "${compose[@]}" "$@" ;;
+    *) fail 'Use the Go operator commands documented in deploy/INSTALL.md for this installation' ;;
+  esac
+  exit 0
+fi
 database_host=$(setting services app environment MP_CRM_DATABASE_HOST)
 if $external_postgres; then
   [[ -n $database_host && $database_host != db && $database_host != "$project-internal-db" ]] || fail 'Set DB_HOST to the external PostgreSQL host'

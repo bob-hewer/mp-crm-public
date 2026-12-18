@@ -677,6 +677,7 @@ test('configures a relation from both objects, retaining manual captions and end
   const key = 'Ключ поля'
   const name = 'Название поля'
   const cascade = 'Каскадное удаление'
+  const creation = 'Разрешить создание связанных записей'
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   await page.goto('/crm/settings/Invoice')
@@ -698,6 +699,9 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
   await expect(left.getByRole('textbox', { name: key })).toHaveValue('contacts')
   await expect(left.getByRole('textbox', { name })).toHaveValue('Контакты')
+  await expect(left.getByRole('switch', { name: creation })).toBeChecked()
+  await left.getByRole('switch', { name: creation }).click()
+  await expect(right.getByRole('switch', { name: creation })).toBeChecked()
   await left.getByRole('switch', { name: cascade }).click()
   await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
   await apply.click()
@@ -711,6 +715,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(dialog).toHaveCount(0)
   expect(saves).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
   expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
     invoices: { type: 'relation_many', settings: { label: 'Документы' } } })

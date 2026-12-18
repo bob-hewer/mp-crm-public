@@ -4,6 +4,25 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+## 0.1.0-alpha.4
+
+### Added
+
+- Create a linked record from a single relation, tags, a list or a [related table](docs/architecture/RECORD_CARDS.md). The dialog uses the target's creation layout, shows its starting stage and fills in the source record on the paired field.
+
+### Changed
+
+- Choose the application image using `MP_CRM_IMAGE_REPOSITORY` and `MP_CRM_IMAGE_TAG` in `.env`. The release archive supplies both values. The installer verifies the image against release evidence.
+
+### Fixed
+
+- When a pipeline has no transition back to a working stage, reopening a linked main task now explains the pipeline restriction.
+- Tags, lists and tables now agree on whether a related record can be created. An explicit restriction still takes precedence.
+
+### Upgrade from alpha.3
+
+Keep the existing project, credentials and volumes. Follow the [one-time Compose change](deploy/INSTALL.md#update-from-alpha3), then run `docker compose pull && docker compose up -d`. This transition needs no schema migration. To return to alpha.3, select its tag in the same file and repeat the commands. Older installations still require migration to the Go stack.
+
 ## 0.1.0-alpha.3
 
 This is the first MP CRM pre-release with the Go server and React client in one application image. It includes live record editing, configurable views, task planning and a visual workflow editor.

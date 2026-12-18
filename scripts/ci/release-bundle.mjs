@@ -71,7 +71,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       (file) =>
         execFileSync('git', ['show', head + ':' + file], { encoding: 'utf8' }),
       directory,
-      reference,
+      { repository, version },
     );
     const manifest = 'deploy/release.json';
     paths.push(manifest);

@@ -1,4 +1,4 @@
-"""Loopback probes for an isolated Go installation and its same-version restart."""
+"""Loopback probes for an isolated Go installation, restarts and release transitions."""
 
 import argparse
 import errno
@@ -38,18 +38,23 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor(jar))
     saved = temporary / "browser-record.json"
 
-    def call(path, *, method="GET", body=None, csrf=None, status=200):
+    def call(path, *, method="GET", body=None, csrf=None, status=200, binary=False):
         headers = {"Host": host, "Origin": f"http://{host}"}
         if csrf:
             headers["X-CSRF-Token"] = csrf
         data = None
-        if body is not None:
+        if isinstance(body, bytes):
+            headers["Content-Type"] = "application/octet-stream"
+            data = body
+        elif body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode()
         req = Request(f"http://{address}/api/web/{path}", data=data, headers=headers, method=method)
         with client.open(req, timeout=15) as response:
             assert response.status == status, (method, path, response.status)
             raw = response.read()
+            if binary:
+                return raw
             return json.loads(raw) if raw else None
 
     if stage == "setup":
@@ -90,6 +95,34 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     draft = call("records/ContainerSave/drafts/" + record["draft"])
     assert draft["values"]["name"] == marker + "-draft"
 
+    # Read pre-existing files through the same session before writing on each
+    # release. An intact database alone cannot prove storage compatibility.
+    writes = record.get("writes", [])
+    if stage == "write":
+        name = f"{marker}-{len(writes)}"
+        receipt = call(
+            "attachments?object=ContainerSave&field=files&name=transition.txt",
+            method="POST",
+            body=name.encode(),
+            csrf=session["csrfToken"],
+            status=201,
+        )
+        row = call(
+            "records/ContainerSave",
+            method="POST",
+            body={"values": {"name": name, "files": [receipt["id"]]}},
+            csrf=session["csrfToken"],
+            status=201,
+        )
+        writes.append({"id": row["id"], "file": receipt["id"]})
+        record["writes"] = writes
+        saved.write_text(json.dumps(record))
+    for index, entry in enumerate(writes):
+        name = f"{marker}-{index}"
+        values = call("records/ContainerSave/" + entry["id"])["values"]
+        assert values["name"] == name and values["files"] == [entry["file"]]
+        assert call("attachments/" + entry["file"], binary=True) == name.encode()
+
 
 def cli_result(exit_code: int = 0) -> dict:
     frames = [json.loads(line) for line in sys.stdin]
@@ -127,7 +160,7 @@ def main() -> None:
     commands.add_parser("storage", help="Verify storage status from CLI NDJSON on stdin")
     ports = commands.add_parser("port", help="Find a free loopback port or check an explicit port")
     ports.add_argument("requested", nargs="?", default="")
-    probe = commands.add_parser("setup", aliases=["restart"], help="Check first login or persistence")
+    probe = commands.add_parser("setup", aliases=["restart", "write"], help="Check first login, persistence or a new write")
     probe.add_argument("address", help="127.0.0.1:PORT")
     probe.add_argument("temporary", type=Path, help="Private directory shared by both checks")
     probe.add_argument("marker", help="Unique value for the ContainerSave record")

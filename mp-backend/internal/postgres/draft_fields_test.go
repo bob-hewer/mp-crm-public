@@ -8,9 +8,12 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/drafts"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/internal/redis"
+	"mpcrm/internal/testutil/draftredis"
 )
 
 func TestCreationDefaultsAndDraftProjection(t *testing.T) {
@@ -106,6 +109,84 @@ func TestCreationDefaultsAndDraftProjection(t *testing.T) {
 	for _, patch := range []map[string]any{{"qty": nil}, {"priceCurrency": "USD"}} {
 		if _, err = repo.Create(ctx, p, root.Object, records.Change{Values: patch}); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted invalid %v: %v", patch, err)
+		}
+	}
+}
+
+func TestRelatedCreationAppliesPipelineAndInverse(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Contact.json": {Data: []byte(`{
+			"fields":{"artists":{"type":"relation_many","settings":{"allowCreate":true}}},
+			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{
+			"fields":{"contacts":{"type":"relation_many","settings":{"required":true}},
+				"genre":{"type":"short_text","settings":{"defaultValue":"Jazz"}},
+				"code":{"type":"auto_number","settings":{"digits":1}},
+				"stage":{"type":"enum","settings":{"options":["new","won","lost"]}}},
+			"relations":{"contacts":{"targets":["Contact"]}},
+			"settings":{"pipeline":{"field":"stage","stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+				"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]}}}`)},
+	})
+	view, err := repo.RecordSchema(ctx, p, "Contact")
+	if err != nil || view.Fields["artists"].InverseField != "contacts" {
+		t.Fatal("expected the paired field on the contact card", view.Fields["artists"], err)
+	}
+	store := redis.NewDraftStore(draftredis.Client(t))
+	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
+	d, err := svc.Open(ctx, p, "Contact", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := records.Ref{Object: "Contact", ID: d.ID}
+	artist := func(name string) records.Node {
+		return records.Node{Object: "Artist", ID: records.NewID(), Values: map[string]any{"name": name}}
+	}
+	first, second := artist("Trio"), artist("Quartet")
+	links := []any{map[string]any{"id": first.ID}}
+	d, err = svc.Patch(ctx, p, source, d.Revision, records.DraftPatch{
+		Values: map[string]any{"name": "Agent", "artists": links}, Related: []records.Node{first},
+	})
+	if err != nil || len(d.Related) != 1 || len(d.Related[0].Values) != 1 || len(d.Preview) != 1 ||
+		d.Preview[0].ID != first.ID || d.Preview[0].Values["code"] != "1" ||
+		d.Preview[0].Values["stage"] != "new" || d.Preview[0].Values["genre"] != "Jazz" {
+		t.Fatal("expected related defaults separately from draft input", d, err)
+	}
+	saved, err := svc.Save(ctx, p, source, d.Revision)
+	if err != nil || len(saved.Values["artists"].([]any)) != 1 {
+		t.Fatal(saved, err)
+	}
+	// The modal can preview its saved source before the graph is submitted.
+	preview, err := svc.Open(ctx, p, "Artist", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := records.Ref{Object: "Artist", ID: preview.ID}
+	preview, err = svc.Patch(ctx, p, ref, preview.Revision, records.DraftPatch{Values: map[string]any{
+		"contacts": []any{map[string]any{"id": source.ID}}, "name": "Quartet",
+	}})
+	if err != nil || len(preview.Preview) != 1 || preview.Preview[0].Values["stage"] != "new" {
+		t.Fatal("missing initial stage on the related card", preview, err)
+	}
+	if err = svc.Discard(ctx, p, ref, preview.Revision); err != nil {
+		t.Fatal(err)
+	}
+	// A saved source attaches another new record in one versioned graph.
+	links = append(links, map[string]any{"id": second.ID})
+	updated, err := repo.Update(ctx, p, source.Object, source.ID, records.Change{
+		Version: saved.Version, Values: map[string]any{"artists": links}, Related: []records.Node{second},
+	})
+	if err != nil || len(updated.Values["artists"].([]any)) != 2 {
+		t.Fatal(updated, err)
+	}
+	for id, code := range map[string]string{first.ID: "1", second.ID: "2"} {
+		row, err := repo.Get(ctx, p, "Artist", id)
+		if err != nil || row.Values["code"] != code || row.Values["stage"] != "new" || row.Values["genre"] != "Jazz" {
+			t.Fatal("lost defaults on related creation", row, err)
+		}
+		contacts, _ := row.Values["contacts"].([]any)
+		if len(contacts) != 1 || contacts[0].(map[string]any)["id"] != source.ID {
+			t.Fatal("missing source contact", row)
 		}
 	}
 }

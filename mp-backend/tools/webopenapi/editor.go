@@ -113,6 +113,7 @@ func extendEditorSchemas(s map[string]obj) {
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
 	field := s["RecordFieldDescription"]["properties"].(obj)
 	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
+	field["inverseField"] = obj{"type": "string", "description": "Readable opposite field key of a paired relation. Check the target schema and row permissions before displaying the link."}
 	settings := field["settings"].(obj)["properties"].(obj)
 	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{

@@ -725,6 +725,10 @@ it('drops an unlinked new node only after the last reference in the draft disapp
   const another = { ...child, id: '895cbe1a-d723-48f5-9551-1b3e4465de1a', values: { mentorId: child.id } }
   expect(detachedMembers(owner, { ...draft, related: [child, another] }, { artists: [], guests: [] })).toEqual([])
   expect(detachedMembers(owner, draft, { title: 'changed' })).toEqual([])
+  const nested = { ...draft, related: [child, another], values: { leadId: another.id } }
+  expect(detachedMembers(owner, nested, { leadId: null })).toEqual([child.id, another.id])
+  expect(detachedMembers(owner, nested, { leadId: child.id })).toEqual([another.id])
+  expect(detachedMembers(owner, nested, {}, [{ ...another, values: { mentorId: null } }])).toEqual([child.id])
 })
 
 it('keeps section order, field overrides and dependencies consistent across tab moves', () => {

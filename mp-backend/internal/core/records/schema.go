@@ -81,6 +81,7 @@ type FieldDescription struct {
 	Update        bool                         `json:"update"`
 	Relation      string                       `json:"relation,omitempty"`
 	Targets       []string                     `json:"targets,omitempty"`
+	InverseField  string                       `json:"inverseField,omitempty"`
 	Attributes    []AttributeDescription       `json:"attributes"`
 	Settings      map[string]json.RawMessage   `json:"settings,omitempty"`
 	Rules         map[string][]json.RawMessage `json:"rules,omitempty"`

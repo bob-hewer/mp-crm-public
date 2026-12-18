@@ -1,0 +1,240 @@
+import { useEffect, useState } from 'react'
+import { z } from 'zod'
+import { draftMembers, recordDraft, recordNeedsReload, RecordRequestError, request,
+  type DraftNode, type RecordProjection, type RecordValues } from '../records'
+import { relationBinding } from '../relations'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { RecordCard } from '../ui/card/CardFrame'
+import { CardHeader } from '../ui/card/CardHeader'
+import { initialCardLayout } from '../ui/card/card-layout'
+import { frameLabels } from '../ui/card/card-frame-labels'
+import { useCardSize } from '../ui/card/card-columns'
+import { FieldSet } from '../ui/field-presentation'
+import { Alert } from '../ui/feedback/Feedback'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
+import { useFieldDisplay } from './field-display'
+import { LayoutCommandHost } from './layout-commands'
+import { LayoutDraftsContext } from './layout-session'
+import { type Screen, useLabels } from './runtime'
+import { fieldVisible, type Schema } from './schema'
+import { draftBranch, mergeNodes, type MemberPatch } from './useMemberCreation'
+import { useTaskHeader } from './useTaskHeader'
+
+type Edits = Omit<MemberPatch, 'revision'>
+type Props = Screen & {
+  child: RecordProjection
+  owner: RecordProjection
+  ownerSchema: Schema
+  ownerDraft: boolean
+  inverse?: string
+  inputs?: readonly DraftNode[]
+  projections?: readonly RecordProjection[]
+  initialName?: string
+  title: string
+  submitLabel: string
+  disabled?: boolean
+  stale: boolean
+  error: Error | null
+  issues: RecordRequestError['issues']
+  close: () => void
+  submit: (edits: Edits) => void
+}
+
+type Draft = z.infer<typeof recordDraft>
+
+// A graph node is not a saved record or a draft root. Use a private draft for
+// defaults, rules and candidate queries only. The source owns the only save.
+function previewDraft(object: string, csrfToken: string) {
+  const path = 'records/' + object + '/drafts'
+  const idempotencyKey = crypto.randomUUID()
+  let current: Draft | undefined
+  let uncertain = false
+  let queue = Promise.resolve()
+  async function reconcile() {
+    if (!uncertain || !current) return
+    current = recordDraft.extend({ id: z.literal(current.id) }).parse(await request(path + '/' + current.id, { method: 'GET' }))
+    uncertain = false
+  }
+  function sync(values: RecordValues, related: DraftNode[], fields: string) {
+    const job = queue.then(async () => {
+      await reconcile()
+      const query = fields ? '?' + new URLSearchParams({ relatedFields: fields }) : ''
+      current ??= recordDraft.parse(await request(path + query, { method: 'POST', csrfToken, idempotencyKey }))
+      const removeRelated = current.related?.filter(item => !related.some(node => node.id === item.id)).map(item => item.id)
+      const update = Object.keys(values).length || related.length || removeRelated?.length
+      if (update || fields) {
+        const url = path + '/' + current.id + query
+        const options = update ? { method: 'PATCH' as const, csrfToken, body: { revision: current.revision, values,
+          related: related.length ? related : undefined, removeRelated: removeRelated?.length ? removeRelated : undefined } }
+          : { method: 'GET' as const }
+        current = recordDraft.extend({ id: z.literal(current.id) }).parse(await request(url, options))
+      }
+      return current
+    })
+    queue = job.then(() => {}, error => { uncertain = !(error instanceof RecordRequestError) || recordNeedsReload(error) })
+    return job
+  }
+  function close() {
+    void queue.then(async () => {
+      await reconcile()
+      if (current) await request(path + '/' + current.id + '?revision=' + current.revision, { method: 'DELETE', csrfToken })
+    }).catch(() => { /* An unreachable private draft expires on the server. */ })
+  }
+  return { sync, close, snapshot: () => current }
+}
+
+function initialValues({ schema, initialName }: Props): RecordValues {
+  const title = schema.titleField && schema.fields[schema.titleField]
+  const key = title && title.attributes.find(attr => attr.role === 'value')?.key
+  if (key && title && title.create && !title.multiple && fieldVisible(title, 'create') &&
+    (title.component ?? title.type) === 'short_text' && initialName?.trim()) return { [key]: initialName.trim() }
+  return {}
+}
+
+// Only the published pair identifies the reverse field. Two relations to
+// the same object can represent completely different roles.
+function sourceLink({ schema, owner, inverse }: Props, name: string) {
+  const field = inverse && schema.fields[inverse]
+  if (!inverse || !field || !field.targets?.includes(owner.object)) return
+  const values: RecordValues = {}
+  if (field.relation === 'many') {
+    values[inverse] = [{ id: owner.id }]
+    return { field, key: inverse, values, show(row: RecordProjection) {
+      const current = row.values[inverse]
+      const others = Array.isArray(current) ? current.filter(item =>
+        item && typeof item === 'object' && !Array.isArray(item) && item.id !== owner.id) : []
+      row.values[inverse] = [{ id: owner.id, name, canOpen: true }, ...others]
+    } }
+  }
+  if (field.relation !== 'one') return
+  const binding = relationBinding(inverse, { ...field, relation: 'one' })
+  if (!binding.id) return
+  values[binding.id] = owner.id
+  return { field, key: inverse, values, show(row: RecordProjection) {
+    Object.assign(row.values, values)
+    if (binding.name) row.values[binding.name] = name
+    row.relationAccess = { [inverse]: { canOpen: true } }
+  } }
+}
+
+export default function MemberCard(props: Props) {
+  const { schema, child, owner, ownerSchema, dark, csrfToken, stale, disabled, close } = props
+  const { t, i18n, primary, action, problem } = useLabels(dark)
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const labels = frameLabels[locale]
+  const size = useCardSize()
+  const layout = { ...initialCardLayout, modal: true }
+  const source = useCardLayoutSource({ schema, csrfToken, id: child.id, draft: true, editing: false })
+  const display = useFieldDisplay()
+  const title = ownerSchema.titleField
+  const ownerName = title && ownerSchema.fields[title] && owner.ruleStates?.[title]?.visible !== false &&
+    display(ownerSchema.fields[title], owner.values, title)
+  const link = sourceLink(props, ownerName || t('new'))
+  const [edits, setEdits] = useState<Edits>(() => ({ values: initialValues(props), related: [] }))
+  const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
+  const [publishing, setPublishing] = useState(false)
+  const [fields, setFields] = useState('')
+  const [preview] = useState(() => previewDraft(schema.object, csrfToken))
+  const [accepted, accept] = useState<{ draft: Draft; edits?: Edits }>()
+  const [failure, fail] = useState<unknown>()
+  const [attempt, retry] = useState(0)
+  const [initial] = useState(() => props.inputs?.find(node => node.id === child.id)?.values)
+  const [descendants] = useState(() => draftBranch(schema, initial ?? {}, props.inputs?.filter(node => node.id !== child.id) ?? []))
+  const inputs = draftBranch(schema, { ...initial, ...edits.values }, mergeNodes(descendants, edits.related))
+  useEffect(() => () => preview.close(), [preview])
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(() => {
+      // An unsaved owner has no identity in this separate preview. In the
+      // submitted graph the source assignment already establishes both ends.
+      const values = { ...initial, ...edits.values }
+      if (link && !props.ownerDraft && link.field.create) {
+        for (const [key, value] of Object.entries(link.values)) values[key] ??= value
+      }
+      const members = link && values[link.key]
+      if (link && props.ownerDraft && Array.isArray(members)) {
+        values[link.key] = members.filter(item => !item || typeof item !== 'object' || Array.isArray(item) || item.id !== owner.id)
+      }
+      void preview.sync(values, inputs, fields).then(draft => {
+        if (active) { accept({ draft, edits }); fail(undefined) }
+      }, error => {
+        if (!active) return
+        // A rejected first patch (for example an invalid suggested title)
+        // must leave the opened form available for corrections.
+        const draft = preview.snapshot()
+        if (draft) accept({ draft })
+        fail(error)
+      })
+    }, accepted ? 160 : 0)
+    return () => { active = false; clearTimeout(timer) }
+  }, [edits, fields, attempt, preview])
+  const server = accepted?.draft
+  const defaults = { ...server?.preview?.find(item => item.object === schema.object && item.id === server.id)?.values }
+  // Generated IDs and numbers belong to a specific draft root. Only the
+  // source graph can provide the reservation for this child.
+  for (const field of Object.values(schema.fields)) {
+    if (field.type === 'auto_number' || field.type === 'uuid') {
+      for (const attribute of field.attributes) delete defaults[attribute.key]
+    }
+  }
+  const row: RecordProjection = { ...child, values: { ...child.values, ...defaults, ...server?.values, ...initial, ...edits.values },
+    ruleStates: server?.ruleStates ?? child.ruleStates, relatedValues: server?.relatedValues }
+  link?.show(row)
+
+  function change(values: RecordValues, patch?: MemberPatch) {
+    setEdits(previous => {
+      const next = { ...previous.values, ...values }
+      if (!previous.related.length && !patch) return { ...previous, values: next }
+      const updated = mergeNodes(previous.related, patch?.related ?? [])
+      const reachable = draftBranch(schema, { ...initial, ...next }, mergeNodes(descendants, updated))
+      const linked = new Set(reachable.map(node => node.id))
+      return { values: next, related: updated.filter(node => linked.has(node.id)) }
+    })
+  }
+  const busy = !!disabled || publishing
+  const timing = useTaskHeader({ schema, row, dark, csrfToken, draft: true, locale, grants: [], disabled: busy,
+    pending: busy, onChange: change, refresh: () => retry(previous => previous + 1) })
+  const error = props.error ?? failure
+  const issues = error instanceof RecordRequestError ? error.issues.map(issue =>
+    issue.id === server?.id ? { ...issue, id: child.id } : issue) : props.issues
+  const related = new Map(props.projections?.map(node => [node.id, node]))
+  for (const node of server ? draftMembers(server) : []) related.set(node.id, node)
+  for (const node of edits.related) related.set(node.id, { ...node, values: { ...related.get(node.id)?.values, ...node.values } })
+  const ready = !!server && !!source.current.data
+  return <RecordCard label={props.title} resizeLabel={labels('resizeCard')} layout={layout} size={size}
+    close={() => { if (!busy) close() }}>
+    <FieldSet usage="card" locale={locale}>
+      <CardHeader layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
+        close={busy ? undefined : close} closeLabel={t('close')} disableZoom={busy}
+        zoomLabels={{ expand: t('expand'), collapse: t('collapse') }}
+        actions={<>
+          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={close} />
+          <ButtonControl appearance={primary} label={props.submitLabel} onClick={() => props.submit(edits)}
+            disabled={!ready || stale || busy || Object.values(invalid).some(Boolean)} />
+        </>} />
+      {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
+      {timing.feedback}
+      {(stale || !!error) && <Alert tone="error" dark={dark} title={stale ? t('conflict') : problem(error)}
+        description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
+      {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
+      {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
+      {server && <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
+        <LayoutCommandHost.Provider value="covered">
+          <LayoutDraftsContext.Provider value={undefined}>
+            <CardLayoutContent schema={schema} source={source} dark={dark} csrfToken={csrfToken} row={row}
+              revision={server.revision} issues={issues} timingFields={timing.fields}
+              member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
+                pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
+              relatedInputs={inputs} relatedDrafts={[...related.values()]}
+              onPatchMember={async patch => change(patch.values, patch)}
+              onRelatedFieldsChange={setFields} onChange={change}
+              onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
+              admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
+          </LayoutDraftsContext.Provider>
+        </LayoutCommandHost.Provider>
+      </div>}
+    </FieldSet>
+  </RecordCard>
+}

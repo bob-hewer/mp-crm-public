@@ -82,6 +82,8 @@ When upgrading from the old CRM and task tag relations, the [publisher](../../mp
 
 A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target. Its `inverseOf` names the owning field on that target. A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
 
+The [browser editor schema](QUERY_API_GO.md#record-schema-for-editors) uses the [compiled binding](../../mp-backend/internal/core/metadata/relations.go) to expose the opposite key as `inverseField` in both directions. This lets a related creation card display its source even when several fields point to the same object. The [projection](../../mp-backend/internal/postgres/record_schema.go) requires visible keys, pairing metadata and readable relation identities at both endpoints. Unpaired, polymorphic and restricted links omit the hint. The integration API also omits it. Use the target schema and current row rules before displaying a value. A single assignment on the source establishes both ends in the [record graph](RECORDS.md#saving-a-draft-graph).
+
 Render a **Cascade delete** checkbox for each declared endpoint. Bind the checkbox beside Item to `Item.relations.order.cascadeDelete`. Checking it makes the **Item** eligible for deletion when the Order goes to the trash. The location of the foreign key does not determine the direction. Each boolean defaults to false. Omit a false flag or publish it explicitly. Both ends can opt in. In these object fragments deleting a line leaves the order intact.
 
 ```json

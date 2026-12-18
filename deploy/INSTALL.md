@@ -6,26 +6,63 @@ Use Linux or WSL with Bash, Python 3.10+, curl, a local Docker Engine and Compos
 
 Choose a free loopback port and local access or an external HTTPS address. For HTTPS, terminate TLS on the host and forward to the displayed loopback address, preserving the public Host header. Keep the installation private until you register the first administrator in the browser.
 
-On confirmation the wizard prepares a dedicated Compose project and a private `.env` with independent database and cache passwords. For a release, it verifies the deployment archive and uses its pinned image. For a source build, it builds the production image from the selected commit and selects the production Compose file in that checkout. Both paths start the application and check the local proxy. Check external routing and TLS separately. The wizard never requests or saves CRM user credentials.
+On confirmation the wizard prepares a dedicated Compose project and a private `.env` with independent database and cache passwords. For a release, it verifies the deployment archive and checks the tagged image against the published digest. For a source build, it builds the production image from the selected commit and selects the production Compose file in that checkout. Both paths start the application and check the local proxy. Check external routing and TLS separately. The wizard never requests or saves CRM user credentials.
 
 To retry after an interrupted start, run the wizard again and select the same directory. It checks the saved project and image and reuses the configuration. For development, `bash deploy/install-dev.sh` prepares a checkout and optional local settings. Start development services separately with `pnpm dev`.
 
 ## Install the application archive
 
-For a manual installation, run `python3 deploy/release.py list` from the current checkout. Select a published version with assets for the [current deployment protocol](../docs/RELEASING.md#application-image-and-deployment-archive). Run `python3 deploy/release.py fetch <version> <empty-directory>`. With all three assets already downloaded, run `python3 deploy/release.py unpack <version> <assets-directory> <empty-directory>`. The installer verifies the archive checksum, release identity and image digest. It refuses to overwrite an existing installation.
+For a script-free installation, download the deployment archive and its checksum from the same GitHub release. In the download directory, verify and extract the package into a new directory. For example, for alpha.4 run
 
-Change to the extracted directory. Copy `.env.example` to a private `.env` and fill all seven settings. Use a unique `COMPOSE_PROJECT_NAME`, a dedicated `DB_NAME` and `DB_USER`, and independent random `DB_PASSWORD` and `REDIS_PASSWORD` values. Set `MP_CRM_HOST` to the hostname alone and `HTTP_TRUSTED_ORIGIN` to the exact browser origin. For local port 3200 these are `localhost` and `http://localhost:3200`. Add `HTTP_PORT` when choosing another local port. For external HTTPS follow the proxy instructions above.
+```sh
+sha256sum -c mp-crm-0.1.0-alpha.4-deployment.tar.gz.sha256
+mkdir mp-crm
+tar -xzf mp-crm-0.1.0-alpha.4-deployment.tar.gz -C mp-crm
+cd mp-crm
+cp .env.example .env
+```
+
+Alternatively, run `python3 deploy/release.py list` from the current checkout. Select a published version with assets for the [current deployment protocol](../docs/RELEASING.md#application-image-and-deployment-archive). Run `python3 deploy/release.py fetch <version> <empty-directory>`. With all three assets already downloaded, run `python3 deploy/release.py unpack <version> <assets-directory> <empty-directory>`. The installer verifies the archive checksum, release identity and image digest. It refuses to overwrite an existing installation.
+
+Change to the extracted directory. If needed, copy `.env.example` to a private `.env`. Keep the repository and version tag supplied by the release and fill the seven blank settings. Use a unique `COMPOSE_PROJECT_NAME`, a dedicated `DB_NAME` and `DB_USER`, and independent random `DB_PASSWORD` and `REDIS_PASSWORD` values. Set `MP_CRM_HOST` to the hostname alone and `HTTP_TRUSTED_ORIGIN` to the exact browser origin. For local port 3200 these are `localhost` and `http://localhost:3200`. Add `HTTP_PORT` when choosing another local port. For external HTTPS follow the proxy instructions above.
 
 ```sh
 chmod 600 .env
-bash scripts/dev/test-up.sh --wait --wait-timeout 600
+docker compose pull && docker compose up -d --wait --wait-timeout 600
 docker compose ps -a
 docker compose exec -T server mpcrm status
 ```
 
 The one-shot `install` service initializes the database automatically. Expect it to exit with code 0 and the four other services to be healthy. If startup fails, inspect `docker compose logs install server db redis proxy` and `docker compose exec -T server mpcrm status`. A maintenance pause requires operator action. Keep access private while registering the first administrator in the browser.
 
-Use `bash scripts/dev/test-down.sh` to stop without removing data. Restart from the same directory with the start command above. Keep the environment file, PostgreSQL, Redis and state volumes together, plus separate backups of file contents. The control volume holds local runtime files. Never attach these services to a different installation.
+Use `docker compose down` to stop without removing data. Restart from the same directory with the start command above. Keep the environment file, PostgreSQL, Redis and state volumes together, plus separate backups of file contents. The control volume holds local runtime files. Never attach these services to a different installation.
+
+## Update from alpha.3
+
+Back up the installation and file storage first. In the existing alpha.3 directory keep the project name, credentials, mounts and other settings. Replace only the `x-crm-image` line in `compose.yaml` with
+
+```yaml
+x-crm-image: &crm-image ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
+```
+
+Add or update these two lines in `.env` without duplicating keys. Use the version without a leading `v`.
+
+```dotenv
+MP_CRM_IMAGE_REPOSITORY=ghcr.io/bob-hewer/mp-crm-public
+MP_CRM_IMAGE_TAG=0.1.0-alpha.4
+```
+
+After publication run
+
+```sh
+docker compose pull && docker compose up -d
+docker compose ps -a
+docker compose exec -T server mpcrm version
+```
+
+Wait for the installer to exit successfully and the other services to become healthy. If interrupted, repeat the commands in the same directory. To roll back this pair, set only the tag to `0.1.0-alpha.3` and repeat. Both versions use the same schema. Keep the volumes in place. Check release notes before any other version change.
+
+The alpha.4 archive also includes an optional `bash deploy/crm.sh update` command that pulls the selected images and waits for readiness. Use `--local-image update` with images already loaded. The two Compose commands work without this helper on the original alpha.3 installation.
 
 ## Standalone backend preview
 

@@ -50,6 +50,7 @@ import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
 
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
+  member?: { source: NonNullable<RecordInputProps['candidateSource']>; pending: boolean; inverse?: string; owner: RecordProjection }
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
   row: RecordProjection; admin: boolean; version?: number; writable: boolean; canRelate?: boolean
@@ -462,7 +463,11 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
               taskContext={task && version ? { version, query: contexts, pages: contextPages } : undefined}
               cardDescription={slot === 'editor' && name === description}
               hideLabel={slot === 'tags' || slot === 'editor' || slot === 'checklist' || !!dedicatedTable && !heading?.title || heading?.title === label(name, field)}
-              relationSection={options?.relationView === 'table' ? heading : undefined} mode={version ? 'saved' : 'create'}
+              relationSection={options?.relationView === 'table' ? heading : undefined}
+              mode={version ? 'saved' : props.member ? 'createMember' : 'create'}
+              candidateSource={field.relation && props.member?.pending ? undefined : props.member?.source}
+              pinnedMember={props.member?.inverse === name ? props.member.owner : undefined}
+              relatedDrafts={props.member?.inverse === name ? [...(props.relatedDrafts ?? []), props.member.owner] : props.relatedDrafts}
               tables={options?.tables} allowAdd={slot === 'tags' ? tagAdd : options?.allowAdd}
               relationScope={mode ? undefined : scope}
               candidatePreview={field.relation === 'one' ? candidatePreview(name) : undefined}
@@ -473,7 +478,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 })
                 apply(next, index)
               } : undefined}
-              createMember={options?.relationView === 'table' ? target => creation.command(name, target) : undefined}
+              createMember={field.relation && options?.allowAdd !== false ? target => creation.command(name, target) : undefined}
               onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
               relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
                 options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}

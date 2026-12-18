@@ -19,6 +19,8 @@ VERSION = re.compile(
     re.ASCII,
 )
 DIGEST = r"sha256:[0-9a-f]{64}"
+PINNED_COMPOSE_VERSION = "0.1.0-alpha.3"
+IMAGE_VARIABLES = "${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}"
 REQUIRED = {
     "LICENSE",
     "compose.yaml",
@@ -108,7 +110,7 @@ def download(url):
 
 def published():
     # Older archives use the same asset names but a different installer.
-    protocol_floor = version_key("0.1.0-alpha.3")
+    protocol_floor = version_key(PINNED_COMPOSE_VERSION)
     releases = []
     page = 1
     while True:
@@ -175,7 +177,14 @@ def checksum(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def image_settings(repository, tag):
+    return {"MP_CRM_IMAGE_REPOSITORY": repository, "MP_CRM_IMAGE_TAG": tag}
+
+
 def unpack(version, assets, destination, allow_local):
+    # Alpha.3 embedded the digest in Compose and had no update helper.
+    pinned = version == PINNED_COMPOSE_VERSION
+    required = REQUIRED if pinned else REQUIRED | {"deploy/crm.sh"}
     name = archive_name(version)
     metadata = json.loads((assets / "release-artifact.json").read_bytes())
     image = metadata["candidate"]
@@ -231,7 +240,7 @@ def unpack(version, assets, destination, allow_local):
                 if (
                     not member.isfile()
                     or path in members
-                    or path not in REQUIRED
+                    or path not in required
                 ):
                     raise ValueError(
                         message(
@@ -256,7 +265,7 @@ def unpack(version, assets, destination, allow_local):
                     target.chmod(0o644)
                 else:
                     target.chmod(0o700 if path.endswith(".sh") else 0o600)
-        if not REQUIRED.issubset(members):
+        if not required.issubset(members):
             raise ValueError(
                 message(
                     "This release lacks the required management files",
@@ -275,16 +284,20 @@ def unpack(version, assets, destination, allow_local):
             line for line in (stage / ".env.example").read_text().splitlines()
             if line and not line.startswith("#")
         ]
-        if sorted(template) != sorted(name + "=" for name in REQUIRED_SETTINGS):
+        expected = dict.fromkeys(REQUIRED_SETTINGS, "")
+        if not pinned:
+            expected.update(image_settings(repository, version))
+        if sorted(template) != sorted(f"{key}={value}" for key, value in expected.items()):
             raise ValueError(
                 message(
-                    "Production template must contain only the required blank settings",
-                    "Шаблон должен содержать только обязательные пустые настройки",
+                    "Production template must match the release image and required blank settings",
+                    "Шаблон должен соответствовать образу релиза и содержать обязательные пустые настройки",
                 )
             )
         compose = (stage / "compose.yaml").read_text().splitlines()
         pins = [line for line in compose if line.startswith("x-crm-image:")]
-        if pins != ["x-crm-image: &crm-image " + image] or compose.count("    image: *crm-image") != 3:
+        anchor = image if pinned else IMAGE_VARIABLES
+        if pins != ["x-crm-image: &crm-image " + anchor] or compose.count("    image: *crm-image") != 3:
             raise ValueError(
                 message(
                     "Production Compose must select the verified image",

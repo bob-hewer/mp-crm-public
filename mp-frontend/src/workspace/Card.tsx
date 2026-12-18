@@ -40,10 +40,12 @@ import { LayoutDraftsContext } from './layout-session'
 import { LayoutActions, LayoutCommandHost } from './layout-commands'
 import { DatasetSubscriptions } from './DatasetSubscriptions'
 import { useCardDisplay, useCardRelations } from './useCardRelations'
-import { detachedMembers, type MemberPatch } from './useMemberCreation'
+import { detachedMembers } from './useMemberCreation'
 import { ResourceSchedule } from './ResourceSchedule'
 import { quiet, schemaQuery, type Screen, useCapabilities, useLabels, useSubject } from './runtime'
 import { fieldVisible, label, priorityKey } from './schema'
+
+type DraftPatch = Pick<z.infer<typeof recordDraft>, 'revision' | 'values' | 'related'>
 
 type Props = Screen & {
   tasksEnabled?: boolean
@@ -234,7 +236,7 @@ function CardSession(props: Props & {
     }
   }
   const save = useMutation({
-    mutationFn: async (operation: 'create' | 'draft' | 'discard' | MemberPatch | Pick<MemberPatch, 'revision' | 'values'>) => {
+    mutationFn: async (operation: 'create' | 'draft' | 'discard' | DraftPatch) => {
       if (!server.data) throw new RecordRequestError(404)
       let { revision } = server.data
       if (operation === 'discard') {
@@ -245,9 +247,10 @@ function CardSession(props: Props & {
       if (patch && patch.revision !== revision) throw new RecordRequestError(409)
       const values = patch?.values ?? edits
       if (Object.keys(values).length) {
-        const removeRelated = detachedMembers(schema, server.data, values)
+        const related = patch?.related
+        const removeRelated = detachedMembers(schema, server.data, values, related)
         const accepted = recordDraft.extend({ id: z.literal(id) }).parse(await request(readPath, {
-          method: 'PATCH', csrfToken, body: { revision, values, related: patch && 'related' in patch ? patch.related : undefined,
+          method: 'PATCH', csrfToken, body: { revision, values, related,
             removeRelated: removeRelated.length ? removeRelated : undefined },
         }))
         revision = accepted.revision

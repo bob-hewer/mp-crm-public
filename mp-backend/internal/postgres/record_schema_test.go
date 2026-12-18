@@ -108,6 +108,56 @@ func TestDescriptionFieldFollowsEditorProjection(t *testing.T) {
 	}
 }
 
+func TestRelationInverseFieldProjection(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Contact.json": {Data: []byte(`{
+			"fields":{"artists":{"type":"relation_many","settings":{"allowCreate":true}},"managed":{"type":"relation_many"},
+				"profile":{"type":"relation"},"favorite":{"type":"relation"},"subject":{"type":"parent"}},
+			"relations":{"artists":{"targets":["Artist"]},"managed":{"targets":["Artist"],"inverseOf":"manager"},
+				"profile":{"targets":["Artist"],"inverseOf":"person"},"favorite":{"targets":["Artist"]},"subject":{"targets":["Artist","Contact"]}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{
+			"settings":{"indexes":{"fields":[{"field":"person","unique":true}]}},
+			"fields":{"contacts":{"type":"relation_many"},"manager":{"type":"relation"},"person":{"type":"relation"}},
+			"relations":{"contacts":{"targets":["Contact"],"inverseOf":"artists"},"manager":{"targets":["Contact"]},"person":{"targets":["Contact"]}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), decisions: map[string]metadata.RecordAccess{
+		"Contact": {Admin: true}, "Artist": {Admin: true},
+	}, permissions: map[[2]string]bool{{"Contact", "read"}: true, {"Artist", "read"}: true}}
+	project := func(object, key, inverse string) records.FieldDescription {
+		t.Helper()
+		view, err := tx.projectSchema(object, true, []string{key})
+		field, ok := view.Fields[key]
+		if err != nil || !ok || field.InverseField != inverse {
+			t.Fatalf("%s.%s expected inverse %q, got %+v, %v", object, key, inverse, field, err)
+		}
+		return field
+	}
+	if string(project("Contact", "artists", "contacts").Settings["allowCreate"]) != "true" {
+		t.Fatal("lost creation setting")
+	}
+	project("Artist", "contacts", "artists")
+	project("Contact", "managed", "manager")
+	project("Artist", "manager", "managed")
+	project("Contact", "profile", "person")
+	project("Artist", "person", "profile")
+	project("Contact", "favorite", "")
+	project("Contact", "subject", "")
+	tx.actor.KeyID = "api"
+	project("Contact", "artists", "")
+	tx.actor.KeyID = ""
+	tx.decisions["Artist"] = metadata.RecordAccess{ObjectACL: metadata.ObjectACL{Grants: []metadata.RoleGrant{{
+		Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"contacts": metadata.AccessNone},
+		AttributeAccess: map[string]metadata.AccessLevel{"managerId": metadata.AccessNone},
+	}}}}
+	project("Contact", "artists", "")
+	project("Contact", "managed", "")
+	project("Artist", "manager", "")
+	project("Contact", "profile", "person")
+}
+
 func TestScheduleFieldProjection(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
 		"definition/objects/Deal.json": {Data: []byte(`{"fields":{

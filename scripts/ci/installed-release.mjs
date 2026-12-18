@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { verifyInstallation } from './lifecycle.mjs';
+import { releaseTemplate } from './deployment-files.mjs';
 
 const assets = resolve(process.argv[2]);
 const evidence = JSON.parse(
@@ -19,7 +20,11 @@ try {
   assert.equal(image, evidence.candidate);
   assert.equal(
     readFileSync(join(instance, '.env.example'), 'utf8'),
-    readFileSync('deploy/go-production/.env.example', 'utf8'),
+    releaseTemplate(
+      readFileSync('deploy/go-production/.env.example', 'utf8'),
+      image.split('@')[0],
+      evidence.version,
+    ),
   );
   await verifyInstallation(instance, image);
 } finally {

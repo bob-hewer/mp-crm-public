@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { RecordInput } from './RecordInput'
-import { display } from './schema'
+import { display, relationCreationAllowed } from './schema'
 import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
@@ -184,9 +184,12 @@ export function BuilderParameters(props: FieldParameters) {
           display={item => item === '$default' ? b('automatic') : desc?.integerChoices ? item : b(item === 'none' ? 'plainImage' : item)}
           change={item => write(key, item === '$default' ? undefined : desc?.integerChoices ? Number(item) : item)} />
       })}
-      {flags.map(key => <Toggle key={key} label={b(key)} dark={dark}
-        checked={(settings[key] ?? setting(field, key)?.value ?? (key === 'nullable' || key === 'preserveEmpty')) === true}
-        change={value => write(key, value)} />)}
+      {flags.map(key => {
+        const value = settings[key] ?? setting(field, key)?.value
+        const checked = key === 'allowCreate' ? relationCreationAllowed(value) :
+          (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
+        return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
+      })}
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
         <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}
           change={publishExternal => write('workflowService', { ...service, publishExternal })} />}
