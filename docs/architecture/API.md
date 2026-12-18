@@ -58,7 +58,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | `/live` | Subscribe over WebSocket to a [table window or saved card](LIVE_UPDATES.md#live-pages) with current values, or follow [change notifications](LIVE_UPDATES.md#change-notifications). |
 | `/presentation`, `/tasks`, `/planning` | [Boards, calendars and analytics](GO_PRESENTATION.md), [task operations](GO_TASKS.md), [availability and resource reservations](GO_RESOURCES.md). Each service checks access to the underlying data. |
 | `/records/{object}/{id}/view` | Signal an authorized visible card opening for [view triggers](GO_WORKFLOWS.md#triggers-and-human-work). Reuse the opening's idempotency key on retry. |
-| `/workflow-inbox`, `/workflow-runs`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). Page through [personal runs](GO_WORKFLOWS.md#execution-and-recovery). |
+| `/workflow-inbox`, `/workflow-runs`, `/workflow-runs/{id}/answer` | Read assigned work and answer [human workflow steps](GO_WORKFLOWS.md#triggers-and-human-work). Page through [run history](GO_WORKFLOWS.md#execution-and-recovery) for the signed-in user or, as an administrator, for all initiators. |
 | `/jobs`, `/jobs/imports`, `/jobs/exports`, `/jobs/{id}` | Start [imports and exports](GO_JOBS_API.md#bulk-imports-and-exports), inspect the caller's jobs, cancel a run or retrieve results. |
 | `/documents/convert` | Convert [document content](FIELD_VALUES_GO.md#editor-conversion) for editing. |
 

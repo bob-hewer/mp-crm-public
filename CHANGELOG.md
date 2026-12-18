@@ -7,7 +7,9 @@ Published sections describe their respective releases. For current installation 
 ### Added
 
 - Choose a single-select field to group a CRM list or [Kanban](docs/architecture/RECORD_VIEWS.md#kanban). Name the board and choose an existing field or open the standard field editor to create one. Cancelling leaves the object unchanged. The tab menu now offers **Visible fields** on both regular boards and pipelines.
-- Configure [task board columns](docs/architecture/GO_TASKS.md) with completion and cancellation outcomes. Add tasks directly to a board, a parent task or a CRM record and manage task dependencies on the card.
+- Choose **Schedule** in [Visible fields](docs/architecture/RECORD_VIEWS.md#displaying-schedules) to display a record’s dates together. Cards keep their schedule in the header. Filters, formulas and aggregates still use the individual fields.
+- Configure [task board columns](docs/architecture/GO_TASKS.md#list-boards-and-backlog) with completion and cancellation outcomes. Each list has a board and a backlog for unassigned tasks. Built-in filters offer personal groupings by weekday or assignee.
+- Use the shared [card layout editor](docs/architecture/LAYOUTS.md) for tasks. Organize subtasks, resource requests and [task relationships](docs/architecture/GO_TASKS.md#task-relationships). Make [custom fields](docs/architecture/GO_TASKS.md#custom-task-fields) available everywhere or restrict them to a list or board.
 - Choose workflow values by caption, save unfinished drafts and publish changes in one action. Editing an active workflow withdraws it when the editor has publication rights. Administrators can inspect [run history](docs/architecture/GO_WORKFLOWS.md#execution-and-recovery) for every initiator. A task move can request missing information inline or through an assignment.
 - The [workflow editor](docs/architecture/GO_WORKFLOWS.md) saves named blocks and their positions. Drop blocks on connections, build loops on the diagram and run parallel branches with an optional shared next step. Call subprocesses with typed inputs, reserve task resources, read and write workflow service fields, send [direct HTTPS requests](docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests) and collect form answers with approvals. Activate or remove processes from the list. Processes can also start on a card opening, relation change or scheduled date.
 
@@ -24,7 +26,8 @@ Published sections describe their respective releases. For current installation 
 - Administrators can delegate [audit, automation and scheduling permissions](docs/architecture/ACL.md#file-and-administration-permissions). Published record buttons without inputs run in one click. The [queue screen](docs/architecture/GO_JOBS_API.md#operating-the-queues) shows capacity changes before confirmation and supports record lookup by name for deferred edits.
 
 - The task menu supports [resource categories](docs/architecture/GO_RESOURCES.md#planning-views) with list, timeline and calendar views. Individual limits can be set within a category maximum. Scheduled attendance is checked across roles of the same user.
-- [CRM root tasks](docs/architecture/GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) synchronize dates and outcomes. ZIP v1 migration restores supported schedule bindings, task card fields, resource requests and list templates. The pipeline strip shows current entry time and elapsed duration.
+- [CRM root tasks](docs/architecture/GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task) synchronize titles, configured dates, priority and outcomes. Tasks added from a record appear under its root. Linking an ordinary task to a record keeps it in its own list. ZIP v1 migration restores supported schedule bindings, task card fields, resource requests and list templates.
+- The [pipeline strip](docs/architecture/GO_PIPELINES.md#read-and-transition-a-card) follows the graph order after reopening. Use the clock to inspect entry times and elapsed durations for each visit.
 - [Role settings](docs/architecture/ACL.md) separate entry to CRM and Tasks and allow delegated access to manual actions and API keys.
 - [Calendars](docs/architecture/GO_PRESENTATION.md#object-and-global-calendars) can use a duration and an all-day flag and remember the all-day row height. Tasks keep priority colors and the all-day flag across repeats.
 - [Kanban](docs/architecture/RECORD_VIEWS.md) supports manual card positions, automatic ordering by saved sort rules, custom column order and per-column totals. A stage move can collect required fields on the board.
@@ -117,6 +120,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- Returning to a list while a record is still opening dismisses the pending card and restores the list width. The opening slide stays visible when mounting the card takes longer than the animation.
+- The expand arrow in a two-line list row aligns with its checkbox.
 - CRM menu folders respond immediately to repeated clicks while their open or closed state saves in the background.
 - [Trash](docs/architecture/NAVIGATION.md) can again restore deleted tasks with the required permissions, including from a direct link.
 - Board move errors appear above the workspace. Click the message to open the affected record. Alerts leave the layout in place.
@@ -162,6 +167,8 @@ Published sections describe their respective releases. For current installation 
 
 - **Tags in `/api/v1`** now use names. Read [`GET /api/v1/tags`](docs/architecture/FIELD_VALUES_GO.md#system-tags) and update stored mappings before writing records. A previous internal key sent as a name can create an unintended tag. Send a single name or an array to replace the selection. Reads return an array of current base names. Renaming a tag leaves record versions unchanged.
 - **Task descriptions** now accept a [versioned rich text document](docs/architecture/FIELD_VALUES_GO.md#versioned-documents) or `null`. Finish any active schema stage before upgrading. The [installer](docs/architecture/GO_TASKS.md#task-description) locks the task table while converting existing text into literal paragraphs, including tasks in trash. Allow time for this step on large installations.
+- **Task boards**. On upgrade, [catalog reconciliation](docs/architecture/GO_TASKS.md#list-boards-and-backlog) adds missing boards for existing lists and CRM workspaces. Older board bindings remain available. Deleting the last board of a surviving list is blocked.
+- **Imported workflow loops**. The [upgrade](docs/architecture/GO_WORKFLOWS.md#graph-and-values) moves compatible generated loop helpers into their parent drafts. Review and publish the new drafts to run the inline versions. Existing publications and run history remain available.
 - **Single pipelines** now expose their configured key or `main` in record schemas and [pipeline state](docs/architecture/GO_PIPELINES.md#read-and-transition-a-card). Detect a single graph by the absence of a selector. Existing visits and reports without an explicit graph key remain valid.
 
 ### Moving from the previous stack

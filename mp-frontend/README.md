@@ -33,7 +33,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/crm/tasks/:scope?` | Choose a [task scope](../docs/architecture/GO_TASKS.md#browser-workspace) using `inbox` (default), `all`, `mine`, `today`, `week`, `overdue`, a list UUID or `crm-<Object>`. The older `digest` route opens Inbox. Use the List tab’s menu to switch between flat rows and collapsible subtasks. |
 | `/crm/dashboard` | Open Home to view or customize the [dashboard](../docs/architecture/GO_PRESENTATION.md#dashboard-datasets-and-table-totals). |
 | `/crm/calendar` | Filter the calendar by scheduled CRM objects and individual task lists. |
-| `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assigned task or inspect a personal run. Administrators can delegate draft management. |
+| `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assignment or inspect [run history](../docs/architecture/GO_WORKFLOWS.md#execution-and-recovery). Administrators can inspect runs across accounts, including automated starts, and delegate draft management. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Edit a process graph or configure its manual actions with the corresponding [grants](../docs/architecture/ACL.md#file-and-administration-permissions). |
 | `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |
 | `/crm/audit` | Administrators and delegated audit readers can browse record history by event, object and record ID. |
