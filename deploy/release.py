@@ -107,6 +107,8 @@ def download(url):
 
 
 def published():
+    # Older archives use the same asset names but a different installer.
+    protocol_floor = version_key("0.1.0-alpha.3")
     releases = []
     page = 1
     while True:
@@ -120,7 +122,7 @@ def published():
             )
         for release in batch:
             version = release["tag_name"].removeprefix("v")
-            if not VERSION.fullmatch(version):
+            if not VERSION.fullmatch(version) or version_key(version) < protocol_floor:
                 continue
             name = archive_name(version)
             files = {
