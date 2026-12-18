@@ -14,9 +14,10 @@ type MenuItems = {
   onPick: (item: ExpressionLeaf) => void
 }
 
-export function ExpressionPopup({ appearance, items, onPick, finalFocus, side }: MenuItems & {
+export function ExpressionPopup({ appearance, items, onPick, finalFocus, side, emptyLabel }: MenuItems & {
   finalFocus?: Menu.Popup.Props['finalFocus']
   side?: 'right'
+  emptyLabel?: string
 }) {
   const portal = useContext(ControlPortalContext)
   const row = `${menuItemClasses(appearance.size)} outline-none`
@@ -24,13 +25,14 @@ export function ExpressionPopup({ appearance, items, onPick, finalFocus, side }:
     <Menu.Portal container={portal}>
       <Menu.Positioner side={side} align="start" sideOffset={4} className="z-20">
         <Menu.Popup finalFocus={finalFocus} className={`${popup} outline-none`}>
+          {!items.length && emptyLabel && <div role="status" className={row}>{emptyLabel}</div>}
           {items.map(item => item.kind === 'group' ? (
-            <Menu.SubmenuRoot key={item.key}>
+            <Menu.SubmenuRoot key={item.key} onOpenChange={open => { if (open) item.onOpen?.() }}>
               <Menu.SubmenuTrigger className={`${row} justify-between data-popup-open:bg-elevated/50`}>
                 <span className="truncate">{item.label}</span>
                 <IconChevronRight aria-hidden className="shrink-0" />
               </Menu.SubmenuTrigger>
-              <ExpressionPopup appearance={appearance} items={item.items} onPick={onPick} />
+              <ExpressionPopup appearance={appearance} items={item.items} emptyLabel={item.emptyLabel} onPick={onPick} />
             </Menu.SubmenuRoot>
           ) : (
             <Menu.Item key={item.key} className={row} onClick={() => onPick(item)}>

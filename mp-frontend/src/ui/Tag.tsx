@@ -40,13 +40,14 @@ export type TagProps = {
   labelControl?: ReactNode
   iconSize?: CompactSize
   disabled?: boolean
+  pressed?: boolean
 } & (
   | { onClick?: () => void; href?: never }
   | { href?: string; onClick?: never }
 )
 
 export function Tag({
-  shape, label, labelControl, accent, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, disabled: disabledProp,
+  shape, label, labelControl, accent, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick, href, pressed, disabled: disabledProp,
 }: TagProps) {
   const disabled = useControlDisabled(disabledProp)
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
@@ -73,7 +74,7 @@ export function Tag({
       in-data-disabled:data-disabled:opacity-100 ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}
-      {onClick && <Button type="button" disabled={disabled} aria-label={label} onClick={onClick}
+      {onClick && <Button type="button" disabled={disabled} aria-label={label} aria-pressed={pressed} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}

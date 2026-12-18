@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getRecordFields, queryRecords, RecordRequestError, type RecordProjection } from '../records'
 import { relationCandidate } from '../relations'
 import { ButtonControl } from '../ui/ActionControls'
@@ -25,11 +25,11 @@ async function savedTargets(object: string, ids: string[], title: string, csrfTo
   return rows
 }
 
-export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value, values, control, filter, trash = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
-  object: string; multiple: boolean; disabled: boolean; change: (ids: string[], version?: number) => void
-  label?: string; value?: string; values?: string[]; control?: FieldControl; trash?: boolean; filter?: object
+// Filters and workflow bindings share the same record titles and paged search.
+export function useTargetRecords({ dark, csrfToken, object, ids, filter, trash = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
+  object: string; ids?: string[]; filter?: object; trash?: boolean
 }) {
-  const { i18n, action, t: ui } = useLabels(dark)
+  const { i18n, t: ui } = useLabels(dark)
   const { t } = useInputLabels()
   const subject = useSubject()
   const [selected, select] = useState<RelationValue[]>([])
@@ -40,7 +40,6 @@ export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, c
     const timer = setTimeout(() => settle(typed), 180)
     return () => clearTimeout(timer)
   }, [typed])
-  const ids = multiple ? values : value ? [value] : control ? [] : undefined
   const schema = useQuery({ ...schemaQuery(subject, object, i18n.locale),
     enabled: trash || !!ids?.length || typed !== undefined })
   const title = schema.data?.titleField || ['name', 'title'].find(key => schema.data?.fields[key])
@@ -72,17 +71,29 @@ export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, c
   for (const item of records) picked.set(item.id, item)
   const loading = schema.isPending || (trash ? deleted.isFetching : saved.isFetching)
   const current = ids?.map(id => picked.get(id) ?? { id, object, label: loading ? ui('loading') : unavailable, canOpen: false }) ?? selected
+  const empty = schema.isError || (schema.data && !title) || (trash ? deleted.isError : options.isError) ? t('candidateError') :
+    schema.isPending || (trash ? deleted.isFetching : typed !== search || options.isFetching) ? ui('loading') : t('empty')
+  const onSearch = useCallback((text: string) => type(text.trim()), [])
+  return { current, records, select, deleted, rows, empty, search: onSearch }
+}
+
+export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value, values, control, filter, trash = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
+  object: string; multiple: boolean; disabled: boolean; change: (ids: string[], version?: number) => void
+  label?: string; value?: string; values?: string[]; control?: FieldControl; trash?: boolean; filter?: object
+}) {
+  const { i18n, action, t: ui } = useLabels(dark)
+  const { t } = useInputLabels()
+  const ids = multiple ? values : value ? [value] : control ? [] : undefined
+  const { current, records, select, deleted, rows, empty, search } = useTargetRecords({ dark, csrfToken, object, ids, filter, trash })
   function update(values: RelationValue[]) {
     select(values)
     change(values.flatMap(value => value.id ? [value.id] : []), rows.find(row => row.id === values[0]?.id)?.version)
   }
   function entry(control: FieldControl) {
-    const props = { ...control, records, onSearch: trash ? undefined : (text: string) => type(text.trim()),
+    const props = { ...control, records, onSearch: trash ? undefined : search,
       recordHref: () => undefined,
       labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
-        close: t('close'), apply: t('apply'), empty: schema.isError || (schema.data && !title) ||
-          (trash ? deleted.isError : options.isError) ? t('candidateError') :
-          schema.isPending || (trash ? deleted.isFetching : typed !== search || options.isFetching) ? ui('loading') : t('empty') } }
+        close: t('close'), apply: t('apply'), empty } }
     return multiple
       ? <RelationCollection {...props} values={current} onValuesChange={update} presentation="tags" removeLabel={t('remove')} />
       : <RelationControl {...props} replaceDraftValue value={current[0] ?? null} onValueChange={value => update(value ? [value] : [])} />

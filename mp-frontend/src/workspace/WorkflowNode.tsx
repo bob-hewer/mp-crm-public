@@ -235,6 +235,10 @@ function bindingSources(definition: Definition, name: string, inherited?: string
       if (!sources.includes(prefix)) continue
       const field = schemas?.get(step.object)?.fields[key]
       if (!field) continue
+      if (field.type === 'checklist' || field.component === 'checklist') {
+        sources.splice(sources.indexOf(prefix), 1)
+        continue
+      }
       const kind = field.relation || field.attributes.length !== 1 ? 'json' : field.attributes[0].kind
       if (kind !== 'result') kinds.set(prefix, kind + (field.multiple ? '[]' : ''))
       const choices = workflowChoices(field)

@@ -244,11 +244,11 @@ it('keys automatic boards by graph, reusing an explicit legacy board without dup
 })
 
 it('waits for explicit removal if an active quick filter disappears during a preferences refresh', async () => {
-  const { calls } = await open({ ...data, items: [personal, { ...shared,
+  const { calls } = await open({ ...data, items: [personal, { ...shared, smartFilter: false,
     filter: { field: 'name', op: 'eq', value: 'First' } }] })
   const bar = within(screen.getByRole('group', { name: 'Quick filters' }))
   await userEvent.click(bar.getByRole('button', { name: 'Team' }))
-  expect(bar.getByRole('button', { name: 'Remove · Team' })).toBeVisible()
+  expect(bar.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
   calls.mockResolvedValueOnce(Response.json({ version: 3, favorites: [] }))
     .mockResolvedValueOnce(Response.json({ ...data, items: [personal], preferences: { version: 3, favorites: [] } }))
   await option('Clear default')
@@ -260,14 +260,314 @@ it('waits for explicit removal if an active quick filter disappears during a pre
   expect(screen.queryByRole('group', { name: 'Quick filters' })).toBeNull()
 })
 
+it('keeps smart filters out of the tab order and applies them on top of the view filter', async () => {
+  const connect = live()
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const smart = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'Second' } }
+  const { tabs } = await open({ ...data, items: [{ ...personal, filter }, smart] })
+  expect(tabs.queryByRole('tab', { name: 'Team' })).toBeNull()
+  await option('List · for me')
+  const socket = connect()
+  expect(socket.sent[0]).toMatchObject({ query: { filter } })
+  socket.page(1, 'First')
+  const bar = within(screen.getByRole('group', { name: 'Quick filters' }))
+  await userEvent.click(bar.getByRole('button', { name: 'Team' }))
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: { op: 'and', args: [filter, smart.filter] } } }))
+  socket.page(2, 'Second')
+  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Filter' })).getByRole('button', { name: 'Clear' }))
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter } }))
+  expect(bar.queryByRole('button', { name: /Remove/ })).toBeNull()
+})
+
+it('combines tags with AND even for a saved filter that used to replace the selection', async () => {
+  const connect = live()
+  const firstTag = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'Studio' } }
+  const secondTag = { ...personal, id: '1c575f49-85c3-493f-9539-f04e01f3cbac', name: 'Pending', smartFilter: true,
+    replaceFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
+  await open({ ...data, items: [personal, firstTag, secondTag],
+    preferences: { ...data.preferences, favorites: [firstTag.id, secondTag.id] } }, { ...schema, fields: { name: field, stage } })
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'Studio')
+  const tags = within(screen.getByRole('group', { name: 'Quick filters' }))
+  await userEvent.click(tags.getByRole('button', { name: 'Team' }))
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: firstTag.filter } }))
+  socket.page(2, 'Studio')
+  await userEvent.click(tags.getByRole('button', { name: 'Pending' }))
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({
+    query: { filter: { op: 'and', args: [firstTag.filter, secondTag.filter] } },
+  }))
+  socket.page(3, 'Studio')
+  await userEvent.click(tags.getByRole('button', { name: 'Team' }))
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: secondTag.filter } }))
+})
+
+it('keeps the manual condition and active tag when switching tabs with different view filters', async () => {
+  const connect = live()
+  const smart = { ...shared, smartFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
+  const other = { ...personal, id: '1c575f49-85c3-493f-9539-f04e01f3cbac', name: 'Focused',
+    filter: { field: 'name', op: 'eq', value: 'Base' } }
+  const { tabs } = await open({ ...data, items: [personal, smart, other] }, { ...schema, fields: { name: field, stage } })
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'Studio')
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  const form = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  await userEvent.type(form.getByRole('combobox', { name: 'Value' }), 'Studio')
+  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  const manual = { field: 'name', op: 'eq', value: 'Studio' }
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: manual } }))
+  socket.page(2, 'Studio')
+  await userEvent.click(screen.getByRole('button', { name: 'Team' }))
+  const selection = { op: 'and', args: [manual, smart.filter] }
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: selection } }))
+  await userEvent.click(tabs.getByRole('tab', { name: 'Focused' }))
+  const tags = within(screen.getByRole('group', { name: 'Quick filters' }))
+  expect(tags.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  expect(tags.getByRole('button', { name: /Remove · .*Studio/ })).toBeVisible()
+  await option('Gallery · for me')
+  expect(connect().sent[0]).toMatchObject({ query: { filter: { op: 'and', args: [other.filter, selection] } } })
+  await userEvent.click(tabs.getByRole('tab', { name: 'Mine' }))
+  expect(connect().sent[0]).toMatchObject({ query: { filter: selection } })
+})
+
+it.each(['Kanban', 'Calendar', 'Analytics'])('sends smart filter tags together with the base filter to %s', async mode => {
+  live()
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const smart = { ...shared, smartFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
+  const model = { ...schema, titleField: 'name', fields: { name: field, starts, stage }, views: { scheduleStartField: 'starts' } }
+  const { calls } = await open({ ...data, items: [{ ...personal, filter }, smart] }, model)
+  const scope = { cursor: 9, revision: schema.revision, acl: 2, objects: [schema.object] }
+  const queries: object[] = []
+  calls.mockImplementation(async (url, init) => {
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('calendar')) {
+      queries.push(body.sources[0].query)
+      return Response.json({ scope, items: [], sources: [{}] })
+    }
+    queries.push(body.query)
+    if (url.endsWith('analytics')) return Response.json({ scope, groups: [] })
+    return boardPage(body.columns.length)
+  })
+  await option(mode + ' · for me')
+  await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter }))
+  const tags = within(screen.getByRole('group', { name: 'Quick filters' }))
+  await userEvent.click(tags.getByRole('button', { name: 'Team' }))
+  await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter: { op: 'and', args: [filter, smart.filter] } }))
+  await userEvent.click(tags.getByRole('button', { name: 'Team' }))
+  await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter }))
+})
+
+it.each(['Apply', 'Clear'])('updates the base filter separately from the active quick filters and stored view layout with %s', async action => {
+  const connect = live()
+  const named = { ...personal, filter: { field: 'name', op: 'eq', value: 'First' },
+    columns: [{ field: 'name', width: 290, pinned: 'left' }], sort: [{ field: 'name' }] }
+  const smart = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'Second' } }
+  const { calls } = await open({ ...data, items: [named, smart] })
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First')
+  await userEvent.click(screen.getByRole('button', { name: 'Team' }))
+  await option('View filter')
+  const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
+  const panel = within(form.getByRole('region', { name: 'Smart filters' }))
+  expect(panel.getByRole('button', { name: 'Current filter' })).toBeVisible()
+  const input = form.getByRole('combobox', { name: 'Value' })
+  expect(input).toHaveValue('First')
+  const filter = action === 'Apply' ? { ...named.filter, value: 'Reviewed' } : undefined
+  if (filter) {
+    await userEvent.clear(input)
+    await userEvent.type(input, filter.value)
+  }
+  const updated = { ...named, version: 2, filter }
+  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, smart] }))
+  await userEvent.click(form.getByRole('button', { name: action }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + first)
+  expect(calls.mock.calls[1][1].method).toBe('PUT')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    name: named.name, scope: named.scope, version: 1, sort: named.sort, columns: named.columns, ...filter && { filter },
+  })
+  expect(connect().sent.at(-1)).toMatchObject({ query: { filter: filter ? { op: 'and', args: [filter, smart.filter] } : smart.filter } })
+})
+
+it('saves only a reference for an automatic tab and publishes only accessible shared filters', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const sharedFilter = { id: first, scope: 'shared', name: 'Team', filter } as const
+  expect(shareableSettings(schema, [sharedFilter], { filterId: first })).toBe(true)
+  expect(shareableSettings(schema, [{ ...sharedFilter, scope: 'personal' }], { filterId: first })).toBe(false)
+  expect(shareableSettings(schema, [], { filterId: first })).toBe(false)
+  expect(publishedViewSettings.safeParse({ tabs: { table: { filter } } }).success).toBe(false)
+  const { result } = renderHook(() => useViewSettings('Order'))
+  act(() => result.current.update('table', { filterId: first }))
+  expect(result.current.own).toEqual({ table: { filterId: first } })
+})
+
+function openWithFilterSettings(views: object, settings: object) {
+  const workspace = { workspace: { formatVersion: 1, revision: 1, values: {} }, canManage: false,
+    personal: { revision: 1, values: { 'recordViews.Order': settings } } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/views')) return Response.json(views)
+    if (url.endsWith('/actions')) return Response.json({ items: [] })
+    if (url.endsWith('/workspace/preferences') && init.method === 'PUT') {
+      workspace.personal = { revision: workspace.personal.revision + 1, values: JSON.parse(String(init.body)).values }
+    }
+    return Response.json(workspace)
+  })
+  vi.stubGlobal('fetch', calls)
+  function List() {
+    const preferences = useWorkspacePreferences('tester', 'session')
+    return <RecordList dark={false} schema={schema} item={{ object: schema.object, navigation: true, actions: ['read'] }}
+      csrfToken="session" open={vi.fn()} refresh={vi.fn()} preferences={preferences} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><List /></QueryClientProvider></I18nProvider>)
+  return { calls, workspace }
+}
+
+it('requires an explicit choice after losing access to an automatic tab filter', async () => {
+  const { workspace } = openWithFilterSettings({ ...data, items: [], preferences: { version: 1, favorites: [] } },
+    { tabs: { table: { filterId: second } } })
+  await screen.findByText(/The view filter is unavailable/)
+  expect(screen.queryByRole('table')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'View filter' }))
+  const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
+  const panel = within(form.getByRole('region', { name: 'Smart filters' }))
+  await userEvent.click(panel.getByRole('button', { name: 'No filter' }))
+  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
+  await screen.findByRole('tab', { name: 'Table' })
+  await waitFor(() => expect(workspace.personal.values['recordViews.Order']).toEqual({ tabs: { table: { filterId: null } } }))
+})
+
+it('saves a favorite from View filter only for the current tab while retaining global favorites', async () => {
+  const local = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } }
+  const global = { ...local, id: '1c575f49-85c3-493f-9539-f04e01f3cbac', name: 'Everywhere', filter: { ...local.filter, value: 'Second' } }
+  const { calls, workspace } = openWithFilterSettings({
+    ...data, items: [personal, local, global], preferences: { ...data.preferences, favorites: [global.id] },
+  }, { tabs: { [first]: { lines: 'twoLines' } } })
+  const mine = await screen.findByRole('tab', { selected: true, name: 'Mine' })
+  const tags = () => within(screen.getByRole('group', { name: 'Quick filters' }))
+  expect(tags().getByRole('button', { name: 'Everywhere' })).toBeVisible()
+  expect(tags().queryByRole('button', { name: 'Team' })).toBeNull()
+  await option('View filter')
+  const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
+  const panel = within(form.getByRole('region', { name: 'Smart filters' }))
+  await userEvent.click(panel.getByRole('button', { name: 'Add to favorite filters · Team' }))
+  expect(await panel.findByRole('button', { name: 'Remove from favorite filters · Team' })).toBeVisible()
+  await waitFor(() => expect(workspace.personal.values['recordViews.Order']).toEqual({
+    tabs: { [first]: { lines: 'twoLines', filterFavorites: [local.id] } },
+  }))
+  await userEvent.click(form.getByRole('button', { name: 'Close' }))
+  expect(tags().getByRole('button', { name: 'Team' })).toBeVisible()
+  expect(tags().getByRole('button', { name: 'Everywhere' })).toBeVisible()
+  await userEvent.click(tags().getByRole('button', { name: 'Team' }))
+  expect(tags().getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: 'Table' }))
+  expect(tags().queryByRole('button', { name: 'Team' })).toBeNull()
+  expect(tags().queryByRole('button', { name: 'Team', pressed: true })).toBeNull()
+  expect(tags().getByRole('button', { name: 'Everywhere' })).toBeVisible()
+  await userEvent.click(mine)
+  expect(tags().getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT').map(([url]) => url)).toEqual(['/api/web/workspace/preferences'])
+})
+
+it('keeps a smart filter favorite when the favorite tabs are reordered', async () => {
+  const id = '1c575f49-85c3-493f-9539-f04e01f3cbac'
+  const smart = { ...shared, id, name: 'Quick', smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } }
+  const views = { ...data, items: [personal, smart, shared], preferences: { ...data.preferences, favorites: [first, id, second] } }
+  const { calls, tabs } = await open(views)
+  const preferences = { ...data.preferences, favorites: [second, id, first] }
+  calls.mockResolvedValueOnce(Response.json({ ...preferences, version: 3 }))
+    .mockResolvedValueOnce(Response.json({ ...views, preferences: { ...preferences, version: 3 } }))
+  await userEvent.click(tabs.getByRole('tab', { name: 'Mine' }))
+  await userEvent.keyboard('{Shift>}{ArrowRight}{/Shift}')
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual(preferences)
+  expect(screen.getByRole('button', { name: 'Quick' })).toBeVisible()
+})
+
+it('creates an independent shared smart filter from scratch without changing the open view', async () => {
+  const views = { ...data, canCreateShared: true, items: [personal], preferences: { ...data.preferences, favorites: [] } }
+  const { calls, tabs } = await open(views)
+  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
+  await userEvent.click(panel.getByRole('button', { name: 'New smart filter' }))
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  await userEvent.type(editor.getByRole('textbox', { name: 'Filter name' }), 'New')
+  await userEvent.click(editor.getByRole('combobox', { name: 'Visibility' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Shared' }))
+  expect(editor.getByRole('button', { name: 'Save filter' })).toBeDisabled()
+  await userEvent.type(editor.getByRole('combobox', { name: 'Value' }), 'Studio')
+  const body = { name: 'New', scope: 'shared', smartFilter: true, filter: { field: 'name', op: 'eq', value: 'Studio' } }
+  const result = { ...body, editable: true, version: 1, id: second }
+  calls.mockResolvedValueOnce(Response.json(result)).mockResolvedValueOnce(Response.json({ ...views, items: [personal, result] }))
+  await userEvent.click(editor.getByRole('button', { name: 'Save filter' }))
+  expect(await panel.findByRole('button', { name: 'New' })).toBeVisible()
+  expect(panel.getByText('Shared')).toBeVisible()
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views')
+  expect(calls.mock.calls[1][1].method).toBe('POST')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual(body)
+  expect(editor.queryByRole('button', { name: /Send a copy/ })).toBeNull()
+  expect(editor.getByRole('button', { name: 'Delete filter · New' })).toBeVisible()
+  await userEvent.click(editor.getByRole('button', { name: 'Close' }))
+  expect(tabs.queryByRole('tab', { name: 'New' })).toBeNull()
+  expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName('Mine')
+})
+
+it('retains the manual draft while editing and deleting an active smart filter at its saved version', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'Studio' }
+  const smart = { ...shared, editable: true, scope: 'personal', smartFilter: true, filter }
+  const views = { ...data, items: [personal, smart] }
+  const { calls } = await open(views)
+  await userEvent.click(screen.getByRole('button', { name: 'Team' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
+  expect(panel.getByText('Mine')).toBeVisible()
+  await userEvent.click(editor.getByRole('button', { name: 'Condition' }))
+  await userEvent.type(editor.getByRole('combobox', { name: 'Value' }), 'Draft')
+  await userEvent.click(panel.getByRole('button', { name: 'Team' }))
+  expect(editor.getByRole('combobox', { name: 'Value' })).toHaveValue('Studio')
+  expect(editor.getByRole('button', { name: 'Send a copy · Team' })).toBeVisible()
+  expect(editor.queryByRole('switch', { name: 'Add to current filters' })).toBeNull()
+  await userEvent.type(editor.getByRole('textbox', { name: 'Filter name' }), ' two')
+  const result = { ...smart, name: 'Team two', version: 3 }
+  calls.mockResolvedValueOnce(Response.json(result)).mockResolvedValueOnce(Response.json({ ...views, items: [personal, result] }))
+  await userEvent.click(editor.getByRole('button', { name: 'Save filter' }))
+  expect(await panel.findByRole('button', { name: 'Team two' })).toBeVisible()
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + second)
+  expect(calls.mock.calls[1][1].method).toBe('PUT')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    name: 'Team two', scope: 'personal', smartFilter: true, version: 2, filter,
+  })
+  await userEvent.click(panel.getByRole('button', { name: 'Current filter' }))
+  expect(editor.getByRole('combobox', { name: 'Value' })).toHaveValue('Draft')
+  expect(editor.getByRole('button', { name: 'Team two', pressed: true })).toBeVisible()
+  await userEvent.click(panel.getByRole('button', { name: 'Team two' }))
+  await userEvent.click(editor.getByRole('button', { name: 'Delete filter · Team two' }))
+  calls.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ ...data, items: [personal], preferences: { ...data.preferences, version: 3, favorites: [] } }))
+  const confirmation = within(await screen.findByRole('dialog', { name: 'Delete filter' }))
+  await userEvent.click(confirmation.getByRole('button', { name: 'Delete filter' }))
+  await waitFor(() => expect(panel.queryByRole('button', { name: 'Team two' })).toBeNull())
+  expect(calls.mock.calls[3][0]).toBe('/api/web/records/Order/views/' + second + '?version=3')
+  expect(calls.mock.calls[3][1].method).toBe('DELETE')
+  expect(editor.getByRole('combobox', { name: 'Value' })).toHaveValue('Draft')
+  expect(editor.queryByRole('button', { name: 'Team two', pressed: true })).toBeNull()
+  await userEvent.click(editor.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('group', { name: 'Quick filters' })).toBeNull()
+})
+
 it('groups commands, shows a single leading icon and renames a saved view without applying draft filters', async () => {
   const filter = { field: 'name', op: 'eq', value: 'First' }
   const columns = [{ field: 'name', width: 246 }]
   const sort = [{ field: 'name', desc: true }]
   const source = { ...personal, columns, sort, filter }
-  const { calls, tabs } = await open({ ...data, items: [source, shared] })
+  const legacy = { ...shared, smartFilter: false, filter: { ...filter, value: 'Second' } }
+  const { calls, tabs } = await open({ ...data, items: [source, legacy] })
   expect(tabs.getByRole('tab', { name: 'Team' }).querySelectorAll('svg')).toHaveLength(1)
-  await userEvent.click(screen.getByRole('button', { name: /Remove · .*First/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Team' }))
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   const commands = await screen.findAllByRole('menuitem')
   expect(commands[0]).toHaveAccessibleName('Add')
@@ -279,13 +579,14 @@ it('groups commands, shows a single leading icon and renames a saved view withou
   expect(screen.queryByRole('dialog')).toBeNull()
   await waitFor(() => expect(editor).toHaveFocus())
   const updated = { ...source, name: 'Named', version: 2 }
-  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, shared] }))
+  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, legacy] }))
   await userEvent.clear(editor)
   await userEvent.keyboard('{Enter}')
   expect(editor).toHaveFocus()
   expect(calls).toHaveBeenCalledTimes(1)
   await userEvent.keyboard('Named{Enter}')
   await screen.findByRole('tab', { name: 'Named', selected: true })
+  expect(screen.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
   const [url, init] = calls.mock.calls[1]
   expect(url).toBe('/api/web/records/Order/views/' + personal.id)
   expect(init.method).toBe('PUT')
@@ -755,7 +1056,7 @@ it('allows a shared filter delegate to publish only the predicate of a view with
   const [url, init] = write.mock.calls[0]
   expect(url).toBe('/api/web/records/Order/views')
   expect(init.method).toBe('POST')
-  expect(JSON.parse(String(init.body))).toEqual({ name: 'New filter', scope: 'shared', filter })
+  expect(JSON.parse(String(init.body))).toEqual({ name: 'New filter', scope: 'shared', filter, smartFilter: true })
 })
 
 it('selects the preceding favorite only after a successful deletion of the active view', async () => {
@@ -798,11 +1099,11 @@ it('lets a delegate update or delete an editable shared filter at the displayed 
 })
 
 it('keeps new views personal when the shared filter delegate has no active predicate', async () => {
-  await delegatedFilter({ filter: { field: 'name', op: 'eq', value: 'First' } })
-  await userEvent.click(screen.getByRole('button', { name: /Remove · .*First/ }))
+  await delegatedFilter({})
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  expect(await screen.findByRole('menuitem', { name: 'Update view' })).toHaveAttribute('aria-disabled', 'true')
-  expect(screen.getByRole('menuitem', { name: 'Delete view' })).not.toHaveAttribute('aria-disabled', 'true')
+  await screen.findByRole('menuitem', { name: 'Save view' })
+  expect(screen.queryByRole('menuitem', { name: 'Update view' })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: 'Delete view' })).toBeNull()
   await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
   const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
   expect(form.queryByRole('combobox', { name: 'Visibility' })).toBeNull()

@@ -44,6 +44,122 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('smart filters can be saved, starred and sent without replacing the active view or its base filter', async ({ page }) => {
+  const team = { id: savedId, scope: 'shared', name: 'Team', version: 1, editable: false,
+    smartFilter: true, replaceFilter: true, filter: { field: 'name', op: 'eq', value: 'Studio' } }
+  const filterId = '95e42062-6aa6-4f4b-88be-bb32837def94'
+  const mine = { field: 'name', op: 'eq', value: 'My studio' }
+  const items: object[] = [team]
+  let preferences = { version: 1, favorites: [savedId] }
+  let copied = false
+  let filter: unknown
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(data => {
+      const { query } = JSON.parse(String(data))
+      if (!query) return
+      filter = query.filter
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 9, selection: ++selection,
+        page: { items: [], order: [], total: 0, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/records/Deal/views', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      items, preferences, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(request.method()).toBe('POST')
+    expect(request.postDataJSON()).toEqual({
+      name: 'My favorite', scope: 'personal', smartFilter: true, filter: mine,
+    })
+    const created = { ...request.postDataJSON(), version: 1, editable: true, id: filterId }
+    items.push(created)
+    return route.fulfill({ status: 201, json: created })
+  })
+  await page.route('**/api/web/records/Deal/views/preferences', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 1, favorites: [savedId, filterId] })
+    preferences = { version: 2, favorites: [savedId, filterId] }
+    return route.fulfill({ json: preferences })
+  })
+  await page.route('**/api/web/records/User/query', route => route.fulfill({
+    json: { items: [{ id, version: 1, values: { name: 'Robin' } }] },
+  }))
+  await page.route('**/api/web/records/Deal/views/' + filterId + '/share', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 1, recipientId: id })
+    expect(copied).toBe(false)
+    copied = true
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/crm/Deal')
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  const dialog = (name: string) => page.getByRole('dialog', { name, exact: true })
+  const form = dialog('Filter')
+  const manager = form.getByRole('region', { name: 'Smart filters' })
+  await expect(manager).toHaveCSS('width', '320px')
+  await expect(manager.getByText('Shared', { exact: true })).toBeVisible()
+  const value = form.getByRole('combobox', { name: 'Value', exact: true })
+  await value.fill('Draft')
+  await manager.getByRole('button', { name: 'Team', exact: true }).click()
+  await expect(value).toHaveValue('Studio')
+  await expect(form.getByRole('button', { name: 'Delete filter · Team' })).toHaveCount(0)
+  await manager.getByRole('button', { name: 'Current filter' }).click()
+  await expect(value).toHaveValue('Draft')
+  await manager.getByRole('button', { name: 'New smart filter' }).click()
+  await form.getByRole('textbox', { name: 'Filter name' }).fill('My favorite')
+  await value.fill(mine.value)
+  await form.getByRole('button', { name: 'Save filter' }).click()
+  await expect(manager.getByText('Mine', { exact: true })).toBeVisible()
+  await expect(manager.getByRole('button', { name: 'My favorite', exact: true })).toBeVisible()
+  await manager.getByRole('button', { name: 'Add to favorite filters · My favorite' }).click()
+  await expect(manager.getByRole('button', { name: 'Remove from favorite filters · My favorite' })).toBeVisible()
+  await form.getByRole('button', { name: 'Send a copy · My favorite' }).click()
+  const share = dialog('Send a copy')
+  await share.getByRole('combobox', { name: 'Recipient' }).click()
+  await page.getByRole('option', { name: /Robin/ }).click()
+  await share.getByRole('button', { name: 'Send a copy' }).click()
+  await expect(share.getByText('Copy sent')).toBeVisible()
+  await share.getByRole('button', { name: 'Close' }).click()
+  await expect(form.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+  await form.getByRole('button', { name: 'Close', exact: true }).click()
+  const tags = page.getByRole('group', { name: 'Quick filters' })
+  await tags.getByRole('button', { name: 'My favorite', exact: true }).click()
+  await expect.poll(() => filter).toEqual(mine)
+  await tags.getByRole('button', { name: 'Team', exact: true }).click()
+  await expect.poll(() => filter).toEqual({ op: 'and', args: [mine, team.filter] })
+  await expect(tags.getByRole('button', { name: /^Remove ·/ })).toHaveCount(0)
+  await expect(tags.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  await expect(tags.getByRole('button', { name: 'My favorite', pressed: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'My favorite' })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
+
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View filter' }).click()
+  const base = dialog('View filter')
+  const baseFilters = base.getByRole('region', { name: 'Smart filters' })
+  await expect(baseFilters).toHaveCSS('width', '320px')
+  await baseFilters.getByRole('button', { name: 'Team', exact: true }).click()
+  await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
+  const written = page.waitForRequest('**/api/web/workspace/preferences')
+  await base.getByRole('button', { name: 'Apply' }).click()
+  expect((await written).postDataJSON().values['recordViews.Deal']).toEqual({ tabs: { table: { filterId: savedId } } })
+  await tags.getByRole('button', { name: 'My favorite', exact: true }).click()
+  await expect.poll(() => filter).toEqual(team.filter)
+  await expect(tags.getByRole('button', { name: 'My favorite', pressed: true })).toHaveCount(0)
+  await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
+  filter = undefined
+  await page.reload()
+  await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
+  await expect.poll(() => filter).toEqual(team.filter)
+  await tags.getByRole('button', { name: 'View filter' }).click()
+  await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
+  await baseFilters.getByRole('button', { name: 'No filter', exact: true }).click()
+  await base.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => filter).toBeUndefined()
+  await expect(tags.getByRole('button', { name: 'View filter' })).toHaveCount(0)
+})
+
 test('personal lists keep comment and record links alongside their own keyboard actions', async ({ page }) => {
   const notice = 'ec05d73f-44a7-45bc-80e9-dbbc003b2554'
   const favorite = { object: 'Deal', recordId: id, createdAt: '2026-03-16T08:30:00Z' }

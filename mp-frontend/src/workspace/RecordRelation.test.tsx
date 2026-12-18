@@ -60,6 +60,100 @@ function mount(name: string, saved?: { name: string; id: string; canOpen: boolea
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps failed candidate queries scoped and discards the picker filter when returning to inline search', async () => {
+  const owner = { ...field, type: 'relation', relation: 'one', multiple: false, targets: ['Person'],
+    attributes: [{ key: 'ownerId', role: 'id', kind: 'uuid', sortable: false }] }
+  const source = { object: 'Order', id: task }
+  const row = { ...source, version: 5, values: { ownerId: null } }
+  const requests: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('Order/schema')) return Response.json({ ...schema, object: 'Order', fields: { owner } })
+    if (url.endsWith('Person/schema')) return Response.json({ ...schema, object: 'Person', fields: { name: {
+      ...nameField, attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }],
+    } } })
+    if (!url.endsWith('Person/query')) throw new Error(init.method + ' ' + url)
+    const body = JSON.parse(String(init.body))
+    requests.push(body)
+    return body.filter ? Response.json({}, { status: 409 }) :
+      Response.json({ items: [{ id: person, version: 1, values: { name: 'Anna' } }] })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <FieldSet locale="en"><RecordFields object="Order" csrfToken="csrf" snapshot={row} error="error" conflict="conflict">
+      <RecordInput dark={false} csrfToken="csrf" name="owner" field={owner} row={row} mode="saved" />
+    </RecordFields></FieldSet>
+  </QueryClientProvider></I18nProvider>)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const picker = within(await screen.findByRole('dialog'))
+  await picker.findByRole('checkbox', { name: 'Anna' })
+  await user.click(picker.getByRole('button', { name: 'Filters' }))
+  const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  await user.click(editor.getByRole('button', { name: 'Apply' }))
+  await picker.findByText('Could not load matching records.')
+  expect(picker.queryByRole('checkbox')).toBeNull()
+  expect(requests.at(-1)).toEqual({ source, candidateField: 'owner', filter: { field: 'name', op: 'isNull' }, limit: 100 })
+  await user.click(picker.getByRole('button', { name: 'Close' }))
+  await user.click(await screen.findByRole('combobox'))
+  await screen.findByRole('option', { name: 'Anna' })
+  expect(requests.at(-1)).toEqual({ source, candidateField: 'owner', limit: 100 })
+})
+
+it('filters candidates against the current draft and keeps the search, selection and object tabs independent', async () => {
+  const text = (key: string) => ({ ...nameField,
+    attributes: [{ key, role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] })
+  const links = { ...field, relation: 'parents', type: 'parent_many', targets: ['Person', 'Company'],
+    attributes: [...field.attributes, { role: 'type', key: 'linksParentTypes', kind: 'json', sortable: false }] }
+  const cardSchema = { ...schema, object: 'Order', fields: { region: text('region'), links } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('Person/schema')) return Response.json({ ...schema, object: 'Person', fields: { city: text('city') } })
+    if (url.endsWith('Company/query')) return Response.json({ items: [{ id: other, version: 1, values: { name: 'Annex' } }] })
+    if (url.endsWith('Person/query')) return Response.json({ items: JSON.parse(String(init.body)).filter ? [] :
+      [{ id: person, version: 1, values: { name: 'Anna' } }] })
+    throw new Error(init.method + ' ' + url)
+  })
+  const last = (target: string) => {
+    const request = calls.mock.calls.filter(([url]) => url.endsWith(target + '/query')).at(-1)
+    return request && JSON.parse(String(request[1].body))
+  }
+  vi.stubGlobal('fetch', calls)
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const client = new QueryClient()
+  const view = (revision: number) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <FieldSet locale="en"><RecordInput dark={false} csrfToken="csrf" name="links" field={links} cardSchema={cardSchema}
+      row={{ object: 'Order', id: task, values: { links: [] } }} revision={revision} mode="create" onChange={change} /></FieldSet>
+  </QueryClientProvider></I18nProvider>
+  const { rerender } = render(view(2))
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const picker = within(await screen.findByRole('dialog'))
+  expect(picker.getByRole('button', { name: 'Filters' })).toBeDisabled()
+  await user.click(picker.getByRole('tab', { name: 'Person' }))
+  await user.type(picker.getByRole('textbox', { name: 'Search' }), 'Ann')
+  await user.click(await picker.findByRole('checkbox', { name: 'Anna, Person' }))
+  await user.click(picker.getByRole('button', { name: 'Filters' }))
+  const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  await user.click(editor.getAllByRole('button', { name: 'Insert field' })[1])
+  await user.click(await screen.findByRole('option', { name: 'Current card → region' }))
+  await user.click(editor.getByRole('button', { name: 'Apply' }))
+  const filter = { field: 'city', op: 'eq', value: { source: 'region' } }
+  await waitFor(() => expect(last('Person')).toEqual({
+    source: { object: 'Order', id: task, draftRevision: 2 }, candidateField: 'links', filter, search: 'Ann', limit: 100,
+  }))
+  expect(change).not.toHaveBeenCalled()
+  rerender(view(3))
+  await waitFor(() => expect(last('Person')).toMatchObject({ filter, source: { draftRevision: 3 } }))
+  await user.click(picker.getByRole('tab', { name: 'Company' }))
+  await picker.findByRole('checkbox', { name: 'Annex, Company' })
+  expect(last('Company').filter).toBeUndefined()
+  expect(last('Company').search).toBe('Ann')
+  await user.click(picker.getByRole('tab', { name: 'Person' }))
+  await user.click(await picker.findByRole('button', { name: /Remove · city/ }))
+  expect(await picker.findByRole('checkbox', { name: 'Anna, Person' })).toBeChecked()
+  expect(last('Person').filter).toBeUndefined()
+  await user.click(picker.getByRole('button', { name: 'Apply' }))
+  expect(change).toHaveBeenLastCalledWith({ links: [{ id: person, parentType: 'Person' }] })
+})
+
 it('omits task fields limited to a list or board from embedded table columns and the layout menu', async () => {
   const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
   const taskField = (label: string) => ({ ...nameField, settings: { label } })

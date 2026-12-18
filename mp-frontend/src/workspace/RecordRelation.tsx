@@ -10,6 +10,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
 import { RelationObjectSelect } from '../ui/RelationObjects'
+import type { CandidateFilterProps } from '../ui/RelationPicker'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import {
@@ -19,6 +20,7 @@ import {
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { textClasses } from '../ui/typography'
 import { useInputLabels } from './input-labels'
+import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
@@ -42,13 +44,14 @@ const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calen
 
 type Props = RecordInputProps & { control: FieldControl; editable: boolean }
 
-type Search = { text: string; object: string }
+type Search = { text: string; object: string; filter?: object }
 
 export function useRelationSearch() {
   const [query, setQuery] = useState<Search>()
   const [search, setSearch] = useState<Search>()
-  const onSearch = useCallback((text: string, object: string) => {
-    setQuery(previous => previous?.text === text && previous.object === object ? previous : { text, object })
+  const onSearch = useCallback((text: string, object: string, filter?: object) => {
+    setQuery(previous => previous?.text === text && previous.object === object && previous.filter === filter
+      ? previous : { text, object, filter })
   }, [])
   useEffect(() => {
     if (!query?.text) return setSearch(query)
@@ -74,14 +77,40 @@ function useCandidates({ row, revision, csrfToken, name, field, editable, candid
     field.targets?.filter(target => !search.object || search.object === target) ?? []
   const results = useQueries({ queries: targets.map(target => ({
     ...quiet,
-    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields, version],
+    queryKey: ['crm', 'candidates', subject, target, source, name, search?.text, fields, version, search?.filter],
     queryFn: ({ signal }: { signal: AbortSignal }) => queryRecords(target, {
-      source, candidateField: name, fields, search: search?.text.trim() || undefined, limit: 100,
+      source, candidateField: name, fields, filter: search?.filter, search: search?.text.trim() || undefined, limit: 100,
     }, csrfToken, signal),
   })) })
   const items = results.flatMap(result => result.isError ? [] :
     result.data?.items.filter(item => !candidateIds || candidateIds.has(item.id)) ?? [])
   return { onSearch, items, failed: results.some(result => result.isError) }
+}
+
+function CandidateFilter({ object, source, dark, csrfToken, cardSchema, value, editing, edit, change }:
+  CandidateFilterProps & Pick<Props, 'dark' | 'csrfToken' | 'cardSchema'> & { source: string }) {
+  const { i18n, action, problem, t } = useLabels(dark)
+  const subject = useSubject()
+  const target = useQuery(schemaQuery(subject, object, i18n.locale))
+  const loadOwner = cardSchema?.object !== source && source !== object
+  const owner = useQuery({ ...schemaQuery(subject, source, i18n.locale), enabled: loadOwner })
+  const sourceSchema = cardSchema?.object === source ? cardSchema : source === object ? target.data : owner.data
+  const failure = target.isError ? target : loadOwner && owner.isError ? owner : undefined
+  if (failure || !target.data || !sourceSchema) {
+    return <div className="flex items-center gap-2">
+      {failure ? <>
+        <Alert dark={dark} tone="warning" title={problem(failure.error)} />
+        <ButtonControl label={t('reload')} appearance={action} onClick={() => void failure.refetch()} />
+      </> : <ShellLoading>{t('loading')}</ShellLoading>}
+      {value && <ButtonControl label={t('remove')} appearance={action} onClick={() => change()} />}
+      {editing && <ButtonControl label={t('cancel')} appearance={action} onClick={() => edit(false)} />}
+    </div>
+  }
+  const context = { dark, schema: target.data, sourceSchema, value }
+  return <>
+    <FilterTags {...context} active={[]} favorites={[]} edit={() => edit(true)} change={patch => change(patch.filter)} />
+    {editing && <Filter {...context} csrfToken={csrfToken} onClose={() => edit(false)} onApply={change} />}
+  </>
 }
 
 export function RecordRelation(props: Props) {
@@ -192,7 +221,7 @@ export function useReferenceOptions(targets: readonly string[], parent: boolean,
 }
 
 function Relation(props: Props & {
-  onSearch: (text: string, object: string) => void; records: RelationRecord[]; failed: boolean
+  onSearch: (text: string, object: string, filter?: object) => void; records: RelationRecord[]; failed: boolean
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
@@ -225,6 +254,8 @@ function Relation(props: Props & {
   const values = read(row)
   const option = {
     ...control, onSearch, readOnly: !editable || !field.targets?.length,
+    renderFilter: (params: CandidateFilterProps) => <CandidateFilter {...params} object={target ?? params.object}
+      source={props.candidateSource?.object ?? row.object} cardSchema={props.cardSchema} dark={props.dark} csrfToken={props.csrfToken} />,
     // Preserve unprojected saved links after a draft reload. The picker
     // cannot select them a second time as new candidates.
     records: multiple && mode !== 'saved' ? records.filter(record =>

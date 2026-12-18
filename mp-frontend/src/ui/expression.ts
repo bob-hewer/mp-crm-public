@@ -15,6 +15,9 @@ export type ExpressionItem = ExpressionLeaf | {
   key: string
   label: string
   items: readonly ExpressionItem[]
+  // A relation can expose its fields when this branch is first expanded.
+  onOpen?: () => void
+  emptyLabel?: string
 }
 
 export type SubstitutionOption = { item: ExpressionItem; path: string; caption: string }
@@ -31,9 +34,9 @@ export function substitutionOptions(items: readonly ExpressionItem[]) {
       const caption = names.join(' → ')
       if (item.kind === 'group') {
         const children = visit(item.items, names)
-        if (children.length) level.push({ item: { ...item, items: children.map(child => child.item) }, path, caption })
+        if (children.length || item.onOpen || item.emptyLabel) level.push({ item: { ...item, items: children.map(child => child.item) }, path, caption })
       } else if (item.kind === 'field') {
-        const option = { item, path, caption: item.qualifiedLabel ?? caption }
+        const option = { item, path: item.qualifiedLabel ?? path, caption: item.qualifiedLabel ?? caption }
         fields.push(option)
         level.push(option)
       }

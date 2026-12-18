@@ -4467,7 +4467,7 @@ test('quick filters combine saved conditions without changing columns and save o
       items, preferences: { version: 1, favorites }, canCreatePersonal: true, canCreateShared: false,
     } })
     expect(req.method()).toBe('POST')
-    expect(req.postDataJSON()).toEqual({ name: 'Paired', scope: 'personal', filter: { op: 'and', args: [second, first] } })
+    expect(req.postDataJSON()).toEqual({ name: 'Paired', scope: 'personal', smartFilter: true, filter: { op: 'and', args: [second, first] } })
     const created = { ...req.postDataJSON(), version: 1, editable: true, id: '95e42062-6aa6-4f4b-88be-bb32837def95' }
     items.push(created)
     return route.fulfill({ json: created, status: 201 })
@@ -4491,7 +4491,7 @@ test('quick filters combine saved conditions without changing columns and save o
   await bar.getByRole('button', { name: 'Unstarted' }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [first, second] })
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
-  await bar.getByRole('button', { name: 'Remove · Priority' }).click()
+  await bar.getByRole('button', { name: 'Priority', pressed: true }).click()
   await expect.poll(() => filter).toEqual(second)
   await bar.getByRole('button', { name: 'Priority' }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [second, first] })
@@ -4502,7 +4502,13 @@ test('quick filters combine saved conditions without changing columns and save o
   await modal.getByRole('textbox').fill('Paired')
   await modal.getByRole('switch', { name: 'Save only the filter' }).click()
   await modal.getByRole('button', { name: 'Save view' }).click()
-  await expect(page.getByRole('tab', { name: 'Paired' })).toHaveAttribute('aria-selected', 'true')
+  await expect(modal).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Paired' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  const sidebar = modal.getByRole('region', { name: 'Smart filters' })
+  await sidebar.getByRole('textbox', { name: 'Search' }).fill('pair')
+  await sidebar.getByRole('button', { name: 'Paired', exact: true }).click()
+  await expect(modal.getByRole('textbox', { name: 'Filter name' })).toHaveValue('Paired')
 })
 
 test('a shared filter delegate saves only a filter and cannot edit a shared view', async ({ page, iam }) => {
@@ -4521,7 +4527,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
       items, preferences: { version: 1, favorites: [], defaultId: view.id }, canCreatePersonal: true, canCreateShared: false,
     } })
     expect(req.method()).toBe('POST')
-    expect(req.postDataJSON()).toEqual({ name: 'Team filter', scope: 'shared', filter })
+    expect(req.postDataJSON()).toEqual({ name: 'Team filter', scope: 'shared', smartFilter: true, filter })
     const saved = { ...req.postDataJSON(), version: 1, editable: true, id: '95e42062-6aa6-4f4b-88be-bb32837def94' }
     items.push(saved)
     return route.fulfill({ json: saved, status: 201 })
@@ -4542,13 +4548,14 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   await expect(toggle).toBeChecked()
   await expect(toggle).toBeDisabled()
   await modal.getByRole('button', { name: 'Save view' }).click()
-  await expect(page.getByRole('tab', { name: 'Team filter' })).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('tab', { name: 'Team filter' }).hover()
-  await options.click()
-  for (const name of ['Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toBeVisible()
-  await page.getByRole('menuitem', { name: 'Update view' }).click()
-  await expect(toggle).toBeChecked()
-  await expect(toggle).toBeDisabled()
+  await expect(modal).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: view.name })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  const sidebar = modal.getByRole('region', { name: 'Smart filters' })
+  await expect(sidebar.getByRole('button', { name: 'Team view', exact: true })).toHaveCount(0)
+  await sidebar.getByRole('button', { name: 'Team filter', exact: true }).click()
+  await expect(modal.getByRole('textbox', { name: 'Filter name' })).toBeEnabled()
+  await expect(modal.getByRole('button', { name: 'Delete filter · Team filter' })).toBeVisible()
 })
 
 for (const mode of ['light', 'dark']) test('main block toggles fields with neutral eyes in ' + mode + ' mode', async ({ page, iam }) => {
@@ -5458,6 +5465,12 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, fields: { owner, due, ...fields },
   } }))
+  await page.route('**/api/web/records/User/schema', route => route.fulfill({ json: {
+    ...schema, object: 'User', titleField: 'name', fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/records/User/query', route => route.fulfill({ json: {
+    items: [{ id, version: 1, values: { name: 'Robin' } }],
+  } }))
   const linked = { field: 'name', op: 'eq', value: { field: 'owner.login' } }
   const favorite = '95e42062-6aa6-4f4b-88be-bb32837def93'
   await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
@@ -5479,14 +5492,30 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'Filter', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
-  await modal.getByRole('button', { name: 'Insert field or dynamic value' }).click()
+  const value = modal.getByRole('group', { name: 'Value', exact: true })
+  const fx = value.getByRole('button', { name: 'Expression mode' })
+  await expect(value.getByRole('button')).toHaveCount(2)
+  await value.getByRole('button', { name: 'Insert field or dynamic value' }).click()
+  await page.getByRole('option', { name: 'Robin' }).click()
+  await expect(value.getByRole('combobox')).toHaveValue('Robin')
+  await fx.click()
+  await expect(value.locator('textarea.inputarea')).toBeFocused()
+  await value.getByRole('button', { name: 'Insert field or function' }).click()
   await page.getByRole('menuitem', { name: 'Current user' }).click()
+  await expect(value.locator('[data-token-start]')).toHaveText('Current user')
+  await fx.click()
+  await expect(value.getByRole('combobox')).toHaveValue('Robin')
+  await fx.click()
+  await expect(value.locator('textarea.inputarea')).toHaveValue('{$context.actor}')
+  await fx.click()
+  await value.getByRole('button', { name: 'Insert field or dynamic value' }).click()
+  await page.getByRole('option', { name: 'Current user' }).click()
   await expect(modal.getByRole('combobox', { name: 'Value' })).toHaveValue('Current user')
-  await modal.getByRole('button', { name: 'Add condition' }).click()
+  await modal.getByRole('button', { name: 'Condition', exact: true }).click()
   await modal.getByRole('combobox', { name: 'Field', exact: true }).last().click()
   await page.getByRole('option', { name: 'Due', exact: true }).click()
   await modal.getByRole('button', { name: 'Insert field or dynamic value' }).last().click()
-  await page.getByRole('menuitem', { name: 'Current year · UTC' }).click()
+  await page.getByRole('option', { name: 'Current year · UTC' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   const mine = { op: 'and', args: [
     { field: 'owner', op: 'has', value: { context: 'actor' } },
@@ -5495,6 +5524,132 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   await expect.poll(() => filter).toEqual(mine)
   await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Owner login' }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [mine, linked] })
+})
+
+test('Russian filter labels distinguish dates from numbers and keep compact group controls', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  function column(key: string, kind: string, label: string, operators: string[]) {
+    return { ...fields.name, type: kind === 'text' ? 'short_text' : kind, settings: { label },
+      attributes: [{ key, kind, role: 'value', sortable: true, operators }] }
+  }
+  const ordered = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'oneOf', 'notOneOf', 'isNull']
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: {
+      name: column('name', 'text', 'Название', [...ordered, 'contains', 'startsWith', 'endsWith']),
+      due: column('due', 'date', 'Срок', ordered),
+      qty: column('qty', 'integer', 'Количество', ordered),
+    },
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Фильтр', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Фильтр' })
+  const choose = async (label: string, value: string) => {
+    await modal.getByRole('combobox', { name: label, exact: true }).last().click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await choose('Условие', 'Не заканчивается на')
+  await modal.getByRole('button', { name: 'Условие', exact: true }).click()
+  await choose('Поле', 'Срок')
+  await choose('Условие', 'Раньше или равно')
+  await modal.getByRole('button', { name: 'Группа', exact: true }).click()
+  await choose('Поле', 'Количество')
+  await choose('Условие', 'Больше или равно')
+  await expect(modal.getByRole('group', { name: 'И', exact: true }).getByRole('group', { name: 'ИЛИ', exact: true })).toBeVisible()
+  await expect(modal.getByRole('combobox', { name: 'Условие', exact: true })).toHaveText([
+    'Не заканчивается на', 'Раньше или равно', 'Больше или равно',
+  ])
+})
+
+test('filter scopes linked collections and keeps nested AND and OR with negative operators', async ({ page }) => {
+  const title = { ...fields.name, attributes: [{ ...fields.name.attributes[0],
+    operators: ['eq', 'ne', 'contains', 'startsWith', 'endsWith', 'oneOf', 'notOneOf', 'isNull'] }] }
+  const quantity = { ...fields.name, type: 'integer', settings: { label: 'Quantity' },
+    attributes: [{ key: 'qty', kind: 'integer', role: 'value', sortable: true, operators: ['eq', 'gte', 'oneOf', 'isNull'] }] }
+  const lines = { ...fields.name, type: 'relation_many', relation: 'many', multiple: true, targets: ['Line'],
+    settings: { label: 'Lines' }, attributes: [{ key: 'linesIds', kind: 'json', role: 'id', sortable: false, operators: ['has', 'isNull'] }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { name: title, qty: quantity, lines },
+  } }))
+  const artist = { ...lines, type: 'relation', relation: 'one', multiple: false, targets: ['Artist'],
+    settings: { label: 'Artist' }, attributes: [{ key: 'artistId', role: 'id', kind: 'uuid', sortable: false, operators: ['has', 'isNull'] }] }
+  await page.route('**/api/web/records/Line/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Line', fields: { name: title, qty: quantity, artist },
+  } }))
+  await page.route('**/api/web/records/Artist/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Artist', fields: { name: title, qty: { ...quantity, settings: { label: 'Plays' } }, artist },
+  } }))
+  let filter: unknown
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      filter = query.filter
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 9, selection: ++selection,
+        page: { items: [], order: [], total: 0, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Filter' })
+  async function choose(label: string, value: string) {
+    await modal.getByRole('combobox', { name: label, exact: true }).last().click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  const firstGroup = modal.getByRole('group', { name: 'AND', exact: true })
+  await expect(firstGroup.getByRole('combobox', { name: 'Field', exact: true })).toHaveCount(1)
+  await expect(firstGroup.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
+  await expect(modal.getByRole('combobox', { name: 'Add related fields' })).toHaveCount(0)
+  const widths = await firstGroup.locator('[data-field-type]').evaluateAll(fields =>
+    fields.map(field => field.getBoundingClientRect().width))
+  expect(widths.slice(-3)).toEqual([320, 160, 320])
+  await choose('Match', 'OR')
+  await expect(modal.getByRole('group', { name: 'OR' })).toBeVisible()
+  const root = modal.getByRole('group', { name: 'OR', exact: true })
+  await expect(modal.getByRole('button', { name: 'Group', exact: true })).toHaveCount(1)
+  await root.getByRole('button', { name: 'Group', exact: true }).click()
+  await expect(root.getByRole('group', { name: 'AND', exact: true })).toBeVisible()
+  await expect(modal.getByRole('combobox', { name: 'Between groups' })).toHaveCount(0)
+  await firstGroup.getByRole('button', { name: 'Remove group' }).click()
+  await expect(root.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
+  await choose('Match', 'AND')
+  await choose('Condition', 'Does not end with')
+  await modal.getByRole('combobox', { name: 'Value' }).fill('.tmp')
+  await modal.getByRole('button', { name: 'Group', exact: true }).click()
+  await choose('Field', 'Quantity')
+  await choose('Condition', 'One of')
+  await modal.getByRole('button', { name: 'Insert field', exact: true }).last().click()
+  const branch = (name: string) => page.getByRole('menuitem', { name, exact: true })
+  await page.getByRole('option', { name: 'Lines' }).hover()
+  await expect(branch('Quantity')).toBeVisible()
+  await expect(branch('Subject')).toHaveCount(0)
+  await branch('Artist').hover()
+  await expect(branch('Plays')).toBeVisible()
+  await expect(branch('Subject')).toHaveCount(0)
+  await expect(branch('Artist')).toHaveCount(1)
+  await branch('Plays').click()
+  await expect(modal.getByRole('combobox', { name: 'Value' }).nth(1)).toHaveValue('Lines.Artist.Plays')
+  await modal.getByRole('button', { name: 'Condition', exact: true }).last().click()
+  await modal.getByRole('combobox', { name: 'Field', exact: true }).last().click()
+  await page.getByRole('option', { name: 'Related fields' }).hover()
+  await branch('Lines').hover()
+  await branch('Subject').click()
+  await choose('Condition', 'Does not contain')
+  await modal.getByRole('combobox', { name: 'Value' }).last().fill('Draft')
+  await expect(modal.getByRole('button', { name: 'Negate' })).toHaveCount(0)
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  const expected = { op: 'and', args: [
+    { op: 'not', args: [{ field: 'name', op: 'endsWith', value: '.tmp' }] },
+    { op: 'or', args: [{ field: 'qty', op: 'oneOf', value: { field: 'lines.artist.qty' } },
+      { field: 'lines.name', op: 'notContains', value: 'Draft' }] },
+  ] }
+  await expect.poll(() => filter).toEqual(expected)
+  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await expect(modal.getByRole('combobox', { name: 'Value' }).nth(1)).toHaveValue('Lines.Artist.Plays')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await modal.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => filter).toEqual(expected)
 })
 
 test('filter switches between the literal, a compatible field and two independent expressions', async ({ page }) => {
@@ -5530,11 +5685,10 @@ test('filter switches between the literal, a compatible field and two independen
   const lhs = operands.first()
   const rhs = operands.last()
   const field = rhs.getByRole('combobox', { name: 'Value' })
-  const literal = rhs.getByRole('textbox', { name: 'Value' })
-  await literal.fill('7')
+  await field.fill('7')
   await rhs.getByRole('button', { name: 'Insert field' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Subject' })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'threshold' }).click()
+  await expect(page.getByRole('option', { name: 'Subject' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'threshold' }).click()
   await expect(field).toHaveValue('threshold')
   expect(catalogs).toBe(0)
   const fx = rhs.getByRole('button', { name: 'Expression mode' })
@@ -5543,6 +5697,7 @@ test('filter switches between the literal, a compatible field and two independen
   const insert = rhs.getByRole('button', { name: 'Insert field or function' })
   await insert.click()
   await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await expect(page.getByRole('menuitem', { name: 'Subject', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'ABS' }).click()
@@ -5552,7 +5707,7 @@ test('filter switches between the literal, a compatible field and two independen
   await fx.click()
   await expect(field).toHaveValue('threshold')
   await rhs.getByRole('button', { name: 'Clear · Value' }).click()
-  await expect(literal).toHaveValue('7')
+  await expect(field).toHaveValue('7')
   await fx.click()
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
   await lhs.getByRole('button', { name: 'Expression mode' }).click()
@@ -6482,6 +6637,9 @@ async function memberCandidates(page: Page) {
     }
     return route.fulfill({ json: { id: source, revision, values } })
   })
+  await page.route('**/api/web/records/Company/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Company', fields: { name: fields.name },
+  } }))
   await page.route('**/api/web/records/Company/query', route => {
     expect(route.request().postDataJSON()).toMatchObject({
       source: { object: 'Person', id: source, draftRevision: revision }, candidateField: 'company',
@@ -6546,6 +6704,13 @@ test('editing a reopened related node replaces a required link and preserves uns
   await expect(modal.getByRole('link')).toHaveCount(0)
   await modal.getByRole('button', { name: 'Search' }).click()
   const picker = page.getByRole('dialog', { name: 'Company' })
+  await picker.getByRole('button', { name: 'Filters' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('button', { name: 'Insert field' }).last().click()
+  await page.getByRole('option', { name: 'Current card → Subject' }).click()
+  const query = page.waitForRequest(request => request.url().endsWith('/records/Company/query') && !!request.postDataJSON().filter)
+  await filter.getByRole('button', { name: 'Apply' }).click()
+  expect((await query).postDataJSON().filter).toEqual({ field: 'name', op: 'eq', value: { source: 'name' } })
   await picker.getByRole('checkbox', { name: 'Big Company' }).click()
   expect(values).toEqual(original)
   await picker.getByRole('button', { name: 'Apply' }).click()

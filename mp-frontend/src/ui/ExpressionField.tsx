@@ -2,7 +2,7 @@ import { IconMathFunction } from '@tabler/icons-react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { ToggleControl, clearAction } from './ActionControls'
-import { SubstitutionCombobox } from './SubstitutionCombobox'
+import { SubstitutionCombobox, type SubstitutionInput } from './SubstitutionCombobox'
 import { ControlGroup } from './ControlGroup'
 import { ExpressionMenu } from './ExpressionMenu'
 import { applyExpressionEdit, useExpressionView } from './ExpressionView'
@@ -25,6 +25,7 @@ type Props = {
     fx: boolean
     onFxChange: (active: boolean) => void
     allowFx?: boolean
+    input?: SubstitutionInput
     literal?: (control: FieldControl, inputId: string) => ReactElement
   }
 }
@@ -111,7 +112,7 @@ function ExpressionControl({
         onPick={item => { focusAfterSwitch.current = true; onValueChange('{' + item.key + '}') }} />,
     )
     return (
-      <SubstitutionCombobox inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
+      <SubstitutionCombobox input={filter.input} inputId={inputId} inputRef={combo} label={label} appearance={appearance} disabled={disabled}
         fields={fields} value={value} onValueChange={onValueChange} insertLabel={insertLabel}
         clearLabel={clearLabel} emptyLabel={filter.emptyLabel} renderGroup={group} />
     )

@@ -79,10 +79,11 @@ function SelectPositioner({ children }: { children: ReactNode }) {
 
 export function SelectControl({
   appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
-  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, endContent, ...root
+  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, endContent, onOpenChange, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
   onValueChange?: Select.Root.Props<string>['onValueChange']
+  onOpenChange?: Select.Root.Props<string>['onOpenChange']
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
   showValueHint?: boolean
@@ -125,7 +126,8 @@ export function SelectControl({
         if (details.reason === 'outside-press' && details.event.target instanceof Node &&
           arrowButton.current?.contains(details.event.target)) return details.cancel()
         setOpen(next)
-      } : undefined}>
+        onOpenChange?.(next, details)
+      } : onOpenChange}>
       <ChoiceActions {...{ appearance, width, disabled }} action={action &&
         <ButtonControl {...action} ref={arrowButton} tabIndex={-1} aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen(!open)} />}>
         {action ? <div style={style} className={`${className} w-full min-w-0`} data-disabled={disabled ? '' : undefined}>

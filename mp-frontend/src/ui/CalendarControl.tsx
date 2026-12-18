@@ -131,6 +131,35 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
+export function CalendarAction({ kind, locale, t, value, label, appearance, disabled, onValueChange, input, trigger }:
+  Pick<PickerProps, 'kind' | 'locale' | 't' | 'value'> & {
+    label: string; appearance: ControlAppearance; disabled?: boolean; onValueChange: (text: string) => void
+    input: React.RefObject<HTMLInputElement | null>; trigger?: React.RefObject<HTMLButtonElement | null>
+  }) {
+  const portal = useContext(ControlPortalContext)
+  const [open, setOpen] = useState(false)
+  const pick = t(kind === 'time' ? 'calendarPickTime' : 'calendarPick')
+  return (
+    <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
+      <Popover.Trigger disabled={disabled} render={
+        <ButtonControl ref={trigger} label={pick} iconOnly leading={kind === 'time' ? <IconClock /> : <IconCalendar />}
+          className="field-idle:opacity-0" appearance={{ ...appearance, variant: 'ghost', tone: 'content',
+            size: smallerSize(appearance.size), border: { line: appearance.border.line } }} />
+      } />
+      <Popover.Portal container={portal}>
+        <Popover.Positioner align="end" sideOffset={4} className="z-20">
+          <Popover.Popup aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
+            <FieldSet usage="admin">
+              <Picker kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
+                apply={text => { onValueChange(text); setOpen(false) }} />
+            </FieldSet>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
 export function CalendarControl({ displayText, kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
   kind: TemporalKind
   locale: 'ru' | 'en'
@@ -145,9 +174,7 @@ export function CalendarControl({ displayText, kind, locale, t, value, onValueCh
   displayText?: string
   durationPrecision?: 'minutes' | 'seconds'
 }) {
-  const portal = useContext(ControlPortalContext)
   const trigger = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
   const calendar = calendarFormats[locale]
   const masks = calendar.masks
   const hasDate = kind !== 'duration' && kind !== 'time'
@@ -163,26 +190,7 @@ export function CalendarControl({ displayText, kind, locale, t, value, onValueCh
     if (mask && mask.value !== display) mask.value = display
   }, [display, maskRef])
   const card = useCardField()
-  const pick = t(kind === 'time' ? 'calendarPickTime' : 'calendarPick')
-  const picker = kind !== 'duration' && (
-    <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
-      <Popover.Trigger disabled={disabled} render={
-        <ButtonControl ref={trigger} label={pick} iconOnly leading={kind === 'time' ? <IconClock /> : <IconCalendar />}
-          className="field-idle:opacity-0" appearance={{ ...appearance, variant: 'ghost', tone: 'content',
-            size: smallerSize(appearance.size), border: { line: appearance.border.line } }} />
-      } />
-      <Popover.Portal container={portal}>
-        <Popover.Positioner align="end" sideOffset={4} className="z-20">
-          <Popover.Popup aria-label={label} finalFocus={ref} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
-            <FieldSet usage="admin">
-              <Picker kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
-                apply={text => { onValueChange(text); setOpen(false) }} />
-            </FieldSet>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  )
+  const picker = kind !== 'duration' && <CalendarAction {...{ kind, locale, t, value, onValueChange, label, appearance, disabled, trigger }} input={ref} />
   const entry = (
     <div className="relative min-w-0 w-full">
       <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}

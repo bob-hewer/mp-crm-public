@@ -75,12 +75,13 @@ function test(kind: string, op: string, input: unknown, values: unknown[]) {
   if (op === 'isNull') return input === null
   if (input === null) return op === 'ne' || op === 'notOneOf'
   if (!literal(kind, input)) return
-  if (op === 'contains' || op === 'startsWith') {
+  if (op === 'contains' || op === 'startsWith' || op === 'endsWith') {
     // Beyond these alphabets a browser's case mapping may differ from
     // pg_c_utf8. An unsupported comparison must stay unknown under NOT.
     const a = String(input)
     const b = String(values[0])
     if (/[^\u0000-\u007fА-Яа-яЁё]/u.test(a + b)) return
+    if (op === 'endsWith') return a.toLowerCase().endsWith(b.toLowerCase())
     return op === 'contains' ? a.toLowerCase().includes(b.toLowerCase()) : a.toLowerCase().startsWith(b.toLowerCase())
   }
   if (op === 'oneOf' || op === 'notOneOf') {
@@ -118,7 +119,7 @@ function compile(expr: unknown, attributes: Map<string, Attribute>, fields: Set<
   if (!('field' in expr) || typeof expr.field !== 'string') return
   const key = expr.field
   const attr = attributes.get(key)
-  if (!attr?.operators?.includes(op) || !['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'oneOf', 'notOneOf', 'isNull', 'contains', 'startsWith'].includes(op)) return
+  if (!attr?.operators?.includes(op) || !['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'oneOf', 'notOneOf', 'isNull', 'contains', 'startsWith', 'endsWith'].includes(op)) return
   const value = 'value' in expr && expr.value
   const values = op === 'oneOf' || op === 'notOneOf' ? value : [value]
   if (op === 'isNull' ? size !== 2 : size !== 3 || !('value' in expr) || !Array.isArray(values) || !values.length ||

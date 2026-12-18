@@ -458,7 +458,7 @@ function RelationEditor(props: Single | Multiple) {
       <FieldSet usage="admin" layout="tile">
       {dialog === 'picker'
         ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
-            onSearch={searchRecords}
+            onSearch={searchRecords} renderFilter={props.renderFilter}
             multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
             renderCreate={allowCreate ? renderCreate : undefined} onApply={accept} />
         : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}

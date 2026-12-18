@@ -30,6 +30,8 @@ const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional
 const columnLayout = column.extend({ field: displayPath, pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
 const tab = z.strictObject({
   mode: kind.optional(),
+  filterId: z.guid().nullable().optional(),
+  filterFavorites: z.array(z.guid()).max(200).optional(),
   columns: column.array().max(1000).optional(),
   visibleFields: displayPath.array().min(1).max(1000).optional(),
   sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
@@ -199,7 +201,7 @@ export function tableMeasures(schema: Schema, columns: string[], totals: ViewSet
 // Shared documents can be read by every workspace user. Recheck even a
 // restored preference against the current catalog before publishing it.
 export function shareableSettings(schema: Schema, views: ColorView[], options: ViewSettings) {
-  if (!boardSelection(schema, {}, options.boardPipeline)) return false
+  if (options.filterFavorites || !boardSelection(schema, {}, options.boardPipeline)) return false
   if (options.summary && !validSummary(schema, options.summary)) return false
   const total = options.boardTotal
   if (total && (!Object.hasOwn(schema.fields, total.field) || !columnTotal(schema.fields[total.field])?.operations.includes(total.op))) return false
@@ -207,6 +209,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   if (totals.length > maxTableMeasures || tableMeasures(schema, totals, options.totals).length !== totals.length) return false
   if (options.calendar && !configuredSource(schema, options.calendar)) return false
   const shared = views.filter(view => view.scope === 'shared')
+  if (options.filterId && !shared.some(view => view.id === options.filterId && view.filter)) return false
   if ([options.boardColors, options.tableColors].some(rule => colorPlan(schema, shared, rule).invalid)) return false
   const display = listFields(schema)
   // Restored selections can still refer to authorized component names.
