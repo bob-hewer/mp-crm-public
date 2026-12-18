@@ -2,6 +2,7 @@ FROM node:26.14.0-bookworm-slim AS development
 
 WORKDIR /workspace
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/*.patch patches/
 COPY --from=gantt package.json /mp-packages/fullcalendar-gantt/
 COPY --from=gantt patches/*.patch /mp-packages/fullcalendar-gantt/patches/
 RUN --mount=type=cache,target=/root/.npm \

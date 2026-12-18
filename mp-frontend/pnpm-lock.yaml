@@ -181,8 +181,12 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  monaco-editor@0.58.0>dompurify: 3.5.1
+
 patchedDependencies:
   '@fullcalendar/react-scheduler@7.1.5': 706e3a43b5cd50b3270698edfb9fea4687d09fa48d946cb6bf5401c85a900ed2
+  monaco-editor@0.58.0: 1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d
 
 importers:
 
@@ -229,7 +233,7 @@ importers:
         version: 6.12.0(react@19.3.1)
       '@monaco-editor/react':
         specifier: 4.7.0
-        version: 4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 4.7.0(monaco-editor@0.58.0(patch_hash=1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mp-crm/fullcalendar-gantt':
         specifier: file:../mp-packages/fullcalendar-gantt
         version: link:../mp-packages/fullcalendar-gantt
@@ -292,7 +296,7 @@ importers:
         version: 4.4.0
       monaco-editor:
         specifier: 0.58.0
-        version: 0.58.0
+        version: 0.58.0(patch_hash=1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d)
       motion:
         specifier: 15.0.2
         version: 15.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2108,8 +2112,8 @@ packages:
   dom-accessibility-api@0.6.3:
     resolution: {integrity: sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w==}
 
-  dompurify@3.4.17:
-    resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   enhanced-resolve@5.27.2:
     resolution: {integrity: sha512-Cpp3nuaI7ZdgEsvVP6zzk08uxrfGTSUnDwijv6PZfe8qHjcUYv5X9bJF71WTt5HwOeaeVandf9zACK4jcWroNw==}
@@ -3258,10 +3262,10 @@ snapshots:
     dependencies:
       state-local: 1.0.7
 
-  '@monaco-editor/react@4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@monaco-editor/react@4.7.0(monaco-editor@0.58.0(patch_hash=1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@monaco-editor/loader': 1.7.0
-      monaco-editor: 0.58.0
+      monaco-editor: 0.58.0(patch_hash=1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -4172,7 +4176,7 @@ snapshots:
 
   dom-accessibility-api@0.6.3: {}
 
-  dompurify@3.4.17:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -4371,10 +4375,10 @@ snapshots:
 
   min-indent@1.0.1: {}
 
-  monaco-editor@0.58.0:
+  monaco-editor@0.58.0(patch_hash=1472d174397ac5ae8642623a364015a69b136de82134fa0782611e63ded7035d):
     dependencies:
       '@vscode/diff': 0.0.2-145
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       marked: 14.0.0
 
   moo@0.5.3: {}

@@ -1,7 +1,10 @@
 packages:
   - ../mp-packages/fullcalendar-gantt
+overrides:
+  'monaco-editor@0.58.0>dompurify': 3.5.1
 patchedDependencies:
   '@fullcalendar/react-scheduler@7.1.5': ../mp-packages/fullcalendar-gantt/patches/react-scheduler-7.1.5.patch
+  monaco-editor@0.58.0: patches/monaco-editor@0.58.0.patch
 saveExact: true
 strictPeerDependencies: true
 engineStrict: true

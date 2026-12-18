@@ -37,6 +37,7 @@ FROM node:26.14.0-bookworm-slim AS web-build
 
 WORKDIR /workspace/mp-frontend
 COPY mp-frontend/package.json mp-frontend/pnpm-lock.yaml mp-frontend/pnpm-workspace.yaml ./
+COPY mp-frontend/patches/*.patch patches/
 COPY mp-packages/fullcalendar-gantt/package.json ../mp-packages/fullcalendar-gantt/
 COPY mp-packages/fullcalendar-gantt/patches/*.patch ../mp-packages/fullcalendar-gantt/patches/
 RUN --mount=type=cache,target=/root/.npm \

@@ -35,6 +35,8 @@
 !mp-frontend/package.json
 !mp-frontend/pnpm-lock.yaml
 !mp-frontend/pnpm-workspace.yaml
+!mp-frontend/patches/
+!mp-frontend/patches/*.patch
 !mp-frontend/index.html
 !mp-frontend/tsconfig.json
 !mp-frontend/vite.config.ts
