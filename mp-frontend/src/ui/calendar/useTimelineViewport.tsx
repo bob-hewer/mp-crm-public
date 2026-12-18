@@ -4,7 +4,7 @@ import { addDays, addHours, addMonths, addWeeks, addYears, setHours, startOfYear
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { paintGrid } from './timeline-grid'
 import { bindTimelineGestures } from './timeline-gestures'
-import { presetFor, shiftViewport, timelineScale } from './timeline-scale'
+import { presetFor, shiftViewport, timelineOverscan, timelineScale } from './timeline-scale'
 
 // On a year scale a single pixel covers several days. Keep scroll updates local
 // to the title so Scheduler does not rebuild every slot and event on each tick.
@@ -47,16 +47,27 @@ function YearRange({ center, count }: { center: ReturnType<typeof createCenter>;
   })
 }
 
-function slotLabel(info: SlotHeaderInfo) {
-  if (info.isTime) {
-    const hour = info.textParts.find(part => part.type === 'hour')?.value
-    return (
-      <>
-        <span className="hidden @min-[46px]/slot:inline">{info.text}</span>
+// Dates and hit targets belong to Scheduler. The same 24 clock captions
+// recur across days, so a cold scroll can reuse their responsive markup.
+function hourLabels() {
+  const labels = new Map<string, ReactNode>()
+  return ({ text, textParts }: SlotHeaderInfo) => {
+    const cached = labels.get(text)
+    if (cached) return cached
+    const hour = textParts.find(part => part.type === 'hour')?.value
+    if (!hour) return text
+    const label = text.startsWith(hour)
+      ? <>{hour}<span className="hidden @min-[46px]/slot:inline">{text.slice(hour.length)}</span></>
+      : <>
+        <span className="hidden @min-[46px]/slot:inline">{text}</span>
         <span className="@min-[46px]/slot:hidden">{hour}</span>
       </>
-    )
+    labels.set(text, label)
+    return label
   }
+}
+
+function slotLabel(info: SlotHeaderInfo) {
   if (info.level) return info.text
   if (info.view.type.endsWith('Month')) return (
     <>
@@ -211,12 +222,6 @@ export function TimelineMotion({ motion = idleMotion, children }: {
   children: ReactNode
 }) {
   return <TimelineScale value={motion}>{children}</TimelineScale>
-}
-
-function buffer(scale: ReturnType<typeof timelineScale>, linked: boolean) {
-  // A linked day preset needs enough room for both panes to cross the
-  // hour/day boundary without two synchronous refills during the gesture.
-  return scale.step === 'Hour' ? Math.max(linked ? 18 : 0, Math.ceil(scale.count * 0.29)) : Math.max(10, Math.ceil(scale.count * 0.85))
 }
 
 // At the start of a gesture the window can be asymmetric after scrolling.
@@ -459,7 +464,7 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
     center: center.read(),
     visibleSlots: scale.count,
     snap: scale.snap,
-    overscan: buffer(scale, !!link),
+    overscan: timelineOverscan(scale, !!link),
     hideHeader,
     onColumnsResize: resizeColumns,
     onScroll(date, rebase) {
@@ -474,10 +479,12 @@ export function useTimelineViewport(calendar: RefObject<CalendarRef | null>, tod
   }), [target, scale, center, commit, link, locale, resizeColumns, hideHeader, navigation])
 
   const visibleYears = scale.step === 'Year' ? scale.count : 0
-  const slotHeaderContent = useCallback((info: SlotHeaderInfo) =>
-    info.level && info.view.type.endsWith('Year')
-      ? <YearRange center={center} count={visibleYears} />
-      : slotLabel(info), [center, visibleYears])
+  const clockLabel = useMemo(hourLabels, [locale])
+  const slotHeaderContent = useCallback((info: SlotHeaderInfo) => {
+    if (info.isTime) return clockLabel(info)
+    if (info.level && info.view.type.endsWith('Year')) return <YearRange center={center} count={visibleYears} />
+    return slotLabel(info)
+  }, [center, visibleYears, clockLabel])
 
   if (!family) return
   const mode = family + scale.step
