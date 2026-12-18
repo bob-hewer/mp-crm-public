@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Create a linked record from a single relation, tags, a list or a [related table](docs/architecture/RECORD_CARDS.md). The dialog uses the target's creation layout, shows its starting stage and fills in the source record on the paired field.
 - Choose a single-select field to group a CRM list or [Kanban](docs/architecture/RECORD_VIEWS.md#kanban). Name the board and choose an existing field or open the standard field editor to create one. Cancelling leaves the object unchanged. The tab menu now offers **Visible fields** on both regular boards and pipelines.
 - Choose **Schedule** in [Visible fields](docs/architecture/RECORD_VIEWS.md#displaying-schedules) to display a record’s dates together. Cards keep their schedule in the header. Filters, formulas and aggregates still use the individual fields.
 - Configure [task board columns](docs/architecture/GO_TASKS.md#list-boards-and-backlog) with completion and cancellation outcomes. Each list has a board and a backlog for unassigned tasks. Built-in filters offer personal groupings by weekday or assignee.

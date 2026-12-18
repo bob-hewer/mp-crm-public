@@ -292,6 +292,13 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			}
 			labelsOnly = true
 			canWrite = false
+		} else if t.actor.KeyID == "" {
+			// A readable label alone must never expose the opposite endpoint.
+			binding, _ := t.cat.RelationBinding(object, key)
+			if binding.InverseField != "" && t.visiblePairedEndpoint(object, key) &&
+				t.visiblePairedEndpoint(binding.TargetObject, binding.InverseField) {
+				out.InverseField = binding.InverseField
+			}
 		}
 	}
 	// Never send raw object definitions, candidate policies, validation
@@ -432,6 +439,12 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		out.Attributes = append(out.Attributes, info)
 	}
 	return out, nil
+}
+
+func (t *recordTx) visiblePairedEndpoint(object, field string) bool {
+	return t.relationIdentityVisible(object, field, metadata.AnyScope) &&
+		t.cat.FieldSetting(object, field, "/key").Visible &&
+		t.cat.FieldSetting(object, field, "/relation/inverseOf").Visible
 }
 
 // Use the comparison type checker also used by SQL. The value to the right

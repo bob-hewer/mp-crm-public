@@ -4353,6 +4353,7 @@ test('a to-many table respects the field restriction on creation independently o
 })
 
 test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
+  await memberCardRoutes(page)
   await page.setViewportSize(twoColumnViewport)
   iam.preferences = { mode: 'dark' }
   let color = '#16a34a'
@@ -4540,10 +4541,126 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
 })
 
+async function memberCardRoutes(page: Page, defaults = {}, object = 'Person') {
+  const source = crypto.randomUUID()
+  await page.route('**/api/web/records/' + object + '/layouts/*', route => route.fulfill({ status: 404 }))
+  let revision = 1
+  let values = {}
+  await page.route('**/api/web/records/' + object + '/drafts**', route => {
+    const req = route.request()
+    if (req.method() === 'DELETE') return route.fulfill({ status: 204 })
+    if (req.method() === 'POST') { revision = 1; values = {} }
+    if (req.method() === 'PATCH') {
+      expect(req.postDataJSON().revision).toBe(revision)
+      revision++
+      Object.assign(values, req.postDataJSON().values)
+    }
+    return route.fulfill({ json: { id: source, revision, values, preview: [{ id: source, object, values: defaults }] } })
+  })
+  return () => values
+}
+
+for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
+  test('opens the configured related create card from ' + view, async ({ page }) => {
+    const preview = await memberCardRoutes(page, { note: 'Default note', stage: 'new' })
+    const single = view === 'one'
+    const draft = view === 'draft'
+    const submit = draft ? 'Add to draft' : 'Create record'
+    const people = { ...peopleField, inverseField: 'orders', settings: { label: 'People', allowCreate: true },
+      ...single && { type: 'relation', relation: 'one', multiple: false, attributes: [
+        { key: 'personId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'personName', role: 'name', kind: 'text', sortable: false },
+      ] } }
+    const owner = { ...schema, fields: { ...fields, people } }
+    const orders = { ...peopleField, targets: ['Order'], settings: { label: 'Orders' }, inverseField: 'people',
+      ...view === 'rows' && { type: 'relation', relation: 'one', multiple: false, attributes: [
+        { key: 'orderId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'orderName', role: 'name', kind: 'text', sortable: false },
+      ] } }
+    const target = { ...schema, object: 'Person', fields: { ...fields, orders,
+      note: { ...fields.name, settings: { label: 'Note' }, attributes: [{ ...fields.name.attributes[0], key: 'note' }] },
+      other: { ...orders, settings: { label: 'Other orders' }, inverseField: undefined },
+    }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+    ] } }))
+    const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
+    await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: target }))
+    await page.route('**/api/web/records/Person/query', route => route.fulfill({ json: { items: [] } }))
+    await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'people'], content: [{
+        title: 'Details', groups: [{ ...base, rows: [['name'], ['people']],
+          settings: single ? {} : { people: { units: 4, relationView: draft ? 'tags' : view } } }],
+      }] },
+    } }))
+    await page.route('**/api/web/records/Person/layouts/create', route => route.fulfill({ json: {
+      schema: target, layout: { revision: 'r', version: 1, fields: ['name', 'orders', 'note'], content: [{
+        title: 'Details', groups: [{ ...base, rows: [['name'], ['orders'], ['note']] }],
+      }] },
+    } }))
+    const first = { id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', name: 'Anna', canOpen: true }
+    const values = { name: 'Source order', ...single ? { personId: null, personName: null } : { people: [draft ? { id: first.id } : first] } }
+    const row = { id, version: 1, values }
+    const publish = draft ? undefined : await liveCard(page, () => row)
+    let committed = false
+    await page.route('**/api/web/records/Order/' + (draft ? 'drafts/' : '') + id, route => {
+      if (draft && route.request().method() === 'GET') return route.fulfill({ json: { id, revision: 1, values } })
+      const body = route.request().postDataJSON()
+      const child = body.related[0]
+      expect(body).toEqual({ [draft ? 'revision' : 'version']: 1,
+        values: single ? { personId: child.id } : { people: [{ id: first.id }, { id: child.id }] },
+        related: [{ id: expect.any(String), object: 'Person', values: { name: 'New person' } }] })
+      committed = true
+      if (draft) return route.fulfill({ json: { id, revision: 2, values: { ...values, ...body.values }, related: body.related } })
+      row.version++
+      if ('people' in row.values) {
+        row.values.people.push({ id: child.id, name: child.values.name, canOpen: true })
+      } else {
+        Object.assign(row.values, { personId: child.id, personName: child.values.name })
+        Object.assign(row, { relationAccess: { people: { canOpen: true } } })
+      }
+      publish?.()
+      return route.fulfill({ json: row })
+    })
+    await page.goto('/crm/Order/' + (draft ? 'draft/' : 'record/') + id)
+    const field = page.locator('[data-placement=people]')
+    if (view === 'rows') {
+      await field.getByRole('button', { name: 'Search' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Create', exact: true }).click()
+    } else {
+      await field.getByRole('combobox').fill('New person')
+      await page.getByRole('option', { name: 'Create', exact: true }).click()
+    }
+    const modal = page.getByRole('dialog', { name: submit })
+    await expect(modal.locator('[data-card-columns]')).toHaveCSS('width', '640px')
+    await expect(modal).toHaveCSS('width', '660px')
+    await expect(modal.locator('[aria-current=step]')).toHaveText('new')
+    await expect(modal.getByRole('textbox', { name: 'Note' })).toHaveValue('Default note')
+    await expect(modal.locator('[data-placement=other]')).toHaveCount(0)
+    await expect(modal.locator('[data-placement=orders]')).toContainText('Source order')
+    if (draft) expect(preview()).toEqual({ name: 'New person' })
+    else expect(preview()).toMatchObject(view === 'rows' ? { orderId: id } : { orders: [{ id }] })
+    const title = modal.getByRole('textbox', { name: 'Subject' })
+    if (view === 'rows') await title.fill('New person')
+    else await expect(title).toHaveValue('New person')
+    await modal.getByRole('button', { name: submit }).click()
+    await expect.poll(() => committed).toBe(true)
+    await expect(modal).toHaveCount(0)
+    await expect(field).toContainText('New person')
+    if (draft) {
+      await expect(field.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false')
+      await expect(field.getByRole('button', { name: 'New person', exact: true })).toBeVisible()
+    } else if (!single) await expect(field).toContainText('Anna')
+  })
+}
+
 async function memberForm(page: Page, draft: boolean) {
+  await memberCardRoutes(page)
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+    { object: 'Company', navigation: false, actions },
   ] } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
   await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
@@ -4560,6 +4677,49 @@ async function memberForm(page: Page, draft: boolean) {
   return { card, table: card.getByRole('table', { name: 'People' }),
     create: card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }) }
 }
+
+test('nested creation keeps both new records local until the source links them', async ({ page }) => {
+  const { create } = await memberForm(page, false)
+  await memberCardRoutes(page, {}, 'Company')
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name, company: {
+      type: 'relation', multiple: false, create: true, update: true, relation: 'one', targets: ['Company'],
+      settings: { label: 'Company', allowCreate: true }, attributes: [
+        { key: 'companyId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'companyName', role: 'name', kind: 'text', sortable: false },
+      ],
+    } },
+  } }))
+  await page.route('**/api/web/records/Company/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Company', fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/records/Company/query', route => route.fulfill({ json: { items: [] } }))
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'Source', people: [] } }))
+  let committed = false
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const body = route.request().postDataJSON()
+    const [person, company] = body.related
+    expect(body).toEqual({ version: 1, values: { people: [{ id: person.id }] }, related: [
+      { id: person.id, object: 'Person', values: { name: 'New person', companyId: company.id } },
+      { id: company.id, object: 'Company', values: { name: 'New company' } },
+    ] })
+    committed = true
+    return route.fulfill({ json: { id, version: 2, values: { people: [{ id: person.id, name: 'New person', canOpen: true }] } } })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  await create.click()
+  const person = page.getByRole('dialog', { name: 'Create record' })
+  await person.getByRole('textbox', { name: 'Subject' }).fill('New person')
+  await person.getByRole('combobox', { name: 'Company' }).fill('New company')
+  await page.getByRole('option', { name: 'Create', exact: true }).click()
+  const company = page.getByRole('dialog', { name: 'Add to draft' })
+  await expect(company.getByRole('textbox', { name: 'Subject' })).toHaveValue('New company')
+  await company.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(person.getByRole('button', { name: 'New company', exact: true })).toBeVisible()
+  expect(committed).toBe(false)
+  await person.getByRole('button', { name: 'Create record' }).click()
+  await expect.poll(() => committed).toBe(true)
+})
 
 test('a related draft node can be edited after reload and unlinked before committing the root', async ({ page }) => {
   const { card, table, create } = await memberForm(page, true)

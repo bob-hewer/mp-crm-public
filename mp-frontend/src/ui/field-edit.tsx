@@ -31,6 +31,11 @@ export function useRecordEditor() {
   return useContext(RecordContext)
 }
 
+// A dialog rendered in a saved card's React tree must not inherit its write queue.
+export function DraftFields({ children }: { children: ReactNode }) {
+  return <RecordContext.Provider value={null}>{children}</RecordContext.Provider>
+}
+
 type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   fieldLabel?: FieldAddress['fieldLabel']
   object: string

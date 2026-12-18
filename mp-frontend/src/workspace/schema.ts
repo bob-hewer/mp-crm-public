@@ -37,6 +37,7 @@ const field = z.object({
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
   calculated: z.boolean().optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
+  inverseField: z.string().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),

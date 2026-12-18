@@ -7,7 +7,7 @@ import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
 import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
-import { RecordInput } from './RecordInput'
+import { RecordInput, type RecordInputProps } from './RecordInput'
 import { LayoutTools } from './LayoutTools'
 import { blank, setPlacement } from './card-layout-model'
 
@@ -59,6 +59,165 @@ function mount(name: string, saved?: { name: string; id: string; canOpen: boolea
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+const artistField = { ...field, targets: ['Artist'], settings: { allowCreate: true } }
+const soloArtist = { ...artistField, relation: 'one', type: 'relation', multiple: false,
+  attributes: [{ ...field.attributes[0], key: 'artistId' }] }
+
+function artistInput(options: Partial<RecordInputProps> = {}) {
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'catalog', undefined], { revision: 'r', items: [
+    { object: 'Artist', label: 'Artist', navigation: true, actions: ['create'] },
+    { object: 'Company', label: 'Label', navigation: true, actions: ['create'] },
+    { object: 'Person', label: 'Person', navigation: true, actions: ['read'] },
+  ] })
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('/schema')) return Response.json({ ...schema, object: url.split('/').at(-2), titleField: 'title',
+      fields: { title: { ...nameField, attributes: [{ key: 'title', role: 'value', kind: 'text', sortable: true }] } } })
+    if (url.endsWith('/query')) return Response.json({ items: [{ id: other, version: 1, values: { title: 'Existing' } }] })
+    throw new Error(url)
+  })
+  vi.stubGlobal('fetch', fetch)
+  const create = vi.fn()
+  const edit = vi.fn()
+  const change = vi.fn()
+  const row = { object: 'Contact', id: task, values: {} }
+  const input = <RecordInput dark={false} csrfToken="csrf" name="artists" field={artistField}
+    row={row} mode="create" revision={2} onChange={change} onEditMember={edit}
+    createMember={target => ({ pending: false, open: name => create(target.object, name) })} {...options} />
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <FieldSet locale="en">{options.mode === 'saved'
+      ? <RecordFields object="Contact" csrfToken="csrf" snapshot={{ ...(options.row ?? row), version: 3 }}
+          error="error" conflict="conflict">{input}</RecordFields>
+      : input}</FieldSet>
+  </QueryClientProvider></I18nProvider>)
+  return { create, edit, change, fetch }
+}
+
+it.each(['one', 'rows', 'tags'] as const)('opens linked creation with the search text from %s', async mode => {
+  const { create, fetch, change } = artistInput(mode === 'one' ? { field: soloArtist } : { relationView: mode })
+  expect(fetch).not.toHaveBeenCalled()
+  const user = userEvent.setup()
+  await user.type(screen.getByRole('combobox'), '  Indigo  ')
+  await user.click(await screen.findByRole('option', { name: 'Create' }))
+  expect(create).toHaveBeenCalledWith('Artist', 'Indigo')
+  expect(change).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('allows creation in the picker only when it would not discard pending selections', async () => {
+  const { create, change } = artistInput()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const picker = within(await screen.findByRole('dialog'))
+  const button = await picker.findByRole('button', { name: 'Create' })
+  const existing = await picker.findByRole('checkbox', { name: 'Existing' })
+  await user.click(existing)
+  expect(button).toBeDisabled()
+  await user.click(existing)
+  await user.type(picker.getByRole('textbox'), 'Indigo')
+  await user.click(button)
+  expect(create).toHaveBeenCalledWith('Artist', 'Indigo')
+  expect(change).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('only offers authorized polymorphic targets and uses the selected type', async () => {
+  const { create } = artistInput({ field: { ...artistField, type: 'parent_many', relation: 'parents',
+    targets: ['Artist', 'Company', 'Person'], attributes: [...field.attributes, { ...field.attributes[0], key: 'parentType', role: 'type' }] } })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox'))
+  const label = await screen.findByRole('option', { name: 'Create · Label' })
+  expect(screen.queryByRole('option', { name: 'Create · Person' })).toBeNull()
+  await user.click(label)
+  expect(create).toHaveBeenCalledWith('Company', '')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const picker = within(await screen.findByRole('dialog'))
+  await user.click(await picker.findByRole('button', { name: 'Create' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Create · Artist' }))
+  expect(create).toHaveBeenLastCalledWith('Artist', '')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  const second = within(await screen.findByRole('dialog'))
+  await user.click(second.getByRole('tab', { name: 'Person' }))
+  expect(second.queryByRole('button', { name: 'Create' })).toBeNull()
+  await user.click(second.getByRole('tab', { name: 'Artist' }))
+  await user.click(await second.findByRole('button', { name: 'Create' }))
+  expect(create).toHaveBeenLastCalledWith('Artist', '')
+  expect(create).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the previous saved link until creation commits its replacement', async () => {
+  const { create, fetch } = artistInput({ mode: 'saved', field: soloArtist, row: {
+    object: 'Contact', id: task, values: { artistId: person }, relationAccess: { artists: { canOpen: true } },
+  } })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Clear' }))
+  await user.click(await screen.findByRole('option', { name: 'Create' }))
+  expect(create).toHaveBeenCalledWith('Artist', '')
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/crm/Artist/record/' + person)
+  expect(fetch.mock.calls.some(([url]) => url.endsWith(task))).toBe(false)
+})
+
+it('waits for pending chip edits before creating against a saved membership', async () => {
+  const { create } = artistInput({ mode: 'saved', row: { object: 'Contact', id: task, values: { artists: [] } } })
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: 'Existing' }))
+  const button = await screen.findByRole('option', { name: 'Create' })
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  expect(create).not.toHaveBeenCalled()
+})
+
+it.each(['one', 'rows', 'tags'] as const)('opens a linked draft by its title without a saved record URL in %s', async mode => {
+  const child = { object: 'Artist', id: person, values: { title: 'Indigo' } }
+  const { edit } = artistInput({ ...(mode === 'one' ? { field: soloArtist } : { relationView: mode }),
+    relatedDrafts: [child], row: { object: 'Contact', id: task,
+      values: mode === 'one' ? { artistId: person } : { artists: [{ id: person }] } } })
+  await userEvent.click(await screen.findByRole('button', { name: 'Indigo' }))
+  expect(edit).toHaveBeenCalledWith(expect.objectContaining({ object: 'Artist' }), person)
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it('shows a fixed single inverse without offering to navigate, replace or remove it', () => {
+  const source = { object: 'Artist', id: person, values: { title: 'Indigo' } }
+  const field = { ...soloArtist, attributes: [...soloArtist.attributes, { key: 'artistName', role: 'name', kind: 'text', sortable: false }] }
+  artistInput({ mode: 'createMember', field, pinnedMember: source, relatedDrafts: [source],
+    row: { object: 'Contact', id: task, values: { artistId: person, artistName: 'Indigo' }, relationAccess: { artists: { canOpen: true } } } })
+  expect(screen.getByText('Indigo')).toBeVisible()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Indigo|Clear|Search/ })).toBeNull()
+})
+
+it('keeps the initiating record visible and protected while adding other members', async () => {
+  const source = { object: 'Artist', id: person, values: { title: 'Indigo' } }
+  const { change } = artistInput({ pinnedMember: source, relatedDrafts: [source],
+    row: { object: 'Contact', id: task, values: { artists: [{ id: person, name: 'Indigo', canOpen: true }] } } })
+  expect(screen.getByText('Indigo')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Indigo/ })).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+  await userEvent.click(screen.getByRole('combobox'))
+  await userEvent.click(await screen.findByRole('option', { name: 'Existing' }))
+  expect(change).toHaveBeenCalledWith({ artists: [{ id: person }, { id: other }] })
+})
+
+it('keeps an untitled source draft visible in the inverse table without fetching a saved record', async () => {
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(960)
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  const source = { object: 'Artist', id: person, values: {} }
+  const { fetch } = artistInput({ mode: 'createMember', pinnedMember: source, relatedDrafts: [source], relationView: 'table',
+    tables: { Artist: { columns: ['title'] } },
+    row: { object: 'Contact', id: task, values: { artists: [{ id: person, name: 'New artist', canOpen: true }] } } })
+  try {
+    await screen.findByText('title')
+    expect(await screen.findByText('New artist')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /New artist/ })).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => url.includes(person))).toBe(false)
+  } finally {
+    width.mockRestore()
+    height.mockRestore()
+  }
+})
 
 it('keeps failed candidate queries scoped and discards the picker filter when returning to inline search', async () => {
   const owner = { ...field, type: 'relation', relation: 'one', multiple: false, targets: ['Person'],

@@ -48,7 +48,8 @@ export type RecordInputProps = {
   relationScope?: string
   onTableChange?: (target: string, settings: RelationTable) => void
   allowAdd?: boolean
-  createMember?: (target: Schema) => { pending: boolean; open: () => void } | undefined
+  createMember?: (target: Schema) => { pending: boolean; open: (initialName?: string) => void } | undefined
+  pinnedMember?: { id: string; object: string }
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void
   candidateSource?: { object: string; id: string; draftRevision: number }
@@ -75,7 +76,7 @@ export function RecordInput(props: RecordInputProps) {
   const formatPhone = usePhoneFormat(field)
   const hints = row.ruleStates?.[name]
   if (hints?.visible === false) return null
-  const admin = mode === 'transition' || mode === 'admin' || mode === 'createMember'
+  const admin = mode === 'transition' || mode === 'admin'
   const kind = field.component ?? field.type
   let editable = canEditInput(field, mode, hints?.editable)
   if (props.cardSchema?.object === 'Task' && mode === 'saved' && taskLinkFields.some(key => key === name)) {
@@ -102,7 +103,11 @@ export function RecordInput(props: RecordInputProps) {
   const files = kind === 'attachments' || kind === 'image'
   const readableControl = description || kind === 'checklist'
   const tags = props.cardTags && kind === 'multi_enum'
-  const catalogId = (kind === 'enum' || kind === 'multi_enum') && !tags && writableCatalog(props)
+  // Catalog commands need a real draft identity. The graph node's UUID
+  // only becomes a record identity after the source card saves.
+  const source = mode === 'createMember' && props.candidateSource
+  const choices = source ? { ...props, mode: 'create' as const, revision: source.draftRevision, row: { ...row, id: source.id } } : props
+  const catalogId = (kind === 'enum' || kind === 'multi_enum') && !tags && writableCatalog(choices)
   const relation = !!field.relation
   const hasIdentity = field.attributes.some(attr => attr.role === 'id') &&
     (!field.relation?.startsWith('parent') || field.attributes.some(attr => attr.role === 'type'))
@@ -152,16 +157,17 @@ export function RecordInput(props: RecordInputProps) {
   }
   if (props.cardSchema && name === 'stage' && field.targets?.[0] === 'TaskStage') {
     return <TaskCardStage schema={props.cardSchema} row={row} dark={props.dark} csrfToken={props.csrfToken}
-      caption={shared.label} draft={mode === 'create'} writable={mode === 'create' || editable && !!props.canRelate}
+      caption={shared.label} draft={mode === 'create' || mode === 'createMember'}
+      writable={mode === 'create' || mode === 'createMember' || editable && !!props.canRelate}
       disabled={props.disabled} onChange={props.onChange} />
   }
   return <FieldSet {...vertical && { layout: 'tile' as const }} usage={admin ? 'admin' : 'card'}>
     {files || tags || relation || ((editable || readableControl) && complete && validItems && Editor)
       ? <CrmField {...shared} dark={props.dark} required={required} disabled={readableControl && !editable}>
-          {control => tags ? <RecordTags {...props} control={control} editable={editable && complete && props.allowAdd !== false} />
+          {control => tags ? <RecordTags {...choices} control={control} editable={editable && complete && props.allowAdd !== false} />
             : files ? <RecordFile {...props} control={control} editable={editable && complete} /> : relation
             ? <RecordRelation {...props} control={control} editable={editable && hasIdentity} />
-            : catalogId ? <RecordInputOptions {...props} control={control} catalogId={catalogId} />
+            : catalogId ? <RecordInputOptions {...choices} control={control} catalogId={catalogId} />
             : Editor && <Editor {...props} control={control} />}
         </CrmField>
       : readOnly()}
