@@ -29,6 +29,7 @@ import { Filter, FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
 import { useListActions } from './Actions'
+import type { BoardRequest } from './AddBoardDialog'
 import { Board, BoardVisibleFields, Analytics } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
 import { calendarFields } from './calendar-model'
@@ -46,7 +47,7 @@ import { colorPlan } from './record-colors'
 import { automaticTabs, parentFields, personalColumns, shareableSettings, tabOrder, useGalleryImage, useViewSettings, type ViewKind, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
 
 const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calendar }))
-const BoardField = lazy(async () => ({ default: (await import('./BoardField')).BoardField }))
+const AddBoardDialog = lazy(async () => ({ default: (await import('./AddBoardDialog')).AddBoardDialog }))
 const BoardWip = lazy(async () => ({ default: (await import('./BoardWip')).BoardWip }))
 const view = z.object({
   id: z.guid(), name: z.string(), version: z.int(), editable: z.boolean(), scope: z.enum(['personal', 'shared']),
@@ -69,7 +70,7 @@ const identityOrder = new Map([
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
 type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
-type Dialog = 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'boardField' | 'boardUnavailable'
+type Dialog = 'filter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'addBoard' | 'boardUnavailable'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -98,18 +99,18 @@ type Selection = {
 export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> & { schema?: Screen['schema']; catalogRevision?: string }) {
   // Publishing a new field remounts the views with fresh metadata. Only then
   // can the usual Add action validate and persist the new board grouping.
-  const [createdField, setCreatedField] = useState<string>()
+  const [createdBoard, setCreatedBoard] = useState<BoardRequest>()
   const pending = useRef(false)
-  async function published(field: string) {
+  async function published(board: BoardRequest) {
     await props.refresh()
     pending.current = true
-    setCreatedField(field)
+    setCreatedBoard(board)
   }
   function consume() {
     // Suspense and Strict Mode can reconnect the same layout effect twice.
     if (!pending.current) return false
     pending.current = false
-    setCreatedField(undefined)
+    setCreatedBoard(undefined)
     return true
   }
   const { item, dark, schema } = props
@@ -123,7 +124,7 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
   return <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema}
-    createdField={createdField} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+    createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
 }
 
 // Hidden columns remain part of a preset. Changing visibility or moving a
@@ -152,7 +153,7 @@ function savedColumns(selected: Saved | undefined, fields: string[], available: 
 
 function RecordViews(props: Props & {
   list: Views; loading: boolean; reload: () => Promise<unknown>
-  createdField?: string; consume: () => boolean; published: (field: string) => Promise<void>
+  createdBoard?: BoardRequest; consume: () => boolean; published: (board: BoardRequest) => Promise<void>
 }) {
   const { item, schema, csrfToken, dark, list, loading, reload } = props
   const { t, i18n, action, problem } = useLabels(dark)
@@ -406,23 +407,25 @@ function RecordViews(props: Props & {
     if (save.isPending && 'rename' in save.variables && save.variables.rename.id === key) return save.variables.name
     return personal.names[key] ?? defaultName(key)
   }
-  function addView(mode: ViewKind, groupBy = mode === 'board' ? boardGroups[0] : undefined) {
-    if (mode === 'board' && !groupBy) return show('boardField')
-    save.mutate({
-      quick: true, name: nextViewName(t(mode), tabKeys.map(tabName)), scope: canCreatePersonal ? 'personal' : 'shared',
-      mode, groupBy, filterOnly: false,
-    })
+  function createView(mode: ViewKind, name: string, groupBy?: string) {
+    save.mutate({ quick: true, name, scope: canCreatePersonal ? 'personal' : 'shared', mode, groupBy, filterOnly: false })
   }
   useLayoutEffect(() => {
-    if (!props.createdField || !props.consume()) return
-    if (canCreate && boardGroups.includes(props.createdField)) addView('board', props.createdField)
+    if (!props.createdBoard || !props.consume()) return
+    const { name, groupBy } = props.createdBoard
+    if (canCreate && boardGroups.includes(groupBy)) createView('board', name, groupBy)
     else show('boardUnavailable')
-  }, [props.createdField])
+  }, [props.createdBoard])
   const additions = [...modes]
   if (!boardGroups.length) additions.splice(rowModes.length, 0, 'board')
   const addItems = additions.map(mode => {
     const Icon = icons[mode]
-    return { id: mode, label: t(mode), icon: <Icon />, onClick: () => addView(mode) }
+    return { id: mode, label: t(mode), icon: <Icon />, onClick: () => {
+      if (mode === 'board') {
+        save.reset()
+        show('addBoard')
+      } else createView(mode, nextViewName(t(mode), tabKeys.map(tabName)))
+    } }
   })
   const { visible, moveTab, overflow } = viewTabLayout({
     active, select, reorder: reorderTabs, overflowLabel: labels('otherViews'),
@@ -664,8 +667,9 @@ function RecordViews(props: Props & {
         } } : { label: t('close'), onClick: close }} />}
       {dialog === 'boardUnavailable' && <MessageDialog open dark={dark} tone="warning" size="md" onClose={close}
         title={t('board')} description={i18n._('builder.boardFieldUnavailable')} confirm={{ label: t('close'), onClick: close }} />}
-      {dialog === 'boardField' && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <BoardField {...props} allowed={editModel} close={close} />
+      {dialog === 'addBoard' && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        <AddBoardDialog {...props} allowed={editModel} groups={boardGroups} initialName={nextViewName(t('board'), tabKeys.map(tabName))}
+          pending={save.isPending} error={save.error} close={() => { save.reset(); close() }} add={({ name, groupBy }) => createView('board', name, groupBy)} />
       </Suspense>}
       {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
         <BoardWip {...props} {...limit} pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />

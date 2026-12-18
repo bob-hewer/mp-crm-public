@@ -332,6 +332,12 @@ export const relation = z.object({
   targets: z.string().array(), inverseOf: z.string().optional(), cascadeDelete: z.boolean().optional(),
 })
 
+const reserved = ['id', 'tags', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
+
+export function existingFieldKeys(source: Definition, item?: ObjectSummary) {
+  return new Set([...reserved, ...Object.keys(source.fields ?? {}), ...item?.fields?.map(field => field.key) ?? []])
+}
+
 export function newField() {
   return {
     key: '', label: '', type: 'short_text', required: false, when: '', options: [] as CatalogOption[], catalog: '',
@@ -460,8 +466,9 @@ function pipeline(field: DraftField, keys: string[]) {
   return { field: field.key, stages, transitions }
 }
 
-export function compileFields(source: Definition, label: string, added: DraftField[]) {
-  let settings: z.infer<typeof values> = { ...source.settings, label: label.trim() }
+export function compileFields(source: Definition, label: string | undefined, added: DraftField[]) {
+  let settings: Settings = { ...source.settings }
+  if (label !== undefined) settings.label = label.trim()
   const fields = { ...source.fields }
   const relations = { ...source.relations }
   for (const field of added) {

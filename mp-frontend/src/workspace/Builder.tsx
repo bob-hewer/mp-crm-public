@@ -31,7 +31,7 @@ import { defaultPipelineLabel } from './pipeline'
 import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, useBuilderLabels } from './BuilderFields'
 import {
-  caption, compileFields, conditionChoices, creationTypes, fieldProblem, normalizeViewBindings, objectValue, withSetting,
+  caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
   applyFieldCaptions, manager, managerCaptions, multipleRelation, newField, policy, relationType, setting,
   captionTarget, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
@@ -58,7 +58,6 @@ type Props = {
 
 const path = 'admin/metadata'
 const editing = { ...quiet, staleTime: Infinity }
-const reserved = ['id', 'tags', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
 
 function Failure({ dark, error, reload, deleting }: { dark: boolean; error: unknown; reload: () => void; deleting?: boolean }) {
   const { action, b, t, problem } = useBuilderLabels(dark)
@@ -329,7 +328,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
   const dirty = definitionDirty || placements.size > 0
   const plan = useBuilderPlan(item?.key, csrfToken)
   useEffect(() => { onDirty(dirty && !plan.id) }, [dirty, onDirty, plan.id])
-  const existing = new Set([...reserved, ...Object.keys(draft.fields ?? {}), ...item?.fields?.map(f => f.key) ?? []])
+  const existing = existingFieldKeys(draft, item)
   if (!item) existing.add(firstTitle.key)
   const allowed = new Set(data.fieldTypes.filter(type => type.instanceOpen).map(type => type.key))
   const fieldTypes = creationTypes(data.fieldTypes, tab === 'relations')
@@ -340,7 +339,7 @@ function Editor({ data, source, item, dark, csrfToken, admin, canManage, onPubli
     !item && data.objects.some(obj => obj.key === key) ? 'duplicate' : undefined
   const problems = fields.map(field => fieldProblem(field, fields, existing, conditions))
   const title = !item ? { ...newField(), key: firstTitle.key, label: titleName(firstTitle, locale), required: true } : undefined
-  const titleIssue = title && fieldProblem(title, fields, new Set(reserved), conditions)
+  const titleIssue = title && fieldProblem(title, fields, existingFieldKeys({}), conditions)
   const drafts = title && !titleIssue ? [title, ...fields] : fields
   const storage = useWorkspaceStorage()
   function saved(object: string) {

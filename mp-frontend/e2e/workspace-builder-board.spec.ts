@@ -1739,7 +1739,7 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   })
 })
 
-test('adding Kanban without a single select offers to create the field and opens the new view', async ({ page }) => {
+async function kanbanCreation(page: Page, existing = false) {
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: true,
     personal: { revision: 1, values: {} } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
@@ -1747,7 +1747,10 @@ test('adding Kanban without a single select offers to create the field and opens
     state.personal = { revision: state.personal.revision + 1, values: route.request().postDataJSON().values }
     return route.fulfill({ json: state })
   })
+  const source = existing ? { phase: fields.phase, channel: { ...fields.phase, settings: { label: 'Channel', options: [{ key: 'call', label: 'Call' }] },
+    attributes: [{ ...fields.phase.attributes[0], key: 'channel' }] } } : {}
   let document: Definition = { settings: { label: 'Deal', color: 'rose' }, fields: {
+    ...(existing ? { phase: { type: 'enum' }, channel: { type: 'enum' } } : {}),
     name: { type: 'short_text' }, status: { type: 'short_text', settings: { hidden: true } },
   } }
   let version = revision
@@ -1755,7 +1758,7 @@ test('adding Kanban without a single select offers to create the field and opens
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: version, items: [object] } }))
   await page.route('**/api/web/records/Deal/views', route => {
     if (route.request().method() === 'POST') {
-      expect(version).toBe(candidate)
+      expect(version).toBe(existing ? revision : candidate)
       views.push({ ...route.request().postDataJSON(), id: savedId, version: 1, editable: true })
       return route.fulfill({ json: views[0] })
     }
@@ -1764,7 +1767,7 @@ test('adding Kanban without a single select offers to create the field and opens
   await page.route('**/api/web/records/Deal/schema', route => {
     const stage = document.fields?.status2
     return route.fulfill({ json: {
-      object: 'Deal', titleField: 'name', revision: version, maxHops: 2, fields: { name: fields.name,
+      object: 'Deal', titleField: 'name', revision: version, maxHops: 2, fields: { name: fields.name, ...source,
         ...stage && { status2: { ...stage, multiple: false, create: true, update: true,
           attributes: [{ ...fields.phase.attributes[0], key: 'status2' }] } } },
     } })
@@ -1785,8 +1788,8 @@ test('adding Kanban without a single select offers to create the field and opens
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const { columns, groupBy } = route.request().postDataJSON()
-    expect(groupBy).toBe('status2')
-    return route.fulfill({ json: { scope, columns: columns.map(() => ({ items: [], total: 0 })) } })
+    expect(groupBy).toBe(existing ? 'channel' : 'status2')
+    return route.fulfill({ json: { scope: { ...scope, revision: version }, columns: columns.map(() => ({ items: [], total: 0 })) } })
   })
   await page.goto('/crm/Deal')
   async function add() {
@@ -1794,17 +1797,53 @@ test('adding Kanban without a single select offers to create the field and opens
     await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
     await page.getByRole('menuitem', { name: 'Kanban', exact: true }).click({ timeout: 3500 })
   }
+  const dialog = page.getByRole('dialog', { name: 'Create a Kanban board' })
+  const picker = dialog.getByRole('combobox', { name: 'Group by' })
+  const name = dialog.getByRole('textbox', { name: 'View name' })
+  const submit = dialog.getByRole('button', { name: 'Add', exact: true })
+  const editor = page.getByRole('dialog', { name: 'Add field' })
+  async function createField() {
+    await picker.click()
+    if (!existing) await expect(page.getByRole('option')).toHaveText(['Add field'])
+    await page.getByRole('option', { name: 'Add field' }).click()
+    await expect(editor.getByRole('textbox', { name: 'Field key', exact: true })).toHaveValue('status2')
+    const options = editor.getByRole('textbox', { name: 'Value', exact: true })
+    await expect(options.nth(0)).toHaveValue('New')
+    await expect(options.nth(1)).toHaveValue('In progress')
+    await expect(options.nth(2)).toHaveValue('Done')
+    await options.nth(0).fill('To review')
+    await editor.getByRole('textbox', { name: 'Field name', exact: true }).fill('Progress')
+    await editor.getByRole('button', { name: 'Apply changes' }).click()
+    await expect(picker).toHaveText('Progress')
+    expect(version).toBe(revision)
+    expect(views).toHaveLength(0)
+  }
+  return { add, createField, picker, dialog, name, submit, editor, views, state, version: () => version }
+}
+
+test('adding Kanban without a single select stages a field until the named board is confirmed', async ({ page }) => {
+  const { add, createField, name, picker, submit, dialog, views, state, version } = await kanbanCreation(page)
   await add()
-  const dialog = page.getByRole('dialog')
+  await expect(submit).toBeDisabled()
+  await createField()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  expect(version).toBe(revision)
+  expect(version()).toBe(revision)
   expect(views).toHaveLength(0)
   await add()
-  await dialog.getByRole('textbox', { name: 'Field name', exact: true }).fill('Progress')
-  await dialog.getByRole('textbox', { name: 'Columns 1', exact: true }).fill('To review')
-  await dialog.getByRole('button', { name: 'Create field and Kanban' }).click()
+  await expect(submit).toBeDisabled()
+  await name.fill('Review board')
+  await createField()
+  await expect(name).toHaveValue('Review board')
+  await picker.click()
+  await page.getByRole('option', { name: 'Edit field' }).click()
+  const reopened = page.getByRole('dialog', { name: 'Edit field' })
+  await expect(reopened.getByRole('textbox', { name: 'Value', exact: true }).first()).toHaveValue('To review')
+  await reopened.getByRole('textbox', { name: 'Field name', exact: true }).fill('Discard changes')
+  await reopened.getByRole('button', { name: 'Cancel' }).click()
+  await expect(picker).toHaveText('Progress')
+  await submit.click()
   await expect(page.getByRole('region', { name: 'To review', exact: true })).toBeVisible()
-  const tab = page.getByRole('tab', { name: 'Kanban', selected: true })
+  const tab = page.getByRole('tab', { name: 'Review board', selected: true })
   await expect(tab).toBeVisible()
   await expect(page.getByRole('region', { name: 'In progress', exact: true })).toBeVisible()
   await expect.poll(() => state.personal.values).toMatchObject({
@@ -1814,6 +1853,52 @@ test('adding Kanban without a single select offers to create the field and opens
   await expect(tab).toBeVisible()
   await expect(page.getByRole('region', { name: 'In progress', exact: true })).toBeVisible()
   expect(views).toHaveLength(1)
+})
+
+test('adding Kanban with existing options keeps the chosen field and drops an unused draft', async ({ page }) => {
+  const { add, createField, picker, name, submit, editor, views, version } = await kanbanCreation(page, true)
+  await add()
+  await picker.click()
+  await expect(page.getByRole('option')).toHaveText(['Stage', 'Channel', 'Add field'])
+  await page.getByRole('option', { name: 'Channel' }).click()
+  await picker.click()
+  await page.getByRole('option', { name: 'Add field' }).click()
+  await editor.getByRole('button', { name: 'Cancel' }).click()
+  await expect(picker).toHaveText('Channel')
+  await createField()
+  await picker.click()
+  await page.getByRole('option', { name: 'Channel', exact: true }).click()
+  await name.fill('By channel')
+  await submit.click()
+  await expect(page.getByRole('tab', { name: 'By channel', selected: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Call', exact: true })).toBeVisible()
+  expect(views).toHaveLength(1)
+  expect(version()).toBe(revision)
+})
+
+test('adding Kanban with view permissions alone lets the user retry a failed view save', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/views', route => route.request().method() === 'GET' ? route.fallback() :
+    route.fulfill({ status: 400, json: { error: 'invalid_view' } }))
+  const adminRequests: string[] = []
+  page.on('request', req => { if (req.url().includes('/api/web/admin/')) adminRequests.push(req.url()) })
+  await page.goto('/crm/Deal')
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Kanban', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create a Kanban board' })
+  const picker = dialog.getByRole('combobox', { name: 'Group by' })
+  await picker.click()
+  await expect(page.getByRole('option')).toHaveText(['Stage'])
+  await page.getByRole('option', { name: 'Stage' }).click()
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Could not complete the request')
+  await expect(picker).toHaveText('Stage')
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled()
+  expect(adminRequests).toHaveLength(0)
 })
 
 test('adding Kanban without metadata access explains the requirement without opening the object manager', async ({ page }) => {
