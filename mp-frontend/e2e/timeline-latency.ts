@@ -37,10 +37,14 @@ function latency(events: TraceEvent[], count: number) {
 export async function measureTimelineJumps(page: Page, pane: Locator, jumps: number[]) {
   const box = (await pane.boundingBox())!
   await page.mouse.move(box.x + 120, box.y + 48)
-  const height = await pane.evaluate(el => {
+  const height = await pane.evaluate((el, { input, covered }) => {
+    // Both panes share the page's performance timeline. The second pane
+    // must wait for its own frames, even when the first made as many jumps.
+    performance.clearMarks(input)
+    performance.clearMarks(covered)
     el.scrollTop = 0
     return el.scrollHeight
-  })
+  }, { input, covered })
   await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(0)
   const trace = await page.context().newCDPSession(page)
   const events: TraceEvent[] = []

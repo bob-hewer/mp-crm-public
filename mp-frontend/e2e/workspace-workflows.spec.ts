@@ -542,9 +542,11 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   await expect.poll(async () => (await end.boundingBox())!.y).toBeGreaterThan(before.y)
   const target = { x: Math.round(bounds.width / 2), y: 170 }
   const pos = (await end.boundingBox())!
+  const pendingDrop = page.locator('[data-dnd-dropping], [data-dnd-placeholder]')
   await palette.getByRole('button', { name: 'Согласование' }).dragTo(diagram, { targetPosition: target })
   const step = diagram.locator('[data-id="approval"]')
   await expect(step).toBeVisible()
+  await expect(pendingDrop).toHaveCount(0)
   const inserted = (await step.boundingBox())!
   expect(Math.abs(inserted.x + inserted.width / 2 - bounds.x - target.x)).toBeLessThan(2)
   expect(Math.abs(inserted.y + inserted.height / 2 - bounds.y - target.y)).toBeLessThan(2)
@@ -563,8 +565,11 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   const another = palette.getByRole('button', { name: 'Чтение записи' })
   await expect(another).not.toHaveAttribute('draggable', 'true')
   await another.dragTo(panel)
+  // dnd-kit still clears text selection while the rejected step returns to the palette.
+  await expect(pendingDrop).toHaveCount(0)
   await expect(diagram.locator('[data-id="read"]')).toHaveCount(0)
   await title.fill('Проверить')
+  await expect(title).toHaveValue('Проверить')
   await page.getByRole('button', { name: 'Сохранить' }).click()
   await expect(page.getByText('Черновик сохранён')).toBeVisible()
   expect(saved).toBe(true)
