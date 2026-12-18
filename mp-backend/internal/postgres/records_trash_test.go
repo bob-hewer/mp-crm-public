@@ -162,9 +162,23 @@ func TestTrashAuthorizedBeforePaginationAndMutation(t *testing.T) {
 	if err := repo.Archive(ctx, admin, "Deal", other.ID, other.Version); err != nil {
 		t.Fatal(err)
 	}
+	all, err := repo.ListTrash(ctx, admin, "Deal", records.ListOptions{Limit: records.MaxRequestRecords})
+	if err != nil || len(all) != 2 {
+		t.Fatal(all, err)
+	}
+	for _, row := range all {
+		single, err := repo.GetTrash(ctx, admin, "Deal", row.ID)
+		if err != nil || row.DeletedAt.IsZero() || !row.DeletedAt.Equal(single.DeletedAt) {
+			t.Fatal(row, single, err)
+		}
+	}
 	page, err := repo.ListTrash(ctx, actor, "Deal", records.ListOptions{Limit: 1})
-	if err != nil || len(page) != 1 || page[0].ID != mine.ID || page[0].Values["name"] != "Mine" || len(page[0].Values) != 1 {
+	if err != nil || len(page) != 1 || page[0].ID != mine.ID || page[0].DeletedAt.IsZero() || page[0].Values["name"] != "Mine" || len(page[0].Values) != 1 {
 		t.Fatal(page, err)
+	}
+	empty, err := repo.ListTrash(ctx, actor, "Deal", records.ListOptions{Offset: 1, Limit: records.MaxRequestRecords})
+	if err != nil || len(empty) != 0 {
+		t.Fatal(empty, err)
 	}
 	if _, err := repo.GetTrash(ctx, actor, "Deal", other.ID); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal(err)

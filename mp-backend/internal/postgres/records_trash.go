@@ -165,7 +165,8 @@ func (t *recordTx) trashRows(object, id string, options records.ListOptions) ([]
 		plan.from += " AND o.id=" + addArg(&plan.args, id)
 	}
 	plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, options.Limit) + " OFFSET " + addArg(&plan.args, options.Offset)
-	plan.deletedAt = make([]time.Time, 0, options.Limit)
+	// A non-nil slice selects trash timestamps. Grow it only for rows read.
+	plan.deletedAt = []time.Time{}
 	rows, err := t.loadSelection(object, &plan, false)
 	if err != nil {
 		return nil, err
