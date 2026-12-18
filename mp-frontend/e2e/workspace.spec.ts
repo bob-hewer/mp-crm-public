@@ -2824,6 +2824,9 @@ test('layout swaps a linear field and a tiled collection visibly inside both des
   await expect(displaced).toHaveAttribute('data-field-layout', 'linear')
   await expect(displaced.locator('.tag-frame')).toHaveText(['Anna', 'Restricted'])
   await expect.poll(() => card.locator('[data-field-displaced]').evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+  // Changing the preview from rows to tags must leave the original drop areas under the pointer.
+  expect(await source.locator('[data-placement-handle]').boundingBox()).toEqual(start)
+  expect(await target.locator('[data-placement-handle]').boundingBox()).toEqual(end)
   await expect(card.locator(':is([data-field-preview],[data-field-displaced]) :is([id],[name],[for],[form])')).toHaveCount(0)
   expect(requests).toEqual([])
   const a = (await incoming.boundingBox())!

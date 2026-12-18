@@ -1,4 +1,4 @@
-import { DragOverlay, useDragOperation, type DragDropEventHandlers } from '@dnd-kit/react'
+import { DragOverlay, useDragDropManager, useDragOperation, type DragDropEventHandlers } from '@dnd-kit/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { rowWidths, type FieldLocation, type Location } from './card-layout-model'
 import type { Layout } from './schema'
@@ -97,6 +97,7 @@ function snapshot(content: HTMLElement, dragged: boolean) {
   const copy = content.cloneNode(true) as HTMLElement
   copy.inert = true
   copy.hidden = false
+  copy.style.removeProperty('height')
   copy.removeAttribute('data-placement-content')
   copy.setAttribute(dragged ? 'data-field-preview' : 'data-field-displaced', '')
   for (const item of copy.querySelectorAll('[id], [name], [for], [form]')) {
@@ -215,26 +216,32 @@ function displace(from: HTMLElement, to: HTMLElement, origin: FieldLocation, des
 }
 
 export function LayoutFieldDrag({ layout, capacity }: { layout: Layout; capacity: number }) {
+  const manager = useDragDropManager()
   const { source, target } = useDragOperation()
   const from = source?.data.location ? source.element : undefined
-  const originHeight = useRef(0)
   useLayoutEffect(() => {
-    originHeight.current = from?.getBoundingClientRect().height ?? 0
-  }, [from])
+    if (!from || !manager) return
+    // LayoutFieldContent switches presentation before displace measures the
+    // slots. Keep the live fields at their original heights throughout the drag.
+    // Only the snapshots should resize to fit their destination.
+    const heights = new Map<HTMLElement, number>()
+    for (const item of manager.registry.draggables) {
+      if (!item.data.location) continue
+      const content = item.element?.querySelector<HTMLElement>('[data-placement-content]')
+      if (content) heights.set(content, content.getBoundingClientRect().height)
+    }
+    for (const [content, height] of heights) content.style.height = height + 'px'
+    return () => {
+      for (const content of heights.keys()) content.style.removeProperty('height')
+    }
+  }, [from, manager])
   const to = target?.data.location && source?.id !== target.id ?
     target.data.location.field ? target.element?.closest('[data-placement]') : target.element : undefined
   useLayoutEffect(() => {
     if (!(from instanceof HTMLElement) || !source) return
     if (to instanceof HTMLElement && target) {
       const { location, append, insert, free } = target.data
-      // On insertion the hidden source still occupies its old slot. Changing
-      // its presentation must not move the destination and break hit testing.
-      if ((insert || !location.field) && originHeight.current) from.style.height = originHeight.current + 'px'
-      const restore = displace(from, to, source.data.location, { location, append, insert, free }, layout, capacity)
-      return () => {
-        from.style.removeProperty('height')
-        restore()
-      }
+      return displace(from, to, source.data.location, { location, append, insert, free }, layout, capacity)
     }
     from.style.opacity = '0'
     return () => { from.style.removeProperty('opacity') }
