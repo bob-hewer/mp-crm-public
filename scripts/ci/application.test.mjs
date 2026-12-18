@@ -20,7 +20,12 @@ test('the production target contains Go, the local calendar workspace, compiled 
   );
   assert.match(recipe, /COPY --from=caddy \/usr\/bin\/caddy/);
   const stack = readFileSync('deploy/go-production/compose.yaml', 'utf8');
-  assert.equal(stack.match(/image: \*crm-image/g)?.length, 3);
+  assert.equal(
+    stack.split('image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}')
+      .length - 1,
+    4,
+  );
+  assert.doesNotMatch(stack, /^volumes:|x-crm-image:/m);
   assert.equal(stack.match(/ports:/g)?.length, 1);
   assert.match(stack, /127\.0\.0\.1:/);
   assert.doesNotMatch(stack, /build:|target: development/);

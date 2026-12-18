@@ -18,17 +18,24 @@ x-crm-image: &crm-image ${source.image}
 services:
   server:
     image: *crm-image
+  install:
+    image: *crm-image
+  proxy:
+    image: *crm-image
+    networks: [default, external-web]
 `;
 const env = 'COMPOSE_PROJECT_NAME=crm\nHTTP_PORT=3200\n';
 
-test('changing the published Compose anchor preserves every other byte and appends exactly two settings', () => {
+test('replacing the published image anchor preserves proxy settings and appends two settings', () => {
   const files = upgradeFiles(compose, env, source.image);
   assert.equal(
     files.compose,
-    compose.replace(
-      source.image,
-      '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
-    ),
+    compose
+      .replace(/^x-crm-image: .*\n/m, '')
+      .replaceAll(
+        '*crm-image',
+        '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
+      ),
   );
   assert.equal(
     files.env(candidate.version),

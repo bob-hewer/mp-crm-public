@@ -8,6 +8,8 @@ Choose a free loopback port and local access or an external HTTPS address. For H
 
 On confirmation the wizard prepares a dedicated Compose project and a private `.env` with independent database and cache passwords. For a release, it verifies the deployment archive and checks the tagged image against the published digest. For a source build, it builds the production image from the selected commit and selects the production Compose file in that checkout. Both paths start the application and check the local proxy. Check external routing and TLS separately. The wizard never requests or saves CRM user credentials.
 
+For new installations of alpha.3 and alpha.4 the current wizard uses the current production template and management tools with the selected release image. Direct extraction of those published archives preserves their original Docker volumes. Retrying an existing installation preserves its layout.
+
 To retry after an interrupted start, run the wizard again and select the same directory. It checks the saved project and image and reuses the configuration. For development, `bash deploy/install-dev.sh` prepares a checkout and optional local settings. Start development services separately with `pnpm dev`.
 
 ## Install the application archive
@@ -33,16 +35,32 @@ docker compose ps -a
 docker compose exec -T server mpcrm status
 ```
 
-The one-shot `install` service initializes the database automatically. Expect it to exit with code 0 and the four other services to be healthy. If startup fails, inspect `docker compose logs install server db redis proxy` and `docker compose exec -T server mpcrm status`. A maintenance pause requires operator action. Keep access private while registering the first administrator in the browser.
+The current template runs `prepare` to set up the data directories. The one-shot `install` service initializes the database automatically. Expect each one-shot service to exit with code 0 and the four other services to be healthy. If startup fails, inspect `docker compose logs` and `docker compose exec -T server mpcrm status`. A maintenance pause requires operator action. Keep access private while registering the first administrator in the browser.
 
-Use `docker compose down` to stop without removing data. Restart from the same directory with the start command above. Keep the environment file, PostgreSQL, Redis and state volumes together, plus separate backups of file contents. The control volume holds local runtime files. Never attach these services to a different installation.
+Use `docker compose down` to stop without removing data. Restart in the same directory. Keep `.env` and the installation's data together. The current production template stores PostgreSQL in `data/postgres`, Redis in `data/redis`, private keys and installation state in `data/state` and local file contents in `data/storage` beside `compose.yaml`. The control socket in `data/control` is temporary. Preserve Linux permissions, numeric owners and hidden files. Use the [backup procedure](../docs/OPERATIONS.md#backup-and-recovery) and back up file storage separately.
+
+## Move existing Docker volumes into data
+
+Changing the image tag alone keeps the existing mounts. **Do not replace an installed Compose file with the new template over empty directories.** Use the current source checkout or a deployment package containing `deploy/migrate-data.py` in a separate directory. Keep the original installation running and use the same release throughout the move. For a digest-only alpha.3 installation, complete the [tag update](#update-from-alpha3) first.
+
+Make a verified backup, including independent copies of file stores and `.env`. Allow space for a second copy of the local data. Run these commands from the directory containing the current tools, substituting the original installation path.
+
+```sh
+python3 -I deploy/migrate-data.py --check /srv/mp-crm
+python3 -I deploy/migrate-data.py /srv/mp-crm
+python3 -I deploy/migrate-data.py --check /srv/mp-crm
+```
+
+The first check verifies the standard project, volume ownership, running images and free space without downtime. Schedule the second command during a quiet period. Keep traffic, updates and other operators away until verification finishes. It stops this project, copies and compares the files, updates the mounts and management helpers, then restarts the same images. The final check verifies the running installation. Confirm access to the browser and attachments. Future updates still use `docker compose pull && docker compose up -d`.
+
+The original volumes remain on the host. A failed transfer attempts to restart them automatically. If interrupted, inspect `docker compose ps -a` in the installation. To return to the original snapshot before accepting any new writes, run `python3 -I deploy/migrate-data.py --rollback /srv/mp-crm` from the tools directory. The rollback archives the transferred copy under `.runtime/rollback-*`. It cannot merge subsequent changes into the original volumes. Keep the original volumes and the private `.runtime/volume-migration` directory until you have verified the move and a new backup.
 
 ## Update from alpha.3
 
-Back up the installation and file storage first. In the existing alpha.3 directory keep the project name, credentials, mounts and other settings. Replace only the `x-crm-image` line in `compose.yaml` with
+Back up the installation and file storage first. In the existing alpha.3 directory keep the project name, credentials, mounts and other settings. If the original archive uses `x-crm-image`, remove that line and replace each `image: *crm-image` under `server`, `install` and `proxy` with the following line at the same indentation.
 
 ```yaml
-x-crm-image: &crm-image ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
+image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
 ```
 
 Add or update these two lines in `.env` without duplicating keys. Use the version without a leading `v`.
@@ -52,7 +70,7 @@ MP_CRM_IMAGE_REPOSITORY=ghcr.io/bob-hewer/mp-crm-public
 MP_CRM_IMAGE_TAG=0.1.0-alpha.4
 ```
 
-After publication run
+Apply the selected release in the installation directory.
 
 ```sh
 docker compose pull && docker compose up -d

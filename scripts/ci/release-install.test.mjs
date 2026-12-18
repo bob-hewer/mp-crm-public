@@ -173,11 +173,34 @@ sys.stdout.buffer.write((base / file).read_bytes())
   assert.deepEqual(Object.keys(config.services).sort(), [
     'db',
     'install',
+    'prepare',
     'proxy',
     'redis',
     'server',
   ]);
-  const { proxy, server, install } = config.services;
+  const { proxy, server, install, prepare, db, redis } = config.services;
+  assert.equal(prepare.image, selected);
+  assert.equal(prepare.restart, 'no');
+  assert.equal(prepare.network_mode, 'none');
+  for (const service of [db, redis])
+    assert.equal(
+      service.depends_on.prepare.condition,
+      'service_completed_successfully',
+    );
+  assert.deepEqual(Object.keys(config.volumes ?? {}), []);
+  const data = join(destination, 'data');
+  for (const [service, part, target] of [
+    [prepare, '', '/data'],
+    [db, 'postgres', '/var/lib/postgresql'],
+    [redis, 'redis', '/data'],
+    [server, 'state', '/var/lib/mpcrm'],
+    [server, 'storage', '/var/lib/mpcrm/mpcrm/storage-data'],
+    [server, 'control', '/run/mpcrm'],
+  ]) {
+    const mount = service.volumes.find((v) => v.target === target);
+    assert.equal(mount.type, 'bind');
+    assert.equal(mount.source, join(data, part));
+  }
   assert.equal(install.image, selected);
   assert.equal(install.restart, 'no');
   assert.equal(install.network_mode, 'none');
@@ -205,9 +228,10 @@ sys.stdout.buffer.write((base / file).read_bytes())
     assert.equal(spec.build, undefined);
     if (service !== 'proxy') assert.equal(spec.ports, undefined);
     for (const mount of spec.volumes ?? []) {
-      if (mount.type !== 'bind') continue;
+      assert.equal(mount.type, 'bind');
       assert.ok(mount.source.startsWith(destination + '/'));
-      assert.ok(statSync(mount.source).isFile());
+      if (mount.source !== data && !mount.source.startsWith(data + '/'))
+        assert.ok(statSync(mount.source).isFile());
     }
   }
   assert.equal(

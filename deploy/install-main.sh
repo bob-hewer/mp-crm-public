@@ -41,7 +41,12 @@ if [[ -z ${BASH_SOURCE[0]:-} ]]; then
     revision=$(curl -fsSL --proto '=https' -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/bob-hewer/mp-crm-public/commits/$encoded")
   fi
   [[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo 'Cannot resolve the installer revision. / Не удалось определить версию установщика.' >&2; exit 1; }
-  for file in install-main.sh install-host.sh install-menu.sh install.py install_i18n.py release.py; do
+  modules=(install-main.sh install-host.sh install-menu.sh install.py install_i18n.py release.py)
+  if [[ $mode == prod ]]; then
+    mkdir "$temporary/go-production"
+    modules+=(go-production/compose.yaml go-backup.py crm.sh INSTALL.md)
+  fi
+  for file in "${modules[@]}"; do
     curl -fsSL --proto '=https' "https://raw.githubusercontent.com/bob-hewer/mp-crm-public/$revision/deploy/$file" -o "$temporary/$file"
   done
   arguments=("$mode")

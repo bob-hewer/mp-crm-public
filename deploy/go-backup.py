@@ -20,7 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ("db", "redis", "server")
-MOUNTS = {"db": "/var/lib/postgresql", "redis": "/data", "state": "/var/lib/mpcrm", "custom": "/data/mpcrm"}
+MOUNTS = {"db": "/var/lib/postgresql", "redis": "/data", "state": "/var/lib/mpcrm",
+          "storage": "/var/lib/mpcrm/mpcrm/storage-data", "custom": "/data/mpcrm"}
+DATA_DIRS = {"db": "postgres", "redis": "redis", "state": "state", "storage": "storage"}
 CRM_ENV = set("""
     DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
     HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST
@@ -127,7 +129,8 @@ def verify(directory):
     data = json.loads(manifest.read_bytes())
     require(data["format"] == FORMAT, "Unsupported backup format")
     cfg = data["config"]
-    require(type(cfg["development"]) is bool and set(cfg["images"]) == set(SERVICES) and
+    require(type(cfg["development"]) is bool and type(cfg.get("bind", False)) is bool and
+            not (cfg["development"] and cfg.get("bind")) and set(cfg["images"]) == set(SERVICES) and
             all(re.fullmatch("sha256:[0-9a-f]{64}", name) for name in cfg["images"].values()) and
             re.fullmatch("[0-9a-f]{64}", cfg["revision"]) and
             all(isinstance(value, str) for value in cfg["settings"].values()) and
@@ -171,28 +174,73 @@ def check_volume(project, container, target, volume):
     require(users == [container["Id"]], f"Volume {volume} is in use by another container")
 
 
-def check_mounts(service, mounts):
+def check_mounts(service, mounts, *, bind=False):
     roots = ("state", "custom") if service == "server" else (service,)
     for name in roots:
         root = MOUNTS[name]
-        require(not any(m["Destination"].startswith(root + "/") for m in mounts),
+        require(not any(m["Destination"].startswith(root + "/") and
+                        not (bind and name == "state" and m["Destination"] == MOUNTS["storage"])
+                        for m in mounts),
                 f"Nested mounts below {root} are unsupported")
 
 
-def inspect_source(project, ids):
+def check_data_dirs(project, containers, directory):
+    work = Path(containers["server"]["Config"]["Labels"][LABEL + "project.working_dir"])
+    data = work / "data"
+    require(work.is_absolute() and work.resolve(strict=True) == work and not data.is_symlink(),
+            "Expected a local Compose working directory with its own data directory")
+    require(not directory.resolve().is_relative_to(data), "Choose a backup directory outside the data directory")
+    paths = {}
+    for part, child in DATA_DIRS.items():
+        service = part if part in SERVICES else "server"
+        owner = containers[service]
+        labels = owner["Config"]["Labels"]
+        require(labels.get(LABEL + "project") == project and labels.get(LABEL + "service") == service and
+                labels.get(LABEL + "project.working_dir") == str(work), "Inconsistent data directory owner")
+        mounts = [m for m in owner["Mounts"] if m["Destination"] == MOUNTS[part]]
+        path = data / child
+        require(len(mounts) == 1 and mounts[0]["Type"] == "bind" and mounts[0]["RW"] and
+                Path(mounts[0]["Source"]) == path and path.is_dir() and not path.is_symlink(),
+                f"Expected a dedicated data/{child} directory")
+        paths[path] = (service, MOUNTS[part])
+
+    # Docker's volume filter matches volume names or container destinations.
+    # A bind can also be shared through a parent or child host directory.
+    def check_writers(mounts, service=None):
+        for mount in mounts:
+            if mount["Type"] == "bind" and mount["RW"]:
+                source = Path(mount["Source"]).resolve()
+                if service and paths.get(source) == (service, mount["Destination"]):
+                    continue
+                require(not any(source.is_relative_to(path) or path.is_relative_to(source) for path in paths),
+                        "Another writable mount overlaps a data directory")
+
+    for service, info in containers.items():
+        check_writers(info["Mounts"], service)
+    others = set(docker("ps", "-q", "--no-trunc").splitlines()) - {c["Id"] for c in containers.values()}
+    if others:
+        for line in docker("inspect", "--format", "{{json .Mounts}}", *others).splitlines():
+            check_writers(json.loads(line) or [])
+
+
+def inspect_source(project, ids, directory):
     containers = dict(zip(SERVICES, json.loads(docker("inspect", *ids.values()))))
+    server = containers["server"]
+    dev = server["Config"]["Cmd"] == ["server"]
+    bind = not dev and any(m["Destination"] == MOUNTS["state"] and m["Type"] == "bind" for m in server["Mounts"])
     for name, info in containers.items():
         require(info["State"]["Running"] and info["Id"] == ids[name], f"{name} must be running")
         require(set(info["NetworkSettings"]["Networks"]) == {project + "_default"} and
                 not info["HostConfig"]["ExtraHosts"], f"Unsupported {name} service network")
-        check_mounts(name, info["Mounts"])
-    server = containers["server"]
-    dev = server["Config"]["Cmd"] == ["server"]
+        check_mounts(name, info["Mounts"], bind=bind)
     require(dev or server["Config"]["Entrypoint"] == ["/usr/local/bin/mpcrm"], "Unsupported server image")
     settings = settings_for(environment(server), dev)
-    check_volume(project, containers["db"], MOUNTS["db"], "postgres-data")
-    check_volume(project, containers["redis"], MOUNTS["redis"], "redis-data")
-    check_volume(project, server, MOUNTS["state"], "install-state" if dev else "state")
+    if bind:
+        check_data_dirs(project, containers, directory)
+    else:
+        check_volume(project, containers["db"], MOUNTS["db"], "postgres-data")
+        check_volume(project, containers["redis"], MOUNTS["redis"], "redis-data")
+        check_volume(project, server, MOUNTS["state"], "install-state" if dev else "state")
     data = [m for m in server["Mounts"] if m["Destination"] == MOUNTS["custom"]]
     if dev:
         work = server["Config"]["Labels"][LABEL + "project.working_dir"]
@@ -210,7 +258,7 @@ def inspect_source(project, ids):
             settings.get("DB_PORT", "5432") == db.get("DB_PORT") and
             settings.get("REDIS_PORT", "6379") == redis.get("REDIS_PORT") and
             db.get("PGDATA") == "/var/lib/postgresql/19/docker", "Unsupported database service settings")
-    return dict(development=dev, settings=settings, images={k: v["Image"] for k, v in containers.items()})
+    return dict(development=dev, bind=bind, settings=settings, images={k: v["Image"] for k, v in containers.items()})
 
 
 def application_state(server):
@@ -289,7 +337,7 @@ def create(project, directory):
     with socket.socket(socket.AF_UNIX) as lock:
         lock.bind("\0mpcrm-go-backup-" + hashlib.sha256(project.encode()).hexdigest())
         ids = service_ids(project)
-        config = inspect_source(project, ids)
+        config = inspect_source(project, ids, directory)
         server = ids["server"]
         state = application_state(server)
         require(state in ("ready", "maintenance"), "The source must be ready or in manual maintenance")
@@ -307,31 +355,53 @@ def create(project, directory):
 
 def compose_spec(project, config):
     dev = config["development"]
+    bind = config.get("bind", False)
     env = {k: v.replace("$", "$$") for k, v in config["settings"].items()}
-    state = "install-state" if dev else "state"
-    volumes = ["postgres-data", "redis-data", state]
-    server = {"volumes": [state + ":/var/lib/mpcrm"], "environment": env,
-              "tmpfs": ["/run/mpcrm:uid=10001,gid=10001,mode=0700", "/tmp:mode=1777"]}
+    sources = {"db": "postgres-data", "redis": "redis-data", "state": "install-state" if dev else "state"}
+    if bind:
+        sources = {part: "./data/" + child for part, child in DATA_DIRS.items()}
     if dev:
-        volumes.append("custom")
-        server["volumes"].append("custom:/data/mpcrm")
-    else:
+        sources["custom"] = "custom"
+    mounts = {part: source + ":" + MOUNTS[part] for part, source in sources.items()}
+    server = {"volumes": [mounts[part] for part in ("state", "custom", "storage") if part in mounts], "environment": env,
+              "tmpfs": ["/run/mpcrm:uid=10001,gid=10001,mode=0700", "/tmp:mode=1777"]}
+    if not dev:
         server["read_only"] = True
     services = {
         "server": server,
-        "db": {"volumes": ["postgres-data:/var/lib/postgresql"],
+        "db": {"volumes": [mounts["db"]],
                "environment": {k: env[k] for k in ("DB_USER", "DB_NAME", "DB_PASSWORD")} |
                               {"DB_PORT": env.get("DB_PORT", "5432")},
                "command": ["postgres", "-p", env.get("DB_PORT", "5432")]},
-        "redis": {"volumes": ["redis-data:/data", "./start-redis.sh:/opt/mpcrm/start-redis.sh:ro"],
+        "redis": {"volumes": [mounts["redis"], "./start-redis.sh:/opt/mpcrm/start-redis.sh:ro"],
                   "entrypoint": ["/bin/sh", "/opt/mpcrm/start-redis.sh"],
                   "environment": {"REDIS_PASSWORD": env["REDIS_PASSWORD"],
                                   "REDIS_PORT": env.get("REDIS_PORT", "6379")}},
     }
     for name in SERVICES:
         services[name].update(image=config["images"][name], pull_policy="never")
-    return {"name": project, "services": services, "volumes": {name: {} for name in volumes},
-            "networks": {"default": {"internal": True}}}
+    spec = {"name": project, "services": services, "networks": {"default": {"internal": True}}}
+    if not bind:
+        spec["volumes"] = {name: {} for name in sources.values()}
+    return spec
+
+
+UNPACK = """
+    cd "$1"
+    if [ "$2" = split ]; then
+        # Docker has already mounted the empty child inside the new state directory.
+        test "$(ls -A)" = mpcrm
+        test ! -L mpcrm
+        test "$(ls -A mpcrm)" = storage-data
+        test ! -L mpcrm/storage-data
+        test -z "$(ls -A mpcrm/storage-data)"
+        chown 10001:10001 . mpcrm/storage-data
+        chmod 700 . mpcrm/storage-data
+    else
+        test -z "$(ls -A)"
+    fi
+    exec tar --numeric-owner -xpf -
+"""
 
 
 def unpack(directory, cfg, ids):
@@ -339,8 +409,8 @@ def unpack(directory, cfg, ids):
     for part in components(cfg["development"]):
         owner = ids.get(part, ids["server"])
         with (directory / (part + ".tar")).open("rb") as source:
-            helper(image, owner, 'cd "$1"; test -z "$(ls -A)"; exec tar --numeric-owner -xpf -',
-                   "unpack", MOUNTS[part], stdin=source)
+            layout = "split" if cfg.get("bind") and part == "state" else "empty"
+            helper(image, owner, UNPACK, "unpack", MOUNTS[part], layout, stdin=source)
     # A missing pause would start workers on restored data. Require the original
     # marker before starting any service, and fence all restored browser sessions.
     base = "/var/lib/mpcrm/" + ("statehome/" if cfg["development"] else "") + "mpcrm"
@@ -372,7 +442,15 @@ def restore(directory, target, *, trial=False):
         require(docker("image", "inspect", "-f", "{{.Id}}", image) == image, "Restore the matching images first")
     require(os.pathsep not in str(target), "Choose a directory without a Compose path separator")
     reserve(target)
+    # Trials use disposable volumes so the operator can clean up without
+    # traversing files owned by the database and application users.
+    if trial:
+        cfg = {**cfg, "bind": False}
     spec = compose_spec(project, cfg)
+    if cfg.get("bind"):
+        reserve(target / "data")
+        for child in DATA_DIRS.values():
+            reserve(target / "data" / child)
     file = target / "compose.yaml"
     file.write_text(json.dumps(spec, indent=2) + "\n")
     shutil.copyfile(ROOT / "deploy/go-dev/start-redis.sh", target / "start-redis.sh")

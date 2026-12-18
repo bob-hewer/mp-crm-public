@@ -4,6 +4,10 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Changed
+
+- New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
+
 ## 0.1.0-alpha.4
 
 ### Added

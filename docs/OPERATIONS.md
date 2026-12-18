@@ -2,7 +2,7 @@
 
 ## Installation and topology
 
-The [application archive](../deploy/INSTALL.md#install-the-application-archive) contains a separate [production Compose file](../deploy/go-production/compose.yaml). Its `proxy` serves the compiled client and forwards the API to `server`. Only the loopback proxy port is published. PostgreSQL, Redis and the Go state volume belong to one installation. The [interactive installer](../deploy/INSTALL.md#interactive-installation) prepares the environment and Compose file. Starting Compose directly also runs the one-shot `install` service. It initializes the application before the proxy starts. Check `docker compose ps -a` for exit code 0 and `docker compose logs install server` for errors. The [backup procedure](#backup-and-recovery) excludes file storage contents, which require an independent copy. Follow the [Compose update and rollback procedure](../deploy/INSTALL.md#update-from-alpha3) for alpha.3 and alpha.4. Backups must be scheduled separately.
+The [application archive](../deploy/INSTALL.md#install-the-application-archive) contains a separate [production Compose file](../deploy/go-production/compose.yaml). Its `proxy` serves the compiled client and forwards the API to `server`. Only the loopback proxy port is published. The [production data directories](../deploy/INSTALL.md#install-the-application-archive) belong to one installation. Older packages can [move their named volumes](../deploy/INSTALL.md#move-existing-docker-volumes-into-data) separately from image updates. The [interactive installer](../deploy/INSTALL.md#interactive-installation) prepares the environment and Compose file. Starting Compose directly also runs the one-shot `install` service. It initializes the application before the proxy starts. Check `docker compose ps -a` for exit code 0 and `docker compose logs install server` for errors. The [backup procedure](#backup-and-recovery) excludes file storage contents, which require an independent copy. Follow the [Compose update and rollback procedure](../deploy/INSTALL.md#update-from-alpha3) for alpha.3 and alpha.4. Backups must be scheduled separately.
 
 ### Development topology
 
@@ -81,7 +81,7 @@ The bundled service authenticates with `REDIS_PASSWORD` and uses append-only per
 
 ### Attachment storage
 
-The local development store is `mpcrm-data/storage/`. Preserve its hidden volume marker and the full directory contents. Check assignments with `mpcrm storage status`. Account for all configured providers, replicas and staging space. The [storage guide](architecture/GO_STORAGE.md#installation-and-backup) covers credential encryption, volume binding, provider roots and repair. A backup storage assignment stores artifacts. It does not schedule or create database backups.
+The local store is `data/storage/` in current production deployments and `mpcrm-data/storage/` in development. Preserve its hidden volume marker and the full directory contents. Check assignments with `mpcrm storage status`. Account for all configured providers, replicas and staging space. The [storage guide](architecture/GO_STORAGE.md#installation-and-backup) covers credential encryption, volume binding, provider roots and repair. A backup storage assignment stores artifacts. It does not schedule or create database backups.
 
 ## Backup and recovery
 
@@ -91,14 +91,14 @@ The [host CLI](../deploy/go-backup.py) captures one Go Compose installation. **I
 
 Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine and Compose. Run the commands from the checkout or the unpacked executable archive. Keep the helper scripts in their original relative locations. The CRM containers need no access to the Docker socket. Use a private, trusted directory outside the installation on a filesystem with enough space for uncompressed copies and temporary recovery volumes.
 
-The source must use the standard development or [Go image](../scripts/ci/go-production.compose.yaml) layout with dedicated Compose-managed PostgreSQL 19 and Redis 8 volumes. The tool rejects external databases and unsupported installation paths. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
+Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
 
 ```sh
 python3 -I deploy/go-backup.py create --project my-crm /private/backup-001
 python3 -I deploy/go-backup.py verify /private/backup-001
 ```
 
-Choose a **new path** for each backup. The command enters maintenance, stops the two data services, copies their physical volumes and selected private state, then restarts the services. A source previously in maintenance remains paused. A ready source resumes before the recovery drill. If interrupted, check the source containers and `mpcrm status` before retrying. Start any stopped database service first and resolve startup errors before resuming the source. Never rely on a partial directory or a failed command as evidence of recoverability.
+Choose a **new path** for each backup. The command enters maintenance, stops the two data services, copies their physical files and selected private state, then restarts the services. A source previously in maintenance remains paused. A ready source resumes before the recovery drill. If interrupted, check the source containers and `mpcrm status` before retrying. Start any stopped database service first and resolve startup errors before resuming the source. Never rely on a partial directory or a failed command as evidence of recoverability.
 
 The private directory contains a versioned manifest, SHA-256 checksums, database archives and the following installation state.
 
@@ -115,7 +115,7 @@ Both `create` and `verify` check integrity and actually restore to fresh tempora
 python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001
 ```
 
-The target directory must not exist. Recovery uses the same checks and images, preserves the successful project and prints its generated name. The new directory contains its own Compose configuration. No existing instance is overwritten. On failure the tool attempts to remove the new containers and volumes. Check the reported error before using a new target path.
+The target directory must not exist. Recovery uses the same checks and images, preserves the successful project and prints its generated name. The new directory contains its own Compose configuration. A backup from a production installation using local directories restores to its own `data/` tree with an empty `storage/` directory. Backups from volume-based installations restore to dedicated volumes. No existing instance is overwritten. On failure the tool attempts to remove the new containers and volumes. Check the reported error before using a new target path.
 
 The recovered backend remains in **maintenance** on an internal network without published ports, frontend or reverse proxy. Inspect it from the new directory in a shell without source-project Compose overrides. Review restored accounts, integration credentials, pending deliveries, timers and changes made after the snapshot. Restored browser sessions are revoked when application services resume. Reconcile any changes since the backup separately.
 

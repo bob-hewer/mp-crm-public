@@ -16,12 +16,52 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
 installer = importlib.import_module("install")
 releases = importlib.import_module("release")
+
+
+def legacy_compose(image):
+    return """name: ${COMPOSE_PROJECT_NAME}
+x-crm-image: &crm-image """ + image + """
+services:
+  db:
+    image: postgres:19.0-alpine
+    volumes:
+      - postgres-data:/var/lib/postgresql
+  redis:
+    image: redis:8.12.2-alpine
+    volumes:
+      - redis-data:/data
+  server:
+    image: *crm-image
+    environment:
+      HTTP_TRUSTED_ORIGIN: ${HTTP_TRUSTED_ORIGIN}
+    volumes:
+      - state:/var/lib/mpcrm
+      - control:/run/mpcrm
+  install:
+    image: *crm-image
+    volumes:
+      - control:/run/mpcrm:ro
+  proxy:
+    image: *crm-image
+    ports: ['127.0.0.1:${HTTP_PORT:-3200}:8080']
+    networks: [default, external-web]
+
+volumes:
+  postgres-data:
+  redis-data:
+  state:
+  control:
+
+networks:
+  external-web:
+    external: true
+"""
 
 
 class InstallTests(unittest.TestCase):
@@ -177,7 +217,7 @@ case $url in
   *"/$REVISION/deploy/install-host.sh")
     cat "$REAL_DEPLOY/install-host.sh" > "$dest"
     echo 'host_prepare() { :; }; host_run() { "$@"; }; host_check_project() { :; }; host_check_port() { :; }' >> "$dest" ;;
-  *"/$REVISION/deploy/"*) cat "$REAL_DEPLOY/${url##*/}" > "$dest" ;;
+  *"/$REVISION/deploy/"*) cat "$REAL_DEPLOY/${url#*/$REVISION/deploy/}" > "$dest" ;;
   *) exit 91 ;;
 esac
 """)
@@ -617,12 +657,11 @@ esac
         image = f"{repository}@{digest}"
         commit = "f" * 40
         name = releases.archive_name(version)
-        compose = (DEPLOY / "go-production/compose.yaml").read_text()
         template = "".join(f"{key}=\n" for key in sorted(releases.REQUIRED_SETTINGS))
         files = set(releases.REQUIRED)
-        if version == "0.1.0-alpha.3":
-            compose = compose.replace(installer.IMAGE_VARIABLES, image)
-        else:
+        pinned = version == "0.1.0-alpha.3"
+        compose = legacy_compose(image if pinned else installer.IMAGE_VARIABLES)
+        if not pinned:
             files.add("deploy/crm.sh")
             template += f"MP_CRM_IMAGE_REPOSITORY={repository}\nMP_CRM_IMAGE_TAG={version}\n"
         manifest = {"version": version, "commit": commit, "image": image}
@@ -649,6 +688,40 @@ esac
         }
         (assets / "release-artifact.json").write_text(json.dumps(evidence))
         return image
+
+    def test_pinned_release_uses_current_directories_only_for_new_installations(self):
+        repository = "localhost:5042/mp-crm"
+        version = "0.1.0-alpha.3"
+        image = f"{repository}:{version}"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            root = Path(directory)
+            for key in installer.conflicting_environment():
+                os.environ.pop(key)
+            reference = self.local_release(root, repository, version, "sha256:" + "c" * 64)
+            original = root / "existing"
+            installer.release("unpack", version, root, original)
+            installer.write_env(original, {
+                "COMPOSE_PROJECT_NAME": "mp-crm",
+                "HTTP_TRUSTED_ORIGIN": "http://localhost:3200",
+            })
+            state = {"mode": "prod", "project": "mp-crm", "image": reference, "phase": "ready"}
+            with patch.object(installer, "acquire_image") as acquire:
+                installer.prepare_start(original, state)
+                acquire.assert_called_once_with(reference, reference)
+            self.assertEqual((original / "compose.yaml").read_text(), legacy_compose(reference))
+            fresh = root / "fresh"
+            with (
+                patch.object(installer, "host_available", return_value=True),
+                patch.object(installer, "ask", side_effect=["3200", "local", "yes"]),
+                patch.object(installer, "say"),
+                patch.object(installer, "start"),
+                patch.object(installer, "acquire_image") as acquire,
+            ):
+                installer.configure_project(fresh, root / "stage", "prod", version, None, root, "mp-crm-2")
+                acquire.assert_called_once_with(reference, image)
+            self.assertIn("./data/storage:", (fresh / "compose.yaml").read_text())
+            self.assertIn(f"MP_CRM_IMAGE_TAG={version}", (fresh / ".env.example").read_text())
+            self.assertTrue(os.access(fresh / "deploy/crm.sh", os.X_OK))
 
     def test_release_and_manual_update_verify_the_selected_tag(self):
         repository = "localhost:5042/mp-crm"
@@ -683,6 +756,14 @@ esac
                 state = json.loads(installer.state_file(root).read_text())
                 self.assertEqual((state["image"], state["reference"]), (image, reference))
                 self.assertTrue(os.access(root / "deploy/crm.sh", os.X_OK))
+                compose = (root / "compose.yaml").read_text()
+                self.assertEqual(compose, (DEPLOY / "go-production/compose.yaml").read_text())
+                self.assertIn("./data/postgres:", compose)
+                self.assertIn("./data/redis:", compose)
+                self.assertIn("./data/state:", compose)
+                self.assertIn("./data/storage:", compose)
+                self.assertIn("./data/control:", compose)
+                self.assertEqual(compose.count("    image: " + installer.IMAGE_VARIABLES), 4)
                 acquire.assert_called_once_with(reference, image)
                 configuration = ("http://localhost:3300", 3300)
                 start.assert_called_once_with(root, state, configuration)
@@ -790,6 +871,85 @@ esac
                 installer.install("prod")
             start.assert_called_once_with(root, state)
             new.assert_not_called()
+
+
+class VolumeTransferTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = runpy.run_path(str(DEPLOY / "migrate-data.py"))
+        cls.template = cls.tool["TEMPLATE"].read_text()
+
+    original = legacy_compose(installer.IMAGE_VARIABLES)
+
+    def test_move_preserves_proxy_network_and_installer_read_only_access(self):
+        text = self.tool["convert"](self.original, self.template)
+        inline = self.original.replace("x-crm-image: &crm-image " + installer.IMAGE_VARIABLES + "\n", "")
+        self.assertEqual(text, self.tool["convert"](inline.replace("*crm-image", installer.IMAGE_VARIABLES), self.template))
+        self.assertNotIn("\nvolumes:", text)
+        self.assertIn("networks: [default, external-web]", text)
+        self.assertTrue(text.endswith(self.original[self.original.index("\nnetworks:"):]))
+        self.assertEqual(text.count("image: " + installer.IMAGE_VARIABLES), 4)
+        self.assertEqual(text.count("condition: service_completed_successfully"), 2)
+        self.assertIn("./data/control:/run/mpcrm:ro", text)
+        self.assertIn("./data/storage:/var/lib/mpcrm/mpcrm/storage-data", text)
+
+    def test_move_rejects_custom_volumes_and_missing_mounts(self):
+        for before, after in (("  state:\n", "  state:\n    external: true\n"),
+                              ("- control:", "- another:"), ("state:/var/lib/mpcrm", "state:/other")):
+            with self.subTest(before=before), self.assertRaises(self.tool["Error"]):
+                self.tool["convert"](self.original.replace(before, after), self.template)
+
+    def test_failed_copy_restores_original_configuration_and_retains_snapshot(self):
+        cls = self.tool["Installation"]
+        volumes = {name: {"name": "sample_" + name} for name in self.tool["VOLUMES"]}
+        config = {"name": "sample", "services": {}, "volumes": volumes}
+        with tempfile.TemporaryDirectory() as directory, patch.object(cls, "config", return_value=config):
+            root = Path(directory)
+            (root / "deploy").mkdir()
+            (root / "compose.yaml").write_text(self.original)
+            (root / ".env").write_text("COMPOSE_PROJECT_NAME=sample\n")
+            (root / "deploy/go-backup.py").touch()
+            instance = cls(root)
+            labels = {"com.docker.compose.project": "sample"}
+            inspect = json.dumps([{"CreatedAt": "sample", "Labels": labels}])
+            error = self.tool["Error"]
+            def docker(*args):
+                if args[:2] == ("volume", "inspect"):
+                    return inspect
+                if args[0] == "ps":
+                    return ""
+                self.fail(f"Unexpected Docker call {args}")
+
+            with (
+                patch.object(instance, "preflight", return_value=({}, "image", "revision")),
+                patch.object(instance, "compose", return_value="") as compose,
+                patch.object(instance, "start") as start,
+                patch.dict(cls.move.__globals__, docker=docker,
+                           volume_command=Mock(side_effect=error("copy failed"))),
+            ):
+                instance.move(check=True)
+                self.assertFalse(instance.history.exists())
+                instance.data.mkdir()
+                with self.assertRaisesRegex(error, "Existing data"):
+                    instance.move()
+                compose.assert_not_called()
+                instance.data.rmdir()
+                with self.assertRaisesRegex(error, "copy failed"):
+                    instance.move()
+                start.assert_called_once()
+            self.assertEqual(instance.file.read_text(), self.original)
+            self.assertFalse(instance.data.exists())
+            archived, = instance.history.parent.glob("rollback-*")
+            self.assertTrue((archived / "copy").is_dir())
+            self.assertEqual((archived / "compose.yaml").read_text(), self.original)
+            archived.rename(instance.history)
+            with (
+                patch.object(instance, "compose", return_value="") as compose,
+                patch.dict(cls.move.__globals__, docker=Mock(side_effect=[inspect, "different-container"])),
+                self.assertRaisesRegex(error, "Another project"),
+            ):
+                instance.rollback()
+            compose.assert_called_once_with("ps", "-aq", "--no-trunc")
 
 
 if __name__ == "__main__":

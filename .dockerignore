@@ -61,3 +61,5 @@
 **/playwright-report/
 mp-backend/bin/
 mp-backend/mpcrm
+/data/
+/deploy/go-production/data/
