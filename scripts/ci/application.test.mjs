@@ -40,7 +40,7 @@ test('local Gantt and Go changes select their consumers, with a separate live si
   assert.ok(ui.suites.includes('client'));
   assert.ok(
     ui.browser['browser-fixtures'].includes(
-      'mp-frontend/e2e/calendar-views.spec.ts',
+      'mp-frontend/e2e/workspace-calendar-gantt.spec.ts',
     ),
   );
   assert.ok(!ui.operations.includes('lifecycle'));

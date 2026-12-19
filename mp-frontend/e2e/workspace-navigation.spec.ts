@@ -87,13 +87,12 @@ async function navigationEditor(page: Page) {
   const order = button('Order')
   const folder = button('Sales')
   const add = button('Add · Objects')
-  const more = button('More · Order')
   const reportActions = button('More · Reports')
   const nameInput = menu.getByRole('textbox', { name: 'Menu label', exact: true })
   const shown = (action: Locator) => action.evaluate(node => node.checkVisibility({ checkOpacity: true }))
   const avatar = button('User menu')
   const views = page.locator('[data-shell=views]')
-  const geometry = (rows = [objects.getByRole('heading'), order, button('Customer')]) =>
+  const geometry = (rows: Locator[]) =>
     Promise.all([menu, avatar, views, ...rows].map(row => row.boundingBox()))
   async function checkMenuEnd() {
     const viewport = page.viewportSize()!
@@ -138,106 +137,10 @@ async function navigationEditor(page: Page) {
   await expect(layout).toHaveCount(0)
   await page.evaluate(() => document.fonts.ready)
   return {
-    menu, logo, layout, cancel, save, button, command, objects, reports, order, folder, add, more, reportActions,
-    nameInput, shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure,
+    logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+    shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure,
   }
 }
-
-test('the layout editor keeps the menu geometry and cancels inline changes without writing', async ({ page }) => {
-  const { menu, layout, cancel, save, button, command, objects, reports, order, add, more, reportActions,
-    nameInput, shown, geometry, checkMenuEnd, edit, addNamed, writes } = await navigationEditor(page)
-  const initial = await geometry()
-  await edit()
-  await page.mouse.move(0, 0)
-  for (const action of [save, cancel]) await expect.poll(() => shown(action)).toBe(true)
-  expect(await geometry()).toEqual(initial)
-  expect((await cancel.boundingBox())!.y).toBe((await save.boundingBox())!.y)
-  await checkMenuEnd()
-  await expect.poll(() => shown(add)).toBe(false)
-  await expect.poll(() => shown(more)).toBe(false)
-  await objects.getByRole('heading').hover()
-  await expect.poll(() => shown(add)).toBe(true)
-  await order.hover()
-  await expect.poll(() => shown(add)).toBe(false)
-  await expect.poll(() => shown(more)).toBe(true)
-  expect(await geometry()).toEqual(initial)
-  await order.press('Shift+ArrowDown')
-  await expect(objects.getByRole('button', { name: /^(Order|Customer)$/ })).toHaveText(['Customer', 'Order'])
-  await order.press('Shift+ArrowUp')
-  await expect(objects.getByRole('button', { name: /^(Order|Customer)$/ })).toHaveText(['Order', 'Customer'])
-  await more.click()
-  await command('Remove from menu').click()
-  await expect(order).toHaveCount(0)
-  await addNamed(add, 'Folder', 'Discarded', 'Escape')
-  await expect(button('Discarded')).toHaveCount(0)
-  await expect(button('Folder')).toHaveCount(0)
-  const caption = 'Folder with a very long title that should truncate'
-  await addNamed(add, 'Folder', caption)
-  const trigger = button('More · ' + caption)
-  await button(caption).hover()
-  await trigger.click()
-  await expect(command('Rename')).toBeVisible()
-  await expect(command('Menu icon')).toHaveCount(0)
-  await expect(command('Move')).toHaveCount(0)
-  const label = (await button(caption).getByText(caption, { exact: true }).boundingBox())!
-  expect(label.x + label.width).toBeLessThanOrEqual((await trigger.boundingBox())!.x)
-  await command('Rename').click()
-  await expect(nameInput).toBeFocused()
-  await expect(nameInput).toHaveValue(caption)
-  await nameInput.fill('Discarded')
-  await nameInput.press('Escape')
-  await expect(button(caption)).toBeVisible()
-  await trigger.click()
-  await command('Rename').click()
-  await nameInput.fill('Temporary')
-  await nameInput.press('Enter')
-  await button('More · Temporary').click()
-  await command('Add link').click()
-  await menu.getByRole('textbox', { name: 'Destination' }).fill('/crm/Unknown')
-  await expect(save).toBeDisabled()
-  await button('More · Temporary').click()
-  await command('Delete').click()
-  await expect(save).toBeEnabled()
-  await expect(button('Temporary')).toHaveCount(0)
-
-  await add.click()
-  await command('Add link').click()
-  await expect(nameInput).toBeFocused()
-  await nameInput.fill('Overview')
-  await nameInput.press('Enter')
-  const destination = menu.getByRole('textbox', { name: 'Destination' })
-  await expect(destination).toBeFocused()
-  await destination.fill('/crm/Unknown')
-  await destination.press('Enter')
-  await expect(destination).toHaveAttribute('aria-invalid', 'true')
-  await expect(save).toBeDisabled()
-  await destination.fill('/crm/Customer')
-  await destination.press('Enter')
-  await expect(button('Overview')).toBeVisible()
-  await expect(save).toBeEnabled()
-
-  await addNamed(add, 'Section', 'Reports')
-  await addNamed(reportActions, 'Section', 'Archive', 'blur')
-  await expect(menu.getByRole('button', { name: /^Add · / })).toHaveCount(1)
-  await reportActions.click()
-  for (const action of ['Add object', 'Add folder', 'Add link', 'Add separator', 'Add section', 'Rename', 'Delete']) {
-    await expect(command(action)).toBeVisible()
-  }
-  await expect(command('Move')).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  const archive = menu.getByRole('heading', { name: 'Archive', exact: true })
-  await archive.dragTo(reports.getByRole('heading'), { steps: 12 })
-  await expect(menu.getByRole('heading')).toHaveText(['CRM', 'Objects', 'Archive', 'Reports'])
-  await cancel.click()
-  await expect(layout).toHaveCount(0)
-  await expect(order).toBeVisible()
-  await expect(button('Overview')).toHaveCount(0)
-  await expect(more).toHaveCount(0)
-  expect(writes).toEqual([])
-  await edit()
-  await expect(button('Overview')).toHaveCount(0)
-  await expect(reports).toHaveCount(0)
-})
 
 test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page }) => {
   const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,

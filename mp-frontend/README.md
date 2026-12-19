@@ -110,14 +110,14 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 
 | Area | Browser coverage |
 | --- | --- |
-| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [keyboard order](e2e/auth-focus.spec.ts) and [workspace session](e2e/workspace-session.spec.ts) with intercepted IAM responses, [workspace shell](e2e/shell.spec.ts) and [calendar views](e2e/calendar-views.spec.ts) with local data |
+| Entry and workspace | [Registration and login](e2e/auth.spec.ts), [keyboard order](e2e/auth-focus.spec.ts) and [workspace session](e2e/workspace-session.spec.ts) with intercepted IAM responses |
 | CRM routes with controlled responses | [Record lists and views](e2e/workspace-views.spec.ts), [record cards](e2e/workspace.spec.ts), [task lists and planning](e2e/workspace-tasks.spec.ts), [sidebar search](e2e/workspace-search.spec.ts), [shared navigation](e2e/workspace-navigation.spec.ts), [calendar and booking](e2e/workspace-calendar.spec.ts) |
 | Settings with controlled responses | [Object publication, pipeline board, analytics, accounts and restore](e2e/workspace-builder-board.spec.ts), [role membership](e2e/workspace-identity.spec.ts), [integrations](e2e/workspace-integrations.spec.ts), [storage assignments](e2e/workspace-storage.spec.ts), [configuration transfer](e2e/workspace-backup.spec.ts) |
 | [Automations and jobs](e2e/workspace-workflows.spec.ts) | CRM and Tasks landing pages, delegated audit and draft access, queue capacity, deferred edits, job monitoring, approvals, object actions and a checked selection with repeated preview after input edits, using controlled API responses |
-| Fields | [Layouts and usage](e2e/field-layout.spec.ts), [editing](e2e/field-edit.spec.ts), [clear and copy](e2e/field-clear.spec.ts), [validation](e2e/field-validation.spec.ts), [dates and duration](e2e/calendar.spec.ts), [international phone numbers](e2e/phone.spec.ts) |
-| Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [linear layouts](e2e/linear-relations.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
-| Editors and feedback | [Monaco expressions](e2e/expressions.spec.ts), [Tiptap blocks](e2e/rich-text.spec.ts), [covers](e2e/cover.spec.ts), [components, local files and messages](e2e/components.spec.ts) |
-| Record views | [Record cards](e2e/card.spec.ts), [Lists](e2e/list.spec.ts), [hierarchy](e2e/outline-list.spec.ts), [kanban](e2e/kanban.spec.ts) and gallery examples in [components](e2e/components.spec.ts) |
+| Fields | [Editing](e2e/field-edit.spec.ts), [international phone numbers](e2e/phone.spec.ts) and [read-only relation hover](e2e/field-layout.spec.ts) |
+| Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
+| Editors | [Monaco expressions](e2e/expressions.spec.ts) and [Tiptap blocks in a creation draft](e2e/rich-text.spec.ts) |
+| Scheduling | [Gantt planning](e2e/workspace-calendar-gantt.spec.ts) and [resource calendars](e2e/workspace-calendar-resources.spec.ts) |
 | Live data | [Controlled HTTP and WebSocket responses](e2e/record-live.spec.ts) exercise pending edits, stale acknowledgements, access changes, disconnects and virtual scrolling across 25,000 records and 60 columns. |
 
 ### Checking a running installation

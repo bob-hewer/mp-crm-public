@@ -209,7 +209,7 @@ Click a booking to inspect its room and interval. A drag updates the time and as
 
 ### ResizeObserver diagnostics
 
-Chromium can report `ResizeObserver loop completed with undelivered notifications.` during [calendar preview checks](../../mp-frontend/e2e/calendar-views.spec.ts). The browser [defers some resize notifications to the next paint](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver#observation_errors) when layout changes again during notification delivery.
+Chromium can report `ResizeObserver loop completed with undelivered notifications.` when viewing the calendar preview. The browser [defers some resize notifications to the next paint](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver#observation_errors) when layout changes again during notification delivery.
 
 FullCalendar and the [floating scrollbars](../../mp-frontend/src/ui/overlay-scroll.ts) both observe element sizes. The message alone identifies neither the callback responsible nor the cause of pauses during timeline zoom. To investigate, record a browser performance trace while zooming with Ctrl and the wheel or dragging the time header vertically. Compare the timing of resize callbacks, repeated layout work and missed frames.
 

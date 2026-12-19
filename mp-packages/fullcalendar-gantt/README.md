@@ -59,5 +59,5 @@ When upgrading FullCalendar, review the resource layout and timeline projection 
 ```sh
 pnpm typecheck
 pnpm test src/ui/calendar/
-pnpm test:e2e e2e/calendar-views.spec.ts
+pnpm test:e2e e2e/workspace-calendar-gantt.spec.ts
 ```

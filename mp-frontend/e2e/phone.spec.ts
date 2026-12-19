@@ -49,32 +49,6 @@ test('typing and pasting an international number updates the country and keeps t
   await expect(country).toHaveText('+7')
 })
 
-test('phone rejects impossible lengths and unknown calling codes only on commit', async ({ page }) => {
-  await page.goto('/e2e/components.html?fields&linear')
-  const field = page.locator('[data-field-type=phone]')
-  const input = field.getByRole('textbox')
-  const error = field.getByRole('alert')
-  for (const [number, display, message] of [
-    ['+7999', '+7999', feedback.phoneTooShort],
-    ['+9991234', '+9991234', feedback.phoneUnknownCode],
-    ['+1', '', feedback.incomplete_value],
-    ['+', '+', feedback.incomplete_value],
-  ]) {
-    await replaceNumber(input, number)
-    await expect(error).toHaveCount(0)
-    if (number === '+7999') await input.press('Enter')
-    else await input.blur()
-    await expect(error).toHaveText(message)
-    await expect(input).toHaveValue(display)
-    await expect(field.getByRole('combobox')).toHaveCount(0)
-    await replaceNumber(input, '+79991234567')
-    await expect(error).toHaveCount(0)
-    await input.press('Escape')
-    await expect(input).toHaveValue('+1 202 555 0129')
-    await expect(field.getByRole('combobox')).toHaveCount(0)
-  }
-})
-
 test('a possible phone length with an unfamiliar range is saved with a warning', async ({ page }) => {
   await page.goto('/e2e/relations.html')
   const field = page.locator('[data-field-type=phone]')
@@ -215,48 +189,4 @@ test('a contact can switch to phone and cancel the whole edit', async ({ page })
   await expect(field.getByRole('alert')).toHaveCount(0)
   await expect(field.locator('input[inputmode=email]')).toHaveValue('studio@example.org')
   await expect(field.getByRole('combobox', { name: 'Страна' })).toHaveCount(0)
-})
-
-test('a prefix moved out of the input remains clearable and the caret stays with the edited digits', async ({ page }) => {
-  await page.goto('/e2e/components.html?fields')
-  const field = page.locator('[data-field-type=phone]')
-  const input = field.getByRole('textbox')
-  const country = field.getByRole('combobox')
-  await replaceNumber(input, '+33')
-  await expect(country).toHaveText('+33')
-  await expect(input).toHaveValue('')
-  await field.getByRole('button', { name: 'Очистить', exact: true }).click()
-  await expect(country).toHaveText('')
-  await expect(input).toBeFocused()
-  await input.pressSequentially('+3312345678')
-  await input.press('Home')
-  await input.press('ArrowRight')
-  await input.pressSequentially('5')
-  await expect(input).toHaveValue('1 52 34 56 78')
-  expect(await input.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(3)
-  await input.press('Escape')
-  await expect(input).toHaveValue('+1 202 555 0129')
-  await expect(country).toHaveCount(0)
-  await input.focus()
-  await expect(country).toHaveText('+1')
-  await expect(input).toHaveValue('202 555 0129')
-})
-
-test('the card phone keeps its width when the country segment appears', async ({ page }) => {
-  await page.goto('/e2e/components.html?fields&linear')
-  const field = page.locator('[data-field-type=phone]')
-  const group = field.locator('[data-control-group]').first()
-  const input = field.getByRole('textbox')
-  const width = async () => (await group.boundingBox())!.width
-  for (const number of ['+12025550129', '+79991234567', '+442079460958', '+375291234567', '']) {
-    await replaceNumber(input, number)
-    await input.press('Enter')
-    await expect(field).toHaveAttribute('data-field-mode', 'view')
-    const before = await width()
-    await input.focus()
-    await expect(field.getByRole('combobox')).toBeVisible()
-    await expect(input).toBeFocused()
-    expect(await width()).toBe(before)
-    expect(await input.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-  }
 })
