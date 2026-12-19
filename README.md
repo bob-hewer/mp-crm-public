@@ -85,6 +85,8 @@ Run this command in an interactive terminal and follow the [installer prompts](d
 curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
 ```
 
+The production installer creates `data/` beside `compose.yaml`. For an existing installation with Docker volumes, follow the [one-time transfer procedure](deploy/INSTALL.md#move-existing-docker-volumes-into-data).
+
 ### Development setup
 
 Use Linux or WSL with Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build downloads images and dependencies. Docker supplies the Go and React toolchains, PostgreSQL, Redis and Caddy.

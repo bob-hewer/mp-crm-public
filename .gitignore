@@ -5,6 +5,8 @@
 !.env.example
 !.env.*.example
 .runtime/
+/data/
+/deploy/go-production/data/
 /mpcrm-data/**
 !/mpcrm-data/custom/
 !/mpcrm-data/custom/.gitkeep

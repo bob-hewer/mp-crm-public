@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -126,15 +132,17 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     MP_CRM_IMAGE_REPOSITORY: repository,
     MP_CRM_IMAGE_TAG: tag,
   });
+  const data = join(directory, 'data');
+  assert.ok(!existsSync(data), 'Lifecycle tests require an empty installation');
   const config = JSON.parse(compose('config', '--format', 'json'));
   assert.equal(config.name, project);
-  for (const name of ['proxy', 'server', 'install'])
+  for (const name of ['proxy', 'server', 'install', 'prepare'])
     assert.equal(config.services[name].image, selected);
   if (pinned && !exec('image', 'ls', '-q', image)) exec('pull', image);
   const imageId = exec('image', 'inspect', '--format', '{{.Id}}', image);
   const startAndCheck = (migrations) => {
     start('--wait', '--wait-timeout', '600');
-    for (const service of ['server', 'install', 'proxy']) {
+    for (const service of ['server', 'install', 'proxy', 'prepare']) {
       const container = compose('ps', '-aq', service);
       assert.equal(exec('inspect', '-f', '{{.Image}}', container), imageId);
     }
@@ -216,6 +224,28 @@ export async function verifyInstallation(directory, image, liveSpecs) {
   } finally {
     try {
       stop('--volumes');
+      // These private test directories belong to the database and daemon UIDs.
+      // Return them to the test runner before it removes its temporary project.
+      if (existsSync(data))
+        exec(
+          'run',
+          '--rm',
+          '--pull',
+          'never',
+          '--network',
+          'none',
+          '--read-only',
+          '--user',
+          '0:0',
+          '--mount',
+          'type=bind,source=' + data + ',target=/fixture',
+          '--entrypoint',
+          'chown',
+          imageId,
+          '-Rh',
+          process.getuid() + ':' + process.getgid(),
+          '/fixture',
+        );
     } finally {
       if (pinned) exec('image', 'rm', selected);
     }

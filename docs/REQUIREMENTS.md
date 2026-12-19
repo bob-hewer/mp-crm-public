@@ -257,7 +257,7 @@ administrator-defined rules. [Field validation](architecture/FIELD_RULES.md#vali
 
 ### Self-Hosting
 
-The product must support deployment on the user's own infrastructure without mandatory dependencies on cloud services operated by the project developers. Operators must be able to install and update a published application with Docker Compose alone. The production environment file must specify the image repository and version tag separately for the server, installer and proxy to share.
+The product must support deployment on the user's own infrastructure without mandatory dependencies on cloud services operated by the project developers. Operators must be able to install and update a published application with Docker Compose alone. The production environment file must specify the image repository and version tag separately for all application services to share. A new production installation must keep its database, Redis dataset, private state and local file storage in dedicated host directories under `data/` beside `compose.yaml`. An image update must preserve the existing data layout.
 
 ### Data Ownership
 

@@ -20,7 +20,9 @@ VERSION = re.compile(
 )
 DIGEST = r"sha256:[0-9a-f]{64}"
 PINNED_COMPOSE_VERSION = "0.1.0-alpha.3"
+VOLUME_RELEASES = {PINNED_COMPOSE_VERSION, "0.1.0-alpha.4"}
 IMAGE_VARIABLES = "${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}"
+DATA_LAYOUT_FILES = {"deploy/migrate-data.py", "deploy/go-production/compose.yaml"}
 REQUIRED = {
     "LICENSE",
     "compose.yaml",
@@ -185,6 +187,7 @@ def unpack(version, assets, destination, allow_local):
     # Alpha.3 embedded the digest in Compose and had no update helper.
     pinned = version == PINNED_COMPOSE_VERSION
     required = REQUIRED if pinned else REQUIRED | {"deploy/crm.sh"}
+    allowed = required if pinned else required | DATA_LAYOUT_FILES
     name = archive_name(version)
     metadata = json.loads((assets / "release-artifact.json").read_bytes())
     image = metadata["candidate"]
@@ -240,7 +243,7 @@ def unpack(version, assets, destination, allow_local):
                 if (
                     not member.isfile()
                     or path in members
-                    or path not in required
+                    or path not in allowed
                 ):
                     raise ValueError(
                         message(
@@ -265,7 +268,10 @@ def unpack(version, assets, destination, allow_local):
                     target.chmod(0o644)
                 else:
                     target.chmod(0o700 if path.endswith(".sh") else 0o600)
-        if not required.issubset(members):
+        # A local test archive may already have the new layout before the
+        # next version bump. Never accept a partially updated file set.
+        legacy = version in VOLUME_RELEASES and not members.intersection(DATA_LAYOUT_FILES)
+        if members != (required if legacy else allowed):
             raise ValueError(
                 message(
                     "This release lacks the required management files",
@@ -294,10 +300,19 @@ def unpack(version, assets, destination, allow_local):
                     "Шаблон должен соответствовать образу релиза и содержать обязательные пустые настройки",
                 )
             )
-        compose = (stage / "compose.yaml").read_text().splitlines()
-        pins = [line for line in compose if line.startswith("x-crm-image:")]
-        anchor = image if pinned else IMAGE_VARIABLES
-        if pins != ["x-crm-image: &crm-image " + anchor] or compose.count("    image: *crm-image") != 3:
+        compose = (stage / "compose.yaml").read_bytes()
+        lines = compose.decode().splitlines()
+        pins = [line for line in lines if line.startswith("x-crm-image:")]
+        if legacy:
+            anchor = image if pinned else IMAGE_VARIABLES
+            valid = pins == ["x-crm-image: &crm-image " + anchor] and lines.count("    image: *crm-image") == 3
+        else:
+            valid = (
+                not pins
+                and lines.count("    image: " + IMAGE_VARIABLES) == 4
+                and compose == (stage / "deploy/go-production/compose.yaml").read_bytes()
+            )
+        if not valid:
             raise ValueError(
                 message(
                     "Production Compose must select the verified image",

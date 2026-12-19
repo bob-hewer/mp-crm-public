@@ -13,16 +13,22 @@ const services = ['server', 'install', 'proxy'];
 // All other lines, including any operator-specific settings, stay in place.
 export function upgradeFiles(compose, env, sourceImage) {
   assert.deepEqual(compose.match(/^x-crm-image:.*$/gm), [anchor + sourceImage]);
+  assert.equal(
+    compose.match(/^    image: \*crm-image$/gm)?.length,
+    services.length,
+  );
   assert.doesNotMatch(
     env,
     /^\s*(?:export\s+)?MP_CRM_IMAGE_(REPOSITORY|TAG)\s*=/m,
   );
   const settings = env.endsWith('\n') ? env : env + '\n';
   return {
-    compose: compose.replace(
-      anchor + sourceImage,
-      anchor + '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
-    ),
+    compose: compose
+      .replace(anchor + sourceImage + '\n', '')
+      .replaceAll(
+        'image: *crm-image',
+        'image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
+      ),
     env: (version, registry = repository) =>
       settings +
       `MP_CRM_IMAGE_REPOSITORY=${registry}\nMP_CRM_IMAGE_TAG=${version}\n`,

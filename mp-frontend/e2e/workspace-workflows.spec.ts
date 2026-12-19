@@ -652,8 +652,12 @@ test('human task templates display captions while retaining exact references aft
   })
   await page.goto('/crm/workflows/ask')
   const inspector = page.getByRole('tabpanel', { name: 'Step settings' })
+  // The insertion controls become available when the lazy editors have their models.
+  const append = inspector.getByRole('button', { name: 'Append to description' })
+  await expect(inspector.getByRole('button', { name: 'Append to title' })).toBeEnabled({ timeout: 15_000 })
   await expect(inspector.getByText('Input parameters.Review note', { exact: true })).toBeVisible()
-  await inspector.getByRole('button', { name: 'Append to description' }).click()
+  await expect(append).toBeEnabled()
+  await append.click()
   await page.getByRole('menuitem', { name: 'Input parameters' }).hover()
   await page.getByRole('menuitem', { name: 'Review note', exact: true }).click()
   await expect(inspector.getByText('Input parameters.Review note', { exact: true })).toHaveCount(2)

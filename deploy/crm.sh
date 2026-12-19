@@ -161,11 +161,20 @@ if [[ -n $server_image ]]; then
   case $command in
     update)
       ! $development || fail 'Use reload to rebuild a development checkout'
-      for volume in postgres-data redis-data state; do
-        name=$(setting volumes "$volume" name)
-        [[ -n $name ]] && docker volume inspect "$name" >/dev/null ||
-          fail "Missing installation volume: $volume. Check the project and environment file."
-      done
+      if [[ -n $(setting services prepare image) ]]; then
+        [[ $(setting services prepare image) == "$server_image" ]] || fail 'The data directory initializer must use the same release'
+        [[ -d $root/data && ! -L $root/data ]] || fail 'Missing installation data directory'
+        for part in postgres redis state storage; do
+          [[ -d $root/data/$part && ! -L $root/data/$part ]] ||
+            fail "Missing installation directory: data/$part. Check the installation before updating."
+        done
+      else
+        for volume in postgres-data redis-data state; do
+          name=$(setting volumes "$volume" name)
+          [[ -n $name ]] && docker volume inspect "$name" >/dev/null ||
+            fail "Missing installation volume: $volume. Check the project and environment file."
+        done
+      fi
       if ! $local_image; then "${compose[@]}" pull; fi
       "${compose[@]}" up -d --pull never --wait --wait-timeout 600
       ;;

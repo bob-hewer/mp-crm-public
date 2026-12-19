@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class BackupTest(unittest.TestCase):
@@ -105,6 +106,100 @@ class BackupTest(unittest.TestCase):
         source = {"Mounts": [{"Destination": "/data", "Type": "volume", "Name": "other_redis-data"}]}
         with self.assertRaises(self.cli.Error):
             self.cli.check_volume("one", source, "/data", "redis-data")
+
+    def production_containers(self):
+        project = "fixture"
+        containers = {}
+        env = ["DB_USER=u", "DB_NAME=db", "DB_PASSWORD=p", "REDIS_PASSWORD=r",
+               "PGDATA=/var/lib/postgresql/19/docker", "DB_PORT=5432", "REDIS_PORT=6379"]
+        for service in self.cli.SERVICES:
+            labels = {self.cli.LABEL + "project": project, self.cli.LABEL + "service": service,
+                      self.cli.LABEL + "project.working_dir": str(self.directory)}
+            containers[service] = dict(
+                Id=service, State={"Running": True}, Mounts=[], Image="sha256:" + "a"*64,
+                Config=dict(Cmd=["start"], Entrypoint=["/usr/local/bin/mpcrm"], Env=env, Labels=labels),
+                NetworkSettings={"Networks": {project + "_default": {}}}, HostConfig={"ExtraHosts": None})
+        for part, child in self.cli.DATA_DIRS.items():
+            path = self.directory / "data" / child
+            path.mkdir(parents=True, exist_ok=True)
+            service = part if part in containers else "server"
+            containers[service]["Mounts"].append(
+                dict(Type="bind", RW=True, Source=str(path), Destination=self.cli.MOUNTS[part]))
+        return containers
+
+    def inspect(self, containers, *, other=None, directory=None):
+        ids = {key: key for key in containers}
+
+        def docker(*args):
+            if args == ("inspect", *ids):
+                return json.dumps(list(containers.values()))
+            if args == ("ps", "-q", "--no-trunc"):
+                return "\n".join([*ids, "another"])
+            if args == ("inspect", "--format", "{{json .Mounts}}", "another"):
+                return json.dumps([other] if other else [])
+            self.fail(f"Unexpected Docker call {args}")
+
+        with patch.dict(self.cli.inspect_source.__globals__, docker=docker):
+            return self.cli.inspect_source("fixture", ids, directory or self.directory / "backup")
+
+    def test_bind_backup_recovers_to_its_own_directories_but_excludes_file_storage(self):
+        config = self.inspect(self.production_containers())
+        self.assertTrue(config["bind"])
+        self.assertNotIn(str(self.directory), json.dumps(config))
+        self.assertNotIn("storage", self.cli.components(False))
+        self.assertNotIn("mpcrm/storage-data", self.cli.components(False)["state"])
+        spec = self.cli.compose_spec("recovery", config)
+        self.assertNotIn("volumes", spec)
+        self.assertEqual(spec["services"]["db"]["volumes"], ["./data/postgres:/var/lib/postgresql"])
+        self.assertIn("./data/redis:/data", spec["services"]["redis"]["volumes"])
+        self.assertEqual(spec["services"]["server"]["volumes"],
+                         ["./data/state:/var/lib/mpcrm", "./data/storage:/var/lib/mpcrm/mpcrm/storage-data"])
+        self.assertIn("volumes", self.cli.compose_spec("trial", {**config, "bind": False}))
+
+    def test_only_exact_dedicated_bind_paths_are_accepted(self):
+        data = self.directory / "data"
+        for field, value in (("Source", str(data / "state")), ("Type", "volume"), ("RW", False),
+                             ("Destination", "/var/lib/mpcrm/mpcrm/metadata")):
+            containers = self.production_containers()
+            containers["server"]["Mounts"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(self.cli.Error):
+                self.inspect(containers)
+        containers = self.production_containers()
+        with self.assertRaisesRegex(self.cli.Error, "outside"):
+            self.inspect(containers, directory=data / "postgres" / "snapshot")
+        containers["db"]["Config"]["Labels"][self.cli.LABEL + "project.working_dir"] = "/other"
+        with self.assertRaisesRegex(self.cli.Error, "owner"):
+            self.inspect(containers)
+        containers = self.production_containers()
+        (data / "redis").rmdir()
+        (data / "redis").symlink_to(data / "postgres")
+        with self.assertRaisesRegex(self.cli.Error, "data/redis"):
+            self.inspect(containers)
+
+    def test_another_container_cannot_write_through_parent_or_child_bind(self):
+        data = self.directory / "data"
+        containers = self.production_containers()
+        for source in (data, data / "storage", data / "postgres/19", data / "state/mpcrm"):
+            with self.subTest(source=source), self.assertRaisesRegex(self.cli.Error, "overlaps"):
+                self.inspect(containers, other=dict(Type="bind", Source=str(source), RW=True))
+        self.inspect(containers, other=dict(Type="bind", Source=str(data / "control"), RW=True))
+        containers["db"]["Mounts"].append(dict(Type="bind", Source=str(data), Destination="/other", RW=True))
+        with self.assertRaisesRegex(self.cli.Error, "overlaps"):
+            self.inspect(containers)
+
+    def test_restore_refuses_unexpected_files_in_split_state_mount(self):
+        state = self.directory / "state"
+        storage = state / "mpcrm/storage-data"
+        storage.mkdir(parents=True)
+        for directory in (state, storage.parent, storage):
+            file = directory / ".existing"
+            file.write_text("unchanged")
+            refused = subprocess.run(["sh", "-ec", self.cli.UNPACK, "unpack", str(state), "split"],
+                                     input=b"", capture_output=True)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(refused.stderr, b"")
+            self.assertEqual(file.read_text(), "unchanged")
+            file.unlink()
 
     def test_restore_cannot_modify_the_backup_directory(self):
         target = self.directory / "restored"

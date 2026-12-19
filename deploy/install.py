@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from install_i18n import tr
-from release import IMAGE_VARIABLES, PINNED_COMPOSE_VERSION, image_settings, version_key
+from release import IMAGE_VARIABLES, PINNED_COMPOSE_VERSION, VOLUME_RELEASES, image_settings, version_key
 
 TOOLS = Path(__file__).resolve().parent
 REPO = "https://github.com/bob-hewer/mp-crm-public.git"
@@ -100,6 +100,22 @@ def release_image(version, stage, assets):
     if assets:
         return release("unpack", version, assets, stage)
     return release("fetch", version, stage)
+
+
+def use_data_directories(stage, repository, version):
+    # Only a fresh installation can change the historic volume layout without
+    # moving data. The selected image and its digest still come from the release.
+    if version not in VOLUME_RELEASES or (stage / "deploy/go-production/compose.yaml").exists():
+        return
+    (stage / "compose.yaml").write_bytes((TOOLS / "go-production/compose.yaml").read_bytes())
+    for file in ("go-backup.py", "crm.sh", "release.py", "INSTALL.md"):
+        target = stage / "deploy" / file
+        target.write_bytes((TOOLS / file).read_bytes())
+        target.chmod(0o700 if file.endswith(".sh") else 0o600)
+    if version == PINNED_COMPOSE_VERSION:
+        with (stage / ".env.example").open("a") as out:
+            for key, value in image_settings(repository, version).items():
+                out.write(f"{key}={value}\n")
 
 
 def env_line(key, value):
@@ -227,10 +243,13 @@ def production_configuration(root, state):
     )
     services = config["services"]
     image = services["server"]["image"]
+    application = {"server", "install", "proxy"}
+    if "prepare" in services:
+        application.add("prepare")
     if (
         config["name"] != state["project"]
-        or set(services) != {"db", "redis", "server", "install", "proxy"}
-        or any(services[key]["image"] != image for key in ("install", "proxy"))
+        or set(services) != {"db", "redis"} | application
+        or any(services[key]["image"] != image for key in application)
     ):
         raise ValueError("The Compose configuration does not match this installation.")
     (port,) = services["proxy"]["ports"]
@@ -855,7 +874,8 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
     if mode == "prod":
         reference = release_image(version, stage, assets)
         repository = reference.partition("@")[0]
-        image = reference if version == PINNED_COMPOSE_VERSION else f"{repository}:{version}"
+        use_data_directories(stage, repository, version)
+        image = f"{repository}:{version}"
         settings.update(image_settings(repository, version))
     elif mode == "source":
         repository = f"{project}-production"

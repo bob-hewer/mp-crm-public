@@ -2,14 +2,14 @@
 
 ## Application image and deployment archive
 
-From a clean source revision, build the full application with Docker BuildKit. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The server, one-shot installer and proxy use the same image. Node, Vite and Go compilers stay in build stages.
+From a clean source revision, build the full application with Docker BuildKit. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The directory initializer, server, one-shot installer and proxy use the same image. Node, Vite and Go compilers stay in build stages.
 
 ```sh
 docker build --target production --build-arg REVISION="$(git rev-parse HEAD)" \
   --build-arg PRODUCT_VERSION="$(node -p 'require("./package.json").version')" .
 ```
 
-[Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, fills the image repository and version tag in the environment template, retains the candidate digest in the evidence and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
+[Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, fills the image repository and version tag in the environment template, retains the candidate digest in the evidence and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. The package includes the [volume transfer tool](../deploy/migrate-data.py) and the original production template alongside the operational Compose file. The installer checks that the two copies match before extraction completes. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
 
 The [deployment catalog](../deploy/go-production/catalog.json) declares the reversible transition from alpha.3 to alpha.4 without migrations. Earlier releases use an incompatible installer. In addition to clean installation, restart and same-image recovery, the [upgrade drill](../scripts/ci/upgrade-compose.mjs) starts the published alpha.3 package, changes its image selection, exercises both directions and retries an interrupted update. A disposable loopback registry supplies the unpublished tag. The drill compares container images, schema, installation identity, records, attachments and drafts across transitions.
 

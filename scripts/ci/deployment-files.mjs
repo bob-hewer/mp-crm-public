@@ -17,6 +17,8 @@ export function stageDeployment(read, directory, release) {
     'deploy/crm.sh',
     'deploy/release.py',
     'deploy/go-backup.py',
+    'deploy/migrate-data.py',
+    'deploy/go-production/compose.yaml',
     'deploy/go-dev/start-postgres.sh',
     'deploy/go-dev/start-redis.sh',
     'deploy/go-dev/10-crm-owner.sql',
