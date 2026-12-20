@@ -35,6 +35,7 @@ Published sections describe their respective releases. For current installation 
 - Attach several [named actions](docs/architecture/GO_WORKFLOWS.md#named-actions) to one automation. Each command has its own key, name, launch methods and inputs. Saving updates the available buttons and API commands without republishing the workflow. Manual starts exclude workflows that require a change event for an HTTP request. Existing installations require a [database migration](docs/OPERATIONS.md#updating-and-rolling-back).
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
 - Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
+- Group [tasks and CRM records](docs/architecture/RECORD_VIEWS.md#connected-workspace) by a single-choice field and optionally show a sum for each group. Counts and sums update as rows load. Groups and nested branches retain their expanded or collapsed state.
 - Customize [CRM and task list rows](docs/architecture/RECORD_VIEWS.md#connected-workspace) with a field below the title, two pairs of labeled fields, two independent badges and an optional avatar or cover. Earlier saved lists keep their field arrangement.
 
 ### Changed
