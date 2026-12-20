@@ -9,10 +9,12 @@ export const categories = ['mention', 'reply', 'favorite', 'task_assignment', 't
 const reference = z.object({ object: objectKey, recordId: z.guid(), createdAt: z.iso.datetime({ offset: true }) })
 export type Reference = z.infer<typeof reference>
 const favorites = z.object({ items: reference.array(), nextCursor: z.string().optional() })
-const notice = reference.extend({
-  commentId: z.guid().optional(),
-  category: z.enum(categories), id: z.guid(), readAt: z.iso.datetime({ offset: true }).optional(),
-})
+const receipt = z.object({ id: z.guid(), readAt: z.iso.datetime({ offset: true }).optional() })
+const notice = z.discriminatedUnion('category', [
+  reference.extend({ ...receipt.shape, commentId: z.guid().optional(), category: z.enum(categories) }),
+  receipt.extend({ category: z.literal('webhook_disabled'), webhookId: z.guid(), webhookLabel: z.string(),
+    createdAt: z.iso.datetime({ offset: true }) }),
+])
 const inbox = favorites.extend({ items: notice.array(), unread: z.int().nonnegative() })
 
 const pages = {

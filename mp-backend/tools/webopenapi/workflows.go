@@ -292,7 +292,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	visibleRule["http"] = object(safe, "origin", "method")
 	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
 	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
-	delivery := object(obj{"id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
+	attempt := object(obj{"at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
+	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"PreviewOutgoing":       object(preview, "label", "object", "scope", "trigger", "active", "http"),
@@ -301,7 +302,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"OutgoingPage":          object(obj{"items": list(overview), "more": flag, "origins": list(text)}, "items", "more"),
 		"CreateOutgoing":        object(createRule, "label", "object", "scope", "trigger", "active", "http"),
 		"EditOutgoing":          object(editRule, "revision", "label", "object", "scope", "trigger", "active", "http"),
-		"SwitchOutgoing":        object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
+		"SwitchOutgoing":        object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),
 		"DeleteOutgoing":        object(obj{"revision": ref("RecordVersion")}, "revision"),
 		"OutgoingRule":          object(visibleRule, "id", "revision", "label", "object", "scope", "trigger", "active", "http", "keepURL"),
 		"OutgoingHistory":       object(obj{"items": list(delivery)}, "items"),
@@ -327,7 +328,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"SaveWorkflow":   object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
-			object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
+			object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
 		"WorkflowMonitor": page(object(obj{
