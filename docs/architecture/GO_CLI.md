@@ -70,6 +70,8 @@ After successful checks the application starts the session monitor and backgroun
 
 For [installation settings](../ARCHITECTURE.md#installation-variables), `settingsRevision` identifies the accepted configuration. `settingsRestart` identifies the latest restart attempt when present. A rollback adds `settingsFailure` with a safe reason. If even the previous configuration failed to start, `lastError` explains the second failure.
 
+The boolean `bundledDataServices` reports whether the selected hosts are `db` and `redis`, both ports match the original inputs and PostgreSQL uses the original database name. The [backup tool](../OPERATIONS.md#create-and-verify-a-backup) also checks that those inputs match the dedicated containers. This flag remains available in maintenance and says nothing about reachability. Use [connection probes](#connection-probes) for that.
+
 If the socket is missing or refuses the connection, the client checks the instance lock without creating files. The offline result contains just `data.applicationState`. Both offline states can return exit code 0. Permission errors, incompatible replies and broken streams remain errors.
 
 ### Shutdown

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 )
 
@@ -32,25 +33,34 @@ var ErrSettingsConflict = errors.New("installation settings changed")
 type InvalidSetting struct{ Name, Code string }
 
 func (e *InvalidSetting) Error() string {
-	if e.Code == "invalid_workflow_origins" {
+	switch e.Code {
+	case "required":
+		return e.Name + " is required"
+	case "invalid_host":
+		return e.Name + " must be a hostname or an IP address"
+	case "invalid_port":
+		return e.Name + " must be an integer between 1 and 65535"
+	case "invalid_workflow_origins":
 		return e.Name + " requires comma-separated public HTTPS origins without a port, path or credentials"
-	}
-	if e.Code == "invalid_oauth_credential" {
+	case "invalid_oauth_credential":
 		return e.Name + " must contain 1 to 1024 printable ASCII characters without spaces"
 	}
 	return e.Name + ": " + e.Code
 }
 
-func editable(name string) bool {
-	if name == "WORKFLOW_HTTP_ORIGINS" {
-		return true
-	}
+var restartInputs = []string{
+	"WORKFLOW_HTTP_ORIGINS",
+	"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
+	"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
+}
+
+// EditableSettings is the complete list accepted by the browser API.
+func EditableSettings() []string {
+	names := slices.Clone(restartInputs)
 	for _, provider := range oauthProviders {
-		if name == provider.id || name == provider.secret {
-			return true
-		}
+		names = append(names, provider.id, provider.secret)
 	}
-	return false
+	return names
 }
 
 func OpenSettings(path, stateDir string) (*Settings, error) {
@@ -66,11 +76,12 @@ func OpenSettings(path, stateDir string) (*Settings, error) {
 		path: path, dir: stateDir, original: make(map[string]input), overrides: make(map[string]string),
 		revision: saved.Revision, persisted: saved.Revision, restart: saved.Restart,
 	}
+	editable := EditableSettings()
 	for name, in := range saved.Inputs {
 		// The accepted version records the complete working set. Only explicit
 		// replacements take precedence over the next launch's own sources.
 		if in.Source == "override" {
-			if !editable(name) {
+			if !slices.Contains(editable, name) {
 				return nil, ErrInvalidChange
 			}
 			s.overrides[name] = in.Value
@@ -127,13 +138,16 @@ func (s *Settings) Prepare(revision string, changes []Change) (*Settings, bool, 
 	if revision != s.revision {
 		return nil, false, ErrSettingsConflict
 	}
+	restart := false
+	editable := EditableSettings()
 	seen := make(map[string]bool)
 	overrides := maps.Clone(s.overrides)
 	for _, change := range changes {
-		if !editable(change.Name) || seen[change.Name] || change.Reset == (change.Value != nil) {
+		if !slices.Contains(editable, change.Name) || seen[change.Name] || change.Reset == (change.Value != nil) {
 			return nil, false, ErrInvalidChange
 		}
 		seen[change.Name] = true
+		restart = restart || slices.Contains(restartInputs, change.Name)
 		if change.Reset {
 			delete(overrides, change.Name)
 		} else {
@@ -147,7 +161,7 @@ func (s *Settings) Prepare(revision string, changes []Change) (*Settings, bool, 
 	return &Settings{
 		path: s.path, dir: s.dir, original: s.original, current: next, overrides: overrides,
 		revision: rand.Text(), persisted: s.persisted,
-	}, seen["WORKFLOW_HTTP_ORIGINS"], nil
+	}, restart, nil
 }
 
 func (s *Settings) Save(revision string, changes []Change) (string, []Variable, error) {
@@ -175,4 +189,23 @@ func (s *Settings) Publish(revision string, next *Settings) (string, []Variable,
 	s.restart = nil
 	s.current, s.overrides, s.revision = next.current, next.overrides, saved.Revision
 	return s.revision, s.current.Environment(s.dir), nil
+}
+
+// BundledDataServices reports whether a physical copy of the standard
+// Compose services would cover the daemon's selected data sources. The
+// host tool verifies the original ports and database against both containers.
+func (s *Settings) BundledDataServices() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	port := func(name, fallback string) int {
+		value := s.original[name]
+		if value.Source == "" {
+			value.Value = fallback
+		}
+		n, _ := parsePort(name, value.Value)
+		return n
+	}
+	pg, cache := s.current.Postgres, s.current.Redis
+	return pg.Host == "db" && pg.Port == port("DB_PORT", defaultPostgresPort) && pg.Database == s.original["DB_NAME"].Value &&
+		cache.Host == "redis" && cache.Port == port("REDIS_PORT", defaultRedisPort)
 }

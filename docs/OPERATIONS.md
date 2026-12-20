@@ -79,7 +79,15 @@ The development service initializes `DB_NAME` with `DB_USER` as its owner on an 
 
 ### Redis
 
-The bundled service authenticates with `REDIS_PASSWORD` and uses append-only persistence with an every-second sync policy. The default internal port is 6379. Use `docker compose port redis 6379` to find the loopback mapping. Redis contains draft data in addition to reconstructible caches. Preserve its data as part of the installation. For separate service endpoints, use the [native or preview settings](../mp-backend/README.md#environment-variables). The root development project starts its own services and depends on their healthchecks.
+The bundled service authenticates with `REDIS_PASSWORD` and uses append-only persistence with an every-second sync policy. The default internal port is 6379. Use `docker compose port redis 6379` to find the loopback mapping. Redis contains draft data in addition to reconstructible caches. Preserve its data as part of the installation.
+
+### Changing data connections
+
+Prepare the target services on a trusted network reachable from the CRM server. PostgreSQL must have compatible metadata and schema, the same [session guard](ARCHITECTURE.md#durable-browser-sessions) and the current administrator session and permissions. Check data currency and coordinate independent writers before switching. Preserve Redis drafts separately. The draft namespace includes the PostgreSQL host, port and database name, so changing any of these can make earlier drafts unavailable.
+
+Under **Administration → System → Environment variables**, enter only the [connection settings](../mp-backend/README.md#environment-variables) that should change. A new host will receive the credentials selected for that service. Use a replacement password if the target requires it. Select **Save** and wait for the result. The check and restart use the entire proposed configuration. CRM never copies data or changes service accounts or passwords. A failed launch restores the previous settings. Keep both services available until the result is confirmed.
+
+Check `mpcrm status`, `mpcrm postgres status` and `mpcrm redis status` in the server container. Compose still starts and checks its bundled services. Their health indicators describe only those containers. The daemon and the installer use the accepted endpoints. Older Compose files can still require healthy bundled services at startup. Keep their local volumes intact.
 
 ### Attachment storage
 
@@ -93,7 +101,7 @@ The [host CLI](../deploy/go-backup.py) captures one Go Compose installation. **I
 
 Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine and Compose. Run the commands from the checkout or the unpacked executable archive. Keep the helper scripts in their original relative locations. The CRM containers need no access to the Docker socket. Use a private, trusted directory outside the installation on a filesystem with enough space for uncompressed copies and temporary recovery volumes.
 
-Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
+Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. It checks the [daemon’s active selection](architecture/GO_CLI.md#status) before maintenance and again before copying. If either endpoint or the database name differs from the dedicated services, arrange a separate backup of the selected PostgreSQL and Redis data. This also applies to custom aliases. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
 
 ```sh
 python3 -I deploy/go-backup.py create --project my-crm /private/backup-001

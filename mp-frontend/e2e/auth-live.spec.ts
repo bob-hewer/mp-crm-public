@@ -294,6 +294,14 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           expect(result.status()).toBe(status)
           expect((await result.text()).includes(sample)).toBe(false)
         }
+        for (const name of ['DB_PASSWORD', 'REDIS_PASSWORD']) {
+          const field = variables.getByLabel(name, { exact: true })
+          await enterCredential(field, sample)
+          await saveSettings(400)
+          await expect(field).toHaveAttribute('aria-invalid', 'true')
+          expect((await field.inputValue()) === sample).toBe(true)
+          await field.fill('')
+        }
         const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
         await variables.getByLabel(client, { exact: true }).fill('sample-' + marker)
         await enterCredential(variables.getByLabel(secret, { exact: true }), sample)
