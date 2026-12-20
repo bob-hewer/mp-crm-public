@@ -70,6 +70,9 @@ test('module permissions select the landing page and independent action settings
   await expect(page.getByRole('link', { name: 'Review task' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Unpublish', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add action' })).toHaveCount(0)
+  await loadWorkspace('/crm/workflows')
+  await expect(page).toHaveURL('/crm/workflow-actions')
+  await expect(page.getByRole('link', { name: 'Review task' })).toBeVisible()
   modules = ['crm']
   await loadWorkspace('/crm/general')
   await expect(crm).toBeVisible()
@@ -208,8 +211,12 @@ test('a delegated monitor finds jobs and follows the old automation inbox link t
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { jobs: ['read'] },
+    canManage: false, adminActions: { jobs: ['read'], crm: ['read'] },
   } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object, navigation: true, actions: ['read'] }],
+  } }))
+  await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [] } }))
   for (const path of ['groups', 'runs?*', 'schedules']) {
     await page.route('**/api/web/admin/jobs/' + path, route => {
       expect(route.request().method()).toBe('GET')
@@ -1100,19 +1107,71 @@ test('parallel branches keep their own steps, join on the canvas and survive rel
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+test('the automation list keeps its local filter when returning from the editor', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Archive orders', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } } }
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: {
+    items: [{ key: 'approve', label: 'Approve order', object, revision: 4, published: 3 }], nextCursor: 'approve',
+  } }))
+  await page.route('**/api/web/admin/workflows?cursor=approve', route => route.fulfill({ json: { items: [
+    { key: 'archive', label: definition.label, object, revision: 1, published: 0 },
+  ] } }))
+  await page.route('**/api/web/admin/workflows/archive', route => route.fulfill({ json: {
+    definition, revision: 1, published: 0,
+  } }))
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Automation', exact: true }).click()
+  const tabs = page.getByRole('tablist', { name: 'Automation' })
+  await expect(tabs.getByRole('tab')).toHaveText(['Automations', 'Workflow actions', 'Run history'])
+  await expect(page.getByRole('row', { name: /Approve order/ })).toContainText('Published · 3')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const search = page.getByRole('textbox', { name: 'Search' })
+  await search.fill('archive')
+  const draft = page.getByRole('row', { name: /Archive orders/ })
+  await expect(draft).toContainText('Draft')
+  await draft.getByText('Draft', { exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows/archive')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows')
+  await expect(search).toHaveValue('archive')
+  await expect(draft).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Approve order' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(page.getByRole('link', { name: 'Approve order' })).toBeVisible()
+})
+
 test('an administrator can inspect an integration run without claiming its controls', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
   await configureOrders(page)
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
+    { key: 'ship', label: 'Dispatch order', object, revision: 3, published: 0, previousVersion: 1 },
+  ] } }))
   const failed = { id: run, object, version: 1, process: 'ship', processLabel: 'Ship order', actorLabel: 'Warehouse integration',
     node: 'label', nodeLabel: 'Print label', status: 'failed', createdAt: '2026-03-24T11:25:00Z' }
-  await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [failed] } }))
+  await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [
+    { ...failed, id: 'bdf20457-d2cb-4247-ad4b-f0711367d196', process: 'pack', processLabel: 'Pack order' },
+  ] } }))
+  await page.route('**/api/web/workflow-runs?process=ship', route => route.fulfill({ json: { items: [failed] } }))
   await page.route('**/api/web/workflow-runs/' + run, route => route.fulfill({ json: { ...failed, history: [
     { node: 'label', nodeLabel: failed.nodeLabel, iteration: 2, status: 'failed', at: failed.createdAt },
   ] } }))
   await page.goto('/crm/workflows')
   await page.getByRole('tab', { name: 'Run history' }).click()
+  await expect(page.getByText(/Pack order · Version/)).toBeVisible()
+  const process = page.getByRole('combobox', { name: 'Automation', exact: true })
+  await process.click()
+  const choice = page.getByRole('option', { name: 'Dispatch order' })
+  await expect(choice).toBeVisible()
+  await choice.click()
+  await expect(page.getByText(/Ship order · Version/)).toBeVisible()
+  await expect(page.getByText(/Pack order · Version/)).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Automations', exact: true }).click()
+  await expect(page.getByRole('link', { name: 'Dispatch order' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Run history' }).click()
+  await expect(page.getByText(/Ship order · Version/)).toBeVisible()
   const actor = page.getByText('Run initiator · Warehouse integration')
   await expect(actor).toBeVisible()
   await page.getByRole('button', { name: 'Details', exact: true }).click()

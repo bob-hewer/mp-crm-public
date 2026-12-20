@@ -305,7 +305,7 @@ export async function sourceFor(object: string, csrfToken: string, signal: Abort
   // The manager's properties can omit settings. Only a complete, authored
   // document is safe to extend and send back to the replacement endpoint.
   const response = await requestRaw('admin/configuration/export', {
-    method: 'POST', csrfToken, body: { objects: [object] },
+    method: 'POST', csrfToken, body: { objects: [object], sourceOnly: true },
   }, signal)
   const source = parseDefinition(await response.text(), object)
   if (!source) throw new Error('Missing object definition')

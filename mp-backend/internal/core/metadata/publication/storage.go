@@ -23,7 +23,7 @@ type Acceptance struct {
 	Verify                func(context.Context, *metadata.Catalog) error
 	PublishSheetImport    func(context.Context, *metadata.Catalog, string, access.Principal, bulk.SheetJob) (jobs.Job, error)
 	PublishRestore        func(context.Context, *metadata.Catalog, string, access.Principal, *transfer.RestorePlan, bool) error
-	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node, *records.ImportCheck) error
+	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node, *records.ImportCheck, transfer.Totals) error
 	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
 	SchemaPlans           SchemaPlans
 	PublishRoleDefinition func(context.Context, *metadata.Catalog, string, access.Principal, string) error

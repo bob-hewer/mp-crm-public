@@ -55,7 +55,7 @@ import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
 import { SettingsTabs } from './SettingsTabs'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
-import { LocalSearchProvider } from './local-search'
+import { LocalSearchProvider, SettingsSearch } from './local-search'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
@@ -485,7 +485,9 @@ function WorkspaceContent({ session, appearance }: Props) {
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
-          endActions={sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
+          endActions={currentPage === 'transfer-history' && sectionTabs
+            ? <SettingsSearch scope={currentPage} dark={dark} locale={locale} />
+            : sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
@@ -503,7 +505,9 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
             object === 'workflows' && !section && new URLSearchParams(search).get('tab') === 'inbox' ?
               <Navigate replace to="/crm/tasks/inbox" /> :
-            object === 'workflows' && (!section || allowed('automations', 'read')) ?
+            (object === 'workflows' || object === 'workflow-actions') && preferences.read.isPending ?
+              <ShellLoading>{t('loading')}</ShellLoading> :
+            object === 'workflows' && canVisit(object) && (!section || allowed('automations', 'read')) ?
               <Workflows {...screen} navigation={automation} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}

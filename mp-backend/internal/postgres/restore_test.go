@@ -121,7 +121,11 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	if _, err := process(archive, "wrong"); !errors.Is(err, records.ErrConflict) || !errors.Is(err, transfer.ErrRestorePreviewStale) {
 		t.Fatal("digest", err)
 	}
-	done, err := process(archive, preview.Digest)
+	operation, err := f.repo.BeginTransfer(ctx, f.actor, "restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := archive.Process(operation, f.actor, choice, preview.Digest, f.catalog, f.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +135,11 @@ func TestRestoreArchiveAtomic(t *testing.T) {
 	f.launch(t)
 	if f.catalog.Snapshot().Digest() != done.Revision {
 		t.Fatal("catalog not durable")
+	}
+	receipts, err := f.repo.TransferHistory(ctx, f.actor, 50, 0)
+	if err != nil || len(receipts) != 1 || receipts[0].Kind != "restore" || receipts[0].State != "succeeded" ||
+		receipts[0].Records != 5 || receipts[0].Objects != len(done.Objects) || receipts[0].Warnings != len(done.Warnings) {
+		t.Fatalf("restored receipt after restart: %+v, %v", receipts, err)
 	}
 	checkRestoredLayout(t, f)
 	if id, hash, err := f.db.Accounts().Credential(ctx, "planadmin"); err != nil || id != old || hash != token {
