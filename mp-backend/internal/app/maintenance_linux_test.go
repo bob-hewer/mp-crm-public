@@ -10,8 +10,46 @@ import (
 
 	"github.com/spf13/cobra"
 	"mpcrm/internal/cli"
+	"mpcrm/internal/config"
 	"mpcrm/internal/redis"
 )
+
+func TestMaintenanceSettingsSnapshotRequiresPause(t *testing.T) {
+	for _, name := range []string{"DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_PASSWORD"} {
+		t.Setenv(name, "fixture")
+	}
+	settings, err := config.OpenSettings("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := settings.Environment()
+	if _, _, err := settings.Save(revision, []config.Change{{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("private")}}); err != nil {
+		t.Fatal(err)
+	}
+	a := New(nil, nil)
+	a.settings = settings
+	a.control = &operatorActions{pause: func(bool) error { return nil }}
+	p := serveApp(t, a, io.Discard)
+	var snapshot string
+	capture := func() error {
+		return p.call(t.Context(), func(frame cli.Frame) error {
+			if frame.Type == "result" {
+				data, _ := frame.Data.(map[string]any)
+				snapshot, _ = data["accepted"].(string)
+			}
+			return nil
+		}, "maintenance", "settings-snapshot")
+	}
+	if capture() == nil || snapshot != "" {
+		t.Fatal("snapshot permitted before drain")
+	}
+	if err := p.call(t.Context(), nil, "maintenance", "enter"); err != nil {
+		t.Fatal(err)
+	}
+	if err := capture(); err != nil || snapshot == "" {
+		t.Fatalf("missing encrypted state during maintenance: %v", err)
+	}
+}
 
 func TestMaintenanceDrainsAndResumesWithoutLosingControl(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

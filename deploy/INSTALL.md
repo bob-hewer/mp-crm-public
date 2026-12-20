@@ -144,4 +144,4 @@ docker exec "$container" mpcrm metadata status
 docker exec "$container" mpcrm storage status
 ```
 
-Confirm `ready` and successful service probes. Keep access private and use the [first administrator registration procedure](../docs/OPERATIONS.md#creating-the-first-administrator). The backend image serves API routes only. Use the [operator CLI](../docs/architecture/GO_CLI.md) for diagnostics, migrations and maintenance. Keep the complete [backup set](../docs/OPERATIONS.md#backup-and-recovery) together when retaining or restoring this installation.
+Confirm `ready` and successful service probes. Keep access private and use the [first administrator registration procedure](../docs/OPERATIONS.md#creating-the-first-administrator). The backend image serves API routes only. Use the [operator CLI](../docs/architecture/GO_CLI.md) for diagnostics, migrations and maintenance. Keep the complete [backup set](../docs/OPERATIONS.md#backup-and-recovery) and protect its [settings key and credentials separately](../docs/OPERATIONS.md#preserve-the-settings-key-separately).

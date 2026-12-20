@@ -124,6 +124,67 @@ func TestOAuthMissingOrChangedKeyCannotOverwriteAcceptedSettings(t *testing.T) {
 	}
 }
 
+func TestSettingsSnapshotPreservesAcceptedInputsWithoutInterruptedRestart(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	source := t.TempDir()
+	s, err := OpenSettings("settings", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := s.Snapshot(); err != nil || len(snapshot) != 0 {
+		t.Fatal("a fresh installation should require no settings key")
+	}
+	initial, _ := s.Environment()
+	revision, _, err := s.Save(initial, []Change{
+		{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("client")},
+		{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("accepted-secret")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := s.Prepare(revision, []Change{
+		{Name: "WORKFLOW_HTTP_ORIGINS", Value: new("https://trial.example.org")},
+	})
+	if err != nil || s.Stage(revision, next) != nil {
+		t.Fatal("cannot stage trial")
+	}
+	interrupted, err := OpenSettings("settings", source)
+	if err != nil || interrupted.LastRestart().Failure != "interrupted" {
+		t.Fatal("missing interrupted restart")
+	}
+	data, err := interrupted.Snapshot()
+	if err != nil || len(data) == 0 || bytes.Contains(data, []byte("accepted-secret")) {
+		t.Fatal("expected encrypted snapshot")
+	}
+	target := t.TempDir()
+	for _, dir := range []string{"settings", "settings-key"} {
+		if err := os.Mkdir(filepath.Join(target, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(target, "settings", "accepted"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(source, "settings-key", "key"), filepath.Join(target, "settings-key", "key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := interrupted.Snapshot(); err == nil {
+		t.Fatal("snapshot accepted a missing source key")
+	}
+	restored, err := OpenSettings("settings", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := restored.Environment(); current != revision || restored.LastRestart() != (Restart{}) ||
+		len(restored.Current().WorkflowHTTPOrigins) != 0 {
+		t.Fatal("snapshot carried the trial or changed the accepted revision")
+	}
+	if id, secret, ready := restored.OAuth("google"); !ready || id != "client" || secret != "accepted-secret" {
+		t.Fatal("accepted settings lost")
+	}
+}
+
 func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
 	cleanEnvironment(t)
 	dir := t.TempDir()

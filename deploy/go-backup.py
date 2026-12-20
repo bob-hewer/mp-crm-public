@@ -2,7 +2,9 @@
 """Back up, verify and recover the Go Compose installation without file storage."""
 
 import argparse
+import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -29,7 +31,11 @@ CRM_ENV = set("""
     STORAGE_DIR MAX_UPLOAD_SIZE_MIB SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
     SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
     LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS
+    WORKFLOW_HTTP_ORIGINS GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET
+    YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET SSL_CERT_FILE SSL_CERT_DIR
 """.split())
+OAUTH_SECRETS = {"GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_SECRET"}
+PRIVATE_ENV = OAUTH_SECRETS | {"DB_PASSWORD", "REDIS_PASSWORD"}
 FORMAT = "mpcrm-go-compose-v1"
 LABEL = "com.docker.compose."
 
@@ -50,9 +56,9 @@ def reserve(directory):
         raise Error("Choose a new directory. Existing paths are never used.") from None
 
 
-def run(*command, env=None, stdin=None, stdout=subprocess.PIPE):
+def run(*command, env=None, stdin=None, stdout=subprocess.PIPE, input_data=None):
     # Compose diagnostics and Docker inspection replies may contain credentials.
-    result = subprocess.run(command, env=env, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE)
+    result = subprocess.run(command, env=env, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, input=input_data)
     require(result.returncode == 0, f"{Path(command[0]).name} {command[1]} failed (exit {result.returncode})")
     if result.stdout is not None:
         return result.stdout.decode().strip()
@@ -74,9 +80,13 @@ def settings_for(env, development):
     return {key: value for key, value in env.items() if key in CRM_ENV}
 
 
+def state_root(development):
+    return "statehome/mpcrm/" if development else "mpcrm/"
+
+
 def components(development):
     # Positive selection is important: preview storage lives alongside private state.
-    prefix = "statehome/mpcrm/" if development else "mpcrm/"
+    prefix = state_root(development)
     state = tuple(prefix + name for name in ("sessions", "filestore", "webhooks", "metadata"))
     parts = {"db": (".",), "redis": (".",)}
     if development:
@@ -87,7 +97,7 @@ def components(development):
     return parts
 
 
-def check_members(path, roots):
+def check_members(path, roots, *, accepted=None):
     # Only plain, relative, unique names from the chosen subtrees reach tar.
     with tarfile.open(path, "r:") as archive:
         seen = set()
@@ -96,10 +106,12 @@ def check_members(path, roots):
             require((member.isfile() or member.isdir()) and not member.issparse() and
                     (name == "." or all(p not in ("", ".", "..") for p in name.split("/"))) and
                     name not in seen and len(seen) < 2_000_000 and
-                    any(root == "." or name == root or name.startswith(root + "/") for root in roots),
+                    ((name == accepted and member.isfile() and member.size > 0) or
+                     any(root == "." or name == root or name.startswith(root + "/") for root in roots)),
                     f"Unexpected member in {path.name}")
             seen.add(name)
         require(seen, f"Empty archive {path.name}")
+        require(accepted is None or accepted in seen, "Missing accepted installation settings")
 
 
 def checksum(path):
@@ -111,7 +123,47 @@ def checksum(path):
     return digest.hexdigest()
 
 
-def seal(directory, config):
+def separate_paths(directory, private):
+    if private is not None:
+        root, other = directory.resolve(), private.resolve()
+        require(not root.is_relative_to(other) and not other.is_relative_to(root),
+                "Choose a --secrets directory separate from the backup")
+
+
+def read_private(private, name, digest):
+    require(private is not None, "Supply the matching --secrets directory for this backup")
+    path = private / name
+    message = f"Missing, insecure or mismatched {name} in --secrets. Restore the original file."
+    try:
+        for parent in (private, path.parent):
+            require(not parent.is_symlink() and parent.is_dir() and not parent.stat().st_mode & 0o077, message)
+        require(not path.is_symlink() and path.is_file() and not path.stat().st_mode & 0o077 and
+                path.stat().st_size <= 1024 * 1024, message)
+        content = path.read_bytes()
+    except OSError:
+        raise Error(message) from None
+    require(hashlib.sha256(content).hexdigest() == digest, message)
+    return content
+
+
+def seal(directory, config, private=None, encrypted=None):
+    separate_paths(directory, private)
+    settings = config["settings"]
+    require(private or not any(settings.get(key) for key in OAUTH_SECRETS),
+            "Supply a new --secrets directory for OAuth credentials")
+    if encrypted:
+        member = tarfile.TarInfo(state_root(config["development"]) + "settings/accepted")
+        member.size, member.mode = len(encrypted), 0o600
+        member.uid = member.gid = 10001
+        with tarfile.open(directory / "state.tar", "a") as archive:
+            archive.addfile(member, io.BytesIO(encrypted))
+    if private:
+        path = private / "environment.json"
+        with path.open("x") as output:
+            os.fchmod(output.fileno(), 0o600)
+            json.dump({name: settings[name] for name in PRIVATE_ENV if name in settings}, output)
+        config = {**config, "environmentSha256": checksum(path),
+                  "settings": {name: value for name, value in settings.items() if name not in PRIVATE_ENV}}
     names = [name + ".tar" for name in components(config["development"])]
     data = {"format": FORMAT, "config": config,
             "sha256": {name: checksum(directory / name) for name in names}}
@@ -120,7 +172,8 @@ def seal(directory, config):
     (directory / "manifest.sha256").write_text(checksum(manifest) + "\n")
 
 
-def verify(directory):
+def verify(directory, private=None):
+    separate_paths(directory, private)
     manifest = directory / "manifest.json"
     signature = directory / "manifest.sha256"
     require(not signature.is_symlink() and signature.is_file() and signature.stat().st_size == 65 and
@@ -129,6 +182,19 @@ def verify(directory):
     data = json.loads(manifest.read_bytes())
     require(data["format"] == FORMAT, "Unsupported backup format")
     cfg = data["config"]
+    if "environmentSha256" in cfg:
+        values = json.loads(read_private(private, "environment.json", cfg["environmentSha256"]))
+        require(isinstance(values, dict) and values.keys() <= PRIVATE_ENV and
+                not PRIVATE_ENV.intersection(cfg["settings"]), "Invalid private environment")
+        cfg["settings"].update(values)
+    else:
+        require(not any(cfg["settings"].get(key) for key in OAUTH_SECRETS), "Missing private OAuth environment")
+    accepted = None
+    if "accepted" in cfg:
+        require("environmentSha256" in cfg and isinstance(cfg["accepted"]["revision"], str) and
+                cfg["accepted"]["revision"], "Invalid settings manifest")
+        read_private(private, "settings-key/key", cfg["accepted"]["keySha256"])
+        accepted = state_root(cfg["development"]) + "settings/accepted"
     require(type(cfg["development"]) is bool and type(cfg.get("bind", False)) is bool and
             not (cfg["development"] and cfg.get("bind")) and set(cfg["images"]) == set(SERVICES) and
             all(re.fullmatch("sha256:[0-9a-f]{64}", name) for name in cfg["images"].values()) and
@@ -143,7 +209,7 @@ def verify(directory):
     for item, roots in parts.items():
         path = directory / (item + ".tar")
         require(checksum(path) == data["sha256"][path.name], f"Checksum mismatch for {path.name}")
-        check_members(path, roots)
+        check_members(path, roots, accepted=accepted if item == "state" else None)
     return cfg
 
 
@@ -223,7 +289,7 @@ def check_data_dirs(project, containers, directory):
             check_writers(json.loads(line) or [])
 
 
-def inspect_source(project, ids, directory):
+def inspect_source(project, ids, directory, private=None):
     containers = dict(zip(SERVICES, json.loads(docker("inspect", *ids.values()))))
     server = containers["server"]
     dev = server["Config"]["Cmd"] == ["server"]
@@ -233,6 +299,11 @@ def inspect_source(project, ids, directory):
         require(set(info["NetworkSettings"]["Networks"]) == {project + "_default"} and
                 not info["HostConfig"]["ExtraHosts"], f"Unsupported {name} service network")
         check_mounts(name, info["Mounts"], bind=bind)
+        for mount in info["Mounts"]:
+            if mount.get("Source"):
+                for path in (directory, private):
+                    require(path is None or not path.resolve().is_relative_to(Path(mount["Source"])),
+                            "Choose paths outside the source mounts for the backup and --secrets")
     require(dev or server["Config"]["Entrypoint"] == ["/usr/local/bin/mpcrm"], "Unsupported server image")
     settings = settings_for(environment(server), dev)
     if bind:
@@ -261,7 +332,7 @@ def inspect_source(project, ids, directory):
     return dict(development=dev, bind=bind, settings=settings, images={k: v["Image"] for k, v in containers.items()})
 
 
-def application_state(server):
+def application_status(server):
     output = docker("exec", server, "mpcrm", "--output", "ndjson", "status")
     status = json.loads(output.splitlines()[-1])["data"]
     # Old daemons without installation settings use only the container
@@ -270,7 +341,40 @@ def application_state(server):
     require(status.get("bundledDataServices", "settingsRevision" not in status) is True,
             "External PostgreSQL or Redis sources are unsupported. "
             "Back up the selected services separately. No local database will be copied.")
-    return status["applicationState"]
+    return status
+
+
+def application_state(server):
+    return application_status(server)["applicationState"]
+
+
+def settings_snapshot(server, config, private, revision):
+    # A daemon predating installation variables has no journal or settings key.
+    if not revision:
+        return None
+    try:
+        output = docker("exec", server, "mpcrm", "--output", "ndjson", "maintenance", "settings-snapshot")
+    except Error:
+        raise Error("Cannot capture accepted settings. Check maintenance and the original settings-key/key.") from None
+    encoded = json.loads(output.splitlines()[-1])["data"]["accepted"]
+    if encoded is None:
+        return None
+    encrypted = base64.b64decode(encoded, validate=True)
+    require(encrypted, "Missing encrypted settings")
+    require(private, "Supply a new --secrets directory for settings-key/key")
+    reserve(private / "settings-key")
+    path = private / "settings-key/key"
+    source = MOUNTS["state"] + "/" + state_root(config["development"]) + "settings-key/key"
+    try:
+        with path.open("xb") as key:
+            os.fchmod(key.fileno(), 0o600)
+            docker("exec", server, "sh", "-ec", 'test "$(readlink -f "$1")" = "$1"; exec cat "$1"',
+                   "key", source, stdout=key)
+    except Error:
+        raise Error("Cannot read the original settings-key/key.") from None
+    require(re.fullmatch(rb"[0-9a-fA-F]{64}\n?", path.read_bytes()), "Invalid settings-key/key")
+    config["accepted"] = {"revision": revision, "keySha256": checksum(path)}
+    return encrypted
 
 
 def wait_for(check, expected, message):
@@ -318,9 +422,11 @@ COPY = """
 """
 
 
-def copy_paused(ids, config, directory):
+def copy_paused(ids, config, directory, private):
     server = ids["server"]
-    require(application_state(server) == "maintenance", "Manual maintenance was not confirmed")
+    status = application_status(server)
+    require(status["applicationState"] == "maintenance", "Manual maintenance was not confirmed")
+    encrypted = settings_snapshot(server, config, private, status.get("settingsRevision"))
     config["revision"] = database_revision(ids)
     require(redis_probe(ids["redis"]) == "PONG", "Cannot verify the source Redis service")
     try:
@@ -337,27 +443,33 @@ def copy_paused(ids, config, directory):
         docker("start", ids["db"], ids["redis"])
         wait_for(lambda: database_revision(ids), config["revision"], "PostgreSQL did not recover")
         wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Redis did not recover")
+    return encrypted
 
 
-def create(project, directory):
+def create(project, directory, private=None):
     require(re.fullmatch("[a-z0-9][a-z0-9_-]*", project), "Supply a Compose project name")
+    separate_paths(directory, private)
     with socket.socket(socket.AF_UNIX) as lock:
         lock.bind("\0mpcrm-go-backup-" + hashlib.sha256(project.encode()).hexdigest())
         ids = service_ids(project)
-        config = inspect_source(project, ids, directory)
+        config = inspect_source(project, ids, directory, private)
         server = ids["server"]
         state = application_state(server)
         require(state in ("ready", "maintenance"), "The source must be ready or in manual maintenance")
+        require(private or not any(config["settings"].get(key) for key in OAUTH_SECRETS),
+                "Supply a new --secrets directory for OAuth credentials")
         reserve(directory)
+        if private:
+            reserve(private)
         if state == "ready":
             docker("exec", server, "mpcrm", "maintenance", "enter")
         try:
-            copy_paused(ids, config, directory)
+            encrypted = copy_paused(ids, config, directory, private)
         finally:
             if state == "ready":
                 docker("exec", server, "mpcrm", "maintenance", "leave")
                 require(application_state(server) == "ready", "Check the source maintenance state")
-        seal(directory, config)
+        seal(directory, config, private, encrypted)
 
 
 def compose_spec(project, config):
@@ -411,7 +523,7 @@ UNPACK = """
 """
 
 
-def unpack(directory, cfg, ids):
+def unpack(directory, cfg, ids, private):
     image = cfg["images"]["server"]
     for part in components(cfg["development"]):
         owner = ids.get(part, ids["server"])
@@ -420,7 +532,7 @@ def unpack(directory, cfg, ids):
             helper(image, owner, UNPACK, "unpack", MOUNTS[part], layout, stdin=source)
     # A missing pause would start workers on restored data. Require the original
     # marker before starting any service, and fence all restored browser sessions.
-    base = "/var/lib/mpcrm/" + ("statehome/" if cfg["development"] else "") + "mpcrm"
+    base = MOUNTS["state"] + "/" + state_root(cfg["development"])
     helper(image, ids["server"], """
         cd "$1"
         test -f metadata/maintenance
@@ -435,11 +547,25 @@ def unpack(directory, cfg, ids):
         chown 10001:10001 sessions/recovery-required
         if [ -d custom ]; then chown 10001:10001 custom; fi
     """, "guard", base)
+    if "accepted" in cfg:
+        key = read_private(private, "settings-key/key", cfg["accepted"]["keySha256"])
+        helper(image, ids["server"], """
+            cd "$1"
+            test -s settings/accepted
+            test ! -e settings/trial
+            umask 077
+            mkdir settings-key
+            cat > settings-key/key
+            chown 10001:10001 settings settings/accepted settings-key settings-key/key
+            chmod 700 settings settings-key
+            chmod 600 settings/accepted settings-key/key
+        """, "settings", base, input_data=key)
 
 
-def restore(directory, target, *, trial=False):
+def restore(directory, target, private=None, *, trial=False):
     require(not target.resolve().is_relative_to(directory.resolve()), "Choose a target outside the backup")
-    cfg = verify(directory)
+    separate_paths(target, private)
+    cfg = verify(directory, private)
     project = "mpcrm-recovery-" + secrets.token_hex(12)
     require(not docker("ps", "-aq", "--filter", f"label={LABEL}project={project}") and
             not docker("volume", "ls", "-q", "--filter", f"name=^{project}_") and
@@ -467,9 +593,14 @@ def restore(directory, target, *, trial=False):
     try:
         docker("compose", "create", "--no-build", "--pull", "never", env=env)
         ids = service_ids(project)
-        unpack(directory, cfg, ids)
+        unpack(directory, cfg, ids, private)
         run("bash", ROOT / "scripts/dev/test-up.sh", "--no-build", "--pull", "never", env=env)
         wait_for(lambda: application_state(ids["server"]), "maintenance", "Restored daemon is not paused")
+        if "accepted" in cfg:
+            status = application_status(ids["server"])
+            require(status.get("settingsRevision") == cfg["accepted"]["revision"] and
+                    not {"settingsRestart", "settingsFailure", "settingsLoginOrigin"}.intersection(status),
+                    "The restored settings do not match the accepted configuration")
         wait_for(lambda: bool(database_revision(ids)), True, "Restored PostgreSQL did not become ready")
         require(database_revision(ids) == cfg["revision"], "Restored database revision does not match")
         wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Restored Redis did not become ready")
@@ -495,19 +626,24 @@ def main():
                             ("restore", "Recover to a new offline Compose project in maintenance")):
         command = sub.add_parser(name, help=help_text)
         command.add_argument("backup", type=Path, help="Backup directory")
+        command.add_argument("--secrets", type=Path, metavar="DIR",
+                             help=("New separate directory for the settings key and service credentials. "
+                                   "Required for saved settings or OAuth secrets." if name == "create" else
+                                   "Matching private directory created with --secrets"))
         if name == "create":
             command.add_argument("--project", required=True, help="Exact running Compose project name")
         if name == "restore":
             command.add_argument("target", type=Path, help="New installation directory")
     args = parser.parse_args()
     directory = args.backup.absolute()
+    private = args.secrets.absolute() if args.secrets else None
     if args.action == "restore":
-        restore(directory, args.target.absolute())
+        restore(directory, args.target.absolute(), private)
         return
     if args.action == "create":
-        create(args.project, directory)
+        create(args.project, directory, private)
     with tempfile.TemporaryDirectory(prefix="mpcrm-rehearsal-") as work:
-        restore(directory, Path(work) / "project", trial=True)
+        restore(directory, Path(work) / "project", private, trial=True)
     print("Backup verified. Storage contents are excluded.")
 
 
