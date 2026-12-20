@@ -142,7 +142,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.issueInvitation)
 	case "/documents/convert":
 		method, action = "POST", rt.sessionAction(convertDocument)
-	case "/admin/storage/oauth/google_drive/callback":
+	case "/admin/storage/oauth/google_drive/callback", "/admin/storage/oauth/yandex_disk/callback":
 		method, action = "GET", func(w http.ResponseWriter, r *http.Request) {
 			_, _, err := rt.lookupSession(r)
 			rt.storage.OAuthCallback(w, r, err == nil)

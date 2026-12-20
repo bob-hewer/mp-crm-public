@@ -20,7 +20,9 @@ import (
 )
 
 // YandexDisk uses a verified Disk account and signed HTTPS transfer URLs.
-type YandexDisk struct{}
+type YandexDisk struct {
+	OAuth func(string) (string, string, bool)
+}
 
 func (YandexDisk) Type() string                    { return "yandex_disk" }
 func (YandexDisk) Validate(c storage.Config) error { return validateDisk(c, false) }
@@ -40,7 +42,7 @@ func (p YandexDisk) Destination(c storage.Config) string {
 }
 
 func (p YandexDisk) SameCredentialTarget(old, next storage.Config) bool {
-	return sameTarget(p, old, next)
+	return old.OAuth == next.OAuth && sameTarget(p, old, next)
 }
 
 func (p YandexDisk) Put(ctx context.Context, c storage.Config, key, file string, limit int64) error {

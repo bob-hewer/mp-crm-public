@@ -86,28 +86,7 @@ func TestGoogleDriveAccountsAcrossRestartAndRevocation(t *testing.T) {
 		}
 		files := storage.NewService(store, adapters, nil)
 		flows := storage.NewOAuthFlows("https://crm.example", adapters, store.GetConnection)
-		var session [32]byte
-		connect := func(grant, folder, id string) error {
-			t.Helper()
-			name := "Reports"
-			if id != "" {
-				name = ""
-			}
-			target, err := flows.Start(session, "google_drive", name, id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			u, err := url.Parse(target)
-			if err != nil {
-				t.Fatal(err)
-			}
-			returned := flows.Return(session, "google_drive", u.Query().Get("state"), grant, "")
-			result, err := flows.Resume(ctx, session, returned)
-			if err != nil || result.Result != "ready" {
-				t.Fatal("failed to authorize", err)
-			}
-			return flows.Save(ctx, session, result.DraftID, name, folder, func(fn func(storage.Administration) error) error { return fn(store) })
-		}
+		connect := connectProvider(t, flows, store, provider.Type())
 		if launch == 0 {
 			for _, pair := range [][2]string{{"first", "one"}, {"second", "two"}} {
 				if err := connect(pair[0], pair[1], ""); err != nil {
@@ -157,5 +136,31 @@ func TestGoogleDriveAccountsAcrossRestartAndRevocation(t *testing.T) {
 			}
 			check(true)
 		}
+	}
+}
+
+func connectProvider(t *testing.T, flows *storage.OAuthFlows, store storage.Administration, kind string) func(grant, folder, id string) error {
+	ctx := t.Context()
+	var session [32]byte
+	return func(grant, folder, id string) error {
+		t.Helper()
+		name := "Reports"
+		if id != "" {
+			name = ""
+		}
+		target, err := flows.Start(session, kind, name, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		returned := flows.Return(session, kind, u.Query().Get("state"), grant, "")
+		result, err := flows.Resume(ctx, session, returned)
+		if err != nil || result.Result != "ready" {
+			t.Fatal("failed to authorize", err)
+		}
+		return flows.Save(ctx, session, result.DraftID, name, folder, func(fn func(storage.Administration) error) error { return fn(store) })
 	}
 }

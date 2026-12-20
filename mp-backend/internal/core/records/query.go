@@ -113,7 +113,10 @@ type ListOptions struct {
 type Query struct {
 	// LiveOffset jumps to a window in a virtualized table. Normal HTTP
 	// queries accept only cursors, and the next cursor skips no extra rows.
-	LiveOffset     int             `json:"-"`
+	LiveOffset int `json:"-"`
+	// A continuous browser list uses live rules throughout. Its first
+	// page also signals when later pages may have changed.
+	LiveList       bool            `json:"-"`
 	ID             string          `json:"id,omitempty"`
 	RelatedFields  []string        `json:"relatedFields,omitempty"`
 	CandidateField string          `json:"candidateField,omitempty"`

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -69,15 +70,26 @@ func TestInstallationOAuthAcrossRestart(t *testing.T) {
 			}()
 			browser.base = "http://" + i.cfg.HTTPAddress
 			call := browser.call
+			yandexSignIn := func() bool {
+				var providers []string
+				call("GET", "/api/web/admin/storage/oauth", "", nil, 200, &providers)
+				return slices.Contains(providers, "yandex_disk")
+			}
 			if launch == 0 {
 				credentials, _ := json.Marshal(map[string]string{"login": "oauth-admin@example.com", "password": rand.Text()})
 				const iam = "/api/web/iam/"
 				call("POST", iam+"register", "", credentials, 201, nil)
 				call("POST", iam+"login/challenge", "", nil, 200, &session)
 				call("POST", iam+"login", session.CSRFToken, credentials, 200, &session)
+				if yandexSignIn() {
+					t.Fatal("Yandex sign-in available before configuring a client")
+				}
 				revision := call("GET", endpoint, "", nil, 200, nil).Get("ETag")
 				batch := fmt.Sprintf(`{"revision":%s,"changes":[{"name":"YANDEX_OAUTH_CLIENT_ID","value":"sample-id"},{"name":"YANDEX_OAUTH_CLIENT_SECRET","value":%q}]}`, revision, rand.Text())
 				call("PUT", endpoint, session.CSRFToken, []byte(batch), 200, nil)
+			}
+			if !yandexSignIn() {
+				t.Fatal("Yandex sign-in missing after configuring a client")
 			}
 			var rows []config.Variable
 			call("GET", endpoint, "", nil, 200, &rows)

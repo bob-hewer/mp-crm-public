@@ -61,7 +61,10 @@ func (a Admin) authorization(w http.ResponseWriter, r *http.Request, op string, 
 		}
 		a.JSON(w, 200, out)
 	case "cancel", "save":
-		var req struct{ DraftID, Name, Folder string }
+		var req struct {
+			DraftID      string
+			Name, Folder *string
+		}
 		required := []string{"draftId"}
 		allowed := required
 		if op == "save" {
@@ -71,10 +74,18 @@ func (a Admin) authorization(w http.ResponseWriter, r *http.Request, op string, 
 			return
 		}
 		var err error
-		if op == "save" {
-			err = a.OAuth.Save(r.Context(), session, req.DraftID, req.Name, req.Folder, authorized)
-		} else {
+		switch {
+		case op == "cancel":
 			err = a.OAuth.Cancel(session, req.DraftID)
+		case req.Name == nil && req.Folder == nil:
+			err = a.OAuth.Save(r.Context(), session, req.DraftID, "", "", authorized)
+		case req.Name != nil && strings.TrimSpace(*req.Name) != "" && req.Folder != nil:
+			// A new connection requires an explicit folder selection.
+			// The empty string selects the Yandex Disk root.
+			err = a.OAuth.Save(r.Context(), session, req.DraftID, *req.Name, *req.Folder, authorized)
+		default:
+			a.Error(w, 400, "invalid_storage")
+			return
 		}
 		if err != nil {
 			a.folderError(w, err)

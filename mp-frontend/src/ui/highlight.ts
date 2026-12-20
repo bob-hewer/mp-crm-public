@@ -10,6 +10,10 @@ export function highlight(node: HTMLElement) {
     ? node.animate?.([{ opacity: 1, offset: 0.2 }, { opacity: 0 }], {
       pseudoElement: '::before', duration, easing: 'ease-out', fill: 'forwards',
     }) : undefined
+  // Restarting a fade or leaving a setting can cancel it before it finishes.
+  void fade?.finished.catch((error: unknown) => {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) throw error
+  })
   const timer = window.setTimeout(clear, duration)
   function clear() {
     if (active.get(node) !== clear) return

@@ -193,7 +193,7 @@ func (i installation) prepare(ctx context.Context, db *postgres.Service, apply b
 		localRoot = filepath.Join(i.dir, "storage-data")
 	}
 	local := storageadapter.NewLocal(localRoot, storageState, key)
-	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, &storageadapter.GoogleDrive{OAuth: i.settings.OAuth}, storageadapter.YandexDisk{})
+	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, &storageadapter.GoogleDrive{OAuth: i.settings.OAuth}, storageadapter.YandexDisk{OAuth: i.settings.OAuth})
 	loadJobs, loadFiles := db.LoadJobs, db.LoadFileStore
 	if apply {
 		loadJobs, loadFiles = db.OpenJobs, db.OpenFileStore

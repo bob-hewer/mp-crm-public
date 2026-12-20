@@ -36,7 +36,7 @@ import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -322,7 +322,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const pages = []
   for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
   const readOnly = !!grouping && !byAssignee && !byDeadline
-  const { rights, grants } = useTaskRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
+  const { rights, grants } = usePageRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
   const unassignedIDs = new Set(unassigned.flatMap(page => page.items.map(row => row.id)))
   for (const page of assigned) for (const row of page.items) unassignedIDs.delete(row.id)
   function canWrite(row: RecordRow, field: string, sourceGrant?: TaskGrant) {
