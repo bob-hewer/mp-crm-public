@@ -55,7 +55,7 @@ func (t *recordTx) authorizePreviewRows(g *records.Graph) error {
 			return err
 		}
 		d := t.decisions[ref.Object]
-		if node.IsDraft() || d.Admin || d.Scopes("read")&metadata.ScopeAll != 0 && !taskPrivateObject(ref.Object) {
+		if node.IsDraft() || d.Scopes("read")&metadata.ScopeAll != 0 && !taskPrivateObject(ref.Object) {
 			continue
 		}
 		byObject[ref.Object] = append(byObject[ref.Object], ref.ID)

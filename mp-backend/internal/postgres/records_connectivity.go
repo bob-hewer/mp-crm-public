@@ -148,7 +148,7 @@ func (t *recordTx) readableTrackedRows(obj string, ids []string) (map[string]met
 		return nil, err
 	}
 	d := t.decisions[obj]
-	if d.Admin {
+	if d.Admin && !taskPrivateObject(obj) {
 		for _, id := range ids {
 			out[id] = metadata.ScopeAll
 		}
