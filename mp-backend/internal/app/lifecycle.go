@@ -169,6 +169,12 @@ func (a *App) status(cmd *cobra.Command) error {
 		result["bundledDataServices"] = settings.BundledDataServices()
 		if restart := settings.LastRestart(); restart.Revision != "" {
 			result["settingsRestart"] = restart.Revision
+			if restart.LoginOrigin != "" {
+				result["settingsLoginOrigin"] = restart.LoginOrigin
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Administrator sign-in required at", restart.LoginOrigin); err != nil {
+					return err
+				}
+			}
 			if restart.Failure != "" {
 				result["settingsFailure"] = restart.Failure
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Settings rollback:", restart.Failure); err != nil {

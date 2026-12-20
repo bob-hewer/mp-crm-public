@@ -68,7 +68,7 @@ After successful checks the application starts the session monitor and backgroun
 
 `mpcrm status` reports this process's state without querying the data services. A live result has `data.applicationState`, `instanceId`, `pid`, `protocolVersion` and `uptimeMs`. The optional `hint` suggests an operator action and `lastError` describes a failed operation. The instance ID and uptime belong to the process and survive a pause and resume.
 
-For [installation settings](../ARCHITECTURE.md#installation-variables), `settingsRevision` identifies the accepted configuration. `settingsRestart` identifies the latest restart attempt when present. A rollback adds `settingsFailure` with a safe reason. If even the previous configuration failed to start, `lastError` explains the second failure.
+For [installation settings](../ARCHITECTURE.md#installation-variables), `settingsRevision` identifies the accepted configuration. `settingsRestart` identifies the latest restart attempt when present. During a [browser address change](../OPERATIONS.md#browser-access-and-proxies), `settingsLoginOrigin` gives the destination for administrator sign-in. The accepted revision stays unchanged until confirmation. A rollback adds `settingsFailure` with a safe reason. If even the previous configuration failed to start, `lastError` explains the second failure.
 
 The boolean `bundledDataServices` reports whether the selected hosts are `db` and `redis`, both ports match the original inputs and PostgreSQL uses the original database name. The [backup tool](../OPERATIONS.md#create-and-verify-a-backup) also checks that those inputs match the dedicated containers. This flag remains available in maintenance and says nothing about reachability. Use [connection probes](#connection-probes) for that.
 
@@ -91,6 +91,7 @@ The manual pause survives shutdown. PostgreSQL and Redis continue running. To st
 | `migration_failed` | Inspect the reported stage and server logs. Correct the cause before retrying migration. |
 | `start_pending` | Migration finished without activation, or activation failed. Resolve the cause and run `mpcrm maintenance leave`. |
 | `applying_settings`, `restoring_settings` | CRM is restarting services with a checked configuration or returning to the accepted one. Wait for the result before taking a backup. |
+| `awaiting_address_login` | Sign in as an administrator on the prepared address. Ordinary traffic, jobs and competing operator actions remain paused. Status and shutdown remain available. |
 | `draining` | Work is still stopping. Wait before taking any backup. |
 | `maintenance` | The manual pause is active. Use only `status` during an actual copy. |
 | `maintenance_failed` | Drain or pause recovery failed. Do not copy data. Check logs and state directory access, restart the daemon and confirm the pause again. |

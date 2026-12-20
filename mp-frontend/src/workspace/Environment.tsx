@@ -6,6 +6,7 @@ import { RecordRequestError, requestRaw } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
+import { textClasses } from '../ui/typography'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { useLocalSearch } from './local-search'
@@ -13,7 +14,7 @@ import { quiet, useLabels, useSubject, type Screen } from './runtime'
 
 const origins = 'WORKFLOW_HTTP_ORIGINS'
 const restartFields = new Set([
-  origins, 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
+  origins, 'HTTP_TRUSTED_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
   'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD',
 ])
 const source = z.enum(['default', 'file', 'process', 'argument'])
@@ -31,15 +32,17 @@ const variables = z.union([
 ]).array()
 type Variable = z.infer<typeof variables>[number]
 const endpoint = 'admin/environment'
+const browserOrigin = z.url({ protocol: /^https?$/ }).refine(value => new URL(value).origin === value)
 
 async function readSnapshot(response: Response) {
   const rows = variables.parse(await response.json())
   const revision = response.headers.get('ETag')?.match(/^"([a-zA-Z0-9]+)"$/)?.[1]
   if (!revision && rows.some(row => row.apply === 'live')) throw new Error('Missing settings revision')
-  return { rows, revision, restart: response.headers.get('X-Settings-Restart'), failure: response.headers.get('X-Settings-Failure') }
+  const loginOrigin = browserOrigin.nullable().parse(response.headers.get('X-Settings-Login-Origin'))
+  return { rows, revision, loginOrigin, restart: response.headers.get('X-Settings-Restart'), failure: response.headers.get('X-Settings-Failure') }
 }
 
-type Restart = { target?: string; revision: string; previous: string | null }
+type Restart = { target?: string; loginOrigin?: string; revision: string; previous: string | null }
 
 const emptyValues: Record<string, string> = {
   WORKFLOW_HTTP_ORIGINS: 'disabled', HTTP_TRUSTED_PROXY: 'directPeer',
@@ -60,11 +63,13 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const [restart, setRestart] = useState<Restart>()
   const [waiting, setWaiting] = useState(false)
   const [reload, setReload] = useState(false)
+  const [address, setAddress] = useState<string>()
+  const loginOrigin = restart && address
   const busy = !!checking || !!restart
   const [failure, setFailure] = useState<unknown>()
   const [saved, setSaved] = useState(false)
   const dirty = Object.keys(edits).length > 0
-  useSettingsDraft(dirty, busy)
+  useSettingsDraft(dirty && !loginOrigin, busy && !loginOrigin)
   const restarting = useContext(InstallationRestart)
   const needsRestart = Object.keys(edits).some(name => restartFields.has(name))
   const applying = !!restart || checking === 'save' && needsRestart
@@ -93,7 +98,14 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
         if (controller.signal.aborted) return
         if (current.restart && current.restart !== attempt.previous &&
           (!attempt.target || attempt.target === current.restart) &&
-          (current.failure || current.revision === current.restart)) {
+          (current.failure || current.revision === current.restart || current.loginOrigin)) {
+          if (current.loginOrigin && !current.failure) {
+            setAddress(current.loginOrigin)
+            // A lost PUT can leave the target unknown until this first read.
+            const pending = { ...attempt, target: current.restart, loginOrigin: current.loginOrigin }
+            timer = window.setTimeout(() => void check(pending), 5000)
+            return
+          }
           setEdits({})
           setRestart(undefined)
           setReload(true)
@@ -112,6 +124,9 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
           return
         }
       }
+      // The previous proxy route might already have been removed. A
+      // received 202 still identifies the exact checked address.
+      if (attempt.loginOrigin && Date.now() - start > 3000) setAddress(attempt.loginOrigin)
       setWaiting(true)
       timer = window.setTimeout(() => void check(attempt), Date.now() - start < 15000 ? 750 : 5000)
     }
@@ -122,7 +137,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
     if (reload && !dirty && !busy) window.location.reload()
   }, [reload, dirty, busy])
   const query = useQuery({
-    ...quiet, queryKey, enabled: !dirty, staleTime: Infinity,
+    ...quiet, queryKey, enabled: !dirty && !restart, staleTime: Infinity,
     queryFn: async ({ signal }) => readSnapshot(await requestRaw(endpoint, { method: 'GET' }, signal)),
   })
   if (query.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -153,13 +168,16 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
     if (busy || !dirty || !revision || conflict) return
     setChecking('save')
     setWaiting(false)
+    setAddress(undefined)
     setFailure(undefined)
     try {
       const changes = Object.entries(edits).map(([name, value]) => value === null ? { name, reset: true } : { name, value })
       const response = await requestRaw(endpoint, { method: 'PUT', csrfToken, body: { revision, changes } })
       if (response.status === 202) {
-        const { revision: target } = z.object({ revision: z.string().min(1) }).parse(await response.json())
-        setRestart({ target, revision, previous })
+        const { revision: target, loginOrigin } = z.object({
+          revision: z.string().min(1), loginOrigin: browserOrigin.optional(),
+        }).parse(await response.json())
+        setRestart({ target, revision, previous, loginOrigin })
         return
       }
       client.setQueryData(queryKey, await readSnapshot(response))
@@ -236,7 +254,10 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       {conflict && <ButtonControl appearance={action} label={t('reload')} disabled={busy} onClick={() => void refresh()} />}
       {dirty && <ButtonControl appearance={action} label={t('cancel')} disabled={busy}
         onClick={() => { setEdits({}); if (!conflict) setFailure(undefined) }} />}
-      {busy && <span role="status">{label(checking ? 'checking' : waiting ? 'waiting' : 'restarting')}</span>}
+      {loginOrigin ? <span role="status" className="wrap-anywhere">
+        {label('confirmAddress')}{' '}
+        <a className={textClasses('link')} href={loginOrigin + '/crm/environment'} rel="noreferrer">{loginOrigin}</a>
+      </span> : busy && <span role="status">{label(checking ? 'checking' : waiting ? 'waiting' : 'restarting')}</span>}
       {!busy && !dirty && !reload && (saved || previous && previous === revision) && <span role="status">{label('saved')}</span>}
       {!busy && !dirty && rollback && <Alert inline dark={dark} tone="error" title={label('rollback') + ' ' + label(rollback)} />}
     </div>}

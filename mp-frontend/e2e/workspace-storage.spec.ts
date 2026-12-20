@@ -975,3 +975,38 @@ for (const status of [401, 403, 'revoked'] as const) {
     expect(denied).toBe(1)
   })
 }
+
+test('System recovers the prepared address after a lost save response and waits for sign-in', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const field = 'HTTP_TRUSTED_ORIGIN'
+  const origin = 'https://prepared.example.org'
+  let writes = 0
+  await page.route('**/api/web/admin/environment', route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      expect(route.request().postDataJSON()).toEqual({ revision: 'current', changes: [{ name: field, reset: true }] })
+      return route.abort('connectionclosed')
+    }
+    return route.fulfill({
+      headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' },
+      json: [{ name: field, value: 'https://previous.example.org', source: 'override',
+        original: { source: 'process', value: 'https://PREPARED.example.org:443' }, default: '', pending: null, apply: 'address' }],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  await area.getByRole('button', { name: 'Use original source' }).click()
+  const save = area.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  const link = area.getByRole('link', { name: origin, exact: true })
+  await expect(link).toHaveAttribute('href', origin + '/crm/environment')
+  await expect(area.getByRole('status')).toContainText('Sign in as an administrator')
+  await expect(save).toBeDisabled()
+  await expect(area.getByText('Changes applied', { exact: true })).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/environment')
+  expect(writes).toBe(1)
+})

@@ -513,3 +513,35 @@ it('edits individual connection fields and keeps a rejected password private for
   expect(password).toHaveAttribute('aria-invalid', 'true')
   expect(writes).toEqual([{ revision: 'first', changes: [{ name: 'DB_PASSWORD', value: 'replacement' }] }])
 })
+
+it('keeps deployment controls read-only and uses the checked origin for administrator sign-in', async () => {
+  let writes = 0
+  const origin = 'https://new.example'
+  const address = 'HTTP_TRUSTED_ORIGIN'
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name: address, value: 'http://localhost:3200', source: 'default', default: 'http://localhost:3200', apply: 'address', pending: null },
+      { name: 'HTTP_PORT', value: '3200', source: 'process', default: '3200', apply: 'address', pending: null },
+      { name: 'MP_CRM_HOST', value: 'localhost', source: 'process', default: 'localhost', apply: 'address', pending: null },
+    ], { headers: writes === 2
+      ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' } })
+    writes++
+    if (writes === 1) return Response.json({ error: 'invalid_environment', issues: [{ code: 'invalid_origin', field: address }] }, { status: 400 })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 'current', changes: [{ name: address, value: 'https://NEW.example:443' }] })
+    return Response.json({ revision: 'trial', loginOrigin: origin }, { status: 202 })
+  })
+  const input = await screen.findByLabelText(address)
+  expect(screen.queryByLabelText('HTTP_PORT')).toBeNull()
+  expect(screen.queryByLabelText('MP_CRM_HOST')).toBeNull()
+  fill(address, 'https://example.org/login')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('HTTP_TRUSTED_ORIGIN · Enter an HTTP or HTTPS origin')
+  expect(input).toHaveValue('https://example.org/login')
+  fill(address, 'https://NEW.example:443')
+  await click('Save')
+  const link = await screen.findByRole('link', { name: origin })
+  expect(link).toHaveAttribute('href', origin + '/crm/environment')
+  expect(screen.getByRole('status')).toHaveTextContent('Sign in as an administrator')
+  expect(screen.queryByText('Changes applied')).toBeNull()
+  expect(writes).toBe(2)
+})
