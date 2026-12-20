@@ -165,6 +165,12 @@ func validate(path string, loaded startup) (Config, error) {
 		if rawOrigin != defaultOrigin {
 			cfg.HTTPTrustedOrigin, originErr = trustedOrigin(rawOrigin)
 		}
+		// A browser change must retain an address for the confirming login.
+		// A native setup may still intentionally disable browser writes.
+		originOverride, overridden := loaded.overrides["HTTP_TRUSTED_ORIGIN"]
+		if loaded.frozen && (originErr != nil || !browserAddress(cfg.HTTPTrustedOrigin) || overridden && originOverride == "") {
+			return Config{}, &InvalidSetting{Name: "HTTP_TRUSTED_ORIGIN", Code: "invalid_origin"}
+		}
 		if originErr != nil {
 			return Config{}, originErr
 		}
@@ -190,6 +196,23 @@ func defaultMetadataDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(filepath.Dir(checkout), "mpcrm-data", "custom", "metadata"), nil
+}
+
+// Browsers treat numeric final labels as IPv4, including shortened, octal
+// and hexadecimal forms. Only accept literals that keep the checked origin
+// when the administrator follows the link and the browser sends Origin.
+var numericHostSuffix = regexp.MustCompile(`(?i)(^|\.)([0-9]+|0x[0-9a-f]*)\.?$`)
+
+func browserAddress(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return !addr.Is4In6()
+	}
+	return !numericHostSuffix.MatchString(host)
 }
 
 func trustedOrigin(raw string) (string, error) {

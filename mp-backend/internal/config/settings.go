@@ -49,7 +49,7 @@ func (e *InvalidSetting) Error() string {
 }
 
 var restartInputs = []string{
-	"WORKFLOW_HTTP_ORIGINS",
+	"WORKFLOW_HTTP_ORIGINS", "HTTP_TRUSTED_ORIGIN",
 	"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
 	"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
 }

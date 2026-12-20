@@ -247,3 +247,54 @@ func TestBundledDataServicesMatchAcceptedEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserOriginReplacementKeepsDeploymentInputs(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"HTTP_ENABLED=true\nMP_CRM_HOST=localhost\nHTTP_PORT=3444\nHTTP_TRUSTED_ORIGIN=\n")
+	s, err := OpenSettings("settings", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	next, restart, err := s.Prepare(revision, []Change{{Name: "HTTP_TRUSTED_ORIGIN", Value: new("https://CRM.example:443")}})
+	if err != nil || !restart || next.Current().HTTPTrustedOrigin != "https://crm.example" || next.Current().HTTPAddress != s.Current().HTTPAddress {
+		t.Fatal("expected only the public browser origin to change on restart", err)
+	}
+	id, rows := next.Environment()
+	for _, row := range rows {
+		if row.Name == "HTTP_TRUSTED_ORIGIN" && (row.Original == nil || row.Original.Source != "default" || *row.Original.Value != "http://localhost:3444") {
+			t.Fatal("lost the derived source of the browser address")
+		}
+	}
+	reset, restart, err := next.Prepare(id, []Change{{Name: "HTTP_TRUSTED_ORIGIN", Reset: true}})
+	if err != nil || !restart || reset.Current().HTTPTrustedOrigin != "http://localhost:3444" {
+		t.Fatal("expected the source address after reset", err)
+	}
+	for _, name := range []string{"HTTP_PORT", "MP_CRM_HOST", "HTTP_HOST", "HTTP_TRUSTED_PROXY"} {
+		if _, _, err := s.Prepare(revision, []Change{{Name: name, Value: new("1234")}}); !errors.Is(err, ErrInvalidChange) {
+			t.Fatalf("unexpected deployment control %s", name)
+		}
+	}
+}
+
+func TestBrowserOriginRequiresUsableAddress(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"HTTP_ENABLED=true\nHTTP_PORT=0\n")
+	s, err := OpenSettings("settings", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	s, _, err = s.Prepare(revision, []Change{{Name: "HTTP_TRUSTED_ORIGIN", Value: new("https://crm.example")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ = s.Environment()
+	for _, value := range []*string{nil, new(""), new("http://127.1"), new("http://0177.0.0.1"), new("http://crm.example:65536"), new("https://private@crm.example"), new("https://crm.example/login")} {
+		_, _, err := s.Prepare(revision, []Change{{Name: "HTTP_TRUSTED_ORIGIN", Value: value, Reset: value == nil}})
+		var issue *InvalidSetting
+		if !errors.As(err, &issue) || issue.Name != "HTTP_TRUSTED_ORIGIN" || issue.Code != "invalid_origin" || bytes.Contains([]byte(err.Error()), []byte("private")) {
+			t.Error("expected a field issue without credentials", err)
+		}
+	}
+}

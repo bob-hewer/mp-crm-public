@@ -16,6 +16,8 @@ Use the following routes under `/api/web`. The [entry handler](../../mp-backend/
 
 A [login challenge](../../mp-backend/internal/iam/password_login.go) expires after five minutes. It lives in the application process. A password attempt consumes it before credential verification, including when the password is wrong. Obtain a fresh challenge after rejection or after the application services restart. Missing or mismatched challenge credentials can return 403 `invalid_csrf`. Follow the [sign-in limits](#password-sign-in-limits-in-go) for 401 and 429.
 
+During a [trusted origin change](../ARCHITECTURE.md#installation-variables), the proposed address always offers a fresh login. Only administrator sign-in through that address can complete the change. The old tab retains read access to its authentication state and installation progress while confirmation is pending.
+
 When the browser has a valid session, reading `/iam/auth` or `/iam/session` records activity under the [session renewal policy](../ARCHITECTURE.md#durable-browser-sessions). Treat 503 `iam_unavailable` as an unavailable service. It gives no evidence that registration is open or that the user has signed out.
 
 ## Request protection

@@ -79,7 +79,7 @@ func TestWebContract(t *testing.T) {
 		}
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
-		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD"} {
+		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
 			}
@@ -89,6 +89,8 @@ func TestWebContract(t *testing.T) {
 			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||
 			!strings.Contains(dump(save["responses"]), "409") ||
 			!strings.Contains(dump(save["responses"]), "202") ||
+			!strings.Contains(dump(save["responses"]), "loginOrigin") ||
+			!strings.Contains(dump(read["responses"]), "X-Settings-Login-Origin") ||
 			!strings.Contains(dump(schemas["InstallationChanges"]), "WORKFLOW_HTTP_ORIGINS") ||
 			!strings.Contains(dump(schemas["InstallationVariable"]), "original") ||
 			!strings.Contains(dump(read["responses"]), "X-Settings-Failure") ||
