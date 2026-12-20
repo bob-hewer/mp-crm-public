@@ -16,6 +16,18 @@ var errTooLarge = errors.New("record request too large")
 var errMedia = errors.New("unsupported media type")
 
 func readCommandObject(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
+	b, e := readJSONBody(w, r, 1<<20)
+	if e != nil {
+		return nil, e
+	}
+	m, e := jsonutil.ParseObject(b)
+	if e != nil {
+		return nil, records.ErrInvalid
+	}
+	return m, nil
+}
+
+func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
 	types := r.Header.Values("Content-Type")
 	if len(types) != 1 {
 		return nil, errMedia
@@ -24,7 +36,7 @@ func readCommandObject(w http.ResponseWriter, r *http.Request) (map[string]any, 
 	if e != nil || mt != "application/json" {
 		return nil, errMedia
 	}
-	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if e != nil {
 		var large *http.MaxBytesError
 		if errors.As(e, &large) {
@@ -32,11 +44,7 @@ func readCommandObject(w http.ResponseWriter, r *http.Request) (map[string]any, 
 		}
 		return nil, records.ErrInvalid
 	}
-	m, e := jsonutil.ParseObject(b)
-	if e != nil {
-		return nil, records.ErrInvalid
-	}
-	return m, nil
+	return b, nil
 }
 
 func readChange(w http.ResponseWriter, r *http.Request, create bool) (records.Change, error) {

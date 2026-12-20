@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -233,6 +234,111 @@ func TestCollaborationVisibilityAndDelivery(t *testing.T) {
 	}
 }
 
+func discussionKey(t *testing.T, repo *aclFixture, admin iam.Principal, name string, scopes ...string) iam.Principal {
+	t.Helper()
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(t.Context(), admin, name, scopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(t.Context(), key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actor
+}
+
+func TestCollaborationRecordKey(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	reader := discussionKey(t, repo, admin, "Reader", iam.RecordReadScope)
+	writer := discussionKey(t, repo, admin, "Writer", iam.RecordWriteScope)
+	client := discussionKey(t, repo, admin, "Client", iam.RecordReadScope, iam.RecordWriteScope)
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Discussion", "key": "discussion", "users": []any{
+			map[string]any{"id": reader.SubjectID}, map[string]any{"id": writer.SubjectID}, map[string]any{"id": client.SubjectID},
+		},
+	})
+	card := fCreate(t, repo, admin, "Note", map[string]any{"name": "First"})
+	ref := records.Ref{Object: "Note", ID: card.ID}
+	root, err := repo.PostComment(ctx, admin, ref, records.CommentInput{ID: records.NewID(), Text: "Review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(object string, actions ...string) {
+		t.Helper()
+		var policy records.ObjectACL
+		for _, action := range actions {
+			policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+		}
+		if err := repo.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("Note", "read")
+	if _, err := repo.Comments(ctx, client, ref, "", 10); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing feed grant", err)
+	}
+	publish("Note", "read", "read_feed")
+	page, err := repo.Comments(ctx, reader, ref, "", 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != root.ID || page.Items[0].AuthorID != "" {
+		t.Fatal("read-only key without User access", page, err)
+	}
+	if _, err := repo.Comments(ctx, writer, ref, "", 10); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing read scope", err)
+	}
+	reply := records.CommentInput{ID: records.NewID(), ReplyTo: root.ID, Text: "Reviewed"}
+	if _, err := repo.PostComment(ctx, client, ref, reply); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("missing comment grant", err)
+	}
+	publish("Note", "read", "read_feed", "comment")
+	for _, actor := range []iam.Principal{reader, writer} {
+		if _, err := repo.PostComment(ctx, actor, ref, reply); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("posting requires both record scopes", actor.KeyScopes, err)
+		}
+	}
+	reply.Mentions = []string{admin.SubjectID}
+	if _, err := repo.PostComment(ctx, client, ref, reply); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("inaccessible mention", err)
+	}
+	publish("User", "read")
+	posted, err := repo.PostComment(ctx, client, ref, reply)
+	if err != nil || posted.AuthorID != client.SubjectID || posted.ID != reply.ID {
+		t.Fatal("API author", posted, err)
+	}
+	if again, err := repo.PostComment(ctx, client, ref, reply); err != nil || !again.CreatedAt.Equal(posted.CreatedAt) {
+		t.Fatal("replayed reply", again, err)
+	}
+	if _, err := repo.PostComment(ctx, admin, ref, reply); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("same ID from another author", err)
+	}
+	inbox, err := repo.Notifications(ctx, admin, records.Mention, "", 10)
+	if err != nil || len(inbox.Items) != 1 || inbox.Items[0].CommentID != reply.ID {
+		t.Fatal("mention after replay", inbox, err)
+	}
+	page, err = repo.Comments(ctx, admin, ref, "", 10)
+	if err != nil || len(page.Items) != 2 || page.Items[0].AuthorID != client.SubjectID || page.Items[0].ReplyTo != root.ID {
+		t.Fatal("browser discussion after API reply", page, err)
+	}
+	if _, err := repo.PostComment(ctx, admin, ref, records.CommentInput{
+		ID: records.NewID(), Text: "Thanks", Mentions: []string{client.SubjectID},
+	}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("API authors cannot receive mentions", err)
+	}
+	if err := repo.SetFavorite(ctx, client, ref, true); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("key used for a browser favorite", err)
+	}
+	if _, err := repo.Notifications(ctx, client, "", "", 10); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("key used for a browser inbox", err)
+	}
+	if err := repo.service.Accounts().RevokeRecordKey(ctx, admin, client.KeyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PostComment(ctx, client, ref, reply); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("replayed reply with revoked key", err)
+	}
+}
+
 func TestCollaborationBoundAttachments(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
@@ -290,5 +396,15 @@ func TestCollaborationBoundAttachments(t *testing.T) {
 	}
 	if page, err := repo.Comments(ctx, admin, ref, "", 10); err != nil || len(page.Items) != 1 || !slices.Equal(page.Items[0].Attachments, in.Attachments) {
 		t.Fatal(page, err)
+	}
+	client := discussionKey(t, repo, admin, "Files", iam.RecordReadScope, iam.RecordWriteScope, "storage:files:read", "storage:files:write")
+	fCreate(t, repo, admin, "Group", map[string]any{
+		"name": "Readers", "roles": []any{map[string]any{"id": metadata.GeneralRoleID}}, "users": []any{map[string]any{"id": client.SubjectID}},
+	})
+	if page, err := repo.Comments(ctx, client, ref, "", 10); err != nil || len(page.Items) != 1 || len(page.Items[0].Attachments) != 0 {
+		t.Fatal("browser-only attachments", page, err)
+	}
+	if _, err := repo.PostComment(ctx, client, ref, in); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("binding a comment upload via API key", err)
 	}
 }

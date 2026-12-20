@@ -34,8 +34,8 @@ Authentication establishes the API User and key. A scope allows the client to re
 | Scope | Operations |
 | --- | --- |
 | Empty array `[]` | `GET /api/v1` only. A successful response is `{"version":"v1"}`. |
-| `records:read` | Discover visible records and fields, run authorized queries and inspect accessible data. |
-| `records:read` and `records:write` | Submit permitted record changes, integration intake and workflow starts. A write scope alone cannot replace read access. |
+| `records:read` | Discover visible records and fields, run authorized queries and read accessible data including [record discussions](GO_COLLABORATION.md#integration-comments). |
+| `records:read` and `records:write` | Post comments and submit permitted record changes, integration intake and workflow starts. A write scope alone cannot replace read access. |
 | `storage:{purpose}:read` or `storage:{purpose}:write` | Download or upload [raw files](GO_STORAGE.md#integration-api) in `files`, `backups` or `logs`. Supply a separate scope for each purpose and direction. |
 
 [Record attachment upload and binding](GO_ATTACHMENTS.md#read-discard-and-recover) use both record scopes and both `storage:files` scopes, plus file, record and field grants. Raw storage and bound attachments have separate IDs and authorization checks. API scopes grant no browser settings access.

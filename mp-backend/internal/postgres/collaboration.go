@@ -65,10 +65,10 @@ func scanComment(row pgx.Row) (records.Comment, error) {
 	return c, err
 }
 
-// Resolve all user references on a page against the viewer's current User
-// scopes. Never copy a login, name or role from a collaborator's account.
-func (t *recordTx) discussionUsers(ids []string) (map[string]bool, error) {
-	visible := map[string]bool{}
+// Resolve references under the viewer's User grants. API users can author
+// comments, but only active humans can be mentioned.
+func (t *recordTx) discussionUsers(ids []string) (map[string]string, error) {
+	visible := map[string]string{}
 	if len(ids) == 0 {
 		return visible, nil
 	}
@@ -80,14 +80,15 @@ func (t *recordTx) discussionUsers(ids []string) (map[string]bool, error) {
 	}
 	args := []any{ids, iam.SystemUserID}
 	scope := t.scopeFilter("User", t.decisions["User"], "read", &args)
-	rows, err := t.Query(t.ctx, `SELECT o.id::text FROM `+accountUsers+` o JOIN `+accountIdentities+` i ON i.id=o.id AND i.object_key='User'
- JOIN `+accountCredentials+` c ON c.user_id=o.id AND c.blocked_at IS NULL
- WHERE o.id=ANY($1::text[]::uuid[]) AND o.id<>$2 AND o.`+attr("userType")+`='user' AND `+scope, args...)
+	kind := "o." + attr("userType")
+	rows, err := t.Query(t.ctx, `SELECT o.id::text,`+kind+` FROM `+accountUsers+` o JOIN `+accountIdentities+` i ON i.id=o.id AND i.object_key='User'
+ LEFT JOIN `+accountCredentials+` c ON c.user_id=o.id AND c.blocked_at IS NULL
+ WHERE o.id=ANY($1::text[]::uuid[]) AND o.id<>$2 AND (`+kind+`='api' OR (`+kind+`='user' AND c.user_id IS NOT NULL)) AND `+scope, args...)
 	if err != nil {
 		return nil, err
 	}
-	var id string
-	_, err = pgx.ForEachRow(rows, []any{&id}, func() error { visible[id] = true; return nil })
+	var id, userType string
+	_, err = pgx.ForEachRow(rows, []any{&id, &userType}, func() error { visible[id] = userType; return nil })
 	return visible, err
 }
 
@@ -103,13 +104,14 @@ func (t *recordTx) projectComments(items []records.Comment) error {
 	if err != nil {
 		return err
 	}
-	files := t.cat.AllowsResource("files", "files", "read", *t.membership)
+	// Comment uploads and downloads are browser-only, even for file-scoped keys.
+	files := t.actor.KeyID == "" && t.cat.AllowsResource("files", "files", "read", *t.membership)
 	for i := range items {
 		c := &items[i]
-		if !visible[c.AuthorID] {
+		if visible[c.AuthorID] == "" {
 			c.AuthorID = ""
 		}
-		c.Mentions = slices.DeleteFunc(c.Mentions, func(id string) bool { return !visible[id] })
+		c.Mentions = slices.DeleteFunc(c.Mentions, func(id string) bool { return visible[id] != "user" })
 		if !files {
 			c.Attachments = nil
 		}
@@ -119,9 +121,6 @@ func (t *recordTx) projectComments(items []records.Comment) error {
 
 func (r *RecordRepository) Comments(ctx context.Context, p iam.Principal, ref records.Ref, before string, limit int) (records.CollaborationPage[records.Comment], error) {
 	var page records.CollaborationPage[records.Comment]
-	if err := collaborationActor(p); err != nil {
-		return page, err
-	}
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if err := t.discussionAccess(ref); err != nil {
 			return err
@@ -154,9 +153,6 @@ func (r *RecordRepository) Comments(ctx context.Context, p iam.Principal, ref re
 
 func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref records.Ref, in records.CommentInput) (records.Comment, error) {
 	var result records.Comment
-	if err := collaborationActor(p); err != nil {
-		return result, err
-	}
 	if err := in.Validate(); err != nil {
 		return result, err
 	}
@@ -168,6 +164,9 @@ func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref
 			return err
 		}
 		if len(in.Attachments) > 0 {
+			if t.actor.KeyID != "" {
+				return records.ErrForbidden
+			}
 			if err := t.checkAccess(ref, "attach", nil); err != nil {
 				return err
 			}
@@ -179,8 +178,10 @@ func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref
 		if err != nil {
 			return err
 		}
-		if len(users) != len(in.Mentions) {
-			return records.ErrNotFound
+		for _, id := range in.Mentions {
+			if users[id] != "user" {
+				return records.ErrNotFound
+			}
 		}
 		var parentAuthor string
 		if in.ReplyTo != "" {

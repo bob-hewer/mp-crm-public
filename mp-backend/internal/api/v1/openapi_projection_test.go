@@ -32,6 +32,7 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 				Attributes: []records.AttributeDescription{{Key: "contactsIds", Role: "id"}, {Key: "contactsParentTypes", Role: "type"}, {Key: "contactsNames", Role: "name"}}},
 		},
 		Pipeline: "stage", Transitions: []pipelines.Action{{From: "draft", To: "won", Kind: "success"}}, Attach: true, Match: true, UniqueKeys: [][]string{{"name"}},
+		ReadFeed: true, Comment: true,
 	}
 	contact := integrations.Object{ObjectActions: records.ObjectActions{Object: "Contact", Actions: []string{"read"}}}
 	c := integrations.Catalog{
@@ -166,6 +167,37 @@ func TestOpenAPIProjectionCoversPlatform(t *testing.T) {
 		if !reflect.DeepEqual(op["parameters"], []any{apiMap{"$ref": "#/components/parameters/WorkflowRequestKey"}}) {
 			t.Fatalf("missing required workflow idempotency header %v", op["parameters"])
 		}
+	}
+}
+
+func TestOpenAPICommentDiscovery(t *testing.T) {
+	const path = "/api/v1/records/Note/{id}/comments"
+	for _, tc := range []struct {
+		name                 string
+		feed, comment, write bool
+		get, post            bool
+	}{
+		{"no feed grant", false, true, true, false, false},
+		{"read-only key", true, true, false, true, false},
+		{"no comment grant", true, false, true, true, false},
+		{"comment without record update", true, true, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			note := integrations.Object{
+				ObjectActions: records.ObjectActions{Object: "Note", Actions: []string{"read"}},
+				ReadFeed:      tc.feed, Comment: tc.comment,
+			}
+			doc, err := projectOpenAPI(integrations.Catalog{RecordRead: true, RecordWrite: tc.write, Objects: []integrations.Object{note}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group, _ := objectAt(t, doc, "paths")[path].(apiMap)
+			schemas := objectAt(t, doc, "components", "schemas")
+			if (group["get"] != nil) != tc.get || (schemas["CommentPage"] != nil) != tc.get ||
+				(group["post"] != nil) != tc.post || (schemas["CommentInput"] != nil) != tc.post {
+				t.Fatal("unexpected comment operations or schemas", group)
+			}
+		})
 	}
 }
 

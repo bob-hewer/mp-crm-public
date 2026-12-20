@@ -29,6 +29,8 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 	case len(parts) == 3 && records.ValidID(parts[1]):
 		route.operation, route.ID = parts[2], parts[1]
 		switch route.operation {
+		case "comments":
+			route.Methods = "GET, POST"
 		case "pipeline":
 			route.Methods = "GET"
 		case "transition", "transition-preview", "lifecycle-preview", "archive", "attachment-tree":
@@ -50,6 +52,9 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 }
 
 func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
+	if path.operation == "comments" {
+		return h.comments(w, r, p, path, q)
+	}
 	keys := r.Header.Values("Idempotency-Key")
 	if path.operation != "trash" && path.operation != "conflicts" && path.operation != "pipeline" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
 		return Result{}, records.ErrInvalid

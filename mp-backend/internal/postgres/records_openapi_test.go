@@ -48,6 +48,8 @@ func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
 	restricted := records.RoleGrant{RoleID: view, Action: "read", Scope: "all", Fields: []string{"name", "org"}}
 	publish("PrivateOrg", records.RoleGrant{RoleID: full, Action: "read", Scope: "all"})
 	publish("Invoice", restricted, records.RoleGrant{RoleID: full, Action: "read", Scope: "all"},
+		records.RoleGrant{RoleID: full, Action: "read_feed", Scope: "all"},
+		records.RoleGrant{RoleID: full, Action: "comment", Scope: "own"},
 		records.RoleGrant{RoleID: full, Action: "update", Scope: "all", Fields: []string{"internalNote"}})
 
 	h := v1.NewRecordRouter(accounts, &recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot})
@@ -101,7 +103,10 @@ func TestOpenAPIDiscoveryRechecksOwnerGrants(t *testing.T) {
 			t.Error("workflow parameters exposed hidden targets or captions")
 		}
 		checkTags(key, privileged)
-		for _, s := range []string{"PrivateOrg", "internalNote", "orgId", "UpdateRecordValues_Invoice", "updateRecord_Invoice", "/api/v1/tags", "PublicTagSearch", "PublicTagField"} {
+		for _, s := range []string{
+			"PrivateOrg", "internalNote", "orgId", "UpdateRecordValues_Invoice", "updateRecord_Invoice",
+			"listRecordComments_Invoice", "postRecordComment_Invoice", "/api/v1/tags", "PublicTagSearch", "PublicTagField",
+		} {
 			if bytes.Contains(body, []byte(s)) != privileged {
 				t.Errorf("visibility mismatch for %s (privileged %t)", s, privileged)
 			}

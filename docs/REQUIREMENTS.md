@@ -56,7 +56,7 @@ A browser must be able to follow the current authorized values of a card or a wi
 
 Committed record changes must survive a process restart. A second authorized user can receive [live updates](architecture/LIVE_UPDATES.md#go-browser-protocol), see editing presence and compare a failed save with the current record. Reconnection or a missed change must allow resynchronization without overwriting unsaved input. Current record and field permissions apply to [history](architecture/GO_HISTORY.md), including historical references. Failed commands and replayed responses create no new event.
 
-The browser provides [comments, replies, mentions, favorites and inbox notifications](architecture/GO_COLLABORATION.md). Recheck access after a role or ownership change. An optional [Web Push wake-up](architecture/GO_PUSH.md) can signal that the inbox needs refreshing without sending business content to push providers.
+The browser and authorized integrations can read and post [comments, replies and mentions](architecture/GO_COLLABORATION.md) on the same records. A retried comment must appear once and deliver notifications once. The browser also provides comment attachments, favorites and inbox notifications. Recheck access after a role or ownership change. An optional [Web Push wake-up](architecture/GO_PUSH.md) can signal that the inbox needs refreshing without sending business content to push providers.
 
 ### Record permissions in the Go backend
 

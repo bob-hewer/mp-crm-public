@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -473,6 +474,54 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
+	t.Run("private task comments", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var list, task records.Row
+		web.call("POST", web.recordsPath("TaskList"), objectMap{"values": objectMap{"name": "Private", "private": true}}, 201, &list)
+		web.call("POST", web.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID}}, 201, &task)
+		suffix := "/" + task.ID + "/comments"
+		apiPath, webPath := public.recordsPath("Task")+suffix, web.recordsPath("Task")+suffix
+		input := records.CommentInput{ID: records.NewID(), Text: "Ready for review"}
+		public.call("GET", apiPath, nil, 404, nil)
+		public.call("POST", apiPath, input, 404, nil)
+		membership := fmt.Sprintf("%s/%s/relations/members/User/%s?version=%d", web.recordsPath("TaskList"), list.ID, key.UserID, list.Version)
+		web.call("PUT", membership, nil, 200, &list)
+
+		var created, replay records.Comment
+		public.call("POST", apiPath, input, 201, &created)
+		public.call("POST", apiPath, input, 201, &replay)
+		if created.ID != input.ID || created.Text != input.Text || created.AuthorID != key.UserID || created.CreatedAt.IsZero() || !reflect.DeepEqual(created, replay) {
+			t.Fatal("unexpected API comment or replay", created, replay)
+		}
+		public.call("POST", apiPath, records.CommentInput{ID: input.ID, Text: "Changed"}, 409, nil)
+		web.call("POST", webPath, input, 409, nil)
+
+		var thread records.CollaborationPage[records.Comment]
+		web.call("GET", webPath, nil, 200, &thread)
+		if !reflect.DeepEqual(thread.Items, []records.Comment{created}) {
+			t.Fatal("browser did not see exactly one original API comment", thread)
+		}
+		reply := records.CommentInput{ID: records.NewID(), ReplyTo: created.ID, Text: "Reviewed"}
+		var posted records.Comment
+		web.call("POST", webPath, reply, 201, &posted)
+		var page records.CollaborationPage[records.Comment]
+		public.call("GET", apiPath+"?limit=1", nil, 200, &page)
+		if posted.ID != reply.ID || posted.ReplyTo != created.ID || posted.AuthorID == "" || posted.AuthorID == key.UserID ||
+			page.NextCursor == "" || !reflect.DeepEqual(page.Items, []records.Comment{posted}) {
+			t.Fatal("API did not see the browser reply", posted, page)
+		}
+		var older records.CollaborationPage[records.Comment]
+		public.call("GET", apiPath+"?before="+url.QueryEscape(page.NextCursor), nil, 200, &older)
+		if older.NextCursor != "" || !reflect.DeepEqual(older.Items, thread.Items) {
+			t.Fatal("unexpected second page", older)
+		}
+		// Comments leave the task version untouched. Retiring this fixture
+		// also keeps the later workspace query isolated.
+		web.call("DELETE", fmt.Sprintf("%s/%s?version=%d", web.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
+		public.call("GET", apiPath, nil, 404, nil)
+		web.call("DELETE", fmt.Sprintf("%s/%s?version=%d", web.recordsPath("TaskList"), list.ID, list.Version), nil, 204, nil)
+	})
 	t.Run("conditional schema", func(t *testing.T) {
 		var tag string
 		for _, status := range []int{200, 304} {
@@ -679,6 +728,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+	// Graph operator can read the record but has no read_feed or comment grant.
+	public.get("Tag", otherTag.ID)
+	commentsPath := public.recordsPath("Tag") + "/" + otherTag.ID + "/comments"
+	public.call("GET", commentsPath, nil, 403, nil)
+	public.call("POST", commentsPath, records.CommentInput{ID: records.NewID(), Text: "Denied"}, 403, nil)
 	// A lost form allocation response is replayable in the browser.
 	allocation := web
 	allocation.idempotencyKey = "allocate-ticket"

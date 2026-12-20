@@ -61,7 +61,7 @@ The [shared HTTP handler](../../mp-backend/internal/api/recordhttp/handler.go) v
 
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
-The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
+Both APIs support [record discussions](GO_COLLABORATION.md). The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [notifications](GO_COLLABORATION.md#delivery-and-freshness) and [Web Push](GO_PUSH.md).
 
 ### Trash and restoration
 

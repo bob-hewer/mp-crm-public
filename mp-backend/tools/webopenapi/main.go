@@ -221,6 +221,9 @@ func generate(origin string, raw []byte) (obj, error) {
 
 func sharedBrowserPath(path string) bool {
 	switch path {
+	case "/api/v1" + commentPath:
+		// The browser owns its discussion contract, including attachment-only comments.
+		return false
 	case "/api/v1/attachments", "/api/v1/expressions/functions", "/api/v1/search", "/api/v1/records", "/api/v1/actions":
 		return true
 	}

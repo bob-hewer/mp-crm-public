@@ -46,7 +46,7 @@ func (s CommentSpan) validMarks() bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
 }
 
-// Comment IDs are supplied by the browser. Resending the same creation
+// Comment IDs are supplied by the client. Resending the same creation
 // after losing the response must not deliver another notification.
 type CommentInput struct {
 	ID          string        `json:"id"`
