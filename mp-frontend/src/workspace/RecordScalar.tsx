@@ -1,7 +1,7 @@
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import { PreferencesContext } from './preferences'
-import { useFieldDisplay, localDateTime, usePhoneCountry, usePhoneFormat } from './field-display'
+import { useFieldDisplay, localDateTime, usePhoneRegions, usePhoneFormat } from './field-display'
 import type { RecordProjection, RecordValues } from '../records'
 import { InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
@@ -58,7 +58,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
   const session = useFieldSession()
   const editing = session?.editing
   const { timeZone, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
-  const country = usePhoneCountry(field)
+  const regions = usePhoneRegions(field)
   const formatPhone = usePhoneFormat(field)
   const display = useFieldDisplay()
   function read(record: RecordProjection): Draft {
@@ -184,7 +184,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     case 'duration': return <CalendarControl {...input} displayText={view} kind={kind} locale={locale} t={t}
       clearLabel={clearLabel} durationPrecision="seconds" />
     case 'long_text': return <TextareaControl {...input} clear={clear} />
-    case 'phone': return <PhoneControl {...input} formatPhone={formatPhone} defaultCountry={country} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
+    case 'phone': return <PhoneControl {...input} formatPhone={formatPhone} {...regions} countryLabel={t('country')} locale={locale} clearLabel={clearLabel} />
     case 'url': return <UrlControl {...input} clearLabel={clearLabel} />
     default: return <InputControl {...input} clear={clear}
       inputMode={kind === 'integer' ? 'numeric' : kind === 'decimal' ? 'decimal' : kind === 'email' ? 'email' : 'text'} />

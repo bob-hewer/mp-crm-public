@@ -49,10 +49,10 @@ func taskSchemas() map[string]obj {
 		"TaskQuery": object(obj{
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
 			"relatedFields": ref("RelatedFields"),
-			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
+			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "unassigned", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
 			"id":            id,
 			"object":        text,
-			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to unassigned tasks."},
+			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to tasks without a board."},
 			"timeZone":      obj{"type": "string", "minLength": 1, "maxLength": 128, "description": "IANA time zone for today and week. Defaults to UTC."},
 			"weekStart":     obj{"type": "string", "enum": []string{"monday", "sunday", "today"}, "description": "First day of the week scope. Defaults to Monday."},
 			"from":          obj{"type": "string", "format": "date-time", "description": "Inclusive schedule range start. Supply with to, except in today and week."},

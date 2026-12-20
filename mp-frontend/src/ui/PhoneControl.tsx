@@ -3,10 +3,8 @@ import { IconWorld } from '@tabler/icons-react'
 import { getExampleNumber, parseIncompletePhoneNumber } from 'libphonenumber-js'
 import examples from 'libphonenumber-js/mobile/examples'
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
-import PhoneInput, { getCountries, getCountryCallingCode, type Country } from 'react-phone-number-input'
+import PhoneInput, { getCountryCallingCode, type Country } from 'react-phone-number-input'
 import flags from 'react-phone-number-input/flags'
-import en from 'react-phone-number-input/locale/en'
-import ru from 'react-phone-number-input/locale/ru'
 import { clearAction, InputControl, type InputControlProps } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { displayPhone, phonePrefix } from './contact-value'
@@ -14,6 +12,7 @@ import { ControlGroup, useControlDisabled } from './ControlGroup'
 import { iconClass, type ControlAppearance } from './control-appearance'
 import { useFieldSession } from './field-edit'
 import { useFieldPresentation } from './field-presentation'
+import { phoneRegions } from './phone-regions'
 
 type PhoneProps = {
   ref?: Ref<HTMLInputElement>
@@ -21,6 +20,7 @@ type PhoneProps = {
   label: string
   formatPhone?: (value: string) => string
   defaultCountry?: Country
+  availableCountries?: Country[]
   countryLabel: string
   clearLabel?: string
   endContent?: ReactNode
@@ -30,20 +30,6 @@ type PhoneProps = {
   disabled?: boolean
   required?: boolean
 }
-
-type CountryOption = { value?: Country; label: string }
-
-function phoneLabels(locale: PhoneProps['locale'], labels: typeof ru) {
-  const regions = new Intl.DisplayNames(locale, { type: 'region', style: 'short', fallback: 'none' })
-  const names = { ...labels }
-  for (const country of getCountries()) {
-    const short = regions.of(country)
-    if (short && short.length < (labels[country]?.length ?? 0)) names[country] = short
-  }
-  return names
-}
-
-const countryLabels = { ru: phoneLabels('ru', ru), en: phoneLabels('en', en) }
 
 // React Phone Number Input handles the international buffer and formatting.
 // Its basic input adapter only needs the entered value. The smart caret assumes
@@ -88,23 +74,22 @@ function SubscriberInput({ value, onChange, clear, typed, view, maskLength, ...p
   }} />
 }
 
-function CountrySelect({ compact, appearance, label, options, value, onChange, input, number }: {
+function CountrySelect({ compact, appearance, label, locale, value, onChange, input, number, availableCountries }: {
+  availableCountries?: Country[]
   number: string
   compact: boolean
   appearance: ControlAppearance
   label: string
-  options: CountryOption[]
+  locale: PhoneProps['locale']
   value?: Country
   onChange: (value?: Country) => void
   input: RefObject<HTMLInputElement | null>
 }) {
   const chosen = useRef(false)
-  const { items, names } = useMemo(() => ({
-    items: options.map(item => item.value ?? ''),
-    names: Object.fromEntries(options.map(({ value, label }) => [
-      value ?? '', value ? label + ' +' + getCountryCallingCode(value) : label,
-    ])),
-  }), [options])
+  const { labels, codes } = phoneRegions[locale]
+  // Only the menu is filtered. Keep the full data for parsing and labeling
+  // numbers from other regions, including those with a shared calling code.
+  const items = availableCountries?.length ? availableCountries : ['', ...codes]
 
   if (useFieldSession()?.editing === false) return null
   const Flag = value && flags[value]
@@ -112,7 +97,7 @@ function CountrySelect({ compact, appearance, label, options, value, onChange, i
   return (
     <Field.Root className="flex w-full min-w-0 items-stretch">
       <SelectControl appearance={appearance} width="full" label={label} emptyLabel={label}
-        arrow="none" triggerClassName={compact ? 'px-0.5!' : '[&>span]:w-full'} items={items} itemLabels={names} value={value ?? ''}
+        arrow="none" triggerClassName={compact ? 'px-0.5!' : '[&>span]:w-full'} items={items} itemLabels={labels} value={value ?? ''}
         renderValue={() => (
           <span className="flex w-full items-center justify-between gap-1 tabular-nums">
             {Flag ? <span aria-hidden className={`shrink-0 [&>svg]:w-full ${compact ? 'w-4' : 'w-5'}`}><Flag title="" /></span>
@@ -122,7 +107,7 @@ function CountrySelect({ compact, appearance, label, options, value, onChange, i
         )}
         onValueChange={key => {
           chosen.current = true
-          onChange(options.find(item => item.value === key)?.value)
+          onChange(codes.find(code => code === key))
         }}
         finalFocus={() => {
           if (!chosen.current) return true
@@ -134,7 +119,8 @@ function CountrySelect({ compact, appearance, label, options, value, onChange, i
 }
 
 export function PhoneControl({
-  appearance, label, countryLabel, defaultCountry, formatPhone = displayPhone, clearLabel, endContent, locale, value, onValueChange, disabled: disabledProp, required, ref,
+  appearance, label, countryLabel, defaultCountry, availableCountries, formatPhone = displayPhone, clearLabel, endContent, locale,
+  value, onValueChange, disabled: disabledProp, required, ref,
 }: PhoneProps) {
   const disabled = useControlDisabled(disabledProp)
   const session = useFieldSession()
@@ -178,13 +164,13 @@ export function PhoneControl({
   const phone = (
     <PhoneInput international defaultCountry={defaultCountry} value={value.length > 1 ? value : undefined} onChange={changeNumber}
       onCountryChange={setCountry}
-      smartCaret={false} labels={countryLabels[locale]} locales={locale} disabled={disabled}
+      smartCaret={false} labels={phoneRegions[locale].names} locales={locale} disabled={disabled}
       reset={reset}
       ref={(node: unknown) => { input.current = node instanceof HTMLInputElement ? node : null }}
       containerComponent={ControlGroup}
       containerComponentProps={{ appearance, label, growIndex: 1, segmentClasses, disabled }}
       countrySelectComponent={CountrySelect} focusInputOnCountrySelection={false}
-      countrySelectProps={{ compact, appearance, label: countryLabel, input, number: value }}
+      countrySelectProps={{ compact, appearance, label: countryLabel, input, number: value, locale, availableCountries }}
       inputComponent={SubscriberInput}
       numberInputProps={{ typed, appearance, label, required, endContent, view: viewing ? formatted : undefined,
         maskLength: mask.length, clear: clearLabel ? { label: clearLabel, onClear } : undefined }}

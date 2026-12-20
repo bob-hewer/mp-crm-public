@@ -908,7 +908,10 @@ it('keeps the fields for each aggregate task board separate from its list, named
     await waitFor(() => expect(current.result.current.busy).toBe(false))
     expect(current.result.current.failure).toBeFalsy()
   }
-  const filters = ['all', 'mine', 'today', 'week', 'overdue']
+  act(() => current.result.current.update('task:assignee:' + first, { extra: ['assignee'] }))
+  await waitFor(() => expect(current.result.current.busy).toBe(false))
+  expect(current.result.current.failure).toBeFalsy()
+  const filters = ['all', 'mine', 'unassigned', 'today', 'week', 'overdue']
   for (const scope of filters) {
     act(() => current.result.current.update(taskBoardViewKey(scope), { groupBy: 'assignee' }))
     await waitFor(() => expect(current.result.current.busy).toBe(false))
@@ -918,7 +921,7 @@ it('keeps the fields for each aggregate task board separate from its list, named
   const next = visit()
   await waitFor(() => expect(next.result.current.tabs).toEqual({
     ...stored, ['task:boards:' + first]: { extra: ['brief'] }, 'task:boards:crm-Deal': { extra: ['price'] },
-    'task:boards:inbox': { extra: ['reference'] },
+    'task:boards:inbox': { extra: ['reference'] }, ['task:assignee:' + first]: { extra: ['assignee'] },
     ...Object.fromEntries(filters.map(scope => ['task:boards:' + scope, { groupBy: 'assignee' }])),
   }))
   expect(taskBoardViewKey(first, second)).toBe(second)

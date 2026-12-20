@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { editThemeValues } from '../theme'
 import { currencyChoices, currencyCodes } from '../ui/currencies'
+import { availableCountry } from '../ui/phone-regions'
 import { cardMetrics } from '../ui/card/card-layout'
 import { buttonPalettes } from '../ui/order-theme'
 import { categories } from './personal-data'
@@ -85,9 +86,13 @@ const personalSettings = z.object({
   timeZone: z.string().refine(name => zones.includes(name)).catch(systemZone),
 })
 const phoneDefaults = z.object({
-  defaultCountry: z.string().transform(value => isSupportedCountry(value) ? value : undefined).optional().catch(undefined),
+  availableCountries: z.array(z.string()).catch([]).transform(codes => [...new Set(codes.filter(code => isSupportedCountry(code)))]),
+  defaultCountry: z.string().optional().catch(undefined),
   displayFormat: z.enum(phoneFormats).catch('national'),
-})
+}).transform(({ availableCountries, defaultCountry, displayFormat }) => ({
+  availableCountries, displayFormat,
+  defaultCountry: availableCountry(availableCountries, defaultCountry),
+}))
 const currencyDefaults = z.object({
   availableCurrencies: z.array(z.string()).catch([]).transform(codes => [...new Set(codes.filter(code => currencyCodes.includes(code)))]),
   defaultCurrency: z.string().optional().catch(undefined),

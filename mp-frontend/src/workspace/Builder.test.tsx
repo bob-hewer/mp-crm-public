@@ -269,6 +269,11 @@ it('keeps self relation fields distinct and publishes one document under the new
     expect(within(screen.getByRole('region', { name })).getByRole('alert')).toHaveTextContent('This key is already in use')
   }
   fireEvent.change(keys[0], { target: { value: 'primaryOrder' } })
+  const names = screen.getAllByRole('textbox', { name: 'Field name' })
+  fireEvent.change(names[0], { target: { value: 'Primary order' } })
+  fireEvent.change(names[1], { target: { value: 'Replacement' } })
+  expect(within(screen.getByRole('region', { name: 'Current object' })).getByRole('heading')).toHaveTextContent('Primary order')
+  expect(within(screen.getByRole('region', { name: 'Target object' })).getByRole('heading')).toHaveTextContent('Replacement')
   await click('Apply changes')
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
   await input('Object key', 'Invoice')

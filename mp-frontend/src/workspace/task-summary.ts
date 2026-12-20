@@ -35,6 +35,15 @@ function weekday(value: unknown, timeZone: string) {
   }
 }
 
+// The workspace returns an explicit null for a readable, empty relation.
+// A withheld ID or caption cannot establish a safe assignment destination.
+export function taskAssignee(row: RecordRow) {
+  if (row.ruleStates?.assignee?.visible === false || row.relationAccess?.assignee?.canOpen === false) return
+  const { assigneeId: id, assigneeName: name } = row.values
+  if (id === null && name == null) return null
+  if (typeof id === 'string' && id && typeof name === 'string' && name.trim()) return { id, name }
+}
+
 type SummaryLane = Lane & { id: string; records: RecordRow[]; initial?: RecordValues }
 type Summary = {
   schema: Schema; group: string; scope: string; rows: RecordRow[]
@@ -79,16 +88,17 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'inbox' && scope !== 'mine' ?
       { assigneeId: null } : undefined)
     for (const row of rows) {
-      const { assigneeId: id, assigneeName: name } = row.values
-      if (row.ruleStates?.assignee?.visible === false || id && (typeof name !== 'string' || !name.trim())) {
+      const assignee = taskAssignee(row)
+      if (assignee === undefined) {
         const unavailable = columns.get('unavailable') ?? add('unavailable', b('columnUnavailable'))
         unavailable.records.push(row)
         continue
       }
-      if (typeof id !== 'string' || !id || typeof name !== 'string') {
+      if (assignee === null) {
         unassigned.records.push(row)
         continue
       }
+      const { id, name } = assignee
       const column = columns.get(id) ?? add(id, name, assignable ? { assigneeId: id } : undefined)
       column.records.push(row)
     }

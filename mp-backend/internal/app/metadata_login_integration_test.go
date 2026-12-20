@@ -870,6 +870,69 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("GET", collection+"/"+shared.ID, "", nil, 200, &restored)
 		assertLinks(t, restored, "group", map[string]string{team.ID: "Proposal editors"})
 	})
+	t.Run("paired relation settings survive republication", func(t *testing.T) {
+		admin := *browser
+		admin.t = t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		var view metadata.ManagerView
+		admin.call("GET", manager, "", nil, 200, &view)
+		type body = map[string]any
+		companies := body{"targets": []string{"Business"}}
+		contacts := body{"targets": []string{"Person"}, "inverseOf": "companies"}
+		for _, enabled := range []bool{false, true, false} {
+			// An old pair can omit cascadeDelete entirely. A later explicit
+			// false must survive exactly like that original default.
+			if enabled || companies["cascadeDelete"] != nil {
+				companies["cascadeDelete"] = enabled
+			}
+			contacts["cascadeDelete"] = !enabled
+			definition := func(key string, link body, create bool) body {
+				return body{"fields": body{key: body{"type": "relation_many", "settings": body{"allowCreate": create}}}, "relations": body{key: link}}
+			}
+			objects := body{"Business": definition("contacts", contacts, enabled), "Person": definition("companies", companies, !enabled)}
+			admin.call("POST", manager, operator.CSRFToken, marshal(body{"revision": view.Revision, "objects": objects}), 200, nil)
+			for range 2 {
+				if err := publish(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			view = metadata.ManagerView{}
+			admin.call("GET", manager, "", nil, 200, &view)
+			check := func(object, key string, create, cascade bool) {
+				t.Helper()
+				var schema records.RecordSchema
+				admin.call("GET", "/api/web/records/"+object+"/schema", "", nil, 200, &schema)
+				field := schema.Fields[key]
+				if string(field.Settings["allowCreate"]) != fmt.Sprint(create) || (len(field.CreateTargets) != 0) != create {
+					t.Fatalf("wrong creation direction on %s.%s: %+v", object, key, field)
+				}
+				if !field.EditCreation {
+					t.Fatalf("layout cannot edit %s.%s", object, key)
+				}
+				for _, item := range view.Objects {
+					if item.Key != object {
+						continue
+					}
+					for _, summary := range item.Fields {
+						if summary.Key != key {
+							continue
+						}
+						for _, p := range summary.Properties {
+							var relation metadata.Relation
+							if p.Path == "/relation" && p.Editable && json.Unmarshal(p.Value, &relation) == nil && relation.CascadeDelete == cascade {
+								return
+							}
+						}
+					}
+				}
+				t.Fatalf("missing editable cascade on %s.%s", object, key)
+			}
+			check("Person", "companies", !enabled, enabled)
+			check("Business", "contacts", enabled, !enabled)
+		}
+	})
 	t.Run("theme defaults and personal preferences", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t

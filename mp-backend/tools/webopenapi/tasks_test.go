@@ -30,6 +30,9 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
 	scopes := query["properties"].(obj)["scope"].(obj)["enum"].([]string)
+	if !slices.Contains(scopes, "unassigned") {
+		t.Fatal("missing unassigned task filter", scopes)
+	}
 	if !slices.Contains(scopes, "card") || !slices.Contains(scopes, "context") || !slices.Contains(scopes, "subtree") {
 		t.Fatal("card membership and raw context links require separate queries", scopes)
 	}

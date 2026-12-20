@@ -114,11 +114,18 @@ it('distinguishes namesakes, hidden assignees and unassigned tasks and restores 
     task('first', { assigneeId: 'one', assigneeName: 'Alex' }),
     task('second', { assigneeId: 'two', assigneeName: 'Alex' }),
     { ...task('third', { assigneeId: 'three', assigneeName: 'Private' }), ruleStates: { assignee: { visible: false } } },
-    task('fourth', {}),
+    task('fourth', { assigneeId: null }),
+    task('withheld', {}),
+    task('nameOnly', { assigneeName: 'Not selectable' }),
+    task('idOnly', { assigneeId: 'private' }),
+    { ...task('closed', { assigneeId: null }), relationAccess: { assignee: { canOpen: false } } },
+    { ...task('hiddenNull', { assigneeId: null }), ruleStates: { assignee: { visible: false } } },
   ]
   const columns = taskSummaryLanes({ ...base, rows, group: 'assignee', order: ['stale', 'two', 'one'] })
   expect(columns.map(column => column.label)).toEqual(['Alex', 'Alex', 'columnUnavailable', 'unassigned'])
-  expect(columns.map(column => column.records[0].id)).toEqual(['second', 'first', 'third', 'fourth'])
+  expect(columns.map(column => column.records.map(row => row.id))).toEqual([
+    ['second'], ['first'], ['third', 'withheld', 'nameOnly', 'idOnly', 'closed', 'hiddenNull'], ['fourth'],
+  ])
   expect(columns[0].initial).toEqual({ assigneeId: 'two' })
   expect(columns[2].initial).toBeUndefined()
   expect(columns[3].initial).toEqual({ assigneeId: null })

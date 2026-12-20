@@ -224,6 +224,8 @@ func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 			}
 		}
 	}
+	create("Task", map[string]any{"name": "Skipped", "status": "cancelled"})
+	check(tasks.Query{Scope: "unassigned"}, expired.ID)
 	check(tasks.Query{Scope: "mine"}, active.ID, done.ID)
 	check(tasks.Query{Scope: "inbox"}, active.ID)
 	check(tasks.Query{Scope: "overdue"}, expired.ID)
@@ -774,5 +776,85 @@ func TestTaskPreviewRejectsInvalidRecurrence(t *testing.T) {
 	edit := tasks.Edit{ID: row.ID, Version: row.Version, Values: map[string]any{"repeat": "day", "repeatZone": "Invalid/Zone"}}
 	if _, err := f.TaskPlan(t.Context(), f.admin, []tasks.Edit{edit}, true); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("invalid preview", err)
+	}
+}
+
+func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	reader := discussionMember(t, repo, admin, "reader@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": reader.SubjectID}},
+	})
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"assignee": metadata.AccessOwn}},
+		{RoleID: role.ID, Action: "create", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
+	own := fCreate(t, repo, reader, "Task", map[string]any{"name": "Ready", "position": 2, "status": "in_progress"})
+	page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", Fields: []string{"assignee"}})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	if _, exposed := page.Items[0].Values["assigneeId"]; exposed {
+		t.Fatal("withheld assignee returned as an empty value")
+	}
+	if id, visible := page.Items[1].Values["assigneeId"]; !visible || id != nil {
+		t.Fatal("missing explicit null for a readable unassigned task", page.Items[1])
+	}
+	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "unassigned", Fields: []string{"name"}, Limit: 1, IncludeTotal: true})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != own.ID || page.Total == nil || *page.Total != 1 || page.NextOffset != nil {
+		t.Fatal("the backlog must respect field access even without projecting the assignee", page, err)
+	}
+}
+
+func TestTaskPlanRechecksAssignmentOnDrop(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	actor := discussionMember(t, repo, admin, "editor@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Editor", "key": "editor", "users": []any{map[string]any{"id": actor.SubjectID}},
+	})
+	grant := func(action string) records.RoleGrant {
+		return records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"}
+	}
+	if err := repo.publishACL(ctx, admin, "User", records.ObjectACL{Grants: []records.RoleGrant{grant("read")}}); err != nil {
+		t.Fatal(err)
+	}
+	setAssignment := func(allowed bool) {
+		t.Helper()
+		policy := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{grant("read"), grant("update"), grant("relate")}}
+		if allowed {
+			policy.Grants = append(policy.Grants, grant("assign"))
+		}
+		if err := repo.publishACL(ctx, admin, "Task", policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAssignment(true)
+	row := fCreate(t, repo, admin, "Task", map[string]any{"name": "Mix", "status": "in_progress", "assigneeId": actor.SubjectID})
+	edit := []tasks.Edit{{ID: row.ID, Version: row.Version, Values: map[string]any{"assigneeId": admin.SubjectID}}}
+	if _, err := repo.TaskPlan(ctx, actor, edit, true); err != nil {
+		t.Fatal("preview", err)
+	}
+	setAssignment(false)
+	if _, err := repo.TaskPlan(ctx, actor, edit, false); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("relate alone must not authorize a new assignee", err)
+	}
+	setAssignment(true)
+	saved, err := repo.TaskPlan(ctx, actor, edit, false)
+	if err != nil || len(saved.Items) != 1 || saved.Items[0].Values["assigneeId"] != admin.SubjectID || saved.Items[0].Values["status"] != "in_progress" {
+		t.Fatal("reassign", saved, err)
+	}
+	edit[0].Version = saved.Items[0].Version
+	edit[0].Values["assigneeId"] = nil
+	if _, err = repo.TaskPlan(ctx, actor, edit, false); err != nil {
+		t.Fatal("unassign", err)
+	}
+	free, err := repo.TaskWorkspace(ctx, actor, tasks.Query{Scope: "unassigned"})
+	if err != nil || len(free.Items) != 1 || free.Items[0].ID != row.ID {
+		t.Fatal("backlog after unassignment", free, err)
 	}
 }

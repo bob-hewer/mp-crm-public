@@ -1,7 +1,6 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { IconRestore } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
-import { getCountries, getCountryCallingCode } from 'react-phone-number-input'
 import { Link } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues } from '../theme'
@@ -12,6 +11,7 @@ import { CalendarControl } from '../ui/CalendarControl'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { currencyChoices, currencyCodes, currencyLabels } from '../ui/currencies'
+import { availableCountry, phoneRegions } from '../ui/phone-regions'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -69,10 +69,7 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   }
   const label = (id: string) => i18n._('settings.' + id)
   const currencies = currencyLabels(locale)
-  const countries = new Intl.DisplayNames(locale, { type: 'region' })
-  const options = getCountries().map(code => ({
-    code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
-  })).sort((a, b) => a.label.localeCompare(b.label, locale))
+  const regions = phoneRegions[locale]
   const dirty = Object.keys(patch).length > 0
   useSettingsDraft(dirty)
   return <section className="grid gap-3" inert={pending}>
@@ -85,21 +82,22 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
         change('availableCurrencies', codes)
         if (draft.defaultCurrency && !currencyChoices(codes).includes(draft.defaultCurrency)) change('defaultCurrency', undefined)
       }} /></div>
+    <div ref={target('availableCountries')}><LocaleAvailability dark={dark} label={label('availableCountries')}
+      items={regions.codes} labels={regions.labels} fallback={label('allCountries')} value={draft.availableCountries}
+      change={codes => {
+        change('availableCountries', codes)
+        if (draft.defaultCountry && !availableCountry(codes, draft.defaultCountry)) change('defaultCountry', undefined)
+      }} /></div>
     <div ref={target('defaultCurrency')}><LocaleChoice dark={dark} label={label('defaultCurrency')}
       items={currencyChoices(draft.availableCurrencies)} labels={currencies} fallback={label('noCurrency')}
       value={draft.defaultCurrency} change={code => change('defaultCurrency', code)} /></div>
-    <p className="text-sm text-muted">{label('currencyField')}{' '}
+    <div ref={target('region')}><LocaleChoice dark={dark} label={label('region')}
+      items={regions.choices(draft.availableCountries)} labels={regions.labels}
+      fallback={label('noRegion')} value={draft.defaultCountry} change={code => change('defaultCountry', code)} /></div>
+    <p className="text-sm text-muted">{label('localeFields')}{' '}
       <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
     </p>
     <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
-    <div ref={target('region')}><CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
-      {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
-        items={[label('noRegion'), ...options.map(item => item.label)]}
-        value={options.find(item => item.code === draft.defaultCountry)?.label ?? label('noRegion')}
-        onValueChange={value => {
-          if (value) change('defaultCountry', options.find(item => item.label === value)?.code)
-        }} />}
-    </CrmField></div>
     <div ref={target('displayFormat')}><Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
       display={label} change={value => {
         const displayFormat = phoneFormats.find(item => item === value)
@@ -180,7 +178,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
           {data.canManage && <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
             base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
-              defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
+              availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
               timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
           <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>

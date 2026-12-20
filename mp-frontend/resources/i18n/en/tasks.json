@@ -74,6 +74,8 @@
   "tasks.place": "Rooms",
   "tasks.resource": "Resources",
   "tasks.equipment": "Equipment",
+  "tasks.byAssignee": "By assignee",
+  "tasks.boards": "Boards",
   "tasks.boardView": "Board",
   "tasks.Task": "Tasks",
   "tasks.TaskLabel": "Task",

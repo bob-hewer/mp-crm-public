@@ -407,6 +407,35 @@ async function configureOrders(page: Page, ids: string[] = []) {
   ] } }))
 }
 
+test('manual phone input in a workflow limits the menu and accepts other international numbers', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await configureOrders(page)
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { availableCountries: ['DE'], defaultCountry: 'DE' } },
+    personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { key: 'call', label: 'Call customer', object, scope: 'object', placements: ['button'], version: 1,
+      parameters: { number: { kind: 'text', component: 'phone', label: 'Mobile' } } },
+  ] } }))
+  let preview: unknown
+  await page.route('**/api/web/actions/call/preview', route => {
+    preview = route.request().postDataJSON()
+    return route.fulfill({ json: { version: 1 } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Call customer' }).click()
+  const country = page.getByRole('combobox', { name: 'Country' })
+  await expect(country).toHaveText('+49')
+  await country.click()
+  await expect(page.getByRole('option')).toHaveText(['Germany +49'])
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', { name: 'Mobile' }).fill('+33123456789')
+  await expect(country).toHaveAccessibleDescription('France +33')
+  await page.getByRole('button', { name: 'Check inputs' }).click()
+  await expect.poll(() => preview).toEqual({ values: { number: '+33123456789' } })
+})
+
 test('manual currency input in a workflow uses the shared list and can clear an optional amount', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await configureOrders(page)
