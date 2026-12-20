@@ -16,6 +16,8 @@
 .deploy/
 var/
 *.log
+.codex-attachments/
+.vscode/
 
 # Node.js and client tooling
 node_modules/
