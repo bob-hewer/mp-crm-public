@@ -61,11 +61,14 @@ func (t *recordTx) matchOutgoing(batch []*pendingChange, defs map[string][]outgo
 // The journal insert is the sole producer, including for replayed writes.
 // Store references, never rendered data or request settings, in the queue.
 const enqueueOutgoing = `, outgoing AS (
- INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key,payload)
- SELECT '` + integrations.OutboundGroup + `','` + integrations.OutgoingKind + `',r.actor::text,r.id::text||':'||h.event_id::text,
- json_build_object('ruleId',r.id,'revision',r.revision,'eventId',h.event_id)
+ INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,serial_key,dedup_key,payload)
+ SELECT '` + integrations.OutboundGroup + `','` + integrations.OutgoingKind + `',r.actor::text,
+ r.id::text||':'||d.destination,r.id::text||':'||h.event_id::text||':'||d.destination,
+ json_build_object('ruleId',r.id,'revision',r.revision,'eventId',h.event_id,'destination',d.destination)
  FROM jsonb_to_recordset($%d::jsonb) AS a(rule_id uuid,record_id uuid,revision bigint)
  JOIN inserted h ON h.record_id=a.record_id
  JOIN ` + outgoingRules + ` r ON r.id=a.rule_id AND r.revision=a.revision AND r.object_key=h.object_key AND r.active
- ORDER BY h.event_id,r.id
+ CROSS JOIN LATERAL (VALUES ('primary',r.primary_since),('additional',r.additional_since)) d(destination,since)
+ WHERE d.since>0
+ ORDER BY h.event_id,r.id,d.destination DESC
 )`

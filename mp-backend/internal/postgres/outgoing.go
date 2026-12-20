@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 )
 
 const outgoingRules = recordNamespace + ".outgoing_rules"
@@ -44,7 +46,24 @@ func checkOutgoingRules(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	if !valid {
 		return errors.New("outgoing webhook storage was lost or replaced")
 	}
-	return nil
+	var destinations int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_attribute WHERE attrelid=$1::regclass AND attname IN ('primary_since','additional_since') AND NOT attisdropped`, outgoingRules).Scan(&destinations); err != nil {
+		return err
+	}
+	switch destinations {
+	case 0:
+		if !migrate {
+			return migrationNeeded("webhook destinations")
+		}
+		_, err := tx.Exec(ctx, `ALTER TABLE `+outgoingRules+` ADD COLUMN primary_since bigint, ADD COLUMN additional_since bigint;
+        UPDATE `+outgoingRules+` SET primary_since=revision;
+        ALTER TABLE `+outgoingRules+` ALTER COLUMN primary_since SET NOT NULL`)
+		return err
+	case 2:
+		return nil
+	default:
+		return errors.New("incomplete webhook destinations")
+	}
 }
 
 func (r *RecordRepository) WithOutgoingRules(hooks *integrations.Outbound) *RecordRepository {
@@ -95,7 +114,7 @@ func (r *RecordRepository) ListOutgoing(ctx context.Context, p access.Principal,
 		if allowed {
 			page.Origins = r.workflowRequests.Origins
 		}
-		rows, err := t.Query(ctx, `SELECT id::text,revision,label,object_key,active FROM `+outgoingRules+`
+		rows, err := t.Query(ctx, `SELECT id::text,revision,label,object_key,active,primary_since=0,additional_since>0 FROM `+outgoingRules+`
     WHERE $1='' OR strpos(lower(label),lower($1))>0 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, search, limit+1, offset)
 		if err != nil {
 			return err
@@ -107,7 +126,7 @@ func (r *RecordRepository) ListOutgoing(ctx context.Context, p access.Principal,
 				break
 			}
 			var item integrations.RuleSummary
-			if err := rows.Scan(&item.ID, &item.Revision, &item.Label, &item.Object, &item.Active); err != nil {
+			if err := rows.Scan(&item.ID, &item.Revision, &item.Label, &item.Object, &item.Active, &item.PrimaryDisabled, &item.AdditionalActive); err != nil {
 				return err
 			}
 			page.Items = append(page.Items, item)
@@ -138,6 +157,34 @@ func (r *RecordRepository) ActivateOutgoing(ctx context.Context, p access.Princi
 	return r.editOutgoing(ctx, p, id, revision, integrations.RuleSettings{}, &active)
 }
 
+// An edit confined to one recipient preserves the other's queued work.
+// A new publisher, rule switch, trigger or shared request starts both afresh.
+func (pub outgoingPublication) next(actor string, old integrations.OutgoingRule, input integrations.RuleSettings) outgoingPublication {
+	next := outgoingPublication{actor: actor}
+	shared := func(s integrations.RuleSettings) integrations.RuleSettings {
+		s.PrimaryDisabled, s.Additional = false, nil
+		s.HTTP.Origin, s.HTTP.URL = "", workflows.Binding{}
+		return s
+	}
+	same := pub.actor == actor && reflect.DeepEqual(shared(old.RuleSettings), shared(input))
+	if !input.PrimaryDisabled {
+		next.primary = old.Revision + 1
+		if same && pub.primary > 0 && input.HTTP.Origin == old.HTTP.Origin && reflect.DeepEqual(input.HTTP.URL, old.HTTP.URL) {
+			next.primary = pub.primary
+		}
+	}
+	if a := input.Additional; a != nil {
+		next.additional = new(int64)
+		if a.Active {
+			*next.additional = old.Revision + 1
+			if same && pub.additional != nil && *pub.additional > 0 && reflect.DeepEqual(a, old.Additional) {
+				*next.additional = *pub.additional
+			}
+		}
+	}
+	return next
+}
+
 func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal, id string, revision int64, input integrations.RuleSettings, activate *bool) (integrations.OutgoingRule, error) {
 	var rule integrations.OutgoingRule
 	err := r.run(ctx, p, func(t *recordTx) error {
@@ -145,30 +192,32 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 			return err
 		}
 		actor := p.SubjectID
+		var pub outgoingPublication
 		if id == "" {
 			if revision != 0 || activate != nil {
 				return records.ErrInvalid
 			}
 			rule.ID = records.NewID()
 		} else {
-			previous, publisher, err := r.loadOutgoing(t, id, true)
+			var err error
+			rule, pub, err = r.loadOutgoing(t, id, true)
 			if err != nil {
 				return err
 			}
-			if previous.Revision != revision {
+			if rule.Revision != revision {
 				return records.ErrConflict
 			}
-			rule = previous
 			if activate != nil {
 				// A switch never upgrades the rule to the authority of another editor.
-				actor = publisher
-				input = previous.RuleSettings
+				actor = pub.actor
+				input = rule.RuleSettings
 				input.Active = *activate
 			}
 		}
 		if err := input.ApplySaved(rule); err != nil {
 			return err
 		}
+		next := pub.next(actor, rule, input)
 		rule.RuleSettings = input
 		rule.Revision++
 		if activate == nil || *activate {
@@ -180,12 +229,28 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
-		statement := `INSERT INTO ` + outgoingRules + `(id,revision,actor,label,active,object_key,scope,trigger,sealed)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`
+		statement := `INSERT INTO ` + outgoingRules + `(id,revision,actor,label,active,object_key,scope,trigger,sealed,primary_since,additional_since)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`
 		if id != "" {
-			statement = `UPDATE ` + outgoingRules + ` SET revision=$2,actor=$3,label=$4,active=$5,object_key=$6,scope=$7,trigger=$8,sealed=$9 WHERE id=$1`
+			statement = `UPDATE ` + outgoingRules + ` SET revision=$2,actor=$3,label=$4,active=$5,object_key=$6,scope=$7,trigger=$8,sealed=$9,primary_since=$10,additional_since=$11 WHERE id=$1`
 		}
-		_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed)
+		_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed, next.primary, next.additional)
+		if err != nil || id == "" {
+			return err
+		}
+		// Cancel pending deliveries immediately. A worker may already
+		// hold a ticket, so it also checks the publication before I/O.
+		var stopped []string
+		if pub.primary > 0 && next.primary == 0 {
+			stopped = append(stopped, id+":primary")
+		}
+		if pub.additional != nil && *pub.additional > 0 && (next.additional == nil || *next.additional == 0) {
+			stopped = append(stopped, id+":additional")
+		}
+		if len(stopped) > 0 {
+			_, err = t.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET state='canceled',checkpoint=NULL
+            WHERE group_id=$1 AND kind=$2 AND serial_key=ANY($3) AND state='queued'`, integrations.OutboundGroup, integrations.OutgoingKind, stopped)
+		}
 		return err
 	})
 	return rule.Redacted(), err
@@ -210,16 +275,20 @@ func (r *RecordRepository) OutgoingHistory(ctx context.Context, p access.Princip
 		if err := t.outgoingAccess("read"); err != nil {
 			return err
 		}
-		rows, err := t.Query(ctx, `SELECT j.id::text,j.created_at,coalesce(j.checkpoint->>'state',j.state),
+		// Limit each recipient independently, including a removed address.
+		rows, err := t.Query(ctx, `SELECT j.id::text,j.created_at,d.destination,coalesce(j.checkpoint->>'state',j.state),
    coalesce((j.checkpoint->>'status')::integer,0)
-   FROM mpcrm_jobs.jobs j JOIN `+outgoingRules+` r ON r.id=$1
-   WHERE j.group_id=$2 AND j.kind=$3 AND j.payload->>'ruleId'=r.id::text
-   ORDER BY j.created_at DESC,j.id DESC LIMIT 50`, id, integrations.OutboundGroup, integrations.OutgoingKind)
+   FROM `+outgoingRules+` r CROSS JOIN (VALUES ('primary'),('additional')) d(destination)
+   CROSS JOIN LATERAL (
+     SELECT id,created_at,checkpoint,state FROM mpcrm_jobs.jobs
+     WHERE group_id=$2 AND kind=$3 AND serial_key=r.id::text||':'||d.destination
+     ORDER BY created_at DESC,id DESC LIMIT 50
+   ) j WHERE r.id=$1 ORDER BY j.created_at DESC,j.id DESC`, id, integrations.OutboundGroup, integrations.OutgoingKind)
 		if err != nil {
 			return err
 		}
 		var item integrations.Delivery
-		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.State, &item.Status}, func() error { items = append(items, item); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status}, func() error { items = append(items, item); return nil })
 		return err
 	})
 	return items, err

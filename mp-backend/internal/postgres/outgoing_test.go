@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -327,5 +328,228 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	}
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {
 		t.Fatal("replaced missing rules")
+	}
+}
+
+func TestOutgoingDestinationQueues(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	var sent []string
+	h := outgoingServer(t, f, func(_ context.Context, _ string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		var row workflows.HTTPRecord
+		if err := json.Unmarshal(p.Body, &row); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, p.URL+" "+row.Data["name"].(string))
+		return workflows.HTTPResponse{Status: 202}, nil
+	})
+	const other = `"additional":{"active":true,"origin":"https://receiver.example.test","url":{"literal":"/second-private"}},`
+	input := strings.Replace(outgoingInput, `"http"`, other+`"http"`, 1)
+	code, body, err := h.execute(t, "POST", outgoingPath, input, "")
+	var rule integrations.OutgoingRule
+	if err != nil || code != 201 || json.Unmarshal([]byte(body), &rule) != nil || strings.Contains(body, "private") || rule.Additional == nil || !rule.Additional.KeepURL {
+		t.Fatal("missing or unredacted destination", code, err)
+	}
+	create := func(name string) {
+		t.Helper()
+		if _, err := f.Create(ctx, f.admin, "Note", records.Change{Values: map[string]any{"name": name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() jobs.Job {
+		t.Helper()
+		job, err := f.queue.Claim(ctx, []string{integrations.OutgoingKind}, time.Minute)
+		if err != nil || strings.Contains(string(job.Payload), "private") {
+			t.Fatal("claim", err)
+		}
+		return job
+	}
+	finish := func(job jobs.Job) {
+		t.Helper()
+		step, err := f.RunOutgoing(ctx, job)
+		if err != nil || !step.Done {
+			t.Fatal("delivery", err)
+		}
+		if err := f.queue.Finish(ctx, job, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("first")
+	create("second")
+	slow := claim()
+	if !strings.Contains(string(slow.Payload), "primary") {
+		t.Fatal("expected the primary request first")
+	}
+	finish(claim())
+	finish(claim())
+	want := []string{"https://receiver.example.test/second-private first", "https://receiver.example.test/second-private second"}
+	if !slices.Equal(sent, want) {
+		t.Fatal("slow destination consumed both queues")
+	}
+	finish(slow)
+	finish(claim())
+}
+
+func TestOutgoingAddressSwitches(t *testing.T) {
+	ctx := t.Context()
+	f := workflowDB(t)
+	var sent []string
+	h := outgoingServer(t, f, func(_ context.Context, _ string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		var row workflows.HTTPRecord
+		if err := json.Unmarshal(p.Body, &row); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, strings.TrimPrefix(p.URL, "https://receiver.example.test/")+" "+row.Data["name"].(string))
+		return workflows.HTTPResponse{Status: 200}, nil
+	})
+	input := strings.Replace(outgoingInput, `"http"`, `"additional":{"active":true,"origin":"https://receiver.example.test","url":{"literal":"/extra"}},"http"`, 1)
+	var rule integrations.OutgoingRule
+	code, body, err := h.execute(t, "POST", outgoingPath, input, "")
+	if err != nil || code != 201 || json.Unmarshal([]byte(body), &rule) != nil || rule.Additional == nil {
+		t.Fatal("create", code, err)
+	}
+	toggle := func(primary, additional bool) {
+		t.Helper()
+		rule.PrimaryDisabled = !primary
+		rule.Additional.Active = additional
+		rule, err = f.SaveOutgoing(ctx, f.admin, rule.ID, rule.Revision, rule.RuleSettings)
+		if err != nil || rule.PrimaryDisabled == primary || rule.Additional.Active != additional || !rule.Additional.KeepURL {
+			t.Fatal("address state", err)
+		}
+		page, err := f.ListOutgoing(ctx, f.admin, "", 10, 0)
+		if err != nil || len(page.Items) != 1 || page.Items[0].PrimaryDisabled == primary || page.Items[0].AdditionalActive == nil || *page.Items[0].AdditionalActive != additional {
+			t.Fatal("address summary", err)
+		}
+	}
+	create := func(name string) {
+		t.Helper()
+		if _, err := f.Create(ctx, f.admin, "Note", records.Change{Values: map[string]any{"name": name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() (jobs.Job, error) { return f.queue.Claim(ctx, []string{integrations.OutgoingKind}, time.Minute) }
+	finish := func(job jobs.Job) {
+		t.Helper()
+		step, err := f.RunOutgoing(ctx, job)
+		if err != nil || !step.Done {
+			t.Fatal("delivery", err)
+		}
+		if err := f.queue.Finish(ctx, job, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drain := func() {
+		t.Helper()
+		for {
+			j, err := claim()
+			if errors.Is(err, jobs.ErrEmpty) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			finish(j)
+		}
+	}
+	create("first")
+	held, err := claim()
+	if err != nil {
+		t.Fatal(err)
+	}
+	create("second")
+	toggle(false, true)
+	create("third")
+	toggle(true, true)
+	finish(held)
+	drain()
+	if !slices.Equal(sent, []string{"extra first", "extra second", "extra third"}) {
+		t.Fatal("switching primary lost or replayed work", sent)
+	}
+	sent = nil
+	create("fourth")
+	toggle(true, false)
+	create("fifth")
+	toggle(true, true)
+	create("sixth")
+	drain()
+	if !slices.Equal(sent, []string{"private-path fourth", "private-path fifth", "private-path sixth", "extra sixth"}) {
+		t.Fatal("switching additional lost or replayed work", sent)
+	}
+	history, err := f.OutgoingHistory(ctx, f.admin, rule.ID)
+	if err != nil || len(history) != 10 {
+		t.Fatal("disabled address queued deliveries", len(history), err)
+	}
+}
+
+func TestOutgoingHistoryPerDestination(t *testing.T) {
+	ctx := t.Context()
+	f := workflowDB(t)
+	h := outgoingServer(t, f, func(context.Context, string, workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		t.Fatal("unexpected delivery")
+		return workflows.HTTPResponse{}, nil
+	})
+	input := strings.Replace(outgoingInput, `"http"`, `"additional":{"active":true,"origin":"https://receiver.example.test","url":{"literal":"/extra"}},"http"`, 1)
+	var rule integrations.OutgoingRule
+	code, body, err := h.execute(t, "POST", outgoingPath, input, "")
+	if err != nil || code != 201 || json.Unmarshal([]byte(body), &rule) != nil || rule.Additional == nil {
+		t.Fatal("create", code, err)
+	}
+	for i := range 52 {
+		if i == 1 {
+			rule.Additional.Active = false
+			if _, err := f.SaveOutgoing(ctx, f.admin, rule.ID, rule.Revision, rule.RuleSettings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := f.Create(ctx, f.admin, "Note", records.Change{Values: map[string]any{"name": "Order"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := f.OutgoingHistory(ctx, f.admin, rule.ID)
+	if err != nil || len(history) != 51 || history[50].Destination != "additional" || history[50].State != "canceled" {
+		t.Fatal("a busy primary recipient crowded the second out of history", len(history), err)
+	}
+}
+
+func TestOutgoingAdditionalPrivateSettings(t *testing.T) {
+	f := workflowDB(t)
+	h := outgoingServer(t, f, func(context.Context, string, workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		t.Fatal("unexpected request")
+		return workflows.HTTPResponse{}, nil
+	})
+	private := strings.Replace(outgoingInput, `"bodyMode":"fields","bodyFields":["name"]`, `"bodyMode":"raw","rawBody":"private-body","headerEntries":[{"key":{"literal":"X-Workflow-Region"},"value":{"literal":"private-header"}}]`, 1)
+	const address = `"active":false,"origin":"https://receiver.example.test","url":{"literal":"/private-secondary"}`
+	create := func(additional string) string {
+		return strings.Replace(private, `"http"`, `"additional":{`+additional+`},"http"`, 1)
+	}
+	for _, invalid := range []string{
+		strings.TrimPrefix(address, `"active":false,`),
+		strings.Replace(address, "receiver.example.test", "elsewhere.example.test", 1),
+		strings.Replace(address, "/private-secondary", "/private-secondary?query", 1),
+	} {
+		if _, _, err := h.execute(t, "POST", outgoingPath, create(invalid), ""); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("invalid additional settings accepted", err)
+		}
+	}
+	keep := `{"revision":1,"label":"Notify","active":true,"object":"Note","scope":"record","trigger":{"events":["create"]},"http":{"origin":"https://receiver.example.test","method":"POST"},"keepBody":true,"keepHeaders":true,"keepURL":true,"additional":{`
+	for _, input := range []string{private, create(address)} {
+		var rule integrations.OutgoingRule
+		code, body, err := h.execute(t, "POST", outgoingPath, input, "")
+		if code != 201 || err != nil || strings.Contains(body, "private-") || json.Unmarshal([]byte(body), &rule) != nil || !rule.KeepHeaders || !rule.KeepBody {
+			t.Fatal("save", code, err)
+		}
+		path := outgoingPath + "/" + rule.ID
+		if _, _, err := h.execute(t, "PUT", path, keep+address+"}}", ""); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("reused private headers or body for a new recipient", err)
+		}
+		if rule.Additional != nil {
+			if _, _, err := h.execute(t, "PUT", path, keep+`"active":true,"origin":"https://elsewhere.example.test","keepURL":true}}`, ""); !errors.Is(err, records.ErrInvalid) {
+				t.Fatal("reused private URL with new origin", err)
+			}
+			code, body, err = h.execute(t, "PUT", path, keep+`"active":true,"origin":"https://receiver.example.test","keepURL":true}}`, "")
+			if code != 200 || err != nil || strings.Contains(body, "private-") {
+				t.Fatal("toggle", code, err)
+			}
+		}
 	}
 }

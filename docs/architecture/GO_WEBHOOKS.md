@@ -14,11 +14,16 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 | `PUT /{id}` | Send the revision and replacement settings. The editor becomes the publisher. |
 | `PATCH /{id}` | Send `revision` and `active`. The publisher stays the same. |
 | `DELETE /{id}` | Send the current `revision`. Removal returns 204 and closes access to the rule's history. |
-| `GET /{id}/history` | Read up to 50 recent deliveries, newest first. Each item has a delivery `id`, creation time `at`, `state` and an optional HTTP `status`. |
+| `GET /{id}/history` | Read up to 50 recent deliveries per recipient, newest first. Each item has a delivery `id`, `destination` (primary or additional), creation time `at`, `state` and an optional HTTP `status`. |
 
 ```json
 {
   "label": "New invoices",
+  "additional": {
+    "active": false,
+    "origin": "https://events.example.org",
+    "url": {"literal": "/trial"}
+  },
   "active": true,
   "object": "Invoice",
   "scope": "record",
@@ -33,9 +38,11 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 }
 ```
 
-Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Responses omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. Changing the URL requires supplying any private headers or custom body again. Stale revisions return 409.
+The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers and body. The rule's `active` switch governs automatic delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
 
-The [record transaction](../../mp-backend/internal/postgres/outgoing_triggers.go) evaluates the [event conditions](GO_WORKFLOWS.md#triggers-and-human-work) with the writer's permissions. Each active match queues one `outgoing_webhook` job with the rule ID, revision and journal entry ID. Rollback leaves no delivery. A command replay produces no second event. Disabling, editing or removing a rule invalidates earlier queued revisions. An in-flight request can still complete.
+Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Responses omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
+
+The [record transaction](../../mp-backend/internal/postgres/outgoing_triggers.go) evaluates the [event conditions](GO_WORKFLOWS.md#triggers-and-human-work) with the writer's permissions. Each active match queues one `outgoing_webhook` job per enabled recipient with the rule ID, revision, recipient slot and journal entry ID. Rollback leaves no delivery. A command replay produces no second event. Each recipient has its own [queue of deliveries](GO_JOBS.md#groups-and-queues) and earliest valid rule revision. Disabling a recipient cancels its waiting jobs. Enabling or replacing it starts with new events. Earlier claimed jobs are checked again before sending. The other recipient keeps its backlog when its request and publisher stay unchanged. A change to the publisher, trigger or shared request invalidates both backlogs, as does disabling or removing the rule. An in-flight request can still complete.
 
 The [worker](../../mp-backend/internal/postgres/outgoing_delivery.go) verifies the revision, publisher's current editing grant, object, record and fields. Changes also need `read_feed`. The request context supplies the publisher as `context.actor`, the record ID and the event version. The worker renders the request and checks its lease before sending. The delivery ID is the `Idempotency-Key`. Deduplicate it at the receiver because recovery can repeat a request. History shows queued and running work, skipped deliveries after loss of access, successful 2xx responses and failures. It contains no addresses, request contents, response text or raw transport errors.
 

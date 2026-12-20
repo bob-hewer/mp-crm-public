@@ -16,16 +16,25 @@ import (
 
 const OutgoingKind = "outgoing_webhook"
 
+type AdditionalDestination struct {
+	Active  bool              `json:"active"`
+	Origin  string            `json:"origin"`
+	URL     workflows.Binding `json:"url,omitzero"`
+	KeepURL bool              `json:"keepURL,omitempty"`
+}
+
 type RuleSettings struct {
-	KeepURL     bool                  `json:"keepURL,omitempty"`
-	KeepBody    bool                  `json:"keepBody,omitempty"`
-	KeepHeaders bool                  `json:"keepHeaders,omitempty"`
-	Label       string                `json:"label"`
-	Active      bool                  `json:"active"`
-	Object      string                `json:"object"`
-	Scope       string                `json:"scope"`
-	Trigger     workflows.Trigger     `json:"trigger"`
-	HTTP        workflows.HTTPOptions `json:"http"`
+	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
+	Additional      *AdditionalDestination `json:"additional,omitempty"`
+	KeepURL         bool                   `json:"keepURL,omitempty"`
+	KeepBody        bool                   `json:"keepBody,omitempty"`
+	KeepHeaders     bool                   `json:"keepHeaders,omitempty"`
+	Label           string                 `json:"label"`
+	Active          bool                   `json:"active"`
+	Object          string                 `json:"object"`
+	Scope           string                 `json:"scope"`
+	Trigger         workflows.Trigger      `json:"trigger"`
+	HTTP            workflows.HTTPOptions  `json:"http"`
 }
 
 type OutgoingRule struct {
@@ -35,18 +44,21 @@ type OutgoingRule struct {
 }
 
 type Delivery struct {
-	ID     string    `json:"id"`
-	At     time.Time `json:"at"`
-	State  string    `json:"state"`
-	Status int       `json:"status,omitempty"`
+	Destination string    `json:"destination"`
+	ID          string    `json:"id"`
+	At          time.Time `json:"at"`
+	State       string    `json:"state"`
+	Status      int       `json:"status,omitempty"`
 }
 
 type RuleSummary struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision"`
-	Label    string `json:"label"`
-	Object   string `json:"object"`
-	Active   bool   `json:"active"`
+	PrimaryDisabled  bool   `json:"primaryDisabled,omitempty"`
+	AdditionalActive *bool  `json:"additionalActive,omitempty"`
+	ID               string `json:"id"`
+	Revision         int64  `json:"revision"`
+	Label            string `json:"label"`
+	Object           string `json:"object"`
+	Active           bool   `json:"active"`
 }
 type RulePage struct {
 	Items   []RuleSummary `json:"items"`
@@ -80,6 +92,17 @@ func (r RuleSettings) Validate(c *metadata.Catalog, requests WorkflowRequests) e
 			return records.ErrInvalid
 		}
 	}
+	if r.Additional != nil {
+		other := r
+		other.HTTP.Origin, other.HTTP.URL = r.Additional.Origin, r.Additional.URL
+		if err := other.validateRequest(c, requests); err != nil {
+			return err
+		}
+	}
+	return r.validateRequest(c, requests)
+}
+
+func (r RuleSettings) validateRequest(c *metadata.Catalog, requests WorkflowRequests) error {
 	if err := r.Definition().Validate(c, nil); err != nil {
 		return err
 	}
@@ -95,6 +118,9 @@ func (r RuleSettings) Validate(c *metadata.Catalog, requests WorkflowRequests) e
 func (r OutgoingRule) Redacted() OutgoingRule {
 	h := r.HTTP
 	r.KeepURL = true
+	if a := r.Additional; a != nil {
+		r.Additional = &AdditionalDestination{Active: a.Active, Origin: a.Origin, KeepURL: true}
+	}
 	r.KeepHeaders = len(h.HeaderEntries) > 0
 	r.KeepBody = h.BodyMode == "raw" || h.BodyMode == "" && (len(h.BodyEntries) > 0 || !emptyBinding(h.Body))
 	r.HTTP = workflows.HTTPOptions{Origin: h.Origin, Method: h.Method, TimeoutSeconds: h.TimeoutSeconds, BodyMode: h.BodyMode, BodyFields: h.BodyFields}
@@ -119,6 +145,16 @@ func (r *RuleSettings) ApplySaved(previous OutgoingRule) error {
 	} else if r.KeepBody || r.KeepHeaders {
 		return records.ErrInvalid
 	}
+	if a := r.Additional; a != nil {
+		if a.KeepURL {
+			if previous.Additional == nil || a.Origin != previous.Additional.Origin || !emptyBinding(a.URL) {
+				return records.ErrInvalid
+			}
+			a.URL, a.KeepURL = previous.Additional.URL, false
+		} else if r.KeepBody || r.KeepHeaders {
+			return records.ErrInvalid
+		}
+	}
 	if r.KeepBody {
 		if !previous.Redacted().KeepBody || r.HTTP.BodyMode != "" || !emptyBinding(r.HTTP.Body) || r.HTTP.RawBody != "" || len(r.HTTP.BodyEntries) > 0 {
 			return records.ErrInvalid
@@ -141,11 +177,18 @@ func (r OutgoingRule) associatedData(actor string) []byte {
 	return fmt.Appendf(nil, "mpcrm-outgoing/1/%s/%d/%s/%s", r.ID, r.Revision, actor, r.Object)
 }
 
+// Embed the original request to read installations with one recipient.
+type sealedRequest struct {
+	workflows.HTTPOptions
+	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
+	Additional      *AdditionalDestination `json:"additional,omitempty"`
+}
+
 func (w *Outbound) SealRule(r OutgoingRule, actor string) ([]byte, error) {
 	if w == nil {
 		return nil, records.ErrUnavailable
 	}
-	raw, err := json.Marshal(r.HTTP)
+	raw, err := json.Marshal(sealedRequest{r.HTTP, r.PrimaryDisabled, r.Additional})
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +200,10 @@ func (w *Outbound) OpenRule(r *OutgoingRule, actor string, sealed []byte) error 
 		return records.ErrUnavailable
 	}
 	raw, err := w.cipher.Open(nil, nil, sealed, r.associatedData(actor))
-	if err != nil || json.Unmarshal(raw, &r.HTTP) != nil {
+	var request sealedRequest
+	if err != nil || json.Unmarshal(raw, &request) != nil {
 		return records.ErrInvalid
 	}
+	r.HTTP, r.PrimaryDisabled, r.Additional = request.HTTPOptions, request.PrimaryDisabled, request.Additional
 	return nil
 }

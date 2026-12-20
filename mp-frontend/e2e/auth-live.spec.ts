@@ -71,6 +71,8 @@ async function checkOutgoingEditor(page: Page) {
   const dialog = page.getByRole('dialog', { name: title })
   await expect(dialog.getByRole('textbox', { name: /Webhook name|Название вебхука/ })).toBeEditable()
   await expect(dialog.getByText(/WORKFLOW_HTTP_ORIGINS/)).toBeVisible()
+  await expect(dialog.getByRole('switch', { name: /^(Primary address|Основной адрес)$/ })).toBeChecked()
+  await expect(dialog.getByRole('button', { name: /^(Add address|Добавить адрес)$/ })).toBeDisabled()
   await dialog.getByRole('combobox', { name: /^(Request body|Тело запроса)$/ }).click()
   for (const name of [/Custom body|Произвольное тело/, /Entire record|Вся запись/, /Selected fields|Выбранные поля/, /Changes only|Только изменения/]) {
     await expect(page.getByRole('option', { name })).toBeVisible()
