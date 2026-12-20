@@ -13,7 +13,7 @@ import { CrmField } from '../ui/CrmField'
 import { currencyChoices, currencyCodes, currencyLabels } from '../ui/currencies'
 import { availableCountry, phoneRegions } from '../ui/phone-regions'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
@@ -22,7 +22,8 @@ import { LocaleAvailability, LocaleChoice } from './LocaleChoices'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
 import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
-import { PreferenceFeedback } from './PreferenceFeedback'
+import { mergeSettings } from './merge-settings'
+import { PreferenceFeedback, PreferenceComparison } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
@@ -67,17 +68,27 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
 }) {
   const { dark, locale } = appearance
   const target = useSettingTarget()
-  const { i18n, primary, t } = useBuilderLabels(dark)
-  // Shared edits enter the same revision and conflict checks only on explicit save.
-  const [patch, setPatch] = useState<Partial<SharedDefaults>>({})
+  const { i18n, primary, action, t } = useBuilderLabels(dark)
+  // Pin only the settings actually edited. Unrelated remote changes stay
+  // visible and are preserved when the user confirms the new revision.
+  const [{ patch, original }, setEdit] = useState<{ patch: Partial<SharedDefaults>; original: Partial<SharedDefaults> }>({
+    patch: {}, original: {},
+  })
   const draft = { ...base, ...patch }
+  const { conflicts } = mergeSettings({ ...base, ...original }, draft, base)
   function change<K extends keyof SharedDefaults>(key: K, value: SharedDefaults[K]) {
-    setPatch(patch => {
-      const next = { ...patch, [key]: value }
-      if (replaceEqualDeep(base[key], value) === base[key]) delete next[key]
-      return next
+    setEdit(previous => {
+      const patch = { ...previous.patch, [key]: value }
+      const original = { [key]: base[key], ...previous.original }
+      if (replaceEqualDeep(base[key], value) === base[key]) {
+        delete patch[key]
+        delete original[key]
+      }
+      return { patch, original }
     })
   }
+  const discard = () => setEdit({ patch: {}, original: {} })
+  const submit = () => { save(patch); discard() }
   const label = (id: string) => i18n._('settings.' + id)
   const currencies = currencyLabels(locale)
   const regions = phoneRegions[locale]
@@ -116,8 +127,12 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
         const displayFormat = phoneFormats.find(item => item === value)
         if (displayFormat) change('displayFormat', displayFormat)
       }} /></div>
-    <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
-      disabled={!dirty || pending} onClick={() => { save(patch); setPatch({}) }} />
+    {conflicts.length > 0 ? <SaveFeedback dark={dark} tone="error" title={label('workspaceConflict')}
+      description={<PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={patch} />}>
+      <ButtonControl label={label('discard')} appearance={action} onClick={discard} />
+      <ButtonControl label={label('retry')} appearance={action} onClick={submit} />
+    </SaveFeedback> : <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
+      disabled={!dirty || pending} onClick={submit} />}
   </section>
 }
 

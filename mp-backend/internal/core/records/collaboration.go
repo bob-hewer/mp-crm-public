@@ -87,8 +87,33 @@ func (in CommentInput) Validate() error {
 	return nil
 }
 
+// CommentEdit changes only the body. Replies, recipients and uploads keep
+// their original associations and do not trigger another delivery.
+type CommentEdit struct {
+	Version int64         `json:"version"`
+	Text    string        `json:"text"`
+	Format  []CommentSpan `json:"format,omitempty"`
+}
+
+func (edit CommentEdit) Validate(id string) error {
+	if edit.Version < 1 || edit.Version > MaxSafeInteger {
+		return ErrInvalid
+	}
+	return (CommentInput{ID: id, Text: edit.Text, Format: edit.Format}).Validate()
+}
+
+type CommentPage struct {
+	CollaborationPage[Comment]
+	CanAttach  bool `json:"canAttach"`
+	CanComment bool `json:"canComment"`
+}
+
 type Comment struct {
 	CommentInput
+	Version   int64     `json:"version"`
+	CanDelete bool      `json:"canDelete,omitempty"`
+	Deleted   bool      `json:"deleted,omitempty"`
+	CanEdit   bool      `json:"canEdit,omitempty"`
 	AuthorID  string    `json:"authorId,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }

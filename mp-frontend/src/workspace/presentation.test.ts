@@ -44,6 +44,24 @@ it('follows all scope objects from the committed cursor and ignores retired stre
   expect(account.close).toHaveBeenCalled()
 })
 
+it('retains the editing baseline on a catalog resync and keeps following the object', async () => {
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  const role = ['crm', 'role-inspection', 'active']
+  client.setQueryData(role, { revision: 'before' })
+  const reload = vi.fn()
+  const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Sale'] }
+  const { unmount } = renderHook(() => usePresentationUpdates(scope, 'token', reload),
+    { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  await act(async () => current[0].receive({ type: 'resync', cursor: 10 }))
+  expect(client.getQueryData(role)).toEqual({ revision: 'before' })
+  expect(client.getQueryState(role)?.isInvalidated).toBe(true)
+  act(() => current[0].receive({ type: 'update', changes: [{ eventId: 11 }] }))
+  expect(reload).toHaveBeenCalledWith('Sale')
+  unmount()
+  client.clear()
+})
+
 it('shares only indirect membership dependencies and never polls idle card tables', () => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', Socket)

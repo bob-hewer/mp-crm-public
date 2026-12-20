@@ -113,6 +113,7 @@ func generate(origin string, raw []byte) (obj, error) {
 			"type": "boolean", "description": "Only for Task. Keep the requested interval in the backlog without creating an automatic booking.",
 		}
 	}
+	shared.Components["schemas"]["UpdateRecord"]["properties"].(obj)["rebook"] = ref("TaskRebooking")
 	for name, schema := range taskSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
@@ -256,7 +257,7 @@ func secure(op obj, method, path string) {
 
 func verifyMethods(router http.Handler, template string, operations obj) error {
 	const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
+	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{commentId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("CHECK", path, nil))
 	if w.Code != 405 {
@@ -456,7 +457,7 @@ func themeSchemas() map[string]obj {
 		"ThemeState":        {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
 		"WorkspaceDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
 		"WorkspaceChange":   {"type": "object", "additionalProperties": false, "required": []string{"workspaceRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "workspaceRevision": revision}},
-		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated}},
+		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated, "aclRevision": obj{"type": "integer", "minimum": 1}}},
 	}
 }
 

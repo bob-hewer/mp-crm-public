@@ -180,6 +180,13 @@ func decodeAvailability(body map[string]any) (planning.Availability, bool) {
 	return q, q.Valid()
 }
 func decodeReservation(body map[string]any, cmd *planning.Reservation) bool {
+	if raw, ok := body["keepAssignee"]; ok {
+		if raw != true {
+			return false
+		}
+		cmd.KeepAssignee = true
+		delete(body, "keepAssignee")
+	}
 	list, _ := body["allocations"].([]any)
 	if !planningInterval(body, &cmd.Interval) || !viewText(body, "name", &cmd.Name) || !optionalText(body, "taskId", &cmd.TaskID) || !optionalText(body, "performerId", &cmd.PerformerID) || !optionalText(body, "taskStatus", &cmd.TaskStatus) || len(body) != 1 || len(list) < 1 || len(list) > planning.MaxAllocations {
 		return false

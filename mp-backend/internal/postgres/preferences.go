@@ -129,9 +129,10 @@ func (r *AccountRepository) readPreferences(ctx context.Context, db rowReader, p
 	dest := []any{&view.Defaults.FormatVersion, &view.Defaults.Revision, &view.Personal.Revision, &view.CanManage, &shared, &own}
 	extra := ""
 	if section == preferences.Workspace && r.catalog != nil {
-		extra = `,(SELECT digest FROM mpcrm_data.publication_state WHERE singleton),
+		extra = `,(SELECT acl_revision FROM ` + accountRegistration + ` WHERE singleton),
+ (SELECT digest FROM mpcrm_data.publication_state WHERE singleton),
  CASE WHEN a.user_id IS NULL THEN (` + membershipCTE + ` SELECT ` + membershipRoles + `) END`
-		dest = append(dest, &digest, &roles)
+		dest = append(dest, &view.ACLRevision, &digest, &roles)
 	}
 	scan := func(cols string) error {
 		err := db.QueryRow(ctx, selectSQL+cols+extra+preferenceQuery, id, section).Scan(dest...)
@@ -253,6 +254,9 @@ func (r *AccountRepository) SaveDefaults(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
+		if err := signalSettings(ctx, tx); err != nil {
+			return err
+		}
 		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
@@ -302,8 +306,16 @@ func (r *AccountRepository) SavePersonal(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
+		if err := signalSettings(ctx, tx); err != nil {
+			return err
+		}
 		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
 	return view, err
+}
+
+func signalSettings(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "NOTIFY mpcrm_collaboration_changes, 'settings'")
+	return err
 }

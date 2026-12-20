@@ -226,11 +226,20 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 			return err
 		}
 		for _, edit := range edits {
+			if edit.Rebook != nil {
+				if edit.Values["assigneeId"] == nil || edit.BookingBacklog {
+					return records.ErrInvalid
+				}
+				t.trackChange(records.Ref{Object: "Task", ID: edit.ID}).rebook = edit.Rebook
+			}
 			if edit.BookingBacklog {
 				t.trackChange(records.Ref{Object: "Task", ID: edit.ID}).bookingBacklog = true
 			}
 		}
 		if preview {
+			if err := t.syncBookingAssignees(); err != nil {
+				return err
+			}
 			if err := t.autoBookTasks(); err != nil {
 				return err
 			}

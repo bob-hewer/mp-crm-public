@@ -69,7 +69,7 @@ func (t *recordTx) saveTags(before, after records.TagCatalog) error {
 	}
 	after.Key = ""
 	t.tags = &after
-	return nil
+	return signalSettings(t.ctx, t.Tx)
 }
 
 func (r *RecordRepository) TagCatalog(ctx context.Context, p iam.Principal) (records.TagCatalog, error) {

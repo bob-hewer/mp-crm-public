@@ -471,6 +471,33 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
+	t.Run("live saved views and layout", func(t *testing.T) {
+		admin := *browser
+		admin.t = t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		tab := watchWorkspace(t, admin)
+		admin.call("PUT", "/api/web/tags", operator.CSRFToken, []byte(`{"version":0,"items":[{"key":"","label":"Popular","color":"blue","active":true}]}`), 200, nil)
+		tab("update", "tags")
+		const path = "/api/web/records/ProjectSite"
+		var source struct{ Revision string }
+		admin.call("GET", path+"/schema", "", nil, 200, &source)
+		var layout records.Layout
+		admin.call("PUT", path+"/layouts/compact", operator.CSRFToken, marshal(map[string]any{
+			"revision": source.Revision, "version": 0, "fields": []string{"name"}, "content": map[string]string{"field": "name"},
+		}), 200, &layout)
+		tab("update", "layout")
+		admin.call("DELETE", path+"/layouts/compact?version="+fmt.Sprint(layout.Version), operator.CSRFToken, nil, 204, nil)
+		tab("update", "layout")
+		var view records.SavedView
+		admin.call("POST", path+"/views", operator.CSRFToken, []byte(`{"scope":"personal","name":"Recent","columns":[{"field":"name","width":240}]}`), 201, &view)
+		tab("update", "views")
+		admin.call("PUT", path+"/views/preferences", operator.CSRFToken, marshal(map[string]any{"version": 0, "favorites": []string{view.ID}}), 200, nil)
+		tab("update", "views")
+		admin.call("DELETE", path+"/views/"+view.ID+"?version=1", operator.CSRFToken, nil, 204, nil)
+		tab("update", "views")
+	})
 	t.Run("role copy", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t
@@ -767,6 +794,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
 		var site records.Row
 		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
+		changes := watchWorkspace(t, member)
 		for _, enabled := range [][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
 			base := read()
 			base.Definition.Admin["crm"]["read"] = enabled[0]
@@ -775,6 +803,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			command := map[string]any{"revision": base.Revision, "definition": base.Definition,
 				"policies": map[string][]metadata.RoleGrant{"ProjectSite": grants, "Task": grants}}
 			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+			changes("resync")
 			current := read()
 			for object, allowed := range map[string]bool{"ProjectSite": enabled[0], "Task": enabled[1]} {
 				if !slices.EqualFunc(current.Policies[object].Grants, grants, func(a, b metadata.RoleGrant) bool {
@@ -798,9 +827,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			if slices.ContainsFunc(results.Items, func(item records.SearchItem) bool { return item.Row.ID == site.ID }) != enabled[0] {
 				t.Fatal("search did not follow CRM access")
 			}
-			var workspace struct{ AdminActions map[string][]string }
+			var workspace struct {
+				AdminActions map[string][]string
+				ACLRevision  int64
+			}
 			member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
-			if slices.Contains(workspace.AdminActions["crm"], "read") != enabled[0] || slices.Contains(workspace.AdminActions["tasks"], "read") != enabled[1] {
+			if workspace.ACLRevision == 0 || slices.Contains(workspace.AdminActions["crm"], "read") != enabled[0] || slices.Contains(workspace.AdminActions["tasks"], "read") != enabled[1] {
 				t.Fatal("workspace did not follow module grants")
 			}
 			member.call("GET", "/api/web/profile", "", nil, 200, nil)
@@ -1029,10 +1061,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 
 		// Group grants include the creator and the current assignee. An
 		// unrelated relation to Group must never replace a disabled one.
+		membership := watchWorkspace(t, peer)
 		var team, assigned, shared, mine records.Row
 		admin.call("POST", "/api/web/records/Group", adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
 			"name": "Proposal editors", "users": []map[string]string{{"id": peerSession.SubjectID}},
 		}}), 201, &team)
+		membership("resync", "profile") // The inverse link also advances the User version.
 		links := []map[string]string{{"id": team.ID}}
 		admin.call("POST", collection, adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
 			"name": "Assigned", "assigneeId": peerSession.SubjectID,

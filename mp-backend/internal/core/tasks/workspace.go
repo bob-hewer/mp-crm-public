@@ -107,10 +107,11 @@ func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 }
 
 type Edit struct {
-	BookingBacklog bool           `json:"bookingBacklog,omitempty"`
-	ID             string         `json:"id"`
-	Version        int64          `json:"version"`
-	Values         map[string]any `json:"values"`
+	Rebook         *records.Rebooking `json:"rebook,omitempty"`
+	BookingBacklog bool               `json:"bookingBacklog,omitempty"`
+	ID             string             `json:"id"`
+	Version        int64              `json:"version"`
+	Values         map[string]any     `json:"values"`
 }
 
 func ValidEdits(edits []Edit) bool {

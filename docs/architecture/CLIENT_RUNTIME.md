@@ -30,6 +30,12 @@ The avatar menu and the settings sidebar open the same [profile page](../../mp-f
 
 Sign-out sends the session CSRF token to `POST /api/web/iam/logout`. After a 204 the client clears the current session state and reads the entry state again. A 401 or 403 also triggers a session check, with no automatic resubmission. Other failures leave an explicit retry available.
 
+#### Workspace synchronization
+
+The [workspace listener](../../mp-frontend/src/workspace/workspace-updates.ts) opens one [personal subscription](LIVE_UPDATES.md#workspace-updates) per authenticated tab when the workspace includes `aclRevision`. A table and a docked card with this subscription use three connections. The listener survives navigation. On `ready` and `resync` it cancels earlier reads and refreshes active CRM queries, profile, theme and workspace. A settings hint refreshes only the affected queries. The workspace controls administrative access even when a theme reply arrives later. A membership change replaces table selections even if the catalog revision stays the same.
+
+A visible tab rechecks access after sleep, network recovery and page restoration. A broken stream reconnects with backoff up to 30 seconds. While reconnecting, the tab also rechecks by HTTP every 30 seconds. A revoked session goes through the entry check. Frames from retired sockets are ignored. Directory dialogs remain mounted across table replacements. Clean object and role forms adopt fresh revisions. Pending input retains its own baseline and a role publication during editing requires a conflict decision. See [preference autosave](PREFERENCES.md#preference-autosave) for per-setting comparisons.
+
 #### Leaving autosaved settings
 
 The [entry point](../../mp-frontend/src/main.tsx) creates a React Router data router. Each authenticated workspace mounts one [AutosaveNavigation](../../mp-frontend/src/workspace/AutosaveNavigation.tsx) with a single `useBlocker` for links, programmatic navigation including global search, and Back or Forward. A session change unmounts the blocker and drops its pending destination. Session checks and access revocation remain independent of saving.
@@ -433,6 +439,8 @@ The bell in the section rail polls a separate 20-item summary every 15 seconds, 
 When a notification carries a comment ID, its link includes `?comment=<UUID>`. The card reveals the [discussion](RECORD_CARDS.md#panel-and-navigation) in its bottom dock or dedicated column without switching away from the selected tab. The [discussion](../../mp-frontend/src/workspace/Discussion.tsx) reads earlier pages until it can focus the requested article, reaches the end of the accessible discussion or encounters an error. A reply can navigate to its parent the same way. An unavailable target does not produce a new comment or mark the inbox item read.
 
 The composer follows the [Go discussion contract](GO_COLLABORATION.md#discussion-access-and-attachments). Enter sends, Shift+Enter inserts a newline. Mentions use a [User picker](../../mp-frontend/src/workspace/People.tsx) and travel separately from the formatted message. A file-only reply is allowed. Stage attachments against the saved record and `$comment`, then submit the ordered receipts. Retain the comment ID and confirmed uploads for an unchanged retry in the same composer. A changed payload gets a new ID. After a conflict refresh the discussion before submitting again. The composer lives in the mounted widget and does not persist an unsent draft across navigation.
+
+For [editing and deletion](GO_COLLABORATION.md#editing-and-deleting) use the capabilities on the page and each comment. Keep the edit dialog independent of the new comment draft. A live edit refreshes the displayed formatting without replacing local input. A deleted parent keeps its navigation target. If the user was composing a reply, preserve the draft and require cancellation of the unavailable reply target before sending.
 
 The [activity widgets](../../mp-frontend/src/workspace/Activity.tsx) fetch the authorized file tree and [history](GO_HISTORY.md#browser-history) independently. Opening a comment folder keeps the root record identity. History filters for field, action and author apply together and stay active on older pages. Resolve author and mention labels only for identities supplied by the server, with an authorized User read when visible.
 

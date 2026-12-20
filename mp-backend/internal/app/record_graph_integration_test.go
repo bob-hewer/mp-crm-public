@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket/wsjson"
+
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/drafts"
 	core "mpcrm/internal/core/metadata"
@@ -632,6 +634,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		web.call("POST", webPath, reply, 201, &posted)
 		var page records.CollaborationPage[records.Comment]
 		public.call("GET", apiPath+"?limit=1", nil, 200, &page)
+		if !posted.CanEdit || !posted.CanDelete || posted.Version != 1 {
+			t.Fatal("browser author cannot manage own reply", posted)
+		}
+		// The API user may reply but cannot manage another author's comment.
+		posted.CanEdit, posted.CanDelete = false, false
 		if posted.ID != reply.ID || posted.ReplyTo != created.ID || posted.AuthorID == "" || posted.AuthorID == key.UserID ||
 			page.NextCursor == "" || !reflect.DeepEqual(page.Items, []records.Comment{posted}) {
 			t.Fatal("API did not see the browser reply", posted, page)
@@ -640,6 +647,47 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		public.call("GET", apiPath+"?before="+url.QueryEscape(page.NextCursor), nil, 200, &older)
 		if older.NextCursor != "" || !reflect.DeepEqual(older.Items, thread.Items) {
 			t.Fatal("unexpected second page", older)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		conn := dialRecordSocket(ctx, t, web)
+		defer conn.CloseNow()
+		if err := wsjson.Write(ctx, conn, objectMap{"csrfToken": web.csrf, "object": "Task", "id": task.ID, "query": objectMap{"fields": []string{"name"}}}); err != nil {
+			t.Fatal(err)
+		}
+		expectDiscussion := func(kind string) {
+			t.Helper()
+			var event socketEvent
+			if err := wsjson.Read(ctx, conn, &event); err != nil || event.Type != kind || !event.Comments || kind == "update" && event.Page != nil {
+				t.Fatal("expected discussion refresh", event, err)
+			}
+		}
+		expectDiscussion("ready")
+		change := objectMap{"version": 1, "text": "Corrected"}
+		public.call("PATCH", apiPath+"/"+posted.ID, change, 403, nil)
+		public.call("DELETE", apiPath+"/"+posted.ID+"?version=1", nil, 403, nil)
+		public.call("PATCH", apiPath+"/"+created.ID, objectMap{"version": 1, "text": "X", "replyTo": posted.ID}, 400, nil)
+		public.call("PATCH", apiPath+"/"+created.ID, change, 204, nil)
+		expectDiscussion("update")
+		web.call("PATCH", webPath+"/"+created.ID, change, 409, nil)
+		web.call("GET", webPath, nil, 200, &thread)
+		if len(thread.Items) != 2 || thread.Items[1].Text != "Corrected" || thread.Items[1].Version != 2 {
+			t.Fatal("browser missed API edit", thread)
+		}
+		web.call("PATCH", webPath+"/"+created.ID, objectMap{"version": 2, "text": "Moderated"}, 204, nil)
+		expectDiscussion("update")
+		public.call("DELETE", apiPath+"/"+created.ID, nil, 400, nil)
+		public.call("DELETE", apiPath+"/"+created.ID+"?version=3", nil, 204, nil)
+		expectDiscussion("update")
+		web.call("GET", webPath, nil, 200, &thread)
+		if len(thread.Items) != 2 || !thread.Items[1].Deleted || thread.Items[1].Text != "" || thread.Items[0].ReplyTo != created.ID {
+			t.Fatal("browser lost reply or exposed deleted content", thread)
+		}
+		web.call("DELETE", webPath+"/"+posted.ID+"?version=1", nil, 204, nil)
+		expectDiscussion("update")
+		public.call("GET", apiPath, nil, 200, &page)
+		if len(page.Items) != 0 {
+			t.Fatal("API still sees a deleted branch", page)
 		}
 		// Comments leave the task version untouched. Retiring this fixture
 		// also keeps the later workspace query isolated.

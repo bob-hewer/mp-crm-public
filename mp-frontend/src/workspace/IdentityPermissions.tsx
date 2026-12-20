@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -59,7 +59,7 @@ export function RolePermissions(props: Props) {
       return current
     },
   })
-  if (!result.data) return <SettingsDialog dark={dark} fullScreen title={title} onClose={close}>
+  if (!result.data || result.error instanceof RecordRequestError && [403, 404].includes(result.error.status)) return <SettingsDialog dark={dark} fullScreen title={title} onClose={close}>
     {result.isError ? <Failure dark={dark} error={result.error} reload={reload} /> : <ShellLoading>{t('loading')}</ShellLoading>}
   </SettingsDialog>
   return <RoleEditor {...props} key={generation} title={title} initial={result.data} path={path} reload={reload} />
@@ -75,7 +75,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   const subject = useSubject()
   const [section, select] = useState('settings')
   // A background refresh must never attach a new revision to an older draft.
-  const [snapshot] = useState(initial)
+  const [snapshot, setSnapshot] = useState(initial)
   // Delegated readers only need their authorized projection. Fields for the
   // administrator's rule editor must belong to the same catalog revision.
   const objects = useQuery({
@@ -108,8 +108,15 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
       void client.invalidateQueries({ queryKey: ['crm'] })
     },
   })
+  const changed = snapshot.revision !== initial.revision && !save.isPending
+  useLayoutEffect(() => {
+    if (!changed || dirty) return
+    setSnapshot(initial)
+    set(initial.definition)
+    setDrafts({})
+  }, [changed, dirty, initial])
   const locked = readOnly || save.isPending
-  const conflict = save.error instanceof RecordRequestError && save.error.status === 409
+  const conflict = changed || save.error instanceof RecordRequestError && save.error.status === 409
   // Browser history goes through the workspace's dirty-form confirmation.
   // The editor's own arrow and Escape use the standard dialog confirmation.
   useSettingsDraft(dirty, save.isPending)
@@ -127,7 +134,8 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
           <Toggle dark={dark} label={i18n._('identity.' + name)} disabled={locked}
             checked={definition.admin[name].read}
             change={read => set({ ...definition, admin: { ...definition.admin, [name]: { ...definition.admin[name], read } } })} />}
-        {name === section && (objects.isError ?
+        {name === section && (objects.isError &&
+          !(objects.data && objects.error instanceof RecordRequestError && objects.error.status === 409) ?
           <Failure dark={dark} error={objects.error} reload={() => dirty ? prompt(true) : reload()} /> :
           objects.isLoading ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RoleObjects dark={dark} section={name} snapshot={snapshot} drafts={drafts} objects={objects.data}
@@ -136,7 +144,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
             change={locked ? undefined : change} />)}
       </Tabs.Panel>)}
     </Tabs.Root>
-    {save.isError && <Failure dark={dark} error={save.error} reload={() => prompt(true)} />}
+    {(save.isError || changed) && <Failure dark={dark} error={changed ? new RecordRequestError(409) : save.error} reload={() => prompt(true)} />}
     {discard && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
       cancelLabel={t('cancel')} onClose={() => prompt(false)}
       confirm={{ label: b('discard'), onClick: reload }} />}

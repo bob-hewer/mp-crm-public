@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Page, WebSocketRoute } from '@playwright/test'
 import { expect, test } from './iam'
 
 test.use({ locale: 'en-US' })
@@ -316,8 +316,9 @@ const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
 const groupId = '14aa0023-3b4d-46c0-90bb-005a25065ec3'
 const roleId = '78db8740-e59d-477d-870c-03a574281976'
 
-async function directories(page: Page) {
-  const revision = '4'.repeat(64)
+async function directories(page: Page, live = false) {
+  let revision = '4'.repeat(64)
+  const sockets = new Set<WebSocketRoute>()
   const actions = ['read']
   const rows = {
     User: [
@@ -331,7 +332,7 @@ async function directories(page: Page) {
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {
       'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
-    } }, canManage: true,
+    } }, canManage: true, aclRevision: live ? Number(revision[0]) : undefined,
     personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -364,6 +365,8 @@ async function directories(page: Page) {
     let selection = 0
     let object: keyof typeof rows
     let id: string | undefined
+    sockets.add(ws)
+    ws.onClose(() => sockets.delete(ws))
     ws.onMessage(message => {
       const request = JSON.parse(String(message))
       if (request.field) return
@@ -375,6 +378,46 @@ async function directories(page: Page) {
       ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
         page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
     })
+  })
+  return (next: string) => {
+    revision = next
+    sockets.forEach(ws => ws.send(JSON.stringify({ type: 'resync', cursor: 1 })))
+  }
+}
+
+for (const source of ['table', 'card']) {
+  test('a role draft opened from the ' + source + ' survives catalog replacement', async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    const publish = await directories(page, true)
+    let revision = '4'.repeat(64)
+    const definition = {
+      objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
+        'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
+      admin: { crm: { read: true }, tasks: { read: false } }, files: {},
+    }
+    await page.route('**/api/web/admin/acl/roles/report_editor', route => route.fulfill({ json: {
+      revision, definition, roleId, policies: {},
+    } }))
+    await page.goto('/crm/Role')
+    const link = page.getByRole('link', { name: 'Report editor', exact: true })
+    if (source === 'table') {
+      await link.hover()
+      await page.getByRole('button', { name: 'Record actions · Report editor' }).click()
+      await page.getByRole('menuitem', { name: 'Role permissions' }).click()
+    } else {
+      await link.click()
+      await page.getByRole('button', { name: 'Role permissions' }).click()
+    }
+    const editor = page.getByRole('dialog', { name: 'Role permissions · Report editor' })
+    await editor.getByRole('tab', { name: 'CRM' }).click()
+    const toggle = editor.getByRole('switch', { name: 'CRM access' })
+    await toggle.click()
+    revision = '5'.repeat(64)
+    definition.admin.tasks.read = true
+    publish(revision)
+    await expect(editor.getByRole('alert')).toContainText('The data has changed')
+    await expect(toggle).not.toBeChecked()
+    await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 }
 

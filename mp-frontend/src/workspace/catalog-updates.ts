@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { refreshQueries } from './workspace-updates'
 
 export function catalogWrite(kind: 'tags' | 'options') {
   return ['crm', 'catalog-write', kind] as const
@@ -22,11 +23,7 @@ export function useCatalogUpdates(subject: string) {
       // Tags have their own version but also appear in object schemas.
       // Layouts and revision-bound builder queries follow the new schema.
       const entries = data === 'tags' ? ['tags', 'schema'] : ['builder', 'catalog', 'schema']
-      for (const entry of entries) {
-        const query = { queryKey: ['crm', entry, subject] }
-        // Even a first read with no cached data can predate the notification.
-        void client.cancelQueries(query).then(() => client.invalidateQueries(query))
-      }
+      void refreshQueries(client, ...entries.map(entry => ['crm', entry, subject]))
     }
     return () => { unsubscribe(); channel.close() }
   }, [client, subject])

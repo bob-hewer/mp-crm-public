@@ -1,4 +1,4 @@
-import { replaceEqualDeep, useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import { replaceEqualDeep, useQuery, useQueryClient, useMutation, type QueryClient } from '@tanstack/react-query'
 import { isSupportedCountry } from 'libphonenumber-js'
 import { createContext } from 'react'
 import { z } from 'zod'
@@ -32,6 +32,7 @@ const personalDocument = document.transform<z.infer<typeof document>>(data => {
 })
 export const workspaceSnapshot = z.object({
   workspace: document.extend({ formatVersion: z.literal(1) }), personal: personalDocument, canManage: z.boolean(),
+  aclRevision: z.int().positive().optional(),
   adminActions: z.object({
     jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
     audit: actions, automations: actions, triggers: actions, webhooks: actions,
@@ -96,10 +97,24 @@ export function resolvePreferences(data?: WorkspaceSnapshot) {
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
+// A PUT and a background GET can finish in either order. Both responses
+// are complete snapshots. A format change can restart the personal revision.
+function newest(data: WorkspaceSnapshot, current?: WorkspaceSnapshot) {
+  if (!current) return data
+  if ((data.aclRevision ?? 0) < (current.aclRevision ?? 0) ||
+    data.workspace.revision < current.workspace.revision ||
+    data.workspace.formatVersion === current.workspace.formatVersion && data.personal.revision < current.personal.revision) return current
+  return data
+}
+
 export function workspaceQuery(subject?: string) {
+  const queryKey = ['web', 'workspace', subject]
   return {
-    ...quiet, queryKey: ['web', 'workspace', subject], staleTime: Infinity, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
+    ...quiet, queryKey, staleTime: Infinity, refetchOnWindowFocus: false,
+    queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+      const data = workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal))
+      return newest(data, client.getQueryData<WorkspaceSnapshot>(queryKey))
+    },
   }
 }
 
@@ -149,7 +164,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       const result = await request(shared ? 'admin/workspace' : 'workspace/preferences', { method: 'PUT', body, csrfToken })
       return workspaceSnapshot.parse(result)
     },
-    onSuccess: data => { client.setQueryData(queryKey, data) },
+    onSuccess: data => { client.setQueryData<WorkspaceSnapshot>(queryKey, current => newest(data, current)) },
   })
   return { read, save, values: resolvePreferences(read.data),
     conflict: save.error instanceof RecordRequestError && save.error.status === 409 }

@@ -80,6 +80,9 @@ func (rt *Router) browserPreferences(w http.ResponseWriter, r *http.Request, p i
 		body := map[string]any{
 			name: snapshot.Defaults, "personal": snapshot.Personal, "canManage": snapshot.CanManage,
 		}
+		if section == preferences.Workspace && snapshot.ACLRevision > 0 {
+			body["aclRevision"] = snapshot.ACLRevision
+		}
 		if section == preferences.Workspace && !snapshot.CanManage && snapshot.AdminActions != nil {
 			body["adminActions"] = snapshot.AdminActions
 		}

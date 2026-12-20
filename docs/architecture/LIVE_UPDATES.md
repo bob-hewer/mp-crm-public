@@ -118,7 +118,7 @@ Without `query`, the subscription follows the journal. For example, a reconnect 
 {"csrfToken":"<session token>","object":"Order","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","after":183}
 ```
 
-Omit `id` for all readable changes on an object. Omit both `object` and `id` for the personal inbox and favorites only. Omit `after` on first connection. On reconnect use the last consumed `cursor` for the same installation, account and selection. A personal-only connection takes no cursor. Discard frames from an older socket when changing view. The first message from the server establishes a refresh point.
+Omit `id` for all readable changes on an object. Omit both `object` and `id` for the personal inbox, favorites and [workspace updates](#workspace-updates). Omit `after` on first connection. On reconnect use the last consumed `cursor` for the same installation, account and selection. A personal-only connection takes no cursor. Discard frames from an older socket when changing view. The first message from the server establishes a refresh point.
 
 ```json
 {
@@ -140,6 +140,12 @@ Omit `id` for all readable changes on an object. Omit both `object` and `id` for
 | `unavailable` or disconnect | Retry with backoff and refresh on reconnect. Stop retrying when the user logs out. |
 
 The cursor advances past changes outside the subscription. Gaps between event numbers are normal. Only record identity, action and version travel in `changes`. Refresh affected lists including counts and aggregates through their normal queries. A previously unseen record can enter a filter. A known record may leave it. For a card, use the detail GET and recheck any dependent draft projections. Refresh the [discussion](GO_COLLABORATION.md) when `comments` is true and the inbox and favorites when `personal` is true. These hints can be coalesced. Read [history](GO_HISTORY.md) for individual changes.
+
+### Workspace updates
+
+A personal subscription sends only `{"csrfToken":"<session token>"}`. The server compares shared settings and this account's own revisions in the same read as its collaboration cursors. An `update` can include `"settings":["workspace","views"]`. Other possible entries are `theme`, `layout`, `tags` and `profile`. Each entry names a collection to reread through its authorized HTTP endpoint. The hint contains no changed values, object keys or owner IDs. A catalog publication or membership revision change produces `resync`, including on a personal connection with no open record. That connection can continue receiving updates.
+
+A committed change wakes the listener. Theme, workspace, tags and profile already have durable revisions. Saves, deletes and imports of shared layouts, saved views and view preferences advance version-only sections `live.layout` and `live.views` in the preference store in the same transaction. A private view advances its owner's counter, including when another user shares a copy with that owner. These sections are internal and unavailable through the preferences API. A missed wake-up is covered by the regular revision check. After reconnecting, refresh even if `ready` has no settings hints.
 
 ### Editing and concurrent saves
 

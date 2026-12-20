@@ -84,7 +84,8 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     )
     return actions.length ? menu(text('listActions') + ' · ' + entry.label, actions) : undefined
   }
-  function groups({ filters, lists: entries, order }: ReturnType<typeof useTaskLists>): ShellMenuGroup[] {
+  function groups({ filters, lists: entries, order }: ReturnType<typeof useTaskLists>,
+    target: (id: string, select: () => void) => React.Ref<HTMLButtonElement>): ShellMenuGroup[] {
     const result: ShellMenuGroup[] = [{
       id: 'task-filters', label: text('Task'),
       items: filters.map(({ id, label }) => ({ id, label, icon: filterIcons.get(id) ?? IconList,
@@ -107,11 +108,14 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
           setUnavailable(typeof changes === 'string')
           if (typeof changes !== 'string' && changes.length) move.mutate(changes)
         }),
-        items: entries.filter(item => item.group === group).map(entry => ({
-          id: entry.id, label: entry.label, icon: catalogGlyph(entry.icon) ?? IconList, color: colorAccent(entry.color),
-          draggable: !move.isPending && ranking?.canMove(entry.id),
-          select: () => go('/tasks/' + entry.id), actions: options(entry),
-        })),
+        items: entries.filter(item => item.group === group).map(entry => {
+          const select = () => go('/tasks/' + entry.id)
+          return {
+            id: entry.id, label: entry.label, icon: catalogGlyph(entry.icon) ?? IconList, color: colorAccent(entry.color),
+            ref: group === 'crm' ? undefined : target(entry.id, select),
+            draggable: !move.isPending && ranking?.canMove(entry.id), select, actions: options(entry),
+          }
+        }),
       })
     }
     return result

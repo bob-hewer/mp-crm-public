@@ -41,6 +41,11 @@ func (t *recordTx) restorePresentation(plan transfer.Presentation) error {
 			return records.ErrConflict
 		}
 	}
+	if len(plan.Layouts) > 0 {
+		if err := t.advancePresentation("live.layout", ""); err != nil {
+			return err
+		}
+	}
 	for _, prefs := range plan.Preferences {
 		if err := t.mergePresentation(prefs); err != nil {
 			return err
@@ -167,6 +172,7 @@ func (t *recordTx) mergePresentation(prefs transfer.ImportedPreferences) error {
 
 func (t *recordTx) restoreViews(plan transfer.Presentation) error {
 	byID := map[string]transfer.ImportedView{}
+	owners := map[string]bool{}
 	for _, item := range plan.Views {
 		if err := t.editLayout(item.Object); err != nil {
 			return err
@@ -192,6 +198,7 @@ func (t *recordTx) restoreViews(plan transfer.Presentation) error {
 		if tag.RowsAffected() != 1 {
 			return records.ErrConflict
 		}
+		owners[item.Owner] = true
 		byID[item.ID] = item
 	}
 	stars := map[[2]string][]string{}
@@ -201,6 +208,7 @@ func (t *recordTx) restoreViews(plan transfer.Presentation) error {
 			return transfer.SectionError("legacy_preference")
 		}
 		key := [2]string{view.Object, link.User}
+		owners[link.User] = true
 		stars[key] = append(stars[key], link.View)
 	}
 	for key, ids := range stars {
@@ -208,6 +216,11 @@ func (t *recordTx) restoreViews(plan transfer.Presentation) error {
 			return transfer.SectionError("legacy_preference")
 		}
 		if _, err := t.Exec(t.ctx, `INSERT INTO `+viewPreferences+`(object_key,user_id,version,favorites) VALUES ($1,$2,1,$3::text[]::uuid[])`, key[0], key[1], ids); err != nil {
+			return err
+		}
+	}
+	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+		if err := t.advancePresentation("live.views", owner); err != nil {
 			return err
 		}
 	}

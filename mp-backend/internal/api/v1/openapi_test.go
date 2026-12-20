@@ -115,6 +115,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1":                               {"get": {"200", "Version", ""}},
 		collection:                              {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
 
+		collection + "/{id}/comments/{commentId}":                        {"patch": {"204", "", "CommentEdit"}, "delete": {"204", "", ""}},
 		collection + "/{id}":                                             {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}":                           {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
@@ -237,7 +238,7 @@ func TestOpenAPIRecordComments(t *testing.T) {
 	if objectAt(t, page, "items", "items")["$ref"] != "#/components/schemas/Comment" || objectAt(t, page, "nextCursor")["type"] != "string" {
 		t.Fatal("unexpected comment page", page)
 	}
-	for name, required := range map[string][]any{"CommentInput": {"id", "text"}, "Comment": {"id", "text", "createdAt"}} {
+	for name, required := range map[string][]any{"CommentInput": {"id", "text"}, "Comment": {"id", "text", "createdAt", "version"}} {
 		schema := objectAt(t, schemas, name)
 		props := objectAt(t, schema, "properties")
 		if schema["additionalProperties"] != false || !reflect.DeepEqual(schema["required"], required) ||

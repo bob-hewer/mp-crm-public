@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { Checkbox } from '@base-ui/react/checkbox'
 import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, IconPlus, IconSearch, type Icon } from '@tabler/icons-react'
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref, type KeyboardEvent } from 'react'
 import { Resizable } from 'react-resizable'
 import { IconPickerButton } from '../ColorIconField'
 import { Hint } from '../Hint'
@@ -23,6 +23,7 @@ export type ShellMenuItem = {
   icon: Icon
   iconAction?: { label: string; value: string; select: (next?: string) => void }
   color?: string
+  ref?: Ref<HTMLButtonElement>
   select: () => void
   checked?: boolean
   expanded?: boolean
@@ -206,7 +207,7 @@ export function ShellSidebar({
                   <div className="w-full border-t border-current/20" />
                 </div> : (
                   <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
-                    <Button aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
+                    <Button ref={row.ref} aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
                       disabled={disabled}
                       aria-keyshortcuts={movable || group.place && !compact ? 'Shift+ArrowUp Shift+ArrowDown' : undefined}
                       onKeyDown={event => {

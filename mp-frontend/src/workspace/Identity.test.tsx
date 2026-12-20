@@ -56,7 +56,7 @@ function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: R
     <IdentityActions dark={false} csrfToken="csrf" disabled={false} {...rights}
       schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? selectedRole : object === 'Group' ? group : user} />
   </QueryClientProvider></I18nProvider>)
-  return calls
+  return Object.assign(calls, { client })
 }
 
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
@@ -118,6 +118,24 @@ it('holds settings and both module switches until one revision-bound save', asyn
     admin: { ...definition.admin, crm: { read: false }, tasks: { read: false }, sharedFilters: { update: true } },
     settings: { ...definition.settings, access: { read: true, update: false, denyRead: ['roles'] },
       integrations: { read: true, update: true, denyUpdate: ['apiKeys'] } } } })
+})
+
+it('refreshes a clean role and keeps an edited version separate after another publication', async () => {
+  let current = { revision, definition }
+  const { client } = mount('Role', () => Response.json({ ...current, roleId: id, policies: {} }))
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'CRM' }))
+  const toggle = await screen.findByRole('switch', { name: 'CRM access' })
+  expect(toggle).toBeChecked()
+  current = { revision: '5'.repeat(64), definition: { ...definition, admin: { ...definition.admin, crm: { read: false } } } }
+  await client.invalidateQueries()
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  await userEvent.click(toggle)
+  current = { ...current, revision: '6'.repeat(64) }
+  await client.invalidateQueries()
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(toggle).toBeChecked()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
 })
 
 const reader = { admin: false, canReadRoles: true }
