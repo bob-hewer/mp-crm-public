@@ -19,7 +19,7 @@ import { QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
-  editableTaskField, planTaskChange, privateAssignees, TaskBranchLimit, taskDraft, taskName,
+  editableTaskField, planTaskChange, listAssignees, TaskBranchLimit, taskDraft, taskName,
   taskPlan, taskSections, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
@@ -189,8 +189,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const assignee = assigning && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
   const list = useTaskReference('TaskList', assigning ? listId : undefined, [
     ...(full && edit.initial?.listId === listId ? ['name'] : []),
-    ...(assignee ? ['private', 'owner', 'createdBy', 'members'] : []),
+    ...(assignee ? ['private', 'sharingEnabled', 'owner', 'createdBy', 'members'] : []),
   ], csrfToken)
+  const eligible = listAssignees(list.data, useSubject())
   const type = useTaskReference('TaskType', canChooseBoard ? typeId : undefined, ['board'], csrfToken)
   const byType = type.data?.values.boardId
   const boardId = typeof byType === 'string' ? byType : undefined
@@ -379,7 +380,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         render={(name, compact) => name === 'stage' ? columnChoice : visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
           cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
           field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
-          candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
+          candidateIds={name === 'assignee' ? eligible : undefined}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
         {!!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>
@@ -399,7 +400,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
               {name === 'stage' ? columnChoice : <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
                 cardTags={name === schema.tagField} hideLabel={name === schema.tagField} publishing={setCreatingTag}
                 field={localize(name, schema.fields[name])} row={visible} revision={draft?.revision} taskPlacement={taskPlacement}
-                candidateIds={name === 'assignee' ? privateAssignees(list.data) : undefined}
+                candidateIds={name === 'assignee' ? eligible : undefined}
                 onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))}
                 onChange={change} />}
             </div>)}

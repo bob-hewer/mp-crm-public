@@ -229,7 +229,7 @@ type recordPageRow struct {
 // A selection has one object, principal and ordered field list. The SQL
 // mask includes every predicate needed by its field and attribute grants.
 // Keep these decisions local even when a transaction reads another page.
-type pageReadAccess [metadata.AnyScope + 1]rowReadAccess
+type pageReadAccess [(metadata.AnyScope | metadata.ScopeListGuest) + 1]rowReadAccess
 
 type rowReadAccess struct {
 	decision *metadata.RecordAccess
@@ -274,7 +274,7 @@ func (r *rowReadAccess) field(index int, field string) bool {
 	if r.fields != nil {
 		return r.fields[index]
 	}
-	return r.decision.Admin || r.decision.Permits("read", r.scopes, field)
+	return r.decision.Permits("read", r.scopes, field)
 }
 
 func (r *rowReadAccess) value(field, attribute string) bool {
@@ -282,7 +282,7 @@ func (r *rowReadAccess) value(field, attribute string) bool {
 		owner, ok := r.attrs[attribute]
 		return ok && owner == field
 	}
-	return r.decision.Admin || r.decision.PermitsValue("read", r.scopes, field, attribute)
+	return r.decision.PermitsValue("read", r.scopes, field, attribute)
 }
 
 // GetMany returns the authorized detail projections in input order. Missing or

@@ -502,6 +502,34 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
 		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("TaskList"), list.ID, list.Version), nil, 204, nil)
 	})
+	t.Run("shared list access without editor", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var list, task records.Row
+		web.call("POST", web.recordsPath("TaskList"), objectMap{"values": objectMap{"name": "Team", "private": false}}, 201, &list)
+		web.call("POST", web.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID}}, 201, &task)
+		path := web.recordsPath("TaskList") + "/" + list.ID
+		members := []objectMap{{"id": key.UserID}}
+		web.call("PATCH", path, objectMap{"version": list.Version + 1, "values": objectMap{"members": members}}, 409, nil)
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members, "name": "Other"}}, 404, nil)
+		var saved records.Row
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members}}, 200, &saved)
+		if saved.ID != list.ID || saved.Version != list.Version+1 || saved.Values == nil || len(saved.Values) != 0 {
+			t.Fatal("unexpected projection after revocation", saved)
+		}
+		web.call("GET", path, nil, 404, nil)
+		web.call("GET", web.recordsPath("Task")+"/"+task.ID, nil, 404, nil)
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": []any{}}}, 404, nil)
+		public.call("GET", public.recordsPath("Task")+"/"+task.ID, nil, 200, nil)
+		restricted := public.get("TaskList", list.ID)
+		if restricted.Values["name"] != "Team" || restricted.Values["createdById"] != list.Values["createdById"] || restricted.Values["private"] != false {
+			t.Fatal("selection changed the owner or category", restricted.Values)
+		}
+		public.call("PATCH", public.recordsPath("TaskList")+"/"+list.ID, objectMap{"version": restricted.Version, "values": objectMap{"members": []any{}}}, 200, &saved)
+		web.call("GET", path, nil, 200, nil)
+		web.call("DELETE", fmt.Sprintf("%s/%s?version=%d", web.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
+		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, saved.Version), nil, 204, nil)
+	})
 	t.Run("private task comments", func(t *testing.T) {
 		web, public := web, public
 		web.T, public.T = t, t
