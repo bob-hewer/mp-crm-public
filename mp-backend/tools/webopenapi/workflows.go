@@ -18,6 +18,7 @@ func workflowEndpoints() []endpoint {
 		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
 		{"DELETE", "/admin/workflows/{key}", "Remove an unreferenced workflow as an administrator and preserve its run history", "204", "DeleteWorkflow"},
 		{"POST", "/admin/workflows/{key}/publish", "Publish the draft, resume the last publication or deactivate future launches", "200", "PublishWorkflow"},
+		{"GET", "/admin/workflow-assignments", "List pending human steps and visible assignee names as an administrator", "200", ""},
 		{"GET", "/workflow-inbox", "List the current account's pending workflow requests", "200", ""},
 		{"POST", "/workflow-runs/{id}/answer", "Answer the currently assigned approval or form", "204", "WorkflowAnswer"},
 	}
@@ -51,11 +52,15 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 		if r.method != "DELETE" {
 			success["content"] = jsonContent(ref("WorkflowDraft"))
 		}
-	case "/workflow-inbox":
-		params = append(params, obj{"in": "query", "name": "id", "schema": ref("RecordId"), "description": "Return only the current assignment on this run. Incompatible with cursor."},
-			obj{"in": "query", "name": "cursor", "schema": obj{"type": "string"}, "description": "Use nextCursor from the previous page."},
+	case "/workflow-inbox", "/admin/workflow-assignments":
+		page := "WorkflowMonitor"
+		if r.path == "/workflow-inbox" {
+			page = "WorkflowInbox"
+			params = append(params, obj{"in": "query", "name": "id", "schema": ref("RecordId"), "description": "Return only the current assignment on this run. Incompatible with cursor."})
+		}
+		params = append(params, obj{"in": "query", "name": "cursor", "schema": obj{"type": "string"}, "description": "Use nextCursor from the previous page."},
 			obj{"in": "query", "name": "limit", "schema": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.MaxRequestRecords}})
-		success["content"] = jsonContent(ref("WorkflowInbox"))
+		success["content"] = jsonContent(ref(page))
 	case "/workflow-runs/{id}/answer":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowRunID"}}
 	default:
@@ -235,6 +240,10 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 			object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
+		"WorkflowMonitor": page(object(obj{
+			"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "node": key,
+			"processLabel": text, "nodeLabel": text, "nodeKind": text, "assigneeLabel": text,
+		}, "id", "process", "version", "node", "processLabel", "nodeKind"), text),
 		"WorkflowInbox":  page(ref("WorkflowRun"), text),
 		"WorkflowAnswer": answer,
 	}

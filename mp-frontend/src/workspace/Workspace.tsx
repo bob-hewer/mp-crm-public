@@ -271,6 +271,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       },
       setting: id => isSetting(target.object) && canVisit(id) &&
         (id !== 'workflows' || !target.section || allowed('automations', 'read')) &&
+        (id !== 'workflows' || !target.tab || automation.tabs.some(tab => tab.id === target.tab)) &&
         (id !== 'workflow-actions' || !target.edit || allowed('actions', 'read')),
       trash: id => items.some(item => item.object === id && canBrowseTrash(item)),
       tasks: !!tasks, taskSource: id => standalone.some(item => item.object === id && item.tasksEnabled),

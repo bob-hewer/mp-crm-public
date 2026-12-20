@@ -96,6 +96,9 @@ func TestWorkflowGraphDelegation(t *testing.T) {
 	if history, err := r.WorkflowRuns(ctx, editor, "review", "", 10); err != nil || len(history.Items) != 0 {
 		t.Fatal("editor listed another initiator's run", history, err)
 	}
+	if _, err := r.WorkflowMonitor(ctx, editor, "", 10); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("delegated publisher reached assignment monitoring", err)
+	}
 	if _, err := r.WorkflowRun(ctx, editor, foreign.ID); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("editor opened another initiator's run", err)
 	}

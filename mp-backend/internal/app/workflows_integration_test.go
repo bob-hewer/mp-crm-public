@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -28,6 +29,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	public.call("GET", "/api/v1/admin/workflows", nil, 404, nil)
 	public.call("GET", "/api/v1/workflow-runs?process="+key, nil, 404, nil)
 	public.call("GET", "/api/v1/admin/workflows/"+key, nil, 404, nil)
+	public.call("GET", "/api/v1/admin/workflow-assignments", nil, 404, nil)
 	public.call("GET", "/api/v1/workflow-inbox", nil, 404, nil)
 	web.call("POST", "/api/web/webhooks/"+key, object{}, 404, nil)
 	// Verify that editing an incomplete graph preserves an explicitly
@@ -101,8 +103,10 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal("expected an empty assignment page", assignments)
 	}
 	web.call("GET", "/api/web/workflow-inbox?id="+records.NewID(), nil, 200, nil)
+	web.call("GET", "/api/web/admin/workflow-assignments?id="+records.NewID(), nil, 400, nil)
 	for _, query := range []string{"limit=0", "limit=201", "id=unknown", "cursor=invalid", "id=" + records.NewID() + "&cursor=x", "limit=1&limit=2", "assignee=all"} {
 		web.call("GET", "/api/web/workflow-inbox?"+query, nil, 400, nil)
+		web.call("GET", "/api/web/admin/workflow-assignments?"+query, nil, 400, nil)
 	}
 	input := object{"values": object{"amount": 3}}
 	var browserID, integrationID string
@@ -229,4 +233,58 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	}
 	web.call("DELETE", graph, object{"revision": nested.Revision, "published": nested.Published}, 204, nil)
 	web.call("GET", graph, nil, 404, nil)
+}
+
+func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberID string) {
+	t.Helper()
+	const monitor = "/api/web/admin/workflow-assignments"
+	const process = "/api/web/admin/workflows/reviewJob"
+	type object = map[string]any
+	member.call("GET", monitor, nil, 403, nil)
+	definition := object{
+		"label": "Review job", "object": "JobSample", "scope": "object", "placements": []string{"button"},
+		"start": "review", "nodes": object{
+			"review": object{"kind": "approval", "label": "Confirm job", "assignee": object{"literal": memberID},
+				"task": object{"title": "Private task"}, "next": "end", "else": "end"},
+			"end": object{"kind": "end"},
+		},
+	}
+	admin.call("PUT", process, object{"revision": 0, "definition": definition}, 200, nil)
+	admin.call("POST", process+"/publish", object{"revision": 1, "active": true}, 200, nil)
+	start := admin
+	start.idempotencyKey = "review-job"
+	var receipt workflows.Receipt
+	start.call("POST", "/api/web/actions/reviewJob/run", object{}, 202, &receipt)
+	var page struct{ Items []object }
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		admin.call("GET", monitor+"?limit=1", nil, 200, &page)
+		if len(page.Items) != 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(page.Items) != 1 {
+		t.Fatal("missing assignment", page)
+	}
+	item := page.Items[0]
+	if item["id"] != receipt.ID || item["processLabel"] != "Review job" || item["nodeLabel"] != "Confirm job" ||
+		item["assigneeLabel"] != admin.get("User", memberID).Values["name"] || item["assigneeLabel"] == nil {
+		t.Fatal("expected the assigned member and published captions", item)
+	}
+	for key := range item {
+		switch key {
+		case "id", "process", "processLabel", "version", "node", "nodeKind", "nodeLabel", "assigneeLabel":
+		default:
+			t.Fatal("unexpected monitoring field", key)
+		}
+	}
+	reply := "/api/web/workflow-runs/" + receipt.ID + "/answer"
+	answer := object{"node": "review", "values": object{"approved": true, "comment": "Private answer"}}
+	admin.call("POST", reply, answer, 403, nil)
+	member.call("POST", reply, answer, 204, nil)
+	admin.call("GET", monitor, nil, 200, &page)
+	if page.Items == nil || len(page.Items) != 0 {
+		t.Fatal("answered approval still listed", page)
+	}
 }

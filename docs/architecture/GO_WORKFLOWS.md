@@ -48,7 +48,7 @@ Deletion hides the draft and stops new direct starts, including pending date tri
 
 ## Editing and running in the browser
 
-[Automation](../../mp-frontend/src/workspace/Workflows.tsx) is one CRM settings entry. Its [tab list](../../mp-frontend/src/workspace/settings-navigation.ts) starts with Automations, Workflow actions and [Run history](#execution-and-recovery), in that order, skipping unavailable tabs. A browser account with a readable source object can inspect its own runs without configuration grants. A task object qualifies too. With neither readable objects nor configuration grants the menu omits Automation. The legacy assignment link `/crm/workflows?tab=inbox` still opens the [task inbox](GO_TASKS.md#browser-workspace) independently of these settings.
+[Automation](../../mp-frontend/src/workspace/Workflows.tsx) is one CRM settings entry. Its [tab list](../../mp-frontend/src/workspace/settings-navigation.ts) shows Automations, Workflow actions, [Run history](#execution-and-recovery) and [Awaiting responses](#monitoring-assignments), in that order, skipping unavailable tabs. A browser account with a readable source object can inspect its own runs without configuration grants. A task object qualifies too. With neither readable objects nor configuration grants the menu omits Automation. The legacy assignment link `/crm/workflows?tab=inbox` still opens the [task inbox](GO_TASKS.md#browser-workspace) independently of these settings.
 
 The Automations list at `/crm/workflows` shows drafts, inactive processes and active publications together. The draft revision is separate from the published version. A row opens the graph editor. Returning restores the local search for that tab. Searching also fetches subsequent catalog pages, with a retry if a page fails. The old `?tab=actions` value falls back to the first available tab. Use the buttons on record lists and cards to start a process in context.
 
@@ -156,6 +156,14 @@ The [assignment reader](../../mp-backend/internal/postgres/workflow_human.go) pr
 `GET /api/web/workflow-inbox` accepts a `limit` from 1 to 200, defaulting to 200. The result contains `items` ordered by run creation and ID. Pass `nextCursor` as `cursor` to continue, even after an empty page when a task move was filtered out. The cursor keeps its position after an earlier answer or cancellation. To open one card directly, pass `id` with the run UUID and omit `cursor`. A missing, withdrawn or inaccessible assignment yields an empty list. Both modes require a browser session.
 
 Send the node, `waitRevision` and typed values to `POST /api/web/workflow-runs/{id}/answer`, for example `{"node":"review","waitRevision":1,"values":{"approved":true}}`. The revision is the length of this run's append-only history at the wait. Each new question adds an entry, even on the same task move node. The server locks the run and checks the current assignee, status, node and supplied revision. A stale revision returns 409. Older clients can still omit the revision and rely on node and form validation. A successful answer returns 204. The server checks the original executor's current permissions before continuing. Approval never transfers the approver's privileges to that account.
+
+### Monitoring assignments
+
+The **Awaiting responses** tab at `/crm/workflows?tab=pending` requires administrator access. The workspace checks that the tab remains available when reopening a saved destination. The table has no answer or cancellation controls. Local search includes subsequent pages. The visible tab refreshes every five seconds. A failed read hides the previous rows and pauses polling until a successful refresh.
+
+`GET /api/web/admin/workflow-assignments` rechecks the current human administrator grant, including for accounts with delegated publication rights. The [assignment reader](../../mp-backend/internal/postgres/workflow_human.go) shares the inbox ordering, `limit`, `cursor` and current object and row checks. A run must be waiting with an assigned user. This includes approval, form and task move questions in each branch. Timers and parent joins have no assignee. Answers and cancellation update the same persisted runs, so there is no separate list to reconcile.
+
+Each item carries the run ID, process and node keys, pinned version, published captions and node kind. The page resolves `assigneeLabel` in one query using current User row and title permissions. An unavailable name has a localized fallback. The response excludes source records, user IDs, generated task text, form fields and answers. Only the assigned account can [submit an answer](#workflow-assignments).
 
 ## Execution and recovery
 
