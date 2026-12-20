@@ -12,18 +12,37 @@ import (
 
 func (tr Trigger) Scheduled() bool { return tr.Cron != "" || tr.StartAt != "" }
 
-func (tr Trigger) HasEventCriteria() bool {
-	return len(tr.Fields) != 0 || tr.FieldMode != "" || len(tr.Filter) != 0 || tr.RelationKey != "" || tr.TargetKey != ""
+func (tr Trigger) EventConditions() []EventCondition {
+	if len(tr.Conditions) != 0 {
+		return tr.Conditions
+	}
+	if len(tr.Events) != 0 || tr.HasEventCriteria() {
+		return []EventCondition{tr.EventCondition}
+	}
+	return nil
+}
+
+func (tr Trigger) HasEvent(event string) bool {
+	for _, condition := range tr.EventConditions() {
+		if slices.Contains(condition.Events, event) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tr EventCondition) HasEventCriteria() bool {
+	return len(tr.Fields) != 0 || tr.FieldMode != "" || len(tr.Filter) != 0 || len(tr.BeforeFilter) != 0 || tr.RelationKey != "" || tr.TargetKey != ""
 }
 
 func (tr Trigger) Empty() bool {
-	return !tr.Scheduled() && len(tr.Events) == 0 && !tr.HasEventCriteria() && !tr.Pipeline &&
+	return !tr.Scheduled() && len(tr.EventConditions()) == 0 && !tr.Pipeline &&
 		tr.DateField == "" && tr.WebhookKey == "" && tr.Zone == "" && tr.IntervalSeconds == 0 && tr.OffsetSeconds == 0
 }
 
-func (tr Trigger) draftIssue(object string) string {
+func (tr EventCondition) draftIssue(object string) string {
 	for _, event := range tr.Events {
-		if !slices.Contains([]string{"create", "update", "restore", "delete", "purge", "relate", "unrelate", "read"}, event) &&
+		if !slices.Contains([]string{"create", "update", "restore", "delete", "purge", "relate", "unrelate", "assigned", "read"}, event) &&
 			!(object == "Task" && slices.Contains([]string{"task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled"}, event)) {
 			return "events"
 		}
@@ -34,8 +53,25 @@ func (tr Trigger) draftIssue(object string) string {
 	if tr.FieldMode != "" && tr.FieldMode != "any" && tr.FieldMode != "all" {
 		return "fieldMode"
 	}
+	if _, err := expressions.Parse(tr.BeforeFilter, ""); err != nil {
+		return "beforeFilter"
+	}
 	if _, err := expressions.Parse(tr.Filter, ""); err != nil {
 		return "filter"
+	}
+	return ""
+}
+
+const MaxEventConditions = 32
+
+func (tr Trigger) draftIssue(object string) string {
+	if len(tr.Conditions) > MaxEventConditions || len(tr.Conditions) > 0 && (len(tr.Events) != 0 || tr.HasEventCriteria()) {
+		return "conditions"
+	}
+	for _, condition := range tr.EventConditions() {
+		if issue := condition.draftIssue(object); issue != "" {
+			return issue
+		}
 	}
 	if tr.OffsetSeconds < -31536000 || tr.OffsetSeconds > 31536000 {
 		return "offsetSeconds"
@@ -72,9 +108,25 @@ func (tr Trigger) validate(c *metadata.Catalog, object, scope string) string {
 			return "zone"
 		}
 	}
-	if tr.HasEventCriteria() && (len(tr.Events) == 0 || slices.Contains(tr.Events, "purge")) {
+	for _, condition := range tr.EventConditions() {
+		if issue := condition.validate(c, object); issue != "" {
+			return issue
+		}
+	}
+	return ""
+}
+
+func (tr EventCondition) validate(c *metadata.Catalog, object string) string {
+	if len(tr.Events) == 0 || tr.HasEventCriteria() && slices.Contains(tr.Events, "purge") {
 		// Irreversible erasure never leaves an inspectable event snapshot.
 		return "events"
+	}
+	if len(tr.BeforeFilter) > 0 {
+		for _, event := range tr.Events {
+			if slices.Contains([]string{"create", "read", "delete", "restore"}, event) {
+				return "beforeFilter"
+			}
+		}
 	}
 	if len(tr.Events) == 1 && tr.Events[0] == "read" && (len(tr.Fields) != 0 || tr.FieldMode != "") {
 		return "fields"

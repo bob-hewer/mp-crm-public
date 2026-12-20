@@ -73,6 +73,10 @@ func TestWebContract(t *testing.T) {
 			dump(read["security"]) != `[{"session":[]}]` || !strings.Contains(dump(schemas["InstallationVariable"]), "configured") {
 			t.Fatal("missing administrator-only browser schema or secret state")
 		}
+		apply := schemas["InstallationVariable"]["properties"].(obj)["apply"].(obj)["enum"].([]string)
+		if slices.Contains(apply, "deployment") || !slices.Contains(apply, "address") {
+			t.Fatal("expected a trusted origin change without external deployment controls")
+		}
 		save := op("/admin/environment", "put")
 		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
 			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||
@@ -608,6 +612,10 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing card view signal")
 	}
 	delete(editor["properties"].(obj), "observeView")
+	if field, ok := editor["properties"].(obj)["assigneeField"].(obj); !ok || field["type"] != "string" {
+		t.Fatal("missing responsible user field")
+	}
+	delete(editor["properties"].(obj), "assigneeField")
 	if view := op("/records/{object}/{id}/view", "post"); !strings.Contains(dump(view["parameters"]), "Idempotency-Key") || dump(view["security"]) != `[{"csrf":[],"session":[]}]` {
 		t.Fatal(view)
 	}

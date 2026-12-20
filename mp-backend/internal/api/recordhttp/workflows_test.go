@@ -132,6 +132,17 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		probe.key != "testAction" || probe.draft.Revision != 5 || probe.draft.Published != 2 {
 		t.Fatal("resume publication", probe.draft, err)
 	}
+	const events = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"record","trigger":{"conditions":[{"events":["update"],"beforeFilter":{"field":"status","op":"eq","value":"new"},"filter":{"field":"status","op":"eq","value":"paid"}},{"events":["read"]}]},"start":"","nodes":{}}}`
+	if err := call("PUT", draft, events); err != nil {
+		t.Fatal(err)
+	}
+	conditions := probe.draft.Definition.Trigger.Conditions
+	if len(conditions) != 2 || !probe.draft.Definition.Trigger.HasEvent("read") || len(conditions[0].BeforeFilter) == 0 || len(conditions[0].Filter) == 0 {
+		t.Fatal("lost trigger conditions", conditions)
+	}
+	if err := call("PUT", draft, strings.Replace(events, `"beforeFilter":`, `"unknown":`, 1)); err == nil {
+		t.Fatal("accepted unknown condition member")
+	}
 	const loop = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","triggerPosition":{"x":0,"y":1},"start":"each","nodes":{"each":{"kind":"foreach","position":{"x":-5.3,"y":0},"label":"Lines","body":{"start":"pause","nodes":{"pause":{"kind":"wait","seconds":5}}}}}}}`
 	if err := call("PUT", draft, loop); err != nil {
 		t.Fatal(err)

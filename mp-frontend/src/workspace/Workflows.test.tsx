@@ -1028,3 +1028,37 @@ it('lists assigned steps with their pinned version and loads further assignees w
   expect(table.queryByRole('button')).toBeNull()
   expect(fetch.mock.calls).toHaveLength(2)
 })
+
+it('extends an existing event with an independent condition and hides change settings on a button', async () => {
+  const trigger = { events: ['update'], fields: ['name'], filter: { field: 'name', op: 'eq', value: 'Paid' } }
+  const draft = { label: 'Payment', scope: 'record', object: 'Album', trigger, start: '', nodes: {} }
+  let stored: unknown
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, definition: draft, published: 0 })
+    if (path === 'GET admin/workflows') return Response.json({ items: [] })
+    if (path === 'GET records/Album/schema') return Response.json({ object: 'Album', revision: 'r1', maxHops: 1,
+      assigneeField: 'owner', fields: {
+        name: { type: 'short_text', create: true, update: true, multiple: false,
+          attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true, operators: ['eq'] }] },
+        owner: { type: 'relation', create: true, update: true, multiple: false, targets: ['User'], attributes: [] },
+      } })
+    expect(path).toBe('PUT admin/workflows/review')
+    const next = JSON.parse(String(init.body)).definition
+    stored = next.trigger
+    return Response.json({ revision: 2, published: 0, definition: next })
+  }, '/crm/workflows/review')
+  await click('Trigger type', 'combobox')
+  await click('Record conditions', 'option')
+  expect(screen.getByRole('button', { name: 'After change' })).toHaveAttribute('aria-pressed', 'true')
+  await click('Add condition')
+  await userEvent.click(within(screen.getByRole('region', { name: 'Condition 2' })).getByRole('combobox', { name: 'Record event' }))
+  await click('Responsible user assigned', 'option')
+  await click('Save')
+  await screen.findByText('Draft saved')
+  expect(stored).toEqual({ conditions: [trigger, { events: ['assigned'] }] })
+  await click('Trigger type', 'combobox')
+  await click('Action', 'option')
+  expect(screen.queryByText('Tracked fields')).toBeNull()
+  expect(screen.queryByText('Before change')).toBeNull()
+  expect(screen.queryByText('Add condition')).toBeNull()
+})

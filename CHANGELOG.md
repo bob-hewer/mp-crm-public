@@ -6,12 +6,13 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check active settings, defaults and sources. They can set or reset Google and Yandex OAuth credentials in one save without restarting CRM. Stored secrets show only whether they are configured.
+- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured.
 - Open [About](docs/architecture/NAVIGATION.md#entry-and-route-ownership) from the question mark on the left to check the application version, identify local builds and visit the project, changelog and license.
 - Check read access to any [storage connection](docs/architecture/GO_STORAGE.md#connection-catalog) in **Integrations**, see its assignments and retry after replacing credentials without moving files.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
 - Send an [HTTP request](docs/architecture/GO_WEBHOOKS.md#workflow-request-bodies) with a text template, all readable record values, selected fields or the changes that started the workflow. Choose what to send independently of the fields that trigger a run.
+- Add alternative [trigger conditions](docs/architecture/GO_WORKFLOWS.md#triggers-and-human-work) to one automation. Compare previous and new values to catch a status transition. A matching edit starts the process once.
 - Use **Create from template** in an [automation’s row menu](docs/architecture/GO_WORKFLOWS.md#creating-an-automation-from-a-template) to start a separate, inactive draft. The editor points out which integrations need configuring before publication.
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
 - Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.

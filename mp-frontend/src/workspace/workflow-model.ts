@@ -116,12 +116,18 @@ const nested: z.ZodType<Graph, WireGraph> = z.lazy(() => z.strictObject({ start:
 const node: z.ZodType<Step, WireStep> = stepFields.extend({
   body: nested.optional(), branches: nested.array().min(2).max(8).optional(),
 })
-const trigger = z.strictObject({
+export const maxEventConditions = 32
+const eventCondition = z.strictObject({
+  events: z.string().array().optional(), beforeFilter: z.record(z.string(), z.json()).optional(),
   fields: z.string().array().max(200).optional(), fieldMode: z.enum(['any', 'all']).optional(),
   filter: z.record(z.string(), z.json()).optional(), relationKey: z.string().optional(), targetKey: z.string().optional(),
+})
+export type EventCondition = z.infer<typeof eventCondition>
+const trigger = eventCondition.extend({
+  conditions: eventCondition.array().max(maxEventConditions).optional(),
   offsetSeconds: z.int().min(-31536000).max(31536000).optional(), startAt: z.iso.datetime({ offset: true }).optional(),
   intervalSeconds: z.int().min(60).max(31536000).optional(),
-  events: z.string().array().optional(), dateField: z.string().optional(), cron: z.string().optional(),
+  dateField: z.string().optional(), cron: z.string().optional(),
   zone: z.string().optional(), pipeline: z.boolean().optional(), webhookKey: z.guid().optional(),
 })
 const definition = z.strictObject({
@@ -159,11 +165,19 @@ export function saveDefinition(value: Definition, unfinished?: string) {
 // The trigger is projected from the definition. It cannot collide with a legal step key.
 export const triggerId = '$trigger'
 
+// Inline event fields remain valid on existing definitions. Keep other
+// launch methods outside the list when the author adds an alternative.
+export function splitTrigger(trigger: NonNullable<Definition['trigger']>) {
+  const { events, fields, fieldMode, filter, beforeFilter, relationKey, targetKey, conditions, ...sources } = trigger
+  const inline = { events, fields, fieldMode, filter, beforeFilter, relationKey, targetKey }
+  return { sources, rows: conditions ?? [inline] }
+}
+
 export function triggerKind(d: Definition) {
   const tr = d.trigger
   const sources = [
     ...d.placements?.length ? ['action'] : [],
-    ...tr?.events ?? [],
+    ...tr?.conditions?.length ? ['conditions'] : tr?.events ?? [],
     ...tr?.pipeline ? ['pipeline'] : [],
     ...tr?.cron || tr?.startAt ? ['schedule'] : [],
     ...tr?.dateField ? ['dateField'] : [],

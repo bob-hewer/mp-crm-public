@@ -127,11 +127,13 @@ func TestOAuthMissingOrChangedKeyCannotOverwriteAcceptedSettings(t *testing.T) {
 func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
 	cleanEnvironment(t)
 	dir := t.TempDir()
-	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=file-id\nGOOGLE_OAUTH_CLIENT_SECRET=file-secret\n")
+	const source = credentials + "GOOGLE_OAUTH_CLIENT_ID=file-id\nGOOGLE_OAUTH_CLIENT_SECRET=file-secret\nCOMPOSE_FILE=host.yaml\n"
+	writeFile(t, ".env", source)
+	t.Setenv("COMPOSE_PROJECT_NAME", "first")
 	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "process-id")
 	open := func() *Settings {
 		t.Helper()
-		s, err := OpenSettings("settings", dir)
+		s, err := OpenSettings(".env", dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,6 +159,9 @@ func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
 		if err != nil || next == "" || next == revision {
 			t.Fatal("save must publish one new revision", err)
 		}
+		if current, err := os.ReadFile(".env"); err != nil || string(current) != source {
+			t.Fatal("an application override or reset changed the source file")
+		}
 	}
 	save(Change{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("new-secret")},
 		Change{Name: "YANDEX_OAUTH_CLIENT_ID", Value: new("other-id")},
@@ -168,6 +173,18 @@ func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
 	accepted, err := os.ReadFile(filepath.Join(dir, "settings", "accepted"))
 	if err != nil || len(accepted) == 0 || bytes.Contains(accepted, []byte("secret")) {
 		t.Fatal("the accepted version must be encrypted")
+	}
+	if os.Getenv("GOOGLE_OAUTH_CLIENT_ID") != "process-id" {
+		t.Fatal("application override changed the process environment")
+	}
+	// Changing only Compose inputs must not change the accepted settings
+	// revision or invalidate the administrator's next edit.
+	before, _ := s.Environment()
+	t.Setenv("COMPOSE_PROJECT_NAME", "second")
+	t.Setenv("COMPOSE_FILE", "other.yaml")
+	s = open()
+	if after, _ := s.Environment(); after != before {
+		t.Fatal("deployment-only inputs changed the accepted application settings")
 	}
 	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "next-process-id")
 	s = open()

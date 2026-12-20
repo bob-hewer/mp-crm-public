@@ -349,7 +349,7 @@ func browserSchemas() map[string]obj {
 			"required":    []string{"name", "source", "apply", "pending"},
 			"properties": obj{
 				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument", "override"}},
-				"apply":      obj{"enum": []string{"restart", "deployment", "address", "live"}},
+				"apply":      obj{"enum": []string{"restart", "address", "live"}},
 				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
 				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},
 				"default":    str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},

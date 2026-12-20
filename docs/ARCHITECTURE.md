@@ -123,7 +123,7 @@ The concrete package names identify which service is being diagnosed. Each probe
 
 ### Installation variables
 
-The [configuration loader](../mp-backend/internal/config/config.go) captures the source and default of each named input at startup. It reads passwords through a separate accessor that records only a presence flag. The [projection](../mp-backend/internal/config/environment.go) also names the settings used by the shipped Compose manifests, the state directory, operator socket and storage tools. It never iterates over the process environment or forwards a dotenv document. The [variable reference](../mp-backend/README.md#environment-variables) covers scope and defaults.
+The [configuration loader](../mp-backend/internal/config/config.go) captures the source and default of each named input at startup. It reads passwords through a separate accessor that records only a presence flag. The [projection](../mp-backend/internal/config/environment.go) includes the paths used to locate application settings, private state, the operator socket and storage trust certificates. Only inputs consumed by CRM enter the table and the saved working set. It never iterates over the process environment or forwards a dotenv document. The [variable reference](../mp-backend/README.md#environment-variables) covers scope and defaults.
 
 The [browser route](../mp-backend/internal/api/web/environment.go) checks the current session and human administrator status on each request. Delegated grants do not apply. A missing snapshot or unavailable permission check returns 503. The integration API has no equivalent route. `GET /api/web/admin/environment` returns an array and a strong `ETag` containing the revision. Each row has an exact name, source, application method and optional unit. Public settings include their default and active value. A secret includes only `configured` in place of those strings. The [System tab](../mp-frontend/src/workspace/Environment.tsx) filters the authorized rows locally and keeps proposed values in component memory. Server-side `pending` stays null.
 
@@ -135,9 +135,11 @@ The first successful save creates a [private encrypted file](../mp-backend/inter
 
 Only entries marked `override` take precedence on the next launch. Reset removes that replacement and restores the running process input, native file input or consumer default, in that order. The daemon never writes an environment variable or edits the installation file. Keep the key separate when [preserving installation state](OPERATIONS.md#backup-and-recovery).
 
-Process values include those injected by Compose through `env_file` or explicit service settings. The snapshot reports the input visible to the running process. It cannot distinguish those two injection methods, inspect host-only shell overrides or discover a Docker-assigned port from a requested value of zero. Native file settings retain a separate source. Operator shell controls, build arguments and internal child-process flags do not configure the running installation. Editing a file after startup does not alter the snapshot.
+Compose supplies application inputs through `env_file` and explicit service settings. Both appear as process values. Native file settings retain a separate source. Editing a file after startup does not alter the snapshot. Compose project and manifest selection, image references and host port mappings are outside CRM, even if passed into its container.
 
-When adding a setting, select its public or secret accessor at the consumer, declare any unit and application method, and add both localized descriptions. Register deployment-only parameters alongside the other manifest inputs. Verify the startup projection and both access boundaries before publishing a new row.
+The `address` method marks settings that determine the trusted browser origin. `MP_CRM_HOST` and `HTTP_PORT` determine it only when `HTTP_TRUSTED_ORIGIN` is absent or empty. An explicit origin remains authoritative even if it matches the inferred value. The operator prepares the public address, port mapping and proxy separately. The table describes the effect of applying these settings and currently exposes them for reading only.
+
+When adding a setting, select its public or secret accessor at the consumer, declare any unit and application method, and add both localized descriptions. Verify the startup projection and both access boundaries before publishing a new row.
 
 ### Following and extending an operator command
 
