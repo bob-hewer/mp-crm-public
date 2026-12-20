@@ -328,6 +328,21 @@ func browserSchemas() map[string]obj {
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
+		"InstallationVariable": {
+			"type": "object", "additionalProperties": false,
+			"description": "Startup snapshot. A secret only reports whether it is configured. There is no pending change in read-only mode.",
+			"required":    []string{"name", "source", "apply", "pending"},
+			"properties": obj{
+				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument"}},
+				"apply":   obj{"enum": []string{"restart", "deployment", "address"}},
+				"unit":    obj{"enum": []string{"minutes", "attempts", "MiB"}},
+				"default": str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
+			},
+			"oneOf": []obj{
+				{"required": []string{"value", "default"}, "not": obj{"required": []string{"configured"}}},
+				{"required": []string{"configured"}, "properties": obj{"value": false, "default": false}},
+			},
+		},
 		"TrashCount": object([]string{"object", "total"}, obj{
 			"object": str, "total": obj{"type": "integer", "minimum": 1},
 		}),
@@ -460,6 +475,12 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("DocumentConversion"))
 	}
 	responses := obj{r.status: success, "default": webError("default")}
+	if r.path == "/admin/environment" {
+		success["content"] = jsonContent(obj{"type": "array", "items": ref("InstallationVariable")})
+		for _, code := range []string{"401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+	}
 	addCredentialResponses(r, success, responses)
 	addRegistrationResponses(r, success, responses)
 	if r.method == "POST" && (r.path == "/admin/api-keys" || r.path == "/admin/api-keys/{id}/rotate") {

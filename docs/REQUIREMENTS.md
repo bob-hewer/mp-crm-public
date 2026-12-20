@@ -70,6 +70,8 @@ An administrator can mark individual fields as [protected](architecture/ACL.md#p
 
 A reader can see an authorized [relation label](architecture/RECORDS.md#relation-labels-and-navigation) even when the linked record cannot be opened. Every displayed link must indicate whether navigation is available, including each member of a mixed collection. Editing a different field must preserve existing links.
 
+Only a human administrator can inspect [installation variables](ARCHITECTURE.md#installation-variables) under Administration → System or through the browser API. Include all supported application and deployment settings, even when absent from the installation file. Let the administrator search by exact name and see each purpose, unit, default, source, active value, pending value and application method. Report secret presence only. Keep unrelated host variables private.
+
 File content and administrative settings must have separate role grants. A role can independently allow viewing the user directory, viewing roles, groups, memberships and permissions, or reading ordinary CRM settings. These grants must respect record visibility and leave administrative changes restricted. The [resource ACL contract](architecture/ACL.md#file-and-administration-permissions) defines the built-in grants, independent storage purposes and administrative operations that may be delegated.
 
 ### Record queries in the Go backend

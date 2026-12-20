@@ -138,6 +138,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("session does not represent the registered User")
 	}
 	call("GET", "/api/v1/admin/metadata", "", nil, 404, nil)
+	call("GET", "/api/v1/admin/environment", "", nil, 404, nil)
 	initial := getView()
 	if len(initial.Revision) != 64 || !hasObject(initial, "User") || hasObject(initial, "ProjectSite") {
 		t.Fatalf("unexpected initial metadata at %s", initial.Revision)
@@ -439,6 +440,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("PUT", "/api/web/admin/acl/roles/general", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("GET", manager, "", nil, 403, nil)
 	call("GET", transfers, "", nil, 403, nil)
+	call("GET", "/api/web/admin/environment", "", nil, 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)

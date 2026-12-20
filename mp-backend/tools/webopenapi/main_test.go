@@ -19,7 +19,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/environment", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -67,6 +67,13 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("administrator installation variables", func(t *testing.T) {
+		read := op("/admin/environment", "get")
+		if !strings.Contains(dump(read["responses"]), "#/components/schemas/InstallationVariable") ||
+			dump(read["security"]) != `[{"session":[]}]` || !strings.Contains(dump(schemas["InstallationVariable"]), "configured") {
+			t.Fatal("missing administrator-only browser schema or secret state")
+		}
+	})
 	t.Run("catalog option commands", func(t *testing.T) {
 		for _, name := range []string{"Publication", "PreviewDefinitions"} {
 			if dump(schemas[name]["properties"].(obj)["catalogOptions"]) != dump(ref("CatalogOptionEdits")) {
