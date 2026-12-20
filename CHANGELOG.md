@@ -23,12 +23,14 @@ Published sections describe their respective releases. For current installation 
 - Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs, background jobs and installation variables.
 - Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
 - **Automation** lists draft, inactive and published workflows together. Filter run history by process.
+- The [Publish button](docs/architecture/GO_WORKFLOWS.md#publish-a-process) shows whether a workflow has pending changes, is current or failed validation. A rejected graph stays saved with its unfinished steps.
 - Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
 - [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
 - The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
 
 ### Fixed
 
+- [Workflow drafts](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) retain unfinished JSON and formula inputs, including HTTP bindings cleared by **Create from template**.
 - [Autosave](docs/architecture/CLIENT_RUNTIME.md#leaving-autosaved-settings) keeps the latest object and preference edits during slow requests. Navigation waits for confirmation. Failed saves and conflicts keep the draft available for review and retry.
 - Settings dialogs preserve edited forms on Escape or an outside click and prevent duplicate submissions.
 - Administrators can change the CRM time zone independently of their own. Reset your personal time zone to follow the CRM default again.
