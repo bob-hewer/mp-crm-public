@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -146,5 +147,48 @@ func TestStorageStatusKeepsNetworkCallsOutsideSettingsTransaction(t *testing.T) 
 	spy.denyInTransaction = false
 	if w := call(h, "GET", path, "", "Cookie", cookie); w.Code != 200 || calls != 1 || !strings.Contains(w.Body.String(), `"reachable":true`) {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestStorageConnectionProbeChecksReadAccessBeforeContactingProvider(t *testing.T) {
+	spy := new(storageAdminSpy)
+	const id = "28f38a4d-85f1-4766-974e-6c825a739c59"
+	const path = "/admin/storage/connections/" + id + "/status"
+	allowRead := false
+	var calls []string
+	h := NewRouter(origin, Providers{
+		Sessions: new(testIAM), Storage: spy,
+		CanAccessResource: func(_ context.Context, _ iam.Principal, domain, resource, action string) (bool, error) {
+			return allowRead && domain == "admin" && resource == "storage" && action == "read", nil
+		},
+		StorageProbe: func(_ context.Context, target string) (bool, error) {
+			if spy.inTransaction {
+				t.Fatal("provider called during authorization")
+			}
+			calls = append(calls, target)
+			return target == "local", nil
+		},
+	})
+	cookie := h.cookie(sessionCookie, "signed-in").String()
+	if w := call(h, "GET", path, "", "Cookie", cookie); w.Code != 403 || len(spy.settings) != 0 {
+		t.Fatal(w.Code, spy.settings)
+	}
+	allowRead = true
+	spy.denyInTransaction = true
+	if w := call(h, "GET", path, "", "Cookie", cookie); w.Code != 403 || len(spy.settings) != 1 || spy.settings[0] != "read" {
+		t.Fatal(w.Code, spy.settings)
+	}
+	spy.denyInTransaction = false
+	if w := call(h, "GET", path+"?extra=true", "", "Cookie", cookie); w.Code != 400 || len(calls) != 0 {
+		t.Fatal(w.Code, calls)
+	}
+	for target, reachable := range map[string]bool{id: false, "local": true} {
+		w := call(h, "GET", "/admin/storage/connections/"+target+"/status", "", "Cookie", cookie)
+		var result map[string]any
+		if w.Code != 200 || len(calls) != 1 || calls[0] != target || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+			len(result) != 2 || result["id"] != target || result["reachable"] != reachable {
+			t.Fatal(w.Code, calls, w.Body.String())
+		}
+		calls = nil
 	}
 }

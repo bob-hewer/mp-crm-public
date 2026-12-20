@@ -19,6 +19,7 @@ type AdminProvider interface {
 // Admin keeps storage forms and operations independent from browser sessions,
 // origin checks, JSON decoding limits and the browser's response envelope.
 type Admin struct {
+	Probe             func(context.Context, string) (bool, error)
 	Status            func(context.Context, string) ([]storage.PurposeStatus, error)
 	Folders           storage.FolderBrowser
 	Provider          AdminProvider
@@ -65,6 +66,8 @@ func (a Admin) Match(path string) (string, func(http.ResponseWriter, *http.Reque
 		method = "PUT"
 	case len(parts) == 2 && parts[0] == "connections" && (parts[1] == "local" || identity.Valid(parts[1])):
 		method = "DELETE"
+	case len(parts) == 3 && parts[0] == "connections" && (parts[1] == "local" || identity.Valid(parts[1])) && parts[2] == "status":
+		method = "GET"
 	case len(parts) == 3 && parts[0] == "connections" && identity.Valid(parts[1]) && parts[2] == "credentials":
 		method = "PUT"
 	default:
@@ -93,18 +96,34 @@ func (a Admin) serve(w http.ResponseWriter, r *http.Request, p access.Principal,
 		return a.Provider.WithSettingsAccess(ctx, p, action, fn)
 	}
 	switch {
-	case parts[0] == "status":
+	case parts[len(parts)-1] == "status":
 		if r.URL.RawQuery != "" || r.ContentLength != 0 {
 			a.Error(w, 400, "invalid_storage")
-			return
-		}
-		if a.Status == nil {
-			a.Error(w, 503, "storage_unavailable")
 			return
 		}
 		// Release the authorization transaction before contacting providers.
 		if err := authorized(func(storage.Administration) error { return nil }); err != nil {
 			a.storageError(w, err)
+			return
+		}
+		if parts[0] == "connections" {
+			if a.Probe == nil {
+				a.Error(w, 503, "storage_unavailable")
+				return
+			}
+			reachable, err := a.Probe(ctx, parts[1])
+			if err != nil {
+				a.storageError(w, err)
+				return
+			}
+			a.JSON(w, 200, struct {
+				ID        string `json:"id"`
+				Reachable bool   `json:"reachable"`
+			}{parts[1], reachable})
+			return
+		}
+		if a.Status == nil {
+			a.Error(w, 503, "storage_unavailable")
 			return
 		}
 		report, err := a.Status(ctx, "")

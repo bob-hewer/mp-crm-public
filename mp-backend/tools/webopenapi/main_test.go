@@ -713,6 +713,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/jobs/exports/file", "post", "requestBody", "SheetExport"}, {"/jobs/{id}/file", "get", "responses", "text/csv"}, {"/jobs/{id}/file", "get", "responses", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
+		{"/admin/storage/connections/{id}/status", "get", "responses", "StorageProbe"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
 		{"/admin/storage/assignments/{purpose}", "put", "requestBody", "StorageSelection"}, {"/admin/jobs/schedules", "post", "requestBody", "JobScheduleInput"},
 		{"/admin/jobs/schedules/{id}", "patch", "requestBody", "JobScheduleTiming"}, {"/admin/jobs/schedules/{id}", "patch", "responses", "JobSchedule"},
@@ -737,7 +738,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)
 	}
-	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection"} {
+	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection", "StorageProbe"} {
 		props := schemas[name]["properties"].(obj)
 		for _, private := range []string{"options", "payload", "checkpoint", "token"} {
 			if props[private] != nil {
