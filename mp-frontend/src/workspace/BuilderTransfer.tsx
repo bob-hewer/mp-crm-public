@@ -209,8 +209,8 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
     {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
   </CrmField>
   return <section aria-label={b(importing ? 'importDefinitions' : 'exportDefinitions')}
-    className="min-h-0 min-w-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
-    <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-3">
+    className="shell-page">
+    <div className="grid max-w-3xl min-w-0 grid-cols-1 gap-3">
       {!archive && <p className="text-sm text-muted">{b(importing ? 'importHint' : 'transferHint')}</p>}
       {importing && !archive && picker(busy)}
       {(load.isPending || catalog.isLoading) && <ShellLoading>{t('loading')}</ShellLoading>}

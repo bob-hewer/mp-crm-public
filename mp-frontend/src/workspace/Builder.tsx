@@ -103,7 +103,7 @@ function BuilderPage({ admin = true, canManage = true, ...props }: Props) {
   const [selected, setSelected] = useState(props.object)
   if (selected === 'transfer' || selected === 'export' || selected === 'transfer-history') {
     if (!admin || !canManage) return <Alert dark={props.dark} tone="error" title={t('denied')} />
-    if (selected === 'transfer-history') return <TransferHistory dark={props.dark} />
+    if (selected === 'transfer-history') return <div className="shell-page"><TransferHistory dark={props.dark} /></div>
     return <BuilderTransfer {...props} admin={admin} canManage={canManage} importing={selected === 'transfer'} />
   }
   return <ObjectManager {...props} admin={admin} canManage={canManage} object={selected} onSelect={props.onSelect ?? setSelected} />
@@ -172,7 +172,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
     leading={<IconArrowsExchange />} onClick={() => leave(() => select('transfer'))} />
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className={listing ? 'flex min-h-0 flex-1 flex-col' : 'shell-inset shell-inset-top min-h-0 flex-1 overflow-auto'}>
-      <div className={listing ? 'contents' : 'mx-auto grid max-w-[960px] grid-cols-1 gap-4'}>
+      <div className={listing ? 'contents' : 'grid max-w-[960px] grid-cols-1 gap-4'}>
         {!listing && <header className="flex flex-wrap items-center gap-3">
           {selected && <ButtonControl label={languageObject ? i18n._('settings.localization') : b('catalog')} appearance={action} leading={<IconArrowLeft />}
             onClick={() => {

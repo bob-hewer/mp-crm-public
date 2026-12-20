@@ -737,7 +737,8 @@ function RecordViews(props: Props & {
             change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
   const panel = <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
-  const panelStyle = 'shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none'
+  const inset = rows === 'list' ? 'shell-list' : 'shell-inset shell-inset-top'
+  const panelStyle = `${inset} flex min-h-0 min-w-0 flex-1 flex-col outline-none`
   const body = <>
     {invalidSearch === key && <Alert tone="warning" dark={dark} title={searchLabels(locale)('limit')}
       dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}

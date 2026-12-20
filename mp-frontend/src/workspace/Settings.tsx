@@ -121,7 +121,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   usePageAutosave(workspace.pending || time !== undefined, !!workspace.draft?.failure || time !== undefined)
   useDraftGuard(save.isPending || unsavedTheme)
   const { data, edit } = workspace
-  if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
+  if (!data) return read.isError ? <div className="shell-page grid content-start justify-items-start gap-2">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
@@ -143,8 +143,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
     <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
       disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />
   const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} } })
-  return <div className="min-h-0 flex-1 overflow-auto p-4">
-    <div className="grid max-w-xl gap-4">
+  return <div className="shell-page">
+    <div className="grid max-w-xl grid-cols-1 gap-4">
       <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
         workspace={{ ...workspace, discard: () => { workspace.discard(); save.reset() } }} />
       {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
