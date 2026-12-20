@@ -482,7 +482,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		var view metadata.ManagerView
 		admin.call("GET", manager, "", nil, 200, &view)
-		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"fields":{"teams":{"type":"relation_many"},"assignee":{"type":"relation"}},"relations":{"teams":{"targets":["Group"]},"assignee":{"targets":["User"]}}}`), 200, nil)
+		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"settings":{"assigneeEnabled":true,"groupEnabled":true},"fields":{"teams":{"type":"relation_many"}},"relations":{"teams":{"targets":["Group"]}}}`), 200, nil)
 		admin.call("GET", acl, "", nil, 200, &policy)
 		if !slices.Contains(policy.AvailableScopes, "group") {
 			t.Fatal("group missing for M:M Group relation")
@@ -507,6 +507,75 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
 		}
 		testLiveUpdates(t, admin, creator, peer, created)
+
+		// Group grants include the creator and the current assignee. An
+		// unrelated relation to Group must never replace a disabled one.
+		var team, assigned, shared, mine records.Row
+		admin.call("POST", "/api/web/records/Group", adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Proposal editors", "users": []map[string]string{{"id": peerSession.SubjectID}},
+		}}), 201, &team)
+		links := []map[string]string{{"id": team.ID}}
+		admin.call("POST", collection, adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Assigned", "assigneeId": peerSession.SubjectID,
+		}}), 201, &assigned)
+		admin.call("POST", collection, adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Shared", "group": links, "teams": links,
+		}}), 201, &shared)
+		peer.call("POST", collection, peerSession.CSRFToken, []byte(`{"values":{"name":"Own"}}`), 201, &mine)
+		inTrash := false
+		change := func(assignee, group bool) {
+			t.Helper()
+			var source struct{ Objects map[string]metadata.Object }
+			admin.call("POST", "/api/web/admin/configuration/export", adminSession.CSRFToken, []byte(`{"objects":["GroupProposal"],"sourceOnly":true}`), 200, &source)
+			doc := source.Objects[name]
+			doc.Settings["assigneeEnabled"] = marshal(assignee)
+			doc.Settings["groupEnabled"] = marshal(group)
+			admin.call("GET", manager, "", nil, 200, &view)
+			admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, string(marshal(doc))), 200, nil)
+			var current metadata.ACLView
+			admin.call("GET", acl, "", nil, 200, &current)
+			if slices.Contains(current.AvailableScopes, "group") != group || !slices.ContainsFunc(current.Grants, func(g metadata.RoleGrant) bool {
+				return g.RoleID == role.ID && g.Scope == "group" && g.Action == "read"
+			}) {
+				t.Fatal("lost group scope or rewrote role", current)
+			}
+			var updated struct{ Objects map[string]metadata.Object }
+			admin.call("POST", "/api/web/admin/configuration/export", adminSession.CSRFToken, []byte(`{"objects":["GroupProposal"],"sourceOnly":true}`), 200, &updated)
+			for key, enabled := range map[string]bool{"assignee": assignee, "group": group} {
+				field := updated.Objects[name].Fields[key]
+				if field.Inactive() || (string(field.Settings["hidden"]) == "true") == enabled {
+					t.Fatal("filled field must remain installed", key, field)
+				}
+			}
+			for id, enabled := range map[string]bool{mine.ID: true, assigned.ID: assignee && !inTrash, shared.ID: group && !inTrash} {
+				status := 404
+				if enabled {
+					status = 200
+				}
+				peer.call("GET", collection+"/"+id, "", nil, status, nil)
+			}
+		}
+		change(true, false)
+		change(false, false)
+		change(false, true)
+		change(true, true)
+		// Only the two retained rows now carry ownership values.
+		for _, row := range []records.Row{assigned, shared} {
+			admin.call("DELETE", fmt.Sprintf("%s/%s?version=%d", collection, row.ID, row.Version), adminSession.CSRFToken, nil, 204, nil)
+		}
+		inTrash = true
+		change(false, false)
+		change(true, true)
+		for _, row := range []records.Row{assigned, shared} {
+			admin.call("POST", collection+"/trash/"+row.ID+"/restore", adminSession.CSRFToken, marshal(map[string]any{"version": row.Version + 1}), 200, nil)
+		}
+		var restored records.Row
+		admin.call("GET", collection+"/"+assigned.ID, "", nil, 200, &restored)
+		if restored.Values["assigneeId"] != peerSession.SubjectID {
+			t.Fatal("lost assignee", restored)
+		}
+		admin.call("GET", collection+"/"+shared.ID, "", nil, 200, &restored)
+		assertLinks(t, restored, "group", map[string]string{team.ID: "Proposal editors"})
 	})
 	t.Run("theme defaults and personal preferences", func(t *testing.T) {
 		admin, member := *browser, *browser

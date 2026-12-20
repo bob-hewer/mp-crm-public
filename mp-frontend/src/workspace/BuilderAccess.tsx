@@ -8,7 +8,7 @@ import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { useRoleOptions } from './builder-access'
-import { caption, roleScope, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { caption, roleScope, setting, type Grant, type ObjectSummary, type Policy } from './builder-model'
 import { quiet } from './runtime'
 
 type Props = {
@@ -19,7 +19,9 @@ type Props = {
 
 export const roleActions = ['create', 'read', 'update', 'delete', 'archive', 'restore', 'relate', 'assign',
   'read_feed', 'comment', 'attach', 'protected_fields']
-const ownership = ['ownerField', 'groupField'] as const
+function effectiveScope(policy: Policy, key: string) {
+  return key === 'group' && !policy.availableScopes.includes('group') ? 'own' : key
+}
 
 export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, fixedRole, onSaving }: Props) {
   const { t, b, primary, action, problem } = useBuilderLabels(dark)
@@ -30,7 +32,6 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
   const draft = changes ?? base
   const [editing, edit] = useState<string>()
   const choices = new Set([base.defaultRoleId, ...Object.keys(names), ...base.grants.map(g => g.roleId)])
-  const labels = Object.fromEntries((item.fields ?? []).map(f => [f.key, caption(f)]))
   const dirty = JSON.stringify(draft) !== JSON.stringify(base)
   function change(next: Policy) {
     setDraft(next)
@@ -46,29 +47,10 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
     },
     onSettled: () => onSaving?.(false),
   })
-  const groups = item.fields?.filter(f => f.scopeTarget === 'Group') ?? []
-  const needsGroup = groups.length > 1 && !draft.groupField && draft.grants.some(grant =>
-    grant.scope === 'group' || [grant.fieldAccess, grant.attributeAccess].some(map => Object.values(map ?? {}).includes('group')))
+  const canAssign = base.availableScopes.includes('group') ||
+    !!base.ownerField && base.ownerField !== 'createdBy' && setting(item, 'assigneeEnabled')?.value !== false
   return <section className="grid gap-4">
     <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {ownership.map(key => {
-          const candidates = item.fields?.filter(field => field.scopeTarget === (key === 'ownerField' ? 'User' : 'Group')) ?? []
-          if (!candidates.length && !draft[key]) return null
-          const current = draft[key]
-          const options = new Set(['$none', ...candidates.map(f => f.key)])
-          if (current) options.add(current)
-          return <Choice dark={dark} key={key} label={b(key)} items={[...options]} value={current ?? '$none'}
-            display={name => name === '$none' || name === 'createdBy' ? b(key === 'ownerField' ? 'creator' : 'autoGroup') : labels[name] ?? name}
-            change={next => {
-              const policy = { ...draft }
-              if (next === '$none') delete policy[key]
-              else policy[key] = next
-              change(policy)
-            }} />
-        })}
-      </div>
-      {needsGroup && <Alert dark={dark} tone="warning" title={b('chooseGroup')} />}
       {!fixedRole && <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-48 flex-1"><Choice dark={dark} label={b('pickRole')} items={[...choices]} value={role}
           display={id => names[id] ?? (id === base.defaultRoleId ? b('role') : id)} change={choose} /></div>
@@ -82,12 +64,15 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
       <p className="text-sm text-muted">{b('roleHint')}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {roleActions.map(name => {
+          if (name === 'assign' && !canAssign) {
+            return <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value="—" framed />
+          }
           const scope = roleScope(draft, name, role)
           const scopes = name === 'protected_fields' ? ['all'] : base.availableScopes
           return <div key={name} className="flex min-w-0 items-end gap-1">
             <div className="min-w-0 flex-1">{scope === 'custom' ?
               <CrmValue fieldType="enum" widthUnits="full" label={b(name)} value={b('custom')} framed /> :
-              <Choice dark={dark} label={b(name)} display={b} items={['none', ...scopes]} value={scope}
+              <Choice dark={dark} label={b(name)} display={key => b(effectiveScope(base, key))} items={['none', ...scopes]} value={scope}
                 change={next => {
                   if (next === scope) return
                   const grants = draft.grants.filter(g => g.roleId !== role || g.action !== name)
@@ -106,7 +91,7 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
     </div>}
     <SettingsDialogActions>
       <ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
-        disabled={!dirty || needsGroup || save.isPending} />
+        disabled={!dirty || save.isPending} />
     </SettingsDialogActions>
     {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
       save={grants => { change({ ...draft, grants }); edit(undefined) }} />}
@@ -123,6 +108,7 @@ function GrantRules({ dark, item, role, name, policy, close, save }: {
   const fields = item.fields?.filter(f => f.open) ?? []
   const [key, select] = useState(fields[0]?.key ?? '')
   const field = fields.find(f => f.key === key)
+  const display = (key: string) => b(effectiveScope(policy, key))
   const levels = ['inherit', 'none', ...policy.availableScopes]
   function update(next: Grant) {
     set(grants.map(g => g === grant ? next : g))
@@ -141,7 +127,7 @@ function GrantRules({ dark, item, role, name, policy, close, save }: {
     dirty={grants !== policy.grants} cancelLabel={t('cancel')}
     actions={<ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />}>
     <p className="text-sm text-muted">{b('scopeHint')}</p>
-    <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={b} change={choose} />
+    <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={display} change={choose} />
     <Toggle dark={dark} label={b('grantEnabled')} checked={!!grant} change={enabled => {
       if (enabled) set([...grants, { roleId: role, action: name, scope }])
       else set(grants.filter(g => g !== grant))
@@ -157,10 +143,10 @@ function GrantRules({ dark, item, role, name, policy, close, save }: {
         display={id => { const entry = fields.find(f => f.key === id); return entry ? caption(entry) + ' · ' + id : id }} />
       {grant.fields && <Toggle dark={dark} label={b('includeField')} checked={grant.fields.includes(key)}
         change={include => update({ ...grant, fields: include ? [...grant.fields!, key] : grant.fields!.filter(f => f !== key) })} />}
-      <Choice dark={dark} label={b('fieldAccess')} items={levels} display={b} value={grant.fieldAccess?.[key] ?? 'inherit'}
+      <Choice dark={dark} label={b('fieldAccess')} items={levels} display={display} value={grant.fieldAccess?.[key] ?? 'inherit'}
         change={next => changeLevel('fieldAccess', key, next)} />
       {field.attributes?.filter(attr => attr.open).map(attr =>
-        <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={b}
+        <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={display}
           value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
     </>}
   </SettingsDialog>

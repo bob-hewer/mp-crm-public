@@ -66,6 +66,7 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		PublishFieldOption: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, input records.OptionRequest) error {
 			return f.db.PublishFieldOption(ctx, c, revision, p, input)
 		},
+		FieldHasValues: func(context.Context, *metadata.Catalog, string, string) (bool, error) { return false, nil },
 		PublishObjectDefinitions: func(ctx context.Context, c *metadata.Catalog, revision string, p access.Principal, retypes ...metadata.RetypeConfirmation) error {
 			return f.db.PublishObjectDefinitions(ctx, c, revision, p, retypes...)
 		},

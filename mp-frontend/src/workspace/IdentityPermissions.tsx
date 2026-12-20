@@ -131,7 +131,7 @@ function RoleInspection({ id, roleKey, dark, object, choose }: Props & { object:
         <p className="text-sm text-muted">{i18n._('identity.objectHint')}</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {value('ownerField', item.ownerField ? fieldLabel(key, item.ownerField) : b('creator'))}
-          {value('groupField', item.groupField ? fieldLabel(key, item.groupField) : b('autoGroup'))}
+          {value('groupField', item.groupField ? fieldLabel(key, item.groupField) : b('noGroup'))}
           {roleActions.map(name => value(name, item.grants.filter(g => g.action === name).map(grantDetails).join(' + ') || b('none')))}
         </div>
       </div>}

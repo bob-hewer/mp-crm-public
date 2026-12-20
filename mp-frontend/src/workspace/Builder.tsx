@@ -40,7 +40,7 @@ import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
-  applyFieldCaptions, multipleRelation, newField, policy, relationType, setting,
+  applyFieldCaptions, multipleRelation, newField, policy, relationType, reservedFieldKey, setting,
   captionTarget, primaryCardFields, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
   type CatalogEdits, type Publication,
@@ -74,6 +74,7 @@ function Failure({ dark, error, reload, deleting, autosave, retry }: {
   const { action, b, t, problem } = useBuilderLabels(dark)
   const issue = error instanceof RecordRequestError ? error.issues[0] : undefined
   const message = issue?.code === 'migration_required' ? b('migrationRequired') :
+    issue?.code === 'reserved_name' && issue.field && reservedFieldKey(issue.field) ? b('reservedField') :
     issue?.code === 'reserved_name' && !issue.field ? b('deletedKey') :
     deleting && error instanceof RecordRequestError && error.code === 'invalid_metadata_change' &&
       (!issue || issue.code === 'archive_dependency') ? b('deleteBlocked') : undefined
@@ -736,7 +737,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     {tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
       allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
       definition={definitionWithPipeline()} onChange={changePipeline} />}
-    {tab === 'settings' && <BuilderSettings dark={dark} item={item} draft={draft} fields={fields} catalogs={catalogs}
+    {tab === 'settings' && <BuilderSettings dark={dark} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
       submittedFields={publish.isPending ? fields.filter(field => submitted?.objects[key]?.fields?.[field.key]) : accepted?.fields}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}

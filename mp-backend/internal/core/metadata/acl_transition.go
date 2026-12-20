@@ -38,7 +38,7 @@ func (c *Catalog) HasSameACLOverrides(prior *Catalog) bool {
 	}
 	for object, oldFactory := range prior.factoryPolicies {
 		nextFactory, exists := c.factoryPolicies[object]
-		if !exists || !reflect.DeepEqual(nextFactory, oldFactory) || !reflect.DeepEqual(c.policies[object], prior.policies[object]) {
+		if !exists || !reflect.DeepEqual(nextFactory, oldFactory) || !reflect.DeepEqual(c.policies[object], c.bindOwnership(object, prior.policies[object])) {
 			return false
 		}
 	}
@@ -65,7 +65,7 @@ func (c *Catalog) HasSameACLOverrides(prior *Catalog) bool {
 		} else if len(c.roleKeys.byKey) > 1 {
 			return false
 		}
-		if !reflect.DeepEqual(effective, CanonicalACL(inherited)) {
+		if !reflect.DeepEqual(effective, CanonicalACL(c.bindOwnership(object, inherited))) {
 			return false
 		}
 	}
