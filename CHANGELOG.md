@@ -6,7 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured.
+- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured. Changes to the allowed workflow HTTPS origins now trigger a checked restart with automatic rollback if startup fails.
 - Open [About](docs/architecture/NAVIGATION.md#entry-and-route-ownership) from the question mark on the left to check the application version, identify local builds and visit the project, changelog and license.
 - Check read access to any [storage connection](docs/architecture/GO_STORAGE.md#connection-catalog) in **Integrations**, see its assignments and retry after replacing credentials without moving files.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.

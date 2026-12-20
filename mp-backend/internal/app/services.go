@@ -48,9 +48,15 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	return i.open(ctx)
+}
+
+func (i installation) open(ctx context.Context) (*App, error) {
 	a := New(nil, nil)
+	i.app = a
 	a.services = nil
-	a.control = &operatorActions{pause: i.pause, launch: i.launch, needed: i.needed, migrate: i.migrate, clear: i.clear}
+	i.settings.DiscardTrial()
+	a.useInstallation(i)
 	hold, err := i.paused()
 	if err != nil {
 		return nil, err
@@ -71,6 +77,12 @@ func openApplication(ctx context.Context) (*App, error) {
 		a.setState(migrationFailed, err)
 		return a, nil
 	}
+	if err != nil && i.settings.LastRestart().Failure != "" {
+		// A dependency can still be offline after an interrupted restart. Keep
+		// the private socket available until the operator can resume services.
+		a.setState(startPending, restoreError(err))
+		return a, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +91,13 @@ func openApplication(ctx context.Context) (*App, error) {
 }
 
 func (i installation) launch(ctx context.Context) (*services, error) {
+	if i.settings != nil && i.settings.LastRestart().Failure != "" {
+		return i.launchChecked(ctx, func() error { return nil })
+	}
+	return i.launchChecked(ctx, nil)
+}
+
+func (i installation) launchChecked(ctx context.Context, confirm func() error) (*services, error) {
 	cfg, stateDir := i.cfg, i.dir
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -136,7 +155,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
-		providers.Environment = i.settings
+		providers.Environment = systemSettings{i.settings, i}
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status
@@ -144,7 +163,16 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)
-		web, err = openHTTP(cfg, sessions, providers, data)
+		var verify func() error
+		if confirm != nil {
+			verify = func() error {
+				if !sessions.Ready() || checkLogin(check, db) != nil {
+					return errLogin
+				}
+				return confirm()
+			}
+		}
+		web, err = openCheckedHTTP(cfg, sessions, providers, data, verify)
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())

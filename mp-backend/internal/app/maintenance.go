@@ -102,13 +102,16 @@ func (a *App) setState(state string, err error) {
 // Status and shutdown remain callable during an operation. Never queue a
 // second administrative action that might resume work after a backup begins.
 func (a *App) operate(cmd *cobra.Command) error {
-	if allowed, _ := cmd.Context().Value(lifecycleRequestKey{}).(bool); !allowed || a.control == nil {
+	if allowed, _ := cmd.Context().Value(lifecycleRequestKey{}).(bool); !allowed {
 		return errors.New("operator command unavailable")
 	}
 	if !a.admin.TryLock() {
 		return &cli.CommandError{Code: "OPERATION_IN_PROGRESS", Message: "Another operator command is in progress.", ExitCode: 1}
 	}
 	defer a.admin.Unlock()
+	if a.control == nil {
+		return errors.New("operator command unavailable")
+	}
 	a.mu.Lock()
 	state, stopping := a.state, !a.deadline.IsZero()
 	a.mu.Unlock()

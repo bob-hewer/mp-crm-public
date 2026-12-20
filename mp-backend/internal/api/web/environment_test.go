@@ -85,9 +85,20 @@ func TestAdministratorAppliesOnlyValidatedOAuthChanges(t *testing.T) {
 	if !strings.Contains(problem, "GOOGLE_OAUTH_CLIENT_SECRET") {
 		t.Fatal("missing safe field diagnostic")
 	}
+	_, problem = request("PUT", "session-csrf", strings.Replace(batch, `"name":"GOOGLE_OAUTH_CLIENT_ID","value":"updated"`, `"name":"WORKFLOW_HTTP_ORIGINS","value":"http://private.example.org"`, 1), 400)
+	if !strings.Contains(problem, "WORKFLOW_HTTP_ORIGINS") || !strings.Contains(problem, "invalid_workflow_origins") {
+		t.Fatal("missing safe origin diagnostic")
+	}
+	if got, _ := request("GET", "", "", 200); got != revision {
+		t.Fatal("rejected origins partially applied the batch")
+	}
 	next, body := request("PUT", "session-csrf", batch, 200)
 	if next == revision || next == "" || !strings.Contains(body, `"oauthReady":true`) || !strings.Contains(body, `"value":"updated"`) || !strings.Contains(body, `"source":"override"`) {
 		t.Fatal("save must return the new redacted state")
+	}
+	if !strings.Contains(body, `"original":{"source":"process","value":"process-id"}`) ||
+		!strings.Contains(body, `"original":{"source":"process","configured":true}`) {
+		t.Fatal("a replacement must show its original source, with presence only for secrets")
 	}
 	request("PUT", "session-csrf", batch, 409)
 	if got, current := request("GET", "", "", 200); got != next || current != body {

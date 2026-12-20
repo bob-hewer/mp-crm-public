@@ -327,19 +327,27 @@ func browserSchemas() map[string]obj {
 	grant["if"] = obj{"properties": obj{"action": obj{"const": metadata.ProtectedFieldsAction}}}
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
+	original := func(key string, value obj) obj {
+		return obj{"type": "object", "additionalProperties": false, "required": []string{"source", key}, "properties": obj{
+			"source": obj{"enum": []string{"process", "file", "default", "argument"}}, key: value,
+		}}
+	}
 	return map[string]obj{
 		"InstallationChanges": {
 			"type": "object", "additionalProperties": false, "required": []string{"revision", "changes"},
 			"properties": obj{
 				"revision": obj{"type": "string", "description": "Opaque revision from the current ETag without quotes."},
-				"changes": obj{"type": "array", "minItems": 1, "maxItems": 4, "items": obj{
+				"changes": obj{"type": "array", "minItems": 1, "maxItems": 5, "items": obj{
 					"type": "object", "additionalProperties": false, "required": []string{"name"},
 					"properties": obj{
-						"name":  obj{"enum": []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET"}},
-						"value": obj{"type": "string", "writeOnly": true, "pattern": `^[!-~]{1,1024}$`},
+						"name":  obj{"enum": []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET", "WORKFLOW_HTTP_ORIGINS"}},
+						"value": obj{"type": "string", "writeOnly": true},
 						"reset": obj{"const": true},
 					},
 					"oneOf": []obj{{"required": []string{"value"}}, {"required": []string{"reset"}}},
+					"if":    obj{"properties": obj{"name": obj{"const": "WORKFLOW_HTTP_ORIGINS"}}},
+					"then":  obj{"properties": obj{"value": obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}}},
+					"else":  obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}},
 				}},
 			},
 		},
@@ -350,13 +358,14 @@ func browserSchemas() map[string]obj {
 			"properties": obj{
 				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument", "override"}},
 				"apply":      obj{"enum": []string{"restart", "address", "live"}},
+				"original":   obj{"description": "Source and value restored by reset. Secret settings report presence only."},
 				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
 				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},
 				"default":    str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
 			},
 			"oneOf": []obj{
-				{"required": []string{"value", "default"}, "not": obj{"required": []string{"configured"}}},
-				{"required": []string{"configured"}, "properties": obj{"value": false, "default": false}},
+				{"required": []string{"value", "default"}, "not": obj{"required": []string{"configured"}}, "properties": obj{"original": original("value", str)}},
+				{"required": []string{"configured"}, "properties": obj{"value": false, "default": false, "original": original("configured", obj{"type": "boolean"})}},
 			},
 		},
 		"TrashCount": object([]string{"object", "total"}, obj{
@@ -494,7 +503,13 @@ func browserOperation(r endpoint) obj {
 	if r.path == "/admin/environment" {
 		success["content"] = jsonContent(obj{"type": "array", "items": ref("InstallationVariable")})
 		success["headers"] = obj{"ETag": obj{"required": true, "schema": obj{"type": "string"}}}
+		if r.method == "GET" {
+			headers := success["headers"].(obj)
+			headers["X-Settings-Restart"] = obj{"description": "Revision of the last restart attempt.", "schema": obj{"type": "string"}}
+			headers["X-Settings-Failure"] = obj{"description": "Safe failure code when the previous version was restored.", "schema": obj{"type": "string"}}
+		}
 		if r.method == "PUT" {
+			responses["202"] = obj{"description": "Restart in progress. Read the active revision and restart outcome with GET.", "content": jsonContent(obj{"type": "object", "required": []string{"revision"}, "properties": obj{"revision": obj{"type": "string"}}})}
 			for _, code := range []string{"400", "409", "413", "415"} {
 				responses[code] = webError(code)
 			}
