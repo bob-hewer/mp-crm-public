@@ -506,8 +506,9 @@ it('edits action settings separately while keeping the graph and publishes by re
   expect(screen.queryByLabelText('Step key')).toBeNull()
   fill('Button text', 'Check items')
   await click('Save')
-  await screen.findByText('Draft saved')
-  expect(screen.queryByRole('dialog')).toBeNull()
+  // The editor and the list can both show the save result during navigation.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Draft saved')).toBeVisible()
   await screen.findByRole('link', { name: 'Check items' })
   await click('Publish')
   await click('Confirm')
