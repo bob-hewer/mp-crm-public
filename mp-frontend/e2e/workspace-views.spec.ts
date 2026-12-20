@@ -130,6 +130,52 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('names stay visible while the amount is available only on an owned row and its card', async ({ page }) => {
+  const amount = { type: 'currency', multiple: false, create: true, update: true, settings: { label: 'Amount' },
+    attributes: [
+      { key: 'amountValue', role: 'value', kind: 'decimal', sortable: true, operators: ['eq'] },
+      { key: 'amountCurrency', role: 'currency', kind: 'text', sortable: true, operators: ['eq'] },
+    ] }
+  const rows = [
+    { id, version: 1, values: { name: 'My order', amountValue: '5.25', amountCurrency: 'USD' } },
+    { id: '95e42062-6aa6-4f4b-88be-bb32837def93', version: 1, values: { name: 'Other order' } },
+  ]
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { name: fields.name, amount },
+  } }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: route.request().postDataJSON().ids.map((id: string) => ({ id, version: 1, actions })),
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let record: string | undefined
+    ws.onMessage(message => {
+      record ??= JSON.parse(String(message)).id
+      const items = rows.filter(row => !record || record === row.id)
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('row', { name: /My order/ })).toContainText('5.25')
+  const other = page.getByRole('row', { name: /Other order/ })
+  await expect(other).toBeVisible()
+  await expect(other).not.toContainText(/5\.25|USD/)
+  const card = page.getByRole('region', { name: 'Record' })
+  const price = card.getByRole('textbox', { name: 'Amount' })
+  for (const row of rows) {
+    await page.getByRole('link', { name: row.values.name }).click()
+    await expect(card.getByRole('textbox', { name: 'Subject' })).toHaveValue(row.values.name)
+    if (row.id === id) await expect(price).toHaveValue('5.25')
+    else {
+      await expect(price).toHaveCount(0)
+      await expect(card).not.toContainText(/5\.25|USD/)
+    }
+    await card.getByRole('button', { name: 'Close', exact: true }).click()
+  }
+})
+
 test('table totals use the complete filtered search and refresh outside the live window', async ({ page }) => {
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   const filter = { field: 'stage', op: 'eq', value: 'new' }
