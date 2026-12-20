@@ -437,7 +437,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -491,7 +491,7 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("inconsistent workflow schema %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
+	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "ManagedAction", "ManagedActionPage", "SaveAction", "SaveWorkflow", "PublishWorkflow"} {
 		if schemas[name] == nil || public.Components.Schemas[name] != nil {
 			t.Errorf("%s must be browser-only", name)
 		}

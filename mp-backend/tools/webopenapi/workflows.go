@@ -13,6 +13,9 @@ func workflowEndpoints() []endpoint {
 		{"GET", "/admin/workflow-fields", "List workflow-only fields for this object under the editor's record permissions", "200", ""},
 		{"POST", "/admin/workflow-fields", "Publish a hidden scalar field for workflow steps as an administrator", "200", "CreateWorkflowField"},
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
+		{"GET", "/admin/workflow-actions", "List launch settings without exposing workflow drafts", "200", ""},
+		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow", "200", ""},
+		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without publishing the workflow", "200", "SaveAction"},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
 		{"GET", "/workflow-runs", "List accessible runs, newest first. Administrators can inspect all initiators", "200", ""},
@@ -40,8 +43,11 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 			obj{"name": "Idempotency-Key", "in": "header", "required": true, "schema": obj{"type": "string", "pattern": "^[ -~]{1,128}$"}}}
 	case "/admin/workflows/http-origins":
 		success["content"] = jsonContent(obj{"type": "object", "required": []string{"origins"}, "additionalProperties": false, "properties": obj{"origins": obj{"type": "array", "items": obj{"type": "string", "format": "uri"}}}})
-	case "/admin/workflows", "/workflow-runs":
+	case "/admin/workflows", "/admin/workflow-actions", "/workflow-runs":
 		page, cursor := "WorkflowDraftPage", ref("WorkflowKey")
+		if r.path == "/admin/workflow-actions" {
+			page = "ManagedActionPage"
+		}
 		if r.path == "/workflow-runs" {
 			page, cursor = "WorkflowRunPage", ref("RecordId")
 			params = append(params, obj{"in": "query", "name": "process", "schema": ref("WorkflowKey")})
@@ -49,6 +55,9 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 		params = append(params, obj{"in": "query", "name": "cursor", "schema": cursor},
 			obj{"in": "query", "name": "limit", "schema": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": 50}})
 		success["content"] = jsonContent(ref(page))
+	case "/admin/workflow-actions/{key}":
+		params = []any{obj{"$ref": "#/components/parameters/WorkflowKey"}}
+		success["content"] = jsonContent(ref("ManagedAction"))
 	case "/admin/workflows/{key}", "/admin/workflows/{key}/publish":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowKey"}}
 		if r.method != "DELETE" {
@@ -205,6 +214,11 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"dateField":       text, "cron": text, "zone": text, "pipeline": flag,
 		"webhookKey": obj{"$ref": "#/components/schemas/RecordId", "description": "Dedicated integration key ID authorized to start this process. Never send its bearer secret in a definition."},
 	})
+	actionSettings := object(obj{
+		"label": obj{"type": "string", "minLength": 1, "maxLength": 256}, "object": text, "scope": enum("object", "record", "selection"),
+		"placements": obj{"type": "array", "minItems": 1, "items": enum("button", "api"), "uniqueItems": true},
+		"parameters": ref("WorkflowParameters"), "button": ref("WorkflowButton"),
+	}, "label", "object", "scope", "placements")
 	definition := object(obj{
 		"label": text, "object": text, "scope": enum("", "object", "record", "selection"),
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},
@@ -236,6 +250,10 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"CreateWorkflowField":   object(obj{"object": text, "label": obj{"type": "string", "maxLength": 120}, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),
 		"WorkflowButton":        button,
 		"WorkflowTask":          task,
+		"ActionSettings":        actionSettings,
+		"ManagedAction":         object(obj{"key": key, "process": key, "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "process", "published", "revision", "settings"),
+		"ManagedActionPage":     page(ref("ManagedAction"), key),
+		"SaveAction":            object(obj{"revision": revision, "process": key, "settings": ref("ActionSettings")}, "revision", "process", "settings"),
 		"WorkflowDraftPage":     page(draftSummary, key),
 		"WorkflowRunPage":       page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{
