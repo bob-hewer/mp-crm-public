@@ -216,6 +216,9 @@ func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (
 	if err != nil {
 		return records.MutationResponse{}, err
 	}
+	if err := t.finalizeAssignments(); err != nil {
+		return records.MutationResponse{}, err
+	}
 	// A successful write can change ownership or remove a record. Retain
 	// the post-mutation ACL revision so the command can replay itself.
 	current, err := recordACLRevision(ctx, t.Tx)

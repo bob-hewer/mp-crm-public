@@ -70,10 +70,16 @@ func planningSchemas() map[string]obj {
 		required := []string{"name", "start", "end", "allocations"}
 		if edit {
 			props["id"], props["version"] = id, version
+			props["keepAssignee"] = obj{"const": true, "description": "Disable synchronization without clearing the current assignee."}
 			required = append(required, "id", "version")
 		}
 		schema := object(props, required...)
-		schema["dependentRequired"] = obj{"taskId": []string{"taskVersion"}, "taskVersion": []string{"taskId"}, "performerId": []string{"taskId"}, "taskStatus": []string{"taskId"}}
+		dependencies := obj{"taskId": []string{"taskVersion"}, "taskVersion": []string{"taskId"}, "performerId": []string{"taskId"}, "taskStatus": []string{"taskId"}}
+		if edit {
+			dependencies["keepAssignee"] = []string{"taskId"}
+			schema["not"] = obj{"required": []string{"keepAssignee", "performerId"}}
+		}
+		schema["dependentRequired"] = dependencies
 		schema["description"] = "Task links are fixed on creation. A performer is a person resource allocated for the entire interval with a linked user."
 		return schema
 	}

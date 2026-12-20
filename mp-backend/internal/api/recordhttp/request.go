@@ -63,6 +63,13 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Ch
 			return cmd, e
 		}
 	}
+	var rebook *records.Rebooking
+	if route.Object == "Task" && route.Field == "" && r.Method == "PATCH" && route.Action(r.Method) == "update" {
+		rebook, e = takeRebooking(m)
+		if e != nil {
+			return cmd, e
+		}
+	}
 	listAccess := r.Method == "PATCH" && route.Object == "TaskList" && route.Field == "" && route.Action(r.Method) == "update"
 	for k := range m {
 		if !(k == "values" || k == "related" || create && k == "id" || !create && k == "version" || listAccess && k == "assignmentResolution") {
@@ -74,6 +81,7 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Ch
 		return cmd, e
 	}
 	cmd.BookingBacklog = backlog
+	cmd.Rebook = rebook
 	if value, exists := m["assignmentResolution"]; exists {
 		choice, ok := value.(map[string]any)
 		revision, _ := choice["revision"].(string)

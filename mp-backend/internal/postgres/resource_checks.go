@@ -45,7 +45,9 @@ func (t *recordTx) validateResourceTasks(restoring bool) error {
 				return records.ErrForbidden
 			}
 			// The command always writes the parent, including quantity-only edits.
-			if c.Object == "Booking" {
+			// Assignment edits already check the new role. Do not rebook
+			// a released person or revalidate historical board membership.
+			if c.Object == "Booking" && !c.releasedPerformer {
 				bookings = append(bookings, id)
 			}
 		case "ResourceWorkingHours":
@@ -143,7 +145,7 @@ func (t *recordTx) validateResourceTasks(restoring bool) error {
 	}
 	var invalid bool
 	_, configured := t.defs.Objects["TaskBoard"].Fields["autoBooking"]
-	if err := t.QueryRow(t.ctx, resourceTaskConstraints(boardAutomatic(configured)), tasks, boards, bookings, performers, configured && !restoring, moved).Scan(&invalid); err != nil {
+	if err := t.QueryRow(t.ctx, resourceTaskConstraints(boardAutomatic(configured)), tasks, boards, bookings, performers, configured && !restoring, moved, restoring).Scan(&invalid); err != nil {
 		return err
 	}
 	if invalid {
@@ -182,7 +184,9 @@ func boardAutomatic(configured bool) string {
 
 // Existing bookings can predate board membership. Check the allowed set
 // when booking, moving or reconfiguring, without blocking unrelated edits
-// or restoring historical data. Automatic boards also require full coverage.
+// or restoring historical data. Automatic boards require full coverage on
+// booking, move and configuration changes. Task-side synchronization may
+// release just the previous person. Imports can contain such a vacancy.
 func resourceTaskConstraints(automatic string) string {
 	return fmt.Sprintf(`WITH automatic AS NOT MATERIALIZED (
  SELECT req.* FROM %[19]s req JOIN %[20]s board ON board.id=req.source_id
@@ -211,13 +215,17 @@ func resourceTaskConstraints(automatic string) string {
  FROM changed_bookings b LEFT JOIN tasks t ON t.id=b.task)
  SELECT EXISTS(SELECT FROM affected a LEFT JOIN resources r ON r.id=a.performer
  WHERE a.task IS NOT NULL AND (a.task_id IS NULL OR a.starts IS DISTINCT FROM a.task_start OR a.ends IS DISTINCT FROM a.task_end)
- OR a.performer IS NOT NULL AND (r.contact IS NULL OR r.contact IS DISTINCT FROM a.assignee)
+ OR a.performer IS NOT NULL AND (r.contact IS NULL OR r.contact IS DISTINCT FROM a.assignee OR NOT EXISTS(
+ SELECT FROM slots s WHERE s.booking=a.id AND s.resource=a.performer AND s.starts=a.starts AND s.ends=a.ends))
  OR ($5 AND a.task IS NOT NULL AND
    (a.id=ANY($3::text[]::uuid[]) OR a.board=ANY($2::text[]::uuid[]) OR a.task=ANY($6::text[]::uuid[])) AND EXISTS(
    SELECT FROM slots s WHERE s.booking=a.id AND NOT EXISTS(
      SELECT FROM %[19]s req WHERE req.source_id=a.board AND req.target_id=s.resource)))
- OR EXISTS(SELECT FROM automatic req WHERE req.source_id=a.board AND NOT EXISTS(
-   SELECT FROM slots s WHERE s.booking=a.id AND s.resource=req.target_id AND s.starts=a.starts AND s.ends=a.ends)))
+ OR ((NOT $5 OR a.id=ANY($3::text[]::uuid[]) OR a.board=ANY($2::text[]::uuid[]) OR a.task=ANY($6::text[]::uuid[]))
+ AND EXISTS(SELECT FROM automatic req WHERE req.source_id=a.board
+ AND (NOT $7 OR NOT EXISTS(SELECT FROM resources r WHERE r.id=req.target_id AND r.contact IS NOT NULL))
+ AND NOT EXISTS(
+   SELECT FROM slots s WHERE s.booking=a.id AND s.resource=req.target_id AND s.starts=a.starts AND s.ends=a.ends))))
  OR EXISTS(SELECT FROM changed_tasks t WHERE $5 AND t.board=ANY($2::text[]::uuid[]) AND t.starts<t.ends AND t.state IN ('open','in_progress')
  AND EXISTS(SELECT FROM automatic req WHERE req.source_id=t.board) AND NOT EXISTS(SELECT FROM bookings b WHERE b.task=t.id))
  OR EXISTS(SELECT FROM %[19]s req JOIN %[20]s board ON board.id=req.source_id

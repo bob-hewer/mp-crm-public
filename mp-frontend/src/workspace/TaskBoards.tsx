@@ -34,6 +34,7 @@ import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog
 import { canReassignTask, deadlineForDay, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
+import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
 import { useTaskRights } from './task-rights'
 import { useWorkspaceState } from './workspace-state'
@@ -361,6 +362,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     else if (Object.keys(values).length) changes.push({ id: row.id, version: row.version, values })
     return changes
   }
+  const rebooking = useTaskRebooking(dark, csrfToken)
   const attempted = useRef<TaskChange[]>([])
   const transfer = useMutation({
     ...quiet,
@@ -371,8 +373,8 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       attempted.current = changes
       if (!changes.length) return
       if (changes.length > 200) throw new RecordRequestError(400, 'planLimit')
-      await taskPlan(changes, csrfToken)
-      await taskPlan(changes, csrfToken, crypto.randomUUID())
+      const proposal = await rebooking.preview(changes)
+      if (proposal) await taskPlan(proposal.changes, csrfToken, proposal.key)
     },
     onSuccess: async () => {
       await Promise.all(['task-workspace', 'tasks', 'planning', 'calendar', 'workspace-calendar', 'kanban'].map(key =>
@@ -482,6 +484,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const code = transfer.error instanceof RecordRequestError ? transfer.error.code : undefined
   return <>
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
+    {rebooking.dialog}
     {transfer.isError && busyBookingTask(transfer.error) === transfer.variables.row.id
       ? <TaskBookingConflict dark={dark} disabled={busy || records.get(transfer.variables.row.id)?.version !== transfer.variables.row.version ||
         !canWrite(transfer.variables.row, 'boardId')}

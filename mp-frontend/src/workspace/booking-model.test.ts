@@ -63,3 +63,11 @@ it('loads every booking allocation and refuses a partial projection before editi
   await expect(editAllocations(appointment.id, 'token', new AbortController().signal)).rejects.toMatchObject({ status: 403 })
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
+
+it('disables synchronization explicitly when editing a booking with a performer', () => {
+  const linked = { ...appointment, values: { performerId: person.id } }
+  const command = reservation('Session', range, allocations, task, undefined, linked)
+  expect(command).toHaveProperty('keepAssignee', true)
+  expect(command).not.toHaveProperty('performerId')
+  expect(reservation('Session', range, allocations, task, undefined, appointment)).not.toHaveProperty('keepAssignee')
+})

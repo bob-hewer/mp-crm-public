@@ -90,6 +90,21 @@ func takeBookingBacklog(m map[string]any) (bool, error) {
 	return value, nil
 }
 
+func takeRebooking(m map[string]any) (*records.Rebooking, error) {
+	raw, exists := m["rebook"]
+	if !exists {
+		return nil, nil
+	}
+	delete(m, "rebook")
+	choice, _ := raw.(map[string]any)
+	booking, ok := decodeVersionedID(choice["booking"])
+	performer, valid := decodeVersionedID(choice["performer"])
+	if len(choice) != 2 || !ok || !valid {
+		return nil, records.ErrInvalid
+	}
+	return &records.Rebooking{Booking: booking, Performer: performer}, nil
+}
+
 func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 	raw, _ := body["changes"].([]any)
 	if len(body) != 1 || len(raw) > records.MaxRequestRecords {
@@ -105,11 +120,15 @@ func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 		if err != nil {
 			return nil, err
 		}
+		rebook, err := takeRebooking(m)
+		if err != nil {
+			return nil, err
+		}
 		who, ok := decodeVersionedID(m)
 		if !ok {
 			return nil, records.ErrInvalid
 		}
-		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values, BookingBacklog: backlog})
+		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values, BookingBacklog: backlog, Rebook: rebook})
 	}
 	if !tasks.ValidEdits(edits) {
 		return nil, records.ErrInvalid
