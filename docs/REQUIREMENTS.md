@@ -174,7 +174,7 @@ The [trash](architecture/RECORDS.md#trash-and-restoration) must be a separate se
 
 ### Tasks and resources in the Go backend
 
-Roles must allow access to CRM, Tasks or both independently of object permissions. Manual actions and API keys require separate administrative grants for reading, creating and updating. A CRM record configured for root tasks must keep its schedule, deadline and outcome consistent with the linked task.
+A role must grant access to CRM and Tasks independently of each other and of record permissions. Disabling both must preserve sign-in, personal preferences and delegated settings. The [role editor](architecture/ACL.md#role-templates-creation-and-migration) must keep changes on all three tabs private until Save publishes them together. Ordinary settings retain automatic saving. Manual actions and API keys require separate administrative grants for reading, creating and updating. A CRM record configured for root tasks must keep its schedule, deadline and outcome consistent with the linked task.
 
 Users must be able to create a category of people, places or equipment directly in the task menu and see its resources in a list, timeline or calendar. The category maximum applies separately to each member. An individual limit can be lower. A person can have multiple roles with independent limits for ongoing work. A reservation requiring presence occupies that person's time across all roles, while concurrent ongoing work remains possible.
 

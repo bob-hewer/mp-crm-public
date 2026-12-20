@@ -25,11 +25,6 @@
   "identity.matches": "Available to add",
   "identity.memberships": "Current assignments",
   "identity.permissions": "Role permissions",
-  "identity.defaults": "Role defaults",
-  "identity.overrides": "Object permissions",
-  "identity.objects": "Default object permissions",
-  "identity.hint": "A change updates resources that still use the previous defaults. Individual exceptions are preserved.",
-  "identity.objectHint": "The assignee and group fields apply to the entire object. Permission rules below apply to this role only.",
   "identity.admin": "Administration",
   "identity.storage": "Storage",
   "identity.crm": "CRM access",
@@ -49,6 +44,6 @@
   "identity.backups": "Backups",
   "identity.files": "Files",
   "identity.logs": "Logs",
-  "identity.invalid": "Check the selected permissions and assignee field.",
+  "identity.invalid": "Check the selected permissions.",
   "identity.empty": "No eligible objects."
 }

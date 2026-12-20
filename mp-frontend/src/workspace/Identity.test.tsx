@@ -55,29 +55,37 @@ function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: R
 
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 
-it('edits the materialized template by role key, preserving unrelated resources and the observed revision', async () => {
+it('holds settings and both module switches until one revision-bound save', async () => {
   const calls = mount('Role', (_url, init) => init.method === 'GET'
-    ? Response.json({ revision, definition }) : new Response(null, { status: 204 }))
+    ? Response.json({ revision, roleId: id, definition, policies: {} }) : new Response(null, { status: 204 }))
   await click('Role permissions')
-  const read = await screen.findByRole('combobox', { name: 'Read' })
-  await userEvent.click(read)
-  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
-  for (const name of ['Read · CRM access', 'Create · API keys', 'Edit · Workflow actions', 'Read · Audit log', 'Create · Automations',
+  expect((await screen.findAllByRole('tab')).map(tab => tab.getAttribute('aria-label'))).toEqual(['Settings', 'CRM', 'Tasks'])
+  expect(screen.queryByRole('switch')).toBeNull()
+  for (const name of ['Create · API keys', 'Edit · Workflow actions', 'Read · Audit log', 'Create · Automations',
     'Edit · Automation triggers', 'Edit · Incoming webhooks', 'Create · Background jobs',
     'Create queues and configure job groups and schedules', 'Read · User directory', 'Read · Roles and groups', 'Edit · Shared filters']) {
     await userEvent.click(screen.getByRole('checkbox', { name }))
   }
-  expect(screen.getByRole('checkbox', { name: 'Read · Task workspace access' })).toBeChecked()
-  await click('Save permissions')
+  for (const tab of ['CRM', 'Tasks']) {
+    await userEvent.click(screen.getByRole('tab', { name: tab }))
+    const toggle = await screen.findByRole('switch', { name: tab === 'CRM' ? 'CRM access' : 'Task workspace access' })
+    expect(toggle).toBeChecked()
+    await userEvent.click(toggle)
+  }
+  await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
+  expect(screen.getByRole('switch')).not.toBeChecked()
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
+  await click('Save')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  const [url, init] = writes[0]
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
-    admin: { ...definition.admin, crm: { read: false }, audit: { read: true },
+    admin: { ...definition.admin, crm: { read: false }, tasks: { read: false }, audit: { read: true },
       users: { read: true }, roles: { read: false }, sharedFilters: { update: true },
       automations: { ...definition.admin.automations, create: true }, triggers: { update: true }, webhooks: { update: true }, jobs: { create: true, update: true },
-      apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } },
-    objects: { ...definition.objects, actions: { ...definition.objects.actions, read: 'own' } } } })
+      apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } } } })
 })
 
 const reader = { admin: false, canReadRoles: true }
@@ -85,12 +93,12 @@ const reader = { admin: false, canReadRoles: true }
 it('reads the selected role only without requesting the metadata manager or editable object policies', async () => {
   const calls = mount('Role', () => Response.json({
     revision, definition, roleId: id, policies: {
-      Invoice: { ownerField: 'assignedUser', grants: [
+      Invoice: { ownerField: 'assignedUser', availableScopes: ['all', 'own'], grants: [
         { roleId: id, action: 'read', scope: 'all', fields: ['name'], fieldAccess: { cost: 'own' },
           attributeAccess: { costCurrency: 'none' } },
         { roleId: id, action: 'read', scope: 'own', fields: [] },
       ] },
-      Task: { grants: [] },
+      Task: { availableScopes: ['all', 'own'], grants: [] },
     },
   }), userId, reader)
   await click('Role permissions')
@@ -98,21 +106,20 @@ it('reads the selected role only without requesting the metadata manager or edit
   expect(checkbox).toBeChecked()
   await userEvent.click(checkbox)
   expect(checkbox).toBeChecked()
-  expect(screen.queryByRole('button', { name: 'Save permissions' })).toBeNull()
-  await userEvent.click(screen.getByRole('tab', { name: 'Object permissions' }))
-  expect(screen.getByText('assignedUser')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
+  expect(screen.getByRole('switch')).toBeChecked()
   expect(screen.getByText(/Field access · name.*cost · Own records.*costCurrency · No access/)).toHaveTextContent(
     /Own records.*Field access · No access/)
-  expect(screen.queryByRole('button', { name: 'Save permissions' })).toBeNull()
-  await userEvent.click(screen.getByRole('combobox'))
-  await userEvent.click(await screen.findByRole('option', { name: 'Task' }))
-  expect(screen.queryByText('assignedUser')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
+  expect(screen.queryByText(/costCurrency/)).toBeNull()
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([['/api/web/admin/acl/roles/report_editor', 'GET']])
 })
 
 it('rejects delegated policies containing another role', async () => {
   mount('Role', () => Response.json({ revision, definition, roleId: id, policies: {
-    Task: { grants: [{ roleId, action: 'read', scope: 'all' }] },
+    Task: { availableScopes: ['all', 'own'], grants: [{ roleId, action: 'read', scope: 'all' }] },
   } }), userId, reader)
   await click('Role permissions')
   expect(await screen.findByRole('alert')).toBeVisible()
@@ -135,39 +142,57 @@ it.each([true, false])('keeps account actions administrator-only and gates user 
   expect(!!screen.queryByRole('button', { name: 'Roles and groups' })).toBe(canReadRoles)
 })
 
-it('keeps unsaved permission edits after a publication conflict and asks before leaving', async () => {
+it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving', async status => {
   const calls = mount('Role', (_url, init) => init.method === 'GET'
-    ? Response.json({ revision, definition }) : Response.json({ error: 'acl_conflict' }, { status: 409 }))
+    ? Response.json({ revision, definition, roleId: id, policies: {} }) : new Response(null, { status }))
   await click('Role permissions')
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Read · Logs' }))
-  await click('Save permissions')
-  expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 409 ? /data has changed/ : /Could not complete/)
+  const save = screen.getByRole('button', { name: 'Save' })
+  if (status === 409) expect(save).toBeDisabled()
+  else expect(save).toBeEnabled()
   expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
-  await click('Close')
+  await click('Back')
   await click('Cancel')
   expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
 })
 
-it('edits an object permission for the active role only, without replacing other roles', async () => {
-  const other = { roleId, action: 'read', scope: 'all', fieldAccess: { cost: 'own' } }
-  const access = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], grants: [other] }
+it('saves only edited objects for the selected role, keeping field exceptions and module edits across tabs', async () => {
+  const other = { roleId: id, action: 'update', scope: 'all', fieldAccess: { cost: 'own' } }
+  const access = { availableScopes: ['all', 'own'], grants: [] }
   const calls = mount('Role', (url, init) => {
-    if (url.endsWith('/metadata')) return Response.json({ revision, objects: [
-      { key: 'Invoice', open: true, addFields: true, addRelations: true },
-    ], relationTargets: [], fieldTypes: [] })
-    if (url.endsWith('/acl/Invoice')) return init.method === 'GET' ? Response.json(access) : new Response(null, { status: 204 })
-    return Response.json({ revision, definition })
+    if (url.endsWith('/metadata')) return Response.json({ revision, objects: ['Invoice', 'Task', 'Delivery'].map(key => ({
+      key, open: true, addFields: true, addRelations: true,
+    })), relationTargets: [], fieldTypes: [] })
+    return init.method === 'GET' ? Response.json({ revision, definition, roleId: id, policies: {
+      Invoice: { ...access, grants: [other] }, Task: access, Delivery: access,
+    } }) : new Response(null, { status: 204 })
   })
   await click('Role permissions')
-  await userEvent.click(await screen.findByRole('tab', { name: 'Object permissions' }))
-  await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
-  await click('Save permissions')
+  for (const tab of ['CRM', 'Tasks']) {
+    await userEvent.click(await screen.findByRole('tab', { name: tab }))
+    if (tab === 'CRM') {
+      await userEvent.click(screen.getByRole('switch'))
+      await userEvent.click(await screen.findByRole('combobox', { name: 'Object' }))
+      await userEvent.click(await screen.findByRole('option', { name: 'Invoice' }))
+    }
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  }
+  await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
+  expect(await screen.findByRole('combobox', { name: 'Object' })).toHaveTextContent('Invoice')
+  expect(screen.getByRole('combobox', { name: 'Read' })).toHaveTextContent('Own records')
+  await click('Save')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  const [url, init] = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
-  expect(url).toBe('/api/web/admin/acl/Invoice')
-  expect(JSON.parse(String(init.body))).toEqual({ ...access, grants: [other, { roleId: id, action: 'read', scope: 'own' }] })
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  const [url, init] = writes[0]
+  expect(url).toBe('/api/web/admin/acl/roles/report_editor')
+  const own = { roleId: id, action: 'read', scope: 'own' }
+  expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, own], Task: [own] },
+    definition: { ...definition, admin: { ...definition.admin, crm: { read: false } } } })
   expect(calls.mock.calls.some(([url]) => url.endsWith('/Role/query'))).toBe(false)
 })
 

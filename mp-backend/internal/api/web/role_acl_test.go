@@ -68,6 +68,10 @@ func TestRoleEditorAcceptsOnlyCurrentDefinition(t *testing.T) {
 		`{"revision":"r","$factoryBase":{},"definition":{"objects":{},"admin":{},"files":{}}}`,
 		`{"revision":"r","revision":"r","definition":{"objects":{},"admin":{},"files":{}}}`,
 		`{"definition":{"objects":{},"admin":{},"files":{}}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{"crm":{"read":null}},"files":{}}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":null}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":{"Task":null}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":{"Task":[{"action":"read","scope":"all","roleId":"id","Fields":[]}]}}`,
 	} {
 		var r roleDefinitionRequest
 		if json.Unmarshal([]byte(raw), &r) == nil {

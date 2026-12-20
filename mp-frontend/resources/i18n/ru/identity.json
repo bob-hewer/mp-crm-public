@@ -25,11 +25,6 @@
   "identity.matches": "Доступны для добавления",
   "identity.memberships": "Текущие назначения",
   "identity.permissions": "Права роли",
-  "identity.defaults": "Общие права",
-  "identity.overrides": "Права на объекты",
-  "identity.objects": "Права на объекты по умолчанию",
-  "identity.hint": "Изменения затронут ресурсы, где действовали прежние общие права. Индивидуальные исключения сохранятся.",
-  "identity.objectHint": "Поля ответственного и группы общие для всего объекта. Настройки прав ниже действуют только для этой роли.",
   "identity.admin": "Администрирование",
   "identity.storage": "Хранилище",
   "identity.crm": "Доступ к CRM",
@@ -49,6 +44,6 @@
   "identity.backups": "Резервные копии",
   "identity.files": "Файлы",
   "identity.logs": "Журналы",
-  "identity.invalid": "Проверьте выбранные права и поле ответственного.",
+  "identity.invalid": "Проверьте выбранные права.",
   "identity.empty": "Нет доступных объектов."
 }

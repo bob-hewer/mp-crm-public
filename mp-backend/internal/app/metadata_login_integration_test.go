@@ -60,7 +60,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 		accounts = db.Accounts().WithLoginLimits(iam.LoginLimits{Name: 2, IPInitial: 3, IPAfterHour: 2, IPAfterDay: 2})
 		recordRepository := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
-		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, snapshot: store.Snapshot})
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, keys: accounts, snapshot: store.Snapshot})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,6 +443,133 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
+	t.Run("role publishes independent modules and grants together", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		var key iam.RecordKeyGrant
+		admin.call("POST", "/api/web/admin/api-keys", operator.CSRFToken, []byte(`{"name":"Workspace reader","scopes":["records:read"]}`), 201, &key)
+		public := recordHTTPFixture{T: t, addr: admin.base, client: &http.Client{Timeout: client.Timeout}, key: key.Token}
+		var role records.Row
+		admin.call("POST", "/api/web/records/Role", operator.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"key": "workspaceMember", "name": "Workspace member", "users": []map[string]string{{"id": who.SubjectID}, {"id": key.UserID}},
+		}}), 201, &role)
+		const endpoint = "/api/web/admin/acl/roles/workspaceMember"
+		read := func() metadata.RoleInspection {
+			t.Helper()
+			var view metadata.RoleInspection
+			admin.call("GET", endpoint, "", nil, 200, &view)
+			if view.RoleID != role.ID || len(view.Policies["ProjectSite"].AvailableScopes) == 0 || len(view.Policies["Task"].AvailableScopes) == 0 {
+				t.Fatalf("missing role or supported scopes in editor for %s", role.ID)
+			}
+			for _, policy := range view.Policies {
+				for _, grant := range policy.Grants {
+					if grant.RoleID != role.ID {
+						t.Fatal("editor exposed grants belonging to another role")
+					}
+				}
+			}
+			return view
+		}
+		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
+		var site records.Row
+		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
+		for _, enabled := range [][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
+			base := read()
+			base.Definition.Admin["crm"]["read"] = enabled[0]
+			base.Definition.Admin["tasks"]["read"] = enabled[1]
+			base.Definition.Admin["metadata"]["read"] = true
+			command := map[string]any{"revision": base.Revision, "definition": base.Definition,
+				"policies": map[string][]metadata.RoleGrant{"ProjectSite": grants, "Task": grants}}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+			current := read()
+			for object, allowed := range map[string]bool{"ProjectSite": enabled[0], "Task": enabled[1]} {
+				if !slices.EqualFunc(current.Policies[object].Grants, grants, func(a, b metadata.RoleGrant) bool {
+					return a.RoleID == b.RoleID && a.Action == b.Action && a.Scope == b.Scope
+				}) {
+					t.Fatalf("module switch lost %s grants", object)
+				}
+				status := 403
+				if allowed {
+					status = 200
+				}
+				member.call("GET", "/api/web/records/"+object+"/schema", "", nil, status, nil)
+				public.call("GET", public.recordsPath(object)+"/schema", nil, status, nil)
+				if object == "ProjectSite" {
+					member.call("GET", "/api/web/records/ProjectSite/"+site.ID, "", nil, status, nil)
+					public.call("GET", public.recordsPath(object)+"/"+site.ID, nil, status, nil)
+				}
+			}
+			var results records.SearchPage
+			member.call("POST", "/api/web/search", session.CSRFToken, []byte(`{"search":"Workspace fixture"}`), 200, &results)
+			if slices.ContainsFunc(results.Items, func(item records.SearchItem) bool { return item.Row.ID == site.ID }) != enabled[0] {
+				t.Fatal("search did not follow CRM access")
+			}
+			var workspace struct{ AdminActions map[string][]string }
+			member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
+			if slices.Contains(workspace.AdminActions["crm"], "read") != enabled[0] || slices.Contains(workspace.AdminActions["tasks"], "read") != enabled[1] {
+				t.Fatal("workspace did not follow module grants")
+			}
+			member.call("GET", "/api/web/profile", "", nil, 200, nil)
+			member.call("GET", auth+"session", "", nil, 200, nil)
+			member.call("GET", manager, "", nil, 200, nil)
+		}
+		// A malformed grant, a different role, or a stale revision must
+		// reject the entire edit, including a valid module change.
+		before := read()
+		before.Definition.Admin["tasks"]["read"] = true
+		for _, invalid := range []any{
+			[]metadata.RoleGrant{{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"}},
+			[]metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "unknown"}},
+			[]map[string]any{{"roleId": role.ID, "action": "read", "scope": "all", "fields": nil}},
+		} {
+			change := map[string]any{"revision": before.Revision, "definition": before.Definition,
+				"policies": map[string]any{"Task": []metadata.RoleGrant{}, "ProjectSite": invalid}}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(change), 400, nil)
+			if read().Revision != before.Revision {
+				t.Fatal("invalid role change committed partially")
+			}
+		}
+		// An independent resource override can disagree with the installed role.
+		// Show the active grant and let the editor revoke it in the same session.
+		override := filepath.Join(root, "acl/admin/crm.json")
+		if err := os.WriteFile(override, []byte(`{"workspaceMember":{"read":{}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{"revision": before.Revision, "definition": before.Definition,
+			"policies": map[string]any{"Task": []metadata.RoleGrant{}}}), 409, nil)
+		base := read()
+		if base.Definition.Admin["tasks"]["read"] || len(base.Policies["Task"].Grants) != 1 {
+			t.Fatal("stale role change committed partially")
+		}
+		if !base.Definition.Admin["crm"]["read"] {
+			t.Fatal("editor did not show effective module grant")
+		}
+		base.Definition.Admin["crm"]["read"] = false
+		command := map[string]any{"revision": base.Revision, "definition": base.Definition}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+		member.call("GET", "/api/web/records/ProjectSite/schema", "", nil, 403, nil)
+		denied := read()
+		for _, actions := range denied.Definition.Admin {
+			for action := range actions {
+				actions[action] = false
+			}
+		}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(denied.RoleView), 204, nil)
+		var workspace struct{ AdminActions map[string][]string }
+		member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
+		if workspace.AdminActions == nil || len(workspace.AdminActions) != 0 {
+			t.Fatal("explicitly disabled modules must be distinct from a missing workspace snapshot")
+		}
+		link := fmt.Sprintf("/api/web/records/Role/%s/relations/users/User/%s?version=%d", role.ID, who.SubjectID, role.Version)
+		admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
+		admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
+	})
 	t.Run("group rights for a creator without groups", func(t *testing.T) {
 		admin, creator, peer := *browser, *browser, *browser
 		admin.t, creator.t, peer.t = t, t, t

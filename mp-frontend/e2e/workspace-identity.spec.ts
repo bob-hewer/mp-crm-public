@@ -14,7 +14,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
       archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
     } },
-    admin: { metadata: { read: true, update: false } }, files: { logs: { read: false, delete: false } },
+    admin: { metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true } }, files: { logs: { read: false, delete: false } },
   }
   const text = (key: string) => ({
     type: 'short_text', create: true, update: key === 'name', multiple: false,
@@ -72,10 +72,12 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   })
   await page.route('**/api/web/admin/acl/roles/report_editor', route => {
     const req = route.request()
-    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition } })
+    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {} } })
     expect(req.method()).toBe('PUT')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition, files: { logs: { read: true, delete: false } } } })
+    expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
+      admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
+      files: { logs: { read: true, delete: false } } } })
     published = true
     return route.fulfill({ status: 204 })
   })
@@ -88,14 +90,31 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(assigned).toBe(true)
   await dialog.getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'Role permissions' }).click()
+  await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(page.viewportSize()!.width)
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await expect(card).toBeVisible()
+  await expect(page).toHaveURL('/crm/Role/record/' + id)
+  await card.getByRole('button', { name: 'Role permissions' }).click()
   await page.setViewportSize({ width: 390, height: 420 })
   await dialog.getByRole('checkbox', { name: 'Read · Logs' }).click()
-  const save = dialog.getByRole('button', { name: 'Save permissions' })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
   await expect(save).toBeInViewport({ ratio: 1 })
   await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  for (const tab of ['CRM', 'Tasks']) {
+    await dialog.getByRole('tab', { name: tab }).click()
+    await dialog.getByRole('switch').click()
+    await expect(dialog.getByRole('switch')).not.toBeChecked()
+  }
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog.getByRole('switch')).not.toBeChecked()
+  expect(published).toBe(false)
   await save.click()
   await expect(dialog).toHaveCount(0)
+  await expect(card).toBeVisible()
   expect(published).toBe(true)
 })
 

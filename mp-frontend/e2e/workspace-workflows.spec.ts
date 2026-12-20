@@ -81,6 +81,13 @@ test('module permissions select the landing page and independent action settings
   await loadWorkspace()
   await expect(tasks).toBeVisible()
   await expect(crm).toBeVisible()
+  modules = []
+  await loadWorkspace('/crm')
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(menu.getByRole('button', { name: 'Profile', exact: true })).toBeVisible()
+  await expect(menu.getByRole('button', { name: 'Integrations' })).toBeVisible()
+  await expect(tasks).toHaveCount(0)
+  await expect(crm).toHaveCount(0)
 })
 
 test('an action creator can save from the creation link without reading any workflows', async ({ page, iam }) => {

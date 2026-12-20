@@ -14,21 +14,19 @@ import { quiet } from './runtime'
 type Props = {
   dark: boolean; csrfToken: string; item: ObjectSummary; base: Policy
   reload: () => void; onPublished: (key: string) => void; onDirty?: (dirty: boolean) => void
-  fixedRole?: string; onSaving?: (pending: boolean) => void
+  onSaving?: (pending: boolean) => void
 }
 
 export const roleActions = ['create', 'read', 'update', 'delete', 'archive', 'restore', 'relate', 'assign',
   'read_feed', 'comment', 'attach', 'protected_fields']
 const ownership = ['ownerField', 'groupField'] as const
 
-export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, fixedRole, onSaving }: Props) {
+export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, onSaving }: Props) {
   const { t, b, primary, action, problem } = useBuilderLabels(dark)
-  const { roles, names } = useRoleOptions(csrfToken, !fixedRole)
-  const [selection, choose] = useState(base.defaultRoleId)
-  const role = fixedRole ?? selection
+  const { roles, names } = useRoleOptions(csrfToken)
+  const [role, choose] = useState(base.defaultRoleId)
   const [changes, setDraft] = useState<Policy>()
   const draft = changes ?? base
-  const [editing, edit] = useState<string>()
   const choices = new Set([base.defaultRoleId, ...Object.keys(names), ...base.grants.map(g => g.roleId)])
   const labels = Object.fromEntries((item.fields ?? []).map(f => [f.key, caption(f)]))
   const dirty = JSON.stringify(draft) !== JSON.stringify(base)
@@ -69,36 +67,17 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
         })}
       </div>
       {needsGroup && <Alert dark={dark} tone="warning" title={b('chooseGroup')} />}
-      {!fixedRole && <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-48 flex-1"><Choice dark={dark} label={b('pickRole')} items={[...choices]} value={role}
           display={id => names[id] ?? (id === base.defaultRoleId ? b('role') : id)} change={choose} /></div>
         {roles.hasNextPage && <ButtonControl label={b('moreRoles')} appearance={action} disabled={roles.isFetching}
           onClick={() => void roles.fetchNextPage()} />}
-      </div>}
-      {!fixedRole && roles.isError && <div className="flex items-center gap-2">
+      </div>
+      {roles.isError && <div className="flex items-center gap-2">
         <Alert dark={dark} tone="warning" title={b('roleLoadFailed')} />
         <ButtonControl appearance={action} label={t('retry')} onClick={() => void roles.refetch()} />
       </div>}
-      <p className="text-sm text-muted">{b('roleHint')}</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {roleActions.map(name => {
-          const scope = roleScope(draft, name, role)
-          const scopes = name === 'protected_fields' ? ['all'] : base.availableScopes
-          return <div key={name} className="flex min-w-0 items-end gap-1">
-            <div className="min-w-0 flex-1">{scope === 'custom' ?
-              <CrmValue fieldType="enum" widthUnits="full" label={b(name)} value={b('custom')} framed /> :
-              <Choice dark={dark} label={b(name)} display={b} items={['none', ...scopes]} value={scope}
-                change={next => {
-                  if (next === scope) return
-                  const grants = draft.grants.filter(g => g.roleId !== role || g.action !== name)
-                  if (next !== 'none') grants.push({ roleId: role, action: name, scope: next })
-                  change({ ...draft, grants })
-                }} />}</div>
-            {name !== 'protected_fields' && <ButtonControl appearance={action} label={b('rules') + ' · ' + b(name)}
-              iconOnly leading={<IconSettings />} onClick={() => edit(name)} />}
-          </div>
-        })}
-      </div>
+      <RoleGrantFields dark={dark} item={item} role={role} draft={draft} change={grants => change({ ...draft, grants })} />
     </fieldset>
     {save.isError && <div className="grid gap-2">
       <Alert dark={dark} tone="error" title={problem(save.error)} />
@@ -108,13 +87,44 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
       <ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
         disabled={!dirty || needsGroup || save.isPending} />
     </SettingsDialogActions>
-    {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
-      save={grants => { change({ ...draft, grants }); edit(undefined) }} />}
   </section>
 }
 
+type GrantPolicy = Pick<Policy, 'grants' | 'availableScopes'>
+
+export function RoleGrantFields({ dark, item, role, draft, change }: {
+  dark: boolean; item: ObjectSummary; role: string; draft: GrantPolicy; change: (grants: Grant[]) => void
+}) {
+  const { b, action } = useBuilderLabels(dark)
+  const [editing, edit] = useState<string>()
+  return <>
+    <p className="text-sm text-muted">{b('roleHint')}</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {roleActions.map(name => {
+        const scope = roleScope(draft, name, role)
+        const scopes = name === 'protected_fields' ? ['all'] : draft.availableScopes
+        return <div key={name} className="flex min-w-0 items-end gap-1">
+          <div className="min-w-0 flex-1">{scope === 'custom' ?
+            <CrmValue fieldType="enum" widthUnits="full" label={b(name)} value={b('custom')} framed /> :
+            <Choice dark={dark} label={b(name)} display={b} items={['none', ...scopes]} value={scope}
+              change={next => {
+                if (next === scope) return
+                const grants = draft.grants.filter(g => g.roleId !== role || g.action !== name)
+                if (next !== 'none') grants.push({ roleId: role, action: name, scope: next })
+                change(grants)
+              }} />}</div>
+          {name !== 'protected_fields' && <ButtonControl appearance={action} label={b('rules') + ' · ' + b(name)}
+            iconOnly leading={<IconSettings />} onClick={() => edit(name)} />}
+        </div>
+      })}
+    </div>
+    {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
+      save={grants => { change(grants); edit(undefined) }} />}
+  </>
+}
+
 function GrantRules({ dark, item, role, name, policy, close, save }: {
-  dark: boolean; item: ObjectSummary; role: string; name: string; policy: Policy; close: () => void; save: (grants: Grant[]) => void
+  dark: boolean; item: ObjectSummary; role: string; name: string; policy: GrantPolicy; close: () => void; save: (grants: Grant[]) => void
 }) {
   const { b, t, primary } = useBuilderLabels(dark)
   const [grants, set] = useState(policy.grants)

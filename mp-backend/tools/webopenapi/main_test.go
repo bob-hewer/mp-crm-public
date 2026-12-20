@@ -529,11 +529,16 @@ func TestWebContract(t *testing.T) {
 	}
 	readRole := dump(op("/admin/acl/roles/{key}", "get")["responses"])
 	saveRole := dump(op("/admin/acl/roles/{key}", "put")["requestBody"])
-	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(readRole, "RoleDefinition") ||
-		!strings.Contains(saveRole, "RoleDefinition") || strings.Contains(saveRole, "RoleInspection") {
-		t.Fatal("delegated role projection belongs only to role reads")
+	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(saveRole, "RoleChange") ||
+		strings.Contains(saveRole, "RoleInspection") || !strings.Contains(dump(schemas["RoleInspection"]), "availableScopes") {
+		t.Fatal("role projection and write contracts must be distinct")
 	}
-	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection"} {
+	for _, name := range []string{"RoleInspection", "RoleChange"} {
+		if !strings.Contains(dump(schemas[name]), "RoleDefinition") || !strings.Contains(dump(schemas[name]), "policies") {
+			t.Fatalf("missing shared definition or object grants in %s", name)
+		}
+	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection", "RoleChange"} {
 		if !strings.Contains(dump(schemas[name]), "protected_fields") {
 			t.Fatalf("missing protected field grant in %s", name)
 		}
