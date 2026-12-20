@@ -1,6 +1,19 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import type { LiveQuery } from '../record-live'
+import type { TableScroll } from '../ui/records/table-window'
+import type { Preset } from './filter-model'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
 import { LocalSearch } from '../ui/shell/ShellSearch'
+
+type ListQuery = {
+  entry: string
+  revision: string
+  filters: { filter?: object; quick?: Preset[] }
+  tags: Record<string, Preset[]>
+  sort?: { key: string; order?: LiveQuery['sort'] }
+  scroll: TableScroll
+}
+export const ListQueries = createContext<{ entry: string; queries: Map<string, ListQuery> } | undefined>(undefined)
 
 function useTerms() {
   return useState<Record<string, string>>({})
@@ -10,8 +23,11 @@ const LocalSearchContext = createContext<ReturnType<typeof useTerms> | null>(nul
 
 // Settings tabs can switch objects, unmounting their tables. Keep search text
 // in this workspace only, outside history, persisted views and session storage.
-export function LocalSearchProvider({ children }: { children: ReactNode }) {
-  return <LocalSearchContext value={useTerms()}>{children}</LocalSearchContext>
+export function LocalSearchProvider({ children, entry = '' }: { children: ReactNode; entry?: string }) {
+  const [queries] = useState(() => new Map<string, ListQuery>())
+  return <ListQueries value={{ entry, queries }}>
+    <LocalSearchContext value={useTerms()}>{children}</LocalSearchContext>
+  </ListQueries>
 }
 
 export function useLocalSearch(scope: string) {

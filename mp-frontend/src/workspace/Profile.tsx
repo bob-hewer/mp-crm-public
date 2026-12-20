@@ -6,6 +6,7 @@ import { request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { imageVariant } from '../record-images'
 import { RecordImage } from '../ui/RecordImage'
+import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import { IAMError, renameProfile, revokeSessions, type BrowserSession } from '../iam'
 import { nameProblem, passwordProblem } from '../iam-registration'
@@ -82,6 +83,7 @@ function ProfileAvatar({ session, dark }: Pick<Props, 'session' | 'dark'>) {
 
 export function Profile({ dark, account, session }: Props) {
   const { i18n, t, action, primary } = useLabels(dark)
+  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const button = { ...action, size: 'md' } as const
   const save = { ...primary, size: 'md' } as const
@@ -142,16 +144,16 @@ export function Profile({ dark, account, session }: Props) {
   const conflict = update.error instanceof IAMError && update.error.status === 409
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-5">
-      <ProfileAvatar dark={dark} session={session} />
-      <form className="grid gap-2" onSubmit={event => {
+      <div ref={target('avatar')}><ProfileAvatar dark={dark} session={session} /></div>
+      <form ref={target('name')} className="grid gap-2" onSubmit={event => {
         event.preventDefault()
         if (edit && !problem && !update.isPending && !conflict) update.mutate(edit)
       }}>
         <TextEntry dark={dark} label={i18n._('auth.name')} value={edit?.name ?? data.name}
           disabled={update.isPending || conflict} issue={problem && i18n._(problem)}
           change={name => { setEdit({ name, version: edit?.version ?? data.version }); update.reset() }} />
-        <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} />
-        {data.email && <CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} />}
+        <div ref={target('login')}><CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} /></div>
+        {data.email && <div ref={target('email')}><CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} /></div>}
         {update.isSuccess && <Alert dark={dark} tone="success" title={label('saved')} />}
         {update.isError && <Alert dark={dark} tone="error" title={t(conflict ? 'conflict' : 'error')} />}
         <div className="flex justify-end gap-2">
@@ -161,7 +163,7 @@ export function Profile({ dark, account, session }: Props) {
             disabled={conflict || !edit || !!problem || edit.name === data.name || update.isPending} />
         </div>
       </form>
-      <section className="grid gap-2" aria-labelledby="profile-security">
+      <section ref={target('security') ?? target('change') ?? target('revoke')} className="grid gap-2" aria-labelledby="profile-security">
         <h2 id="profile-security" className="font-semibold">{label('security')}</h2>
         {change ? <form className="grid gap-2"
           onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}

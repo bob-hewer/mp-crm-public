@@ -43,7 +43,7 @@ import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
 import { DirectoryToolbar } from './SettingsTabs'
-import { useLocalSearch } from './local-search'
+import { ListQueries, useLocalSearch } from './local-search'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { SmartFilters, type SmartFilterWrite } from './RecordListFilters'
@@ -156,9 +156,12 @@ function RecordViews(props: Props & {
   const primitive = usePrimitiveLabels(locale)
   const barRef = useViewBarHeight()
   const directory = useContext(DirectoryToolbar)
-  const queries = directory?.queries
-  const previous = queries?.get(schema.object)
-  const restored = previous?.revision === schema.revision ? previous : undefined
+  const memory = useContext(ListQueries)
+  const previous = memory?.queries.get(schema.object)
+  // Restore temporary filters on Back, or when switching identity tabs. A
+  // fresh visit to another CRM directory still starts without a funnel.
+  const restored = previous?.revision === schema.revision && (directory || previous.entry === memory?.entry) ? previous : undefined
+  const [scroll] = useState(() => restored?.scroll ?? {})
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
@@ -246,9 +249,9 @@ function RecordViews(props: Props & {
   const [draft, setDraft] = useState<Selection | undefined>(restored?.sort)
   // Restore the query, never a bulk selection from a previous live window.
   useLayoutEffect(() => {
-    queries?.set(schema.object, { revision: schema.revision, filters: global, tags: tabTags,
+    memory?.queries.set(schema.object, { entry: memory.entry, scroll, revision: schema.revision, filters: global, tags: tabTags,
       sort: draft && { key: draft.key, order: draft.order } })
-  }, [queries, schema.object, schema.revision, global, tabTags, draft])
+  }, [memory, scroll, schema.object, schema.revision, global, tabTags, draft])
   const defaults = personal.tabs?.table
   const personalView = selected?.scope === 'personal'
   const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
@@ -722,7 +725,7 @@ function RecordViews(props: Props & {
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
           listPane={props.listPane} listGroupBy={options.listGroupBy} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
-          viewKey={key} pageKey={!search && !quick.length && !global.filter ? key : undefined}
+          viewKey={key} scroll={scroll} pageKey={!search && !quick.length && !global.filter ? key : undefined}
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}

@@ -23,7 +23,7 @@ import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/TablePagination'
 import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
-import type { ColumnLayout } from '../ui/records/table-window'
+import type { ColumnLayout, TableScroll } from '../ui/records/table-window'
 import { type Criteria, titleKey } from './board-model'
 import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
@@ -56,6 +56,7 @@ export const initialAppearance: Appearance = { layout: 'twoLines', format: 'port
 
 type Source = Screen & Appearance & {
   viewKey: string
+  scroll?: TableScroll
   galleryPanel?: { open: boolean; width: number }
   openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
@@ -459,7 +460,7 @@ function Table(props: Props) {
           },
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
-        viewport={{ height, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        viewport={{ height, scroll: props.scroll, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
         onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}

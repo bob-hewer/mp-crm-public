@@ -1,3 +1,4 @@
+import { useLingui } from '@lingui/react'
 import { IconRefresh, IconSearch, IconTag } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
@@ -9,8 +10,13 @@ import { tagLabel } from '../ui/catalog-model'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
-import { SearchCombobox, SearchDialog } from '../ui/shell/ShellSearch'
+import { SearchCombobox, SearchDialog, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
+import { useAppearanceLabels } from './appearance-labels'
+import { categories } from './personal-data'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { settingHash } from './setting-target'
+import type { settingsNavigation } from './settings-navigation'
 import { usePersonalLabels } from './Personal'
 import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -20,7 +26,15 @@ import type { CatalogItem } from './schema'
 type Workspace = Pick<Screen, 'dark' | 'csrfToken'> & {
   items: CatalogItem[]
 }
+type Settings = {
+  groups: ReturnType<typeof settingsNavigation>['groups']
+  defaults: boolean
+  email: boolean
+  theme?: 'personal' | 'shared'
+  open: (path?: string) => void
+}
 type Props = Workspace & {
+  settings?: Settings
   requestLeave?: (proceed: () => void) => void
 }
 type TagFilter = { id: string; label: string }
@@ -40,10 +54,18 @@ export function useWorkspaceSearch(props: Props) {
     label={labels(target === 'global' ? 'byTag' : 'byTitle')}
     onClick={() => setTarget(target === 'global' ? 'tags' : 'global')} />
   const objectLabel = useObjectLabel(props.items)
+  const shell = useShellLabels(locale)
+  const { i18n } = useLingui()
+  const interfaceLabels = useAppearanceLabels(locale)
+  const settings = props.settings && target ? {
+    label: shell('settings'),
+    matches: settingMatches(props.settings, key => i18n._(key), interfaceLabels, t),
+    select: ({ path }: SettingMatch) => { close(); props.settings?.open(path) },
+  } : undefined
   const dialog = target && <SearchDialog dark={props.dark} locale={locale} title={title} close={close} actions={actions}>
-    {target === 'global' ? <WorkspaceSearch {...props} close={close} show={setTarget} /> :
+    {target === 'global' ? <WorkspaceSearch {...props} settings={settings} close={close} show={setTarget} /> :
       target === 'tags' ? <TagPicker dark={props.dark} select={searchTag} /> :
-      'rows' in target ? <SearchResults {...target} dark={props.dark} objectLabel={objectLabel} close={close} /> :
+      'rows' in target ? <SearchResults {...target} settings={settings} dark={props.dark} objectLabel={objectLabel} close={close} /> :
       <TagResults {...props} tag={target} close={close} />}
   </SearchDialog>
   return { search, searchTag, dialog }
@@ -54,7 +76,64 @@ export function useTagSearch() {
 }
 
 type Match = { object: string; id: string; title: string }
-type Selection = { title: string; rows: Match[]; note?: string }
+type Selection = { title: string; rows: Match[]; note?: string; search: string }
+type SettingResults = { label: string; matches: SettingMatch[]; select: (match: SettingMatch) => void }
+
+function settingMatches({ groups, defaults, email, theme }: Settings, label: (key: string) => string,
+  ui: ReturnType<typeof useAppearanceLabels>, personal: ReturnType<typeof usePersonalLabels>['t']) {
+  const text = (key: string) => label('settings.' + key)
+  const results: SettingMatch[] = []
+  for (const group of groups) {
+    for (const item of group.items) {
+      results.push({ id: item.id, title: item.label, detail: group.label, path: item.tabs[0]?.path })
+      for (const tab of item.tabs) {
+        const detail = group.label + ' › ' + item.label
+        if (tab.label !== item.label) results.push({ id: item.id + '.' + tab.id, title: tab.label, detail, path: tab.path })
+        function parameter(key: string, title: string) {
+          const path = tab.path + settingHash(key)
+          results.push({ id: path, title, detail, path })
+        }
+        if (tab.id === 'profile') {
+          for (const key of ['avatar', 'security', 'change', 'revoke']) parameter(key, text(key))
+          for (const key of ['name', 'login']) parameter(key, label('auth.' + key))
+          if (email) parameter('email', label('auth.email'))
+        }
+        if (tab.id === 'notifications') {
+          parameter('badge', personal('badge'))
+          for (const category of categories) {
+            for (const channel of ['popup', 'push'] as const) {
+              parameter(category + '.' + channel, personal(channel) + ' · ' + personal(category))
+            }
+          }
+        }
+        if (tab.id === 'preferences' || tab.id === 'general' && theme === 'shared') {
+          for (const key of ['appearance', 'languageRegion']) parameter(key, text(key))
+          parameter('mode', ui('themeChoice'))
+          parameter('locale', ui('languageChoice'))
+          if (theme) parameter('customize', text('customize'))
+        }
+        if (tab.id === 'preferences') {
+          for (const key of ['dateFormat', 'work']) parameter(key, text(key))
+          parameter('timeZone', text('zone'))
+          parameter('kanbanColumnWidth', text('kanbanWidth'))
+          parameter('taskDayStart', text('taskStart'))
+        }
+        if (tab.id === 'general' && defaults) {
+          for (const key of ['crmZone', 'phones', 'region', 'displayFormat', 'currencies']) parameter(key, text(key))
+        }
+      }
+    }
+  }
+  return results
+}
+
+function filterSettings(settings: SettingResults | undefined, term?: string) {
+  if (!settings || !term) return
+  const normalize = (value: string) => value.toLowerCase().replaceAll('ё', 'е')
+  const words = normalize(term).split(/\s+/)
+  const matches = settings.matches.filter(item => words.every(word => normalize(item.title).includes(word)))
+  if (matches.length) return { ...settings, matches }
+}
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
@@ -114,7 +193,8 @@ function TagResults({ dark, csrfToken, items, tag, close }: Workspace & { tag: T
   </>
 }
 
-function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show }: Props & {
+function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show, settings }: Omit<Props, 'settings'> & {
+  settings?: SettingResults
   close: () => void; show: (selection: Selection) => void
 }) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
@@ -148,19 +228,21 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
         disabled={results.isFetching} onClick={() => void results.refetch()} />
     </div> : undefined
   const note = matches.length === limit ? t('narrow') : undefined
-  return <SearchCombobox locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
+  return <SearchCombobox settings={filterSettings(settings, query)} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
     query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note} placeholder={t('start')}
     onSelect={row => {
       close()
       requestLeave(() => void navigate(path(row), { state: entry }))
     }}
-    onAll={(search, rows) => show({ title: labels('all') + ' · ' + search, rows, note })} />
+    onAll={(search, rows) => show({ title: labels('all') + ' · ' + search, rows, note, search })} />
 }
 
-function SearchResults({ rows, note, dark, objectLabel, close }: Omit<Selection, 'title'> & {
+function SearchResults({ rows, note, dark, objectLabel, close, settings, search }: Pick<Selection, 'rows' | 'note'> & {
+  settings?: SettingResults; search?: string
   dark: boolean; objectLabel: (object: string) => string; close: () => void
 }) {
-  const { t } = usePersonalLabels(dark)
+  const { t, action } = usePersonalLabels(dark)
+  const found = filterSettings(settings, search)
   const entry = useLinkedCard('search')
   const groups = useMemo(() => {
     const groups = new Map<string, Match[]>()
@@ -174,6 +256,16 @@ function SearchResults({ rows, note, dark, objectLabel, close }: Omit<Selection,
   return <>
     {note && <p role="status" className="text-sm text-muted">{note}</p>}
     <div className="min-h-0 overflow-auto">
+      {found && <RecordTable label={found.label} emptyLabel={t('noResults')} data={found.matches}
+        rowId={row => row.id} columns={[{
+          id: 'title', header: found.label, cell: ({ row: { original } }) =>
+            <div className="grid">
+              {original.path ? <Link to={'/crm' + original.path} onClick={close} className={textClasses('link', 'sm')}>
+                {original.title}
+              </Link> : <ButtonControl appearance={action} label={original.title} onClick={() => found.select(original)} />}
+              <span className="text-xs text-muted">{original.detail}</span>
+            </div>,
+        }]} />}
       {[...groups].map(([object, rows]) =>
         <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
           rowId={row => row.id} columns={[{

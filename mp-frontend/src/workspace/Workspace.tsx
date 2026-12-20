@@ -54,6 +54,7 @@ import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
 import { SettingsTabs } from './SettingsTabs'
+import { SettingLocation } from './setting-target'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
 import { LocalSearchProvider, SettingsSearch } from './local-search'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
@@ -420,7 +421,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
   const screen = { dark, csrfToken }
-  const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard })
+  const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard,
+    settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
+      theme: appearance.snapshot && (appearance.snapshot.canManage ? 'shared' : 'personal'),
+      open: path => path ? go(path) : showAccounts(true) } })
   const assigned = inInbox && (hasAssignments || assignments.query.isError)
     ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
@@ -446,7 +450,8 @@ function WorkspaceContent({ session, appearance }: Props) {
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
-    <LocalSearchProvider>
+    <SettingLocation value={location}>
+    <LocalSearchProvider entry={location.key}>
     <TagSearchContext value={global.searchTag}>
     <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail} tools={global.dialog}
@@ -599,6 +604,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     </TagCatalogAdmin>
     </TagSearchContext>
     </LocalSearchProvider>
+    </SettingLocation>
     </CardSectionsProvider>
     </WorkspaceLayouts>
   </FieldSet></PreferencesContext.Provider>

@@ -3,7 +3,7 @@
   "search": "Search",
   "query": "Search records",
   "tagged": "Records tagged",
-  "start": "Enter part of a record title.",
+  "start": "Enter part of a record title or setting name.",
   "narrow": "Showing the first 200 results. Enter a longer query to narrow the search.",
   "noResults": "No matching records.",
   "favorites": "Favorites",

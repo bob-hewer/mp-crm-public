@@ -1,11 +1,10 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
+import { useAppearanceLabels } from './appearance-labels'
+import { useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
-import en from '../../resources/i18n/en/shell-settings.json'
-import ru from '../../resources/i18n/ru/shell-settings.json'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
 import { useDraftGuard } from '../unsaved'
@@ -15,13 +14,11 @@ import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import type { Tone } from '../ui/order-theme'
-import { primitiveMessages } from '../ui/primitive-preview'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { resetShell, resolveShell, schemes } from './appearance-model'
 
-const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMessages.ru, ...ru satisfies typeof en } }
 const sections = ['sizes', 'colors'] as const
 type Props = { general: boolean; appearance: ReturnType<typeof useEntryPreferences>; accent?: Tone['palette'] }
 
@@ -41,8 +38,8 @@ function Sections({ scope, dark, label, items }: { scope: string; dark: boolean;
 export function Appearance({ general, appearance, accent }: Props) {
   const { snapshot, issue, saving, apply, setPreview, dark, locale } = appearance
   const { i18n, action, primary, t } = useBuilderLabels(dark)
-  const labels = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const text = (key: keyof typeof messages.en) => labels._(key)
+  const text = useAppearanceLabels(locale)
+  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const [patch, edit] = useState<ThemePatch>()
   const dirty = !!patch && Object.keys(patch).length > 0
@@ -102,26 +99,26 @@ export function Appearance({ general, appearance, accent }: Props) {
       onClick={async () => { if (patch && await apply({ base: snapshot, layer, patch })) close() }} />
   </>
   if (!draft || !mode) {
-    const customize = <ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
-      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} />
+    const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
+      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} /></div>
     if (!general) return <>{error}{customize}</>
     const browser = label('browserDefault')
     return <>
       {error}
       <section className="grid gap-3" inert={saving || !!issue}>
         <p className="text-sm text-muted">{label('defaults')}</p>
-        <h2 className="font-semibold">{label('appearance')}</h2>
-        <Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
+        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
+        <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
           value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
           display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
-          change={key => update('mode', key === 'browser' ? undefined : key)} />
+          change={key => update('mode', key === 'browser' ? undefined : key)} /></div>
         {customize}
-        <h2 className="font-semibold">{label('languageRegion')}</h2>
-        <Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
+        <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+        <div ref={target('locale')}><Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
           value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
           display={key => key === 'ru' || key === 'en'
             ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
-          change={key => update('locale', key === 'browser' ? undefined : key)} />
+          change={key => update('locale', key === 'browser' ? undefined : key)} /></div>
         {dirty && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
       </section>
     </>

@@ -9,7 +9,8 @@ import { Modal } from '../Modal'
 import { filterRecords, searchLabels, type SearchRecord } from './search-data'
 
 type Match = { id: string; object: string; title: string; detail?: string }
-type Choice<Row> = Row | { title: string; all: true }
+export type SettingMatch = { id: string; title: string; detail: string; path?: string }
+type Choice<Row> = Row | { title: string; setting: SettingMatch } | { title: string; all: true }
 
 type Props<Row extends Match> = {
   locale: InterfaceLocale
@@ -95,8 +96,9 @@ export function ShellSearch({ close, ...props }: Props<SearchRecord> & { close: 
 
 // Each consumer supplies its own matches. Never filter a server response a second time.
 export function SearchCombobox<Row extends Match>({
-  locale, dark, records, objectLabel, onSelect, onAll, query, setQuery, empty, note, pendingLabel, placeholder,
+  locale, dark, records, objectLabel, onSelect, onAll, query, setQuery, empty, note, pendingLabel, placeholder, settings,
 }: Props<Row> & {
+  settings?: { label: string; matches: SettingMatch[]; select: (setting: SettingMatch) => void }
   query: string
   placeholder?: string
   setQuery: (value: string) => void
@@ -107,12 +109,15 @@ export function SearchCombobox<Row extends Match>({
   const t = useMemo(() => searchLabels(locale), [locale])
   const appearance = { ...defaultAppearance, dark, size: 'md', fontSize: 'md' } as const
   const text = query.trim()
+  const count = records.length + (settings?.matches.length ?? 0)
   const choices = useMemo(() => {
     const items: Choice<Row>[] = records.slice(0, 5)
-    if (records.length) items.push({ all: true, title: t('all') })
+    for (const setting of settings?.matches.slice(0, 5) ?? []) items.push({ setting, title: setting.title })
+    if (items.length) items.push({ all: true, title: t('all') })
     return items
-  }, [records, t])
-  const itemKey = (item: Choice<Row>) => 'all' in item ? 'all' : item.object + ':' + item.id
+  }, [records, settings, t])
+  const itemKey = (item: Choice<Row>) => 'all' in item ? 'all' : 'setting' in item ?
+    'setting:' + item.setting.id : item.object + ':' + item.id
   const row = itemClasses(appearance)
   return (
     <Combobox.Root<Choice<Row>> items={choices} filter={null} autoHighlight inline modal={false} value={null}
@@ -123,6 +128,7 @@ export function SearchCombobox<Row extends Match>({
       onValueChange={item => {
         if (!item) return
         if ('all' in item) onAll(text, records)
+        else if ('setting' in item) settings?.select(item.setting)
         else onSelect(item)
       }}>
       <Combobox.InputGroup className="w-full min-w-0">
@@ -135,20 +141,26 @@ export function SearchCombobox<Row extends Match>({
         <Combobox.Empty className={pendingLabel ? 'sr-only' : 'not-empty:p-2 text-sm text-muted'}>{pendingLabel ?? empty ?? t('empty')}</Combobox.Empty>
         <Combobox.Status className="not-empty:p-2 text-sm text-muted">{note}</Combobox.Status>
         <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain [--color-elevated:var(--shell-search-highlight)]">
-          {(item: Choice<Row>) => 'all' in item ? (
-            <Combobox.Item key="all" value={item} data-search-all="all"
-              className={`${row} px-2! font-medium text-(color:--shell-search-all) @max-[12rem]:h-auto! @max-[12rem]:py-1`}>
-              {item.title}
-              <span className="tabular-nums">{records.length}</span>
-              <IconArrowRight aria-hidden className="ms-auto @max-[12rem]:hidden" />
-            </Combobox.Item>
-          ) : (
+          {choices.map(item => 'all' in item || 'setting' in item ? null :
             <Combobox.Item key={itemKey(item)} value={item} data-search-record={item.id}
               className={`${row} justify-between px-2!`}>
               <span className="truncate">{item.title}</span>
               <span className="max-w-2/5 truncate text-xs text-muted">{objectLabel(item.object)}</span>
-            </Combobox.Item>
-          )}
+            </Combobox.Item>)}
+          {!!settings?.matches.length && <Combobox.Group>
+            <Combobox.GroupLabel className="px-2 py-1 text-sm font-semibold">{settings.label}</Combobox.GroupLabel>
+            {choices.map(item => 'setting' in item && <Combobox.Item key={itemKey(item)} value={item}
+              className={`${row} h-auto! flex-col items-start! gap-0! px-2! py-1!`}>
+              <span>{item.title}</span>
+              <span className="text-xs text-muted">{item.setting.detail}</span>
+            </Combobox.Item>)}
+          </Combobox.Group>}
+          {choices.map(item => 'all' in item && <Combobox.Item key="all" value={item} data-search-all="all"
+            className={`${row} px-2! font-medium text-(color:--shell-search-all) @max-[12rem]:h-auto! @max-[12rem]:py-1`}>
+            {item.title}
+            <span className="tabular-nums">{count}</span>
+            <IconArrowRight aria-hidden className="ms-auto @max-[12rem]:hidden" />
+          </Combobox.Item>)}
         </Combobox.List>
       </div>}
     </Combobox.Root>
