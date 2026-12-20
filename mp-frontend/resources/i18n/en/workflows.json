@@ -101,6 +101,8 @@
   "workflows.empty": "Create your first automation to configure its steps and triggers.",
   "workflows.key": "Process key",
   "workflows.label": "Process name",
+  "workflows.global": "Global action",
+  "workflows.globalScope": "Choose an automation that runs without a record or selection.",
   "workflows.object": "Object",
   "workflows.revision": "Draft revision",
   "workflows.status": "Status",

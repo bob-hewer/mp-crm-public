@@ -632,6 +632,33 @@ it('allows creation of an action without listing or reading other drafts', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('lets an action editor save a global command by process key without a graph read or object', async () => {
+  const settings = { label: 'Refresh', object: '', scope: 'global', placements: ['button'] }
+  const row = { key: 'refresh', process: 'sync', revision: 1, published: 1, settings }
+  let saved = false
+  const fetch = mount(false, (path, init) => {
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: saved ? [row] : [] })
+    if (path === 'GET admin/workflow-actions/refresh') return Response.json(row)
+    expect(path).toBe('PUT admin/workflow-actions/refresh')
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 0, process: 'sync', settings })
+    saved = true
+    return Response.json(row)
+  }, '/crm/workflow-actions?new=1', { canRead: true, canCreate: true })
+  await click('Global action', 'switch')
+  for (const name of ['Object', 'Run for']) expect(screen.queryByRole('combobox', { name })).toBeNull()
+  fill('Name', 'Refresh')
+  fill('Key', 'refresh')
+  fill('Process key', 'sync')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await click('Refresh', 'link')
+  const toggle = await screen.findByRole('switch', { name: 'Global action' })
+  expect(toggle).toBeChecked()
+  expect(toggle).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/admin/workflow-actions'))).toBe(true)
+})
+
 it('retries a failed action read inside the dialog opened by the edit URL', async () => {
   let reads = 0
   const row = { key: 'review', process: 'approve', revision: 1, published: 0,

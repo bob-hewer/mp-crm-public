@@ -51,6 +51,7 @@ import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
 import { TaskDragContext, useTaskDrag } from './task-drag'
+import { GlobalActions } from './Actions'
 import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
@@ -452,6 +453,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
+    <GlobalActions {...screen} labels={labels} />
     <NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />
     <AboutAction t={labels} dark={dark} />
     <ShellAction action="trash" t={labels} active={trash} onClick={() => showSection('trash')} />

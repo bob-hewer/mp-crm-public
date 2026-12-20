@@ -532,4 +532,44 @@ func TestWorkflowNamedActionDelegation(t *testing.T) {
 	if run.Status != "completed" || run.Process != "review" || run.Version != 1 {
 		t.Fatal(run)
 	}
+
+	// A global launch hides the object selector. Delegation still depends on
+	// read access to the object of the underlying process.
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"create":{},"update":{}}}`)
+	global := wf.ActionEdit{Process: "review", Settings: wf.ActionSettings{Label: "Refresh", Scope: "global", Placements: []string{"button", "api"}}}
+	if _, err := r.SaveAction(ctx, editor, "refresh", global); err != nil {
+		t.Fatal(err)
+	}
+	opened, err = r.ManagedAction(ctx, editor, "refresh")
+	if err != nil || opened.Settings.Scope != "global" || opened.Settings.Object != "" {
+		t.Fatal(opened, err)
+	}
+	opened.Settings.Button.Label = "Refresh now"
+	saved, err := r.SaveAction(ctx, editor, "refresh", opened.ActionEdit)
+	if err != nil || saved.Revision != 2 {
+		t.Fatal(saved, err)
+	}
+	receipt, err = r.StartWorkflow(ctx, editor, "refresh", "run", wf.Input{}, "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if run := f.run(receipt.ID); run.Status != "completed" || run.RecordID != "" || run.Process != "review" {
+		t.Fatal(run)
+	}
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ManagedAction(ctx, editor, "refresh"); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("global settings visible after losing object access", err)
+	}
+	if _, err := r.SaveAction(ctx, editor, "refresh", saved.ActionEdit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("updated global command after losing object access", err)
+	}
+	if actions, err := r.WorkflowActions(ctx, editor); err != nil || len(actions) != 0 {
+		t.Fatal("global button visible after losing object access", actions, err)
+	}
+	if _, err := r.StartWorkflow(ctx, editor, "refresh", "run", wf.Input{}, "revoked"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("global command ran after losing object access", err)
+	}
 }

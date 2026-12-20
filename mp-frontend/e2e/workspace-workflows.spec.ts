@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { id as orderId, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -569,6 +570,62 @@ test('a manual editor launch previews and executes only the selected input expre
   await expect(dialog).toContainText('Process started')
   const payload = { inputBindings: { comment: { expression: '"Call first"' } } }
   expect(sent).toEqual([payload, payload])
+})
+
+test('global actions run from settings and over an open card without inheriting its record', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const global = { key: 'refresh', label: 'Refresh', object: '', scope: 'global', placements: ['button', 'api'], version: 1,
+    parameters: { message: { kind: 'text', label: 'Message', required: true } }, button: { label: 'Refresh catalog', icon: 'bolt' } }
+  const others = [
+    { ...global, key: 'api', label: 'API only', placements: ['api'], button: undefined },
+    { ...global, key: 'check', label: 'Check orders', scope: 'object', object, button: undefined },
+  ]
+  let allowed = true
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: allowed ? [global, ...others] : others } }))
+  const requests: string[] = []
+  await page.route('**/api/web/actions/refresh/*', route => {
+    const request = route.request()
+    expect(request.postDataJSON()).toEqual({ values: { message: 'Refresh now' } })
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const preview = request.url().endsWith('/preview')
+    if (!preview) requests.push(request.headers()['idempotency-key'])
+    return route.fulfill(preview ? { json: { version: 1 } } : { status: 202, json: { version: 1, id: run } })
+  })
+  const bolt = page.locator('[data-shell=rail]').getByRole('button', { name: 'Global actions' })
+  async function launch() {
+    await bolt.press('Enter')
+    const menu = page.getByRole('dialog', { name: 'Global actions' })
+    await expect(menu.getByRole('button')).toHaveCount(1)
+    await menu.getByRole('button', { name: 'Refresh catalog' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Refresh catalog' })
+    await expect(dialog.getByRole('combobox')).toHaveCount(0)
+    await dialog.getByRole('textbox', { name: 'Message' }).fill('Refresh now')
+    await dialog.getByRole('button', { name: 'Check inputs' }).click()
+    await dialog.getByRole('button', { name: 'Run process' }).click()
+    await expect(dialog).toContainText('Process started')
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await page.goto('/crm/profile')
+  await expect(bolt.locator('svg.tabler-icon-bolt')).toBeVisible()
+  await launch()
+  await expect(page).toHaveURL('/crm/profile')
+  const path = '/crm/Order/record/' + orderId
+  await page.goto(path)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Refresh catalog' })).toHaveCount(0)
+  await launch()
+  await expect(page).toHaveURL(path)
+  await expect(card).toBeVisible()
+  expect(requests).toHaveLength(2)
+  expect(requests.every(Boolean)).toBeTruthy()
+  expect(requests[0]).not.toBe(requests[1])
+  allowed = false
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('button', { name: 'Check orders' })).toBeVisible()
+  await expect(bolt).toHaveCount(0)
 })
 
 test('an object action from the list checks its input before starting the process', async ({ page, iam }) => {
@@ -1576,6 +1633,46 @@ test('configures a named button for selected records without loading the API inp
   await expect(launch).toHaveCSS('background-color', background)
   await expect(launch.locator('svg.tabler-icon-player-play')).toBeVisible()
   await expect(launch).toHaveText('')
+})
+
+test('saving a global action refreshes the rail only for compatible button launches', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const process = 'dispatch'
+  const settings = { label: 'Refresh', scope: 'global', object: '', placements: ['button'] }
+  const row = { key: 'refresh', revision: 1, published: 1, process, settings }
+  let saved = false
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
+    { key: process, label: 'Dispatch', scope: 'object', object, revision: 1, published: 1 },
+    { key: 'single', label: 'Single', scope: 'record', object, revision: 1, published: 1 },
+  ] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [row] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/refresh', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 0, process, settings })
+    saved = true
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: saved ? [{ key: row.key, version: 1, ...settings }] : [] } }))
+  await page.goto('/crm/workflow-actions?new=1')
+  const dialog = page.getByRole('dialog', { name: 'Add action' })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(row.key)
+  await dialog.getByRole('switch', { name: 'Global action' }).click()
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  const target = dialog.getByRole('combobox', { name: 'Automation' })
+  await target.click()
+  await page.getByRole('option', { name: 'Single · single' }).click()
+  await expect(save).toBeDisabled()
+  await expect(dialog).toContainText('Choose an automation that runs without a record or selection.')
+  await target.click()
+  await page.getByRole('option', { name: 'Dispatch · dispatch' }).click()
+  await expect(dialog.getByRole('combobox', { name: /^(Object|Run for)$/ })).toHaveCount(0)
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button', { name: 'Global actions', exact: true }).click()
+  const popup = page.getByRole('dialog', { name: 'Global actions' })
+  await expect(popup.getByRole('button', { name: settings.label, exact: true })).toBeVisible()
 })
 
 test('adds a named API command beside a button on one active automation', async ({ page, iam }) => {
