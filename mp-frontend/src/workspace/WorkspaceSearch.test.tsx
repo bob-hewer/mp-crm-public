@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { SearchProvider, useTagSearch, ViewSearch } from './WorkspaceSearch'
+import { TagSearchContext, useTagSearch, useWorkspaceSearch } from './WorkspaceSearch'
 
 function match(object: string, index: number) {
   const id = '439d64f1-2432-4453-a3ba-' + String(index).padStart(12, '0')
@@ -16,7 +16,7 @@ function Location() {
   return <p>{useLocation().pathname}</p>
 }
 
-const trigger = () => screen.getByRole('button', { name: 'Search' })
+const trigger = () => screen.getByRole('button', { name: 'Global search' })
 
 function TagTrigger() {
   const search = useTagSearch()
@@ -32,13 +32,17 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
   })
   vi.stubGlobal('fetch', mock)
   const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
+  function Host() {
+    const { search, searchTag, dialog } = useWorkspaceSearch({ dark: false, csrfToken: 'csrf', items, requestLeave })
+    return <TagSearchContext value={searchTag}>
+      <button onClick={search.open}>{search.label}</button>
+      <TagTrigger />
+      {dialog}
+    </TagSearchContext>
+  }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
-      <SearchProvider dark={false} csrfToken="csrf" items={items} requestLeave={requestLeave}>
-        <ViewSearch dark={false} csrfToken="csrf" current="Album" />
-        <TagTrigger />
-      </SearchProvider>
-      <button>Outside</button>
+      <Host />
       <Location />
     </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
@@ -48,13 +52,12 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
 async function mount(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
   const mock = workspace(response, requestLeave)
   expect(screen.queryByRole('combobox')).toBeNull()
-  const outside = screen.getByRole('button', { name: 'Outside' })
   await userEvent.click(trigger())
   const box = await screen.findByRole('combobox', { name: 'Search' })
-  expect(box).toHaveFocus()
+  await waitFor(() => expect(box).toHaveFocus())
   expect(box).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByRole('listbox')).toBeNull()
-  return { mock, box, outside, change: (value: string) => fireEvent.input(box, { target: { value } }) }
+  return { mock, box, change: (value: string) => fireEvent.input(box, { target: { value } }) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -100,7 +103,7 @@ it('cancels the tag lookup when dismissed and opens an empty result without chan
   expect(screen.getByText('/')).toBeVisible()
 })
 
-it.each(['Albums', 'Other objects'])('previews only other objects and includes %s in all results without another search', async scope => {
+it.each(['Albums', 'Other objects'])('previews the first five matches and includes %s in all results without another search', async scope => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))
   const { change, mock } = await mount(() => Response.json({ items }))
   change('x'.repeat(257))
@@ -113,7 +116,7 @@ it.each(['Albums', 'Other objects'])('previews only other objects and includes %
   })
   const options = within(screen.getByRole('listbox')).getAllByRole('option')
   expect(options).toHaveLength(6)
-  expect(options.slice(0, 5).every(option => option.textContent?.includes('Artist'))).toBe(true)
+  expect(options.slice(0, 5).every(option => option.textContent?.includes('Album'))).toBe(true)
   expect(options.at(-1)).toBe(all)
   await userEvent.click(all)
   const dialog = within(await screen.findByRole('dialog'))
@@ -161,14 +164,14 @@ it('retries a failed query, explains the server cap and clears matches immediate
   failed = false
   await userEvent.click(retry)
   expect(await screen.findByText(/first 200 results/)).toBeVisible()
-  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.getAllByRole('option')).toHaveLength(6)
   expect(screen.getByRole('option', { name: /All results.*200/ })).toBeVisible()
   change('s')
   expect(screen.queryByRole('option')).toBeNull()
 })
 
 it('keeps a search query on blur, restores focus after all results and collapses an empty search', async () => {
-  const { change, box, mock, outside } = await mount(() => Response.json({ items: [match('Album', 1)] }))
+  const { change, box, mock } = await mount(() => Response.json({ items: [match('Album', 1)] }))
   change('   ')
   await userEvent.keyboard('{ArrowDown}')
   expect(screen.queryByRole('listbox')).toBeNull()
@@ -179,10 +182,10 @@ it('keeps a search query on blur, restores focus after all results and collapses
   expect(screen.queryByRole('listbox')).toBeNull()
   change('Album')
   await screen.findByRole('option', { name: /All results.*1/ })
-  await userEvent.click(outside)
-  expect(outside).toHaveFocus()
+  await userEvent.tab()
+  expect(box).not.toHaveFocus()
   expect(box).toHaveValue('Album')
-  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  expect(screen.getByRole('listbox')).toBeVisible()
   await userEvent.click(box)
   await userEvent.click(await screen.findByRole('option', { name: /All results/ }))
   const dialog = within(await screen.findByRole('dialog'))
@@ -192,35 +195,28 @@ it('keeps a search query on blur, restores focus after all results and collapses
   expect(mock).toHaveBeenCalledOnce()
 
   await userEvent.keyboard('{Enter}')
-  const empty = screen.getByRole('combobox', { name: 'Search' })
+  const empty = await screen.findByRole('combobox', { name: 'Search' })
   expect(empty).toHaveValue('')
-  expect(empty).toHaveFocus()
+  await waitFor(() => expect(empty).toHaveFocus())
   expect(screen.queryByRole('listbox')).toBeNull()
-  await userEvent.click(outside)
-  expect(outside).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(trigger()).toHaveFocus())
   expect(screen.queryByRole('combobox')).toBeNull()
   expect(trigger()).toBeVisible()
 })
 
-it('keeps text when Escape dismisses the suggestions and restores keyboard focus when empty', async () => {
+it('clears results while keeping focus and restores keyboard focus to the menu on Escape', async () => {
   const { change, box } = await mount(() => Response.json({ items: [] }))
   change('Album')
   await screen.findByText('No matches')
-  expect(screen.getByRole('button', { name: 'Clear search' })).toBeEnabled()
-  await userEvent.keyboard('{Escape}')
-  expect(box).toHaveValue('Album')
-  expect(box).toHaveFocus()
-  expect(box).toHaveAttribute('aria-expanded', 'false')
-  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
-  await userEvent.keyboard('{ArrowDown}')
-  expect(await screen.findByRole('listbox')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
   expect(box).toHaveValue('')
   expect(box).toHaveFocus()
-  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  expect(screen.queryByRole('listbox')).toBeNull()
+  change('Artist')
+  await screen.findByText('No matches')
   await userEvent.keyboard('{Escape}')
-  expect(trigger()).toHaveFocus()
+  await waitFor(() => expect(trigger()).toHaveFocus())
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
-  expect(box).toBeInTheDocument()
-  expect(box.closest('[role="group"]')).toHaveAttribute('inert')
 })

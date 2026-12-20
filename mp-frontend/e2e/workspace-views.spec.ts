@@ -7,12 +7,11 @@ import {
 setupWorkspace()
 
 async function filterView(page: Page, text: string) {
-  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
   const bar = page.locator('[data-shell=views]')
   await bar.getByRole('button', { name: 'Search', exact: true }).click()
-  const input = bar.getByRole('combobox', { name: 'Search', exact: true })
+  const input = bar.getByRole('textbox', { name: 'Search', exact: true })
   await input.fill(text)
-  await input.press('Escape')
+  await input.press('Tab')
   await expect(input).toHaveValue(text)
 }
 

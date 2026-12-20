@@ -13,6 +13,8 @@ import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
+import { LocalSearch } from '../ui/shell/ShellSearch'
+import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
@@ -39,7 +41,7 @@ import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
-import { searchTerm, ViewSearch } from './WorkspaceSearch'
+import { useLocalSearch } from './local-search'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { SmartFilters, type SmartFilterWrite } from './RecordListFilters'
@@ -80,7 +82,6 @@ type Props = Screen & {
 }
 type Selection = {
   key: string
-  search?: string
   order?: LiveQuery['sort']
   checked?: CheckedRows
 }
@@ -285,13 +286,21 @@ function RecordViews(props: Props & {
     return { key, order: order?.length ? order : undefined }
   }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
-  const { search: typed = '', checked } = current
+  const { checked } = current
+  const [typed, setSearch] = useLocalSearch('records.' + item.object + '.' + active)
   const localStars = personal.own?.[active]?.filterFavorites ?? []
   const globalTags = global.quick ?? []
   const localTags = tabTags[active] ?? []
   const quick = [...globalTags, ...localTags.filter(item => !globalTags.some(tag => tag.id === item.id))]
     .filter(item => item.id !== reference && item.id !== selected?.id)
-  const search = searchTerm(typed) || undefined
+  const [invalidSearch, setInvalidSearch] = useState<string>()
+  const search = typed.trim() || undefined
+  function searchView(value: string) {
+    if (searchTerm(value) === undefined) return setInvalidSearch(key)
+    setInvalidSearch(undefined)
+    setSearch(value)
+    change({ checked: undefined })
+  }
   const builtInBoard = builtin?.mode === 'board'
   // The list has its own server sort for page membership and a private
   // manual order within each page. A table sort cannot lock the list.
@@ -673,8 +682,8 @@ function RecordViews(props: Props & {
       leading={checked ? <IconX /> : <IconChecks />} appearance={action}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
     {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show}
-      search={<ViewSearch key={key} dark={dark} csrfToken={csrfToken} current={item.object}
-        value={typed} onSearch={search => change({ search, checked: undefined })} />} />}
+      search={<LocalSearch key={key} dark={dark} locale={locale}
+        value={typed} onSearch={searchView} />} />}
     {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
@@ -722,6 +731,8 @@ function RecordViews(props: Props & {
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}
       </ViewTabList>
     </SortableViewTabs>
+    {invalidSearch === key && <Alert tone="warning" dark={dark} title={searchLabels(locale)('limit')}
+      dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}
     {canQuery && <FilterTags dark={dark} schema={schema} active={quick} value={global.filter}
       baseFilter={baseFilter} editBase={canEditBase ? editBase : undefined}
       favorites={[...new Set([...favorites, ...localStars])].flatMap(id => presets.filter(item => item.id === id))}

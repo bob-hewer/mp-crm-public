@@ -3,7 +3,7 @@ import { setPreviewColors, usePreviewColors } from '../preview-theme'
 import {
   IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHeadphones, IconUser, IconUsers, IconUsersGroup,
 } from '@tabler/icons-react'
-import { ShellSearch } from './ShellSearch'
+import { LocalSearch, ShellSearch } from './ShellSearch'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { ShellActions, ExchangeActions } from './ShellActions'
 import { avatarInitials } from '../../record-images'
@@ -61,9 +61,12 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   const [viewer, setViewer] = useState<PreviewUser>(administrator)
   const [profile, showProfile] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [queries, setQueries] = useState<Record<string, string>>({})
   const samples = useShellRecords(locale)
   const views = useShellViews(current, viewer)
+  const scope = current + '/' + viewer + '/' + views.view.id
+  const query = queries[scope] ?? ''
   const collection = !record && !results && current !== 'calendar'
   const { records } = samples
   const selected = records.find(item => item.id === record)
@@ -71,10 +74,10 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   const name = searchLabels(locale)(viewer)
 
   const show = useCallback((next: Destination) => {
-    if (next.current !== current || next.results || next.record) setQuery('')
+    setSearching(false)
     navigate(next)
     closeOverlay()
-  }, [closeOverlay, current])
+  }, [closeOverlay])
   const open = useCallback((row: SearchRecord) => show({ current: row.object, record: row.id }), [show])
   const showObject = (key: ObjectKey) => show({ current: key })
 
@@ -87,10 +90,6 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   const content = <ShellContent context={context} current={current} selected={selected} results={results} query={query}
     samples={samples} enabled={enabled} open={open} views={views} />
   const heading = selected?.title ?? (results ? t('searchResults') + ' · ' + results : t(current))
-  const search = <ShellSearch key={current} locale={locale} dark={dark} records={records}
-    current={collection ? current : undefined} onSearch={collection ? setQuery : undefined}
-    objectLabel={t} onSelect={open} onAll={query => show({ current, results: query })} />
-
   const groups: ShellMenuGroup[] = section === 'calendar'
     ? sourceGroups.map(group => ({
       label: t(group.title), items: group.items.map(key => ({
@@ -107,7 +106,8 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
   const tools = (['notifications', 'updates', 'messages', 'help', 'trash', 'settings'] as const)
     .filter(action => action !== 'updates' || settings.updates)
   const viewActions = <>
-    {search}
+    <LocalSearch key={scope} locale={locale} dark={dark} value={query}
+      onSearch={value => setQueries(previous => ({ ...previous, [scope]: value }))} />
     <ExchangeActions t={t} dark={dark} onImport={() => onCommand?.('import')} onExport={() => onCommand?.('export')} />
     <ShellActions context={context} onCreate={() => setCreating(true)} createLabel={t('newRecord')} />
   </>
@@ -119,6 +119,7 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
         </ShellAction>)}
       </SectionRail>}
       sidebar={{
+        search: { label: searchLabels(locale)('global'), open: () => setSearching(true) },
         t, current, groups, setWidth: width => setSizes(previous => changeSize(previous, 'menu', width)),
         account: {
           name, avatar: { initials: avatarInitials(name) },
@@ -147,6 +148,8 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
       {collection ? (
         <ShellViews key={current} createAction={viewActions} context={context} object={current} views={views}>{content}</ShellViews>
       ) : content}
+      {searching && <ShellSearch locale={locale} dark={dark} records={records} close={() => setSearching(false)}
+        objectLabel={t} onSelect={open} onAll={query => show({ current, results: query })} />}
       {creating && <CreateRecord context={context} object={current} onCreate={create} onClose={() => setCreating(false)} />}
     </ShellLayout>
   )

@@ -4,7 +4,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
-import { SearchContext } from './WorkspaceSearch'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
@@ -104,10 +103,10 @@ async function open(views: object = data, model = schema, actions = ['read'], wo
   vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
     url === '/api/web/actions' && init.method === 'GET' ? discovery() : calls(url, init))
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <MemoryRouter><SearchContext value={{ items: [] }}>
+    <MemoryRouter>
       <RecordList dark={false} schema={model} item={{ object: model.object, navigation: true, actions }}
         csrfToken="session" open={onOpen} refresh={vi.fn()} />
-    </SearchContext></MemoryRouter>
+    </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
   return { calls, client, discovery, onOpen, tabs: within(await screen.findByRole('tablist', { name: 'Views' })) }
 }
@@ -258,6 +257,54 @@ it('waits for explicit removal if an active quick filter disappears during a pre
   await userEvent.click(reset)
   expect(screen.getByRole('tab', { selected: true })).toHaveAccessibleName('Mine')
   expect(screen.queryByRole('group', { name: 'Quick filters' })).toBeNull()
+})
+
+it('scopes local search to a tab and clears it without changing the view filter or asking for global matches', async () => {
+  const connect = live()
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const { tabs, calls } = await open({ ...data, items: [{ ...personal, filter }, shared] })
+  await option('List · for me')
+  const first = connect()
+  first.page(1, 'First')
+  const search = () => screen.getByRole('button', { name: 'Search' })
+  const input = () => screen.getByRole('textbox', { name: 'Search' })
+  await userEvent.click(search())
+  fireEvent.change(input(), { target: { value: ' First ' } })
+  await waitFor(() => expect(first.sent.at(-1)).toMatchObject({ query: { filter, search: 'First' } }))
+  await userEvent.click(tabs.getByRole('tab', { name: 'Team' }))
+  await option('List · for me')
+  const team = connect()
+  expect(team.sent[0]).not.toHaveProperty('query.search')
+  await userEvent.click(search())
+  fireEvent.change(input(), { target: { value: 'Second' } })
+  await userEvent.click(tabs.getByRole('tab', { name: 'Mine' }))
+  const restored = connect()
+  expect(input()).toHaveValue(' First ')
+  expect(restored.sent[0]).toMatchObject({ query: { filter, search: 'First' } })
+  restored.page(1, 'First')
+  await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  await waitFor(() => expect(restored.sent.at(-1)).not.toHaveProperty('query.search'))
+  expect(restored.sent.at(-1)).toMatchObject({ query: { filter } })
+  expect(calls.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/Order/views'])
+})
+
+it('rejects an overlong local query without broadening the live selection', async () => {
+  const connect = live()
+  await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First')
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const input = screen.getByRole('textbox', { name: 'Search' })
+  fireEvent.change(input, { target: { value: 'First' } })
+  await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { search: 'First' } }))
+  socket.page(2, 'First')
+  fireEvent.change(input, { target: { value: 'x'.repeat(257) } })
+  expect(screen.getByText(/256 characters/)).toBeVisible()
+  expect(input).toHaveValue('First')
+  expect(socket.sent.at(-1)).toMatchObject({ query: { search: 'First' } })
+  await userEvent.clear(input)
+  expect(screen.queryByText(/256 characters/)).toBeNull()
 })
 
 it('keeps smart filters out of the tab order and applies them on top of the view filter', async () => {
@@ -1211,12 +1258,12 @@ it('prioritizes available identity fields and retains the explicit order of a sa
 
 it('keeps record actions outside the view menu and hides forbidden operations', async () => {
   await open()
-  expect(screen.queryByRole('combobox', { name: 'Search' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Search' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Search' }))
-  const search = await screen.findByRole('combobox', { name: 'Search' })
+  const search = await screen.findByRole('textbox', { name: 'Search' })
   await userEvent.type(search, 'current')
-  await userEvent.keyboard('{Escape}')
+  await userEvent.tab()
   expect(search).toHaveValue('current')
   expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
