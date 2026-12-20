@@ -25,6 +25,8 @@ const (
 	ScopeAll RowScopes = 1 << iota
 	ScopeOwn
 	ScopeGroup
+	// A restriction on a matched row, never an additional role grant.
+	ScopeListGuest
 	AnyScope = ScopeAll | ScopeOwn | ScopeGroup
 )
 
@@ -45,6 +47,12 @@ func (d RecordAccess) Permits(action string, matched RowScopes, field string) bo
 	return d.PermitsValue(action, matched, field, "")
 }
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
+	if matched&ScopeListGuest != 0 {
+		// An invitation covers tasks, not the owner's list settings.
+		if action != "read" && action != "read_feed" || field == "members" || field == "sharingEnabled" || field == "folder" {
+			return false
+		}
+	}
 	if d.Admin {
 		// Additional row restrictions such as task list privacy can exclude
 		// the row even when all ordinary object actions are allowed.

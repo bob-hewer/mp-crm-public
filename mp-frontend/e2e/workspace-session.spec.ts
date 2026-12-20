@@ -584,6 +584,50 @@ test('a conflicting CRM time zone is reviewed before retrying with the current p
   await expect(page.getByRole('combobox', { name: 'Отображение телефона' })).toContainText('Без разделителей')
 })
 
+test('the shared currency list limits the default and clearing the tags restores all currencies', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 3, values: { timeZone: 'UTC' } }
+  const personal = { revision: 1, values: { availableCurrencies: ['EUR'], defaultCurrency: 'EUR' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    if (route.request().method() === 'PUT') {
+      const data = route.request().postDataJSON()
+      expect(data.revision).toBe(workspace.revision)
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const choices = page.getByRole('combobox', { name: 'Доступные валюты' })
+  const unit = page.getByRole('combobox', { name: 'Валюта по умолчанию' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await expect(choices).toHaveValue('')
+  await unit.fill('KZT')
+  await expect(page.getByRole('option', { name: /KZT/ })).toBeVisible()
+  await unit.press('Escape')
+  for (const code of ['RUB', 'USD']) {
+    await choices.fill(code)
+    await page.getByRole('option', { name: new RegExp(code) }).click()
+  }
+  await choices.press('Escape')
+  await unit.click()
+  await expect(page.getByRole('option', { name: /EUR/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /USD/ }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ timeZone: 'UTC', availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD' })
+  await page.reload()
+  await expect(unit).toHaveValue(/USD/)
+  await page.getByRole('button', { name: /Удалить.*USD/ }).click()
+  await expect(unit).not.toHaveValue(/USD/)
+  await page.getByRole('button', { name: /Удалить.*RUB/ }).click()
+  await unit.fill('KZT')
+  await page.getByRole('option', { name: /KZT/ }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ timeZone: 'UTC', availableCurrencies: [], defaultCurrency: 'KZT' })
+})
+
 test('an administrator edits phone defaults in General and finds currency settings in Objects', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

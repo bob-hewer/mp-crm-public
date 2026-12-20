@@ -420,7 +420,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		"BatchItem": batchItemDefinition(t, 0, "memo"),
 		"BatchLink": json.RawMessage(`{"settings":{"indexes":{"groups":[{"fields":["item","name"],"unique":true}]}},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
 		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"markers":{"targets":["Tag"]}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency","settings":{"defaultCurrency":"USD"}},"team":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"markers":{"targets":["Tag"]}}}`),
 		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"markers"}}}`),
 	}}, 200, nil)
 	groupID, revision := checkIndexManager(t, web, "memo")
@@ -472,6 +472,44 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if _, err := db.OpenJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("currency defaults only guide manual entry", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var schema struct {
+			Fields map[string]records.FieldDescription
+		}
+		web.call("GET", web.recordsPath("Ticket")+"/schema", nil, 200, &schema)
+		if got := string(schema.Fields["budget"].Settings["defaultCurrency"]); got != `"USD"` {
+			t.Fatalf("missing field default in browser schema: %q", got)
+		}
+		var publicSchema struct {
+			Fields map[string]records.FieldDescription
+		}
+		public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 200, &publicSchema)
+		if publicSchema.Fields["budget"].Settings["defaultCurrency"] != nil {
+			t.Fatal("integration schema included a browser-only hint")
+		}
+		var ticket records.Row
+		path := public.recordsPath("Ticket")
+		public.call("POST", path, objectMap{"values": objectMap{"name": "Travel", "budgetValue": "4.25", "budgetCurrency": "EUR"}}, 201, &ticket)
+		web.call("PUT", "/api/web/admin/workspace", objectMap{"formatVersion": 1, "revision": 0, "values": objectMap{
+			"availableCurrencies": []string{"USD", "RUB"}, "defaultCurrency": "RUB",
+		}}, 200, nil)
+		web.call("PATCH", web.recordsPath("Ticket")+"/"+ticket.ID, objectMap{"version": ticket.Version, "values": objectMap{"name": "Trip"}}, 200, nil)
+		ticket = public.get("Ticket", ticket.ID)
+		if ticket.Values["budgetCurrency"] != "EUR" || ticket.Values["budgetValue"] != "4.25" {
+			t.Fatalf("changed stored currency and amount: %v", ticket.Values)
+		}
+		update := func(code string, status int) {
+			public.call("PATCH", path+"/"+ticket.ID, objectMap{"version": ticket.Version,
+				"values": objectMap{"budgetCurrency": code, "budgetValue": "5.75"}}, status, nil)
+		}
+		update("bad", 400)
+		update("KZT", 200)
+		if row := web.get("Ticket", ticket.ID); row.Values["budgetCurrency"] != "KZT" || row.Values["budgetValue"] != "5.75" {
+			t.Fatalf("API write outside the manual selection: %v", row.Values)
+		}
+	})
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
 	t.Run("integration owned private list", func(t *testing.T) {
@@ -501,6 +539,34 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		list = public.get("TaskList", list.ID)
 		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
 		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("TaskList"), list.ID, list.Version), nil, 204, nil)
+	})
+	t.Run("shared list access without editor", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var list, task records.Row
+		web.call("POST", web.recordsPath("TaskList"), objectMap{"values": objectMap{"name": "Team", "private": false}}, 201, &list)
+		web.call("POST", web.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID}}, 201, &task)
+		path := web.recordsPath("TaskList") + "/" + list.ID
+		members := []objectMap{{"id": key.UserID}}
+		web.call("PATCH", path, objectMap{"version": list.Version + 1, "values": objectMap{"members": members}}, 409, nil)
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members, "name": "Other"}}, 404, nil)
+		var saved records.Row
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members}}, 200, &saved)
+		if saved.ID != list.ID || saved.Version != list.Version+1 || saved.Values == nil || len(saved.Values) != 0 {
+			t.Fatal("unexpected projection after revocation", saved)
+		}
+		web.call("GET", path, nil, 404, nil)
+		web.call("GET", web.recordsPath("Task")+"/"+task.ID, nil, 404, nil)
+		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": []any{}}}, 404, nil)
+		public.call("GET", public.recordsPath("Task")+"/"+task.ID, nil, 200, nil)
+		restricted := public.get("TaskList", list.ID)
+		if restricted.Values["name"] != "Team" || restricted.Values["createdById"] != list.Values["createdById"] || restricted.Values["private"] != false {
+			t.Fatal("selection changed the owner or category", restricted.Values)
+		}
+		public.call("PATCH", public.recordsPath("TaskList")+"/"+list.ID, objectMap{"version": restricted.Version, "values": objectMap{"members": []any{}}}, 200, &saved)
+		web.call("GET", path, nil, 200, nil)
+		web.call("DELETE", fmt.Sprintf("%s/%s?version=%d", web.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
+		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, saved.Version), nil, 204, nil)
 	})
 	t.Run("private task comments", func(t *testing.T) {
 		web, public := web, public

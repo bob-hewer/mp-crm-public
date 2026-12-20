@@ -42,11 +42,23 @@ Tasks use the same [system tag catalog](FIELD_VALUES_GO.md#system-tags) as other
 
 Tasks use the [shared priority catalog](GO_METADATA.md#object-priority) and an `allDay` flag. Both follow the ordinary field access rules. Existing low and urgent keys remain readable as retired options. Repeated tasks keep active priorities and fall back to Normal for a retired choice. A [calendar mapping](GO_PRESENTATION.md#object-and-global-calendars) can use the priority colors and show whole-day events. The flag alone does not move the scheduled instants.
 
-The [ordinary ACL](ACL.md#go-record-api) applies first. A private list also requires the caller to be its owner or an explicit member, including when the caller is a human administrator. This applies to the list, its tasks, its boards and their columns. The read-only `owner` relation on lists and folders preserves the original owner restored from v1. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) use that owner and fall back to the creator for native lists. An API User can own a list. The administrator who issued its key must be invited separately. With no members, only the owner can access the private list.
+The [ordinary ACL](ACL.md#go-record-api) applies first. The [visibility and assignment checks](../../mp-backend/internal/postgres/task_checks.go) apply the same list restriction to the list, its tasks, its boards and their columns, including for administrators and API Users. The immutable `owner` relation preserves the original owner restored from v1. Native lists use the creator when `owner` is absent. An API User can own a list. The administrator who issued its key must be invited separately.
+
+The [task menu](../../mp-frontend/src/workspace/TaskListMenu.tsx) uses versioned row actions for each list. Its access dialog edits the `members` relation to User and, for personal lists, the optional `sharingEnabled` flag. The list category stays in `private`.
+
+| Category | Sharing | Empty selection | Selected users |
+| --- | --- | --- | --- |
+| Personal (`private=true`) | Off | Owner | Owner only, selection retained |
+| Personal | On | Owner | Owner and selected users |
+| Shared (other values of `private`) | Always on | Everyone with access to Tasks and the relevant records | Selected users only |
+
+The [factory definition](../../mp-backend/resources/metadata/definition/objects/TaskList.json) adds a nullable column without rewriting lists or task data. For personal lists with no explicit flag, the dialog shows sharing as enabled exactly when invitations exist. This preserves existing memberships and clients that only write `members`. The first explicit edit persists the switch even if the last invitee is removed. Shared lists ignore this flag. Review stored selections before upgrading because existing selections now restrict shared lists too.
+
+A personal invitation is read-only on the list. The record projection and query predicates withhold its membership, sharing switch and owner’s folder. Task operations retain their own grants. A versioned `PATCH` replacing only `members` on a shared list may exclude the editor. The [record graph](../../mp-backend/internal/postgres/records_graph.go) checks read, update and relation permissions against the locked list before applying that replacement. Successful self-removal returns only the submitted ID, the new version and an empty `values` object. Compound changes, stale versions and unauthorized requests cannot use this exception.
 
 The [row filter](../../mp-backend/internal/postgres/records_permissions.go) applies before pagination and counting, including in Trash. A hidden record supplies neither an identifier nor a label through another record. Removing a member revokes access on the next request, including requests for an open draft or discussion. Before upgrading, ask list owners to invite any administrators who need continued access. The upgrade preserves existing membership and ownership.
 
-The factory ownership setting includes the task's `assignee` alongside the creator. Assignment in a private list requires the owner or a member. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
+The factory ownership setting includes the task's `assignee` alongside the creator. Assignments must respect the same list restrictions as reads. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 
 ## Task relationships
 
@@ -201,7 +213,7 @@ PostgreSQL batches these checks in the writing transaction. A WIP check locks th
 | `task_dependency` | A successor starts no earlier than the predecessor's end. Starting work or completing requires all predecessors to be completed or cancelled. A conflict can involve a private task. |
 | `task_destination` | The selected list, board and type must be active and compatible. |
 | `task_stage` | A selected column must belong to the board and agree with the resulting task status. Entering a board with columns requires a matching destination. |
-| `task_assignment` | The assignee must be eligible for a private list. |
+| `task_assignment` | The assignee must have access to the list. |
 | `task_outcome` | A board or type with `requireOutcome` requires nonblank `outcome` on completion. |
 | `task_wip` | The board's `wipLimit` counts tasks whose `status` is `in_progress`. Other states are `open`, `completed` and `cancelled`. |
 | `task_recurrence` | A repeat rule requires a supported unit, time zone and compatible weekday options. |

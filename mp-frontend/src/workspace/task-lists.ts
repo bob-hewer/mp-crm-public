@@ -18,7 +18,9 @@ export const taskNavigation = z.strictObject({
   crm: z.record(z.string(), appearance).optional(),
 })
 export type TaskNavigation = z.infer<typeof taskNavigation>
-export type ListEntry = z.infer<typeof appearance> & { id: string; group: 'personal' | 'shared' | 'crm' }
+export type ListEntry = z.infer<typeof appearance> & {
+  id: string; group: 'personal' | 'shared' | 'crm'; actions?: readonly string[]
+}
 type Filter = { id: string; label: string }
 
 function position(row: RecordRow) {
@@ -72,16 +74,23 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   const filters: Filter[] = enabled ? taskScopes.map(id =>
     ({ id, label: i18n._('tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []
   const rows = enabled && listsVisible && result.isSuccess ? result.data : []
-  const lists = rows.map(listEntry)
   const groups: Record<'personal' | 'shared', RecordRow[]> = { personal: [], shared: [] }
   if (inTasks) for (const row of rows) groups[listGroup(row)].push(row)
-  const reorder = (groups.personal.length > 1 || groups.shared.length > 1) &&
-    catalog.some(item => item.object === 'TaskList' && item.actions.includes('update'))
-  const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: reorder })
-  const editable = reorder && schema.isSuccess && editableTaskField(schema.data, 'position', false) ? schema.data : undefined
+  // The catalog alone cannot distinguish a personal invitation from ownership.
+  const manage = inTasks && rows.length > 0 && catalog.some(item => item.object === 'TaskList' &&
+    item.actions.some(action => action === 'update' || action === 'delete'))
+  const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: manage })
+  const available = manage && schema.isSuccess ? schema.data : undefined
+  const editable = available && editableTaskField(available, 'position', false) ? available : undefined
   const pages = []
-  if (editable) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const { grants } = useTaskRights(editable, pages, csrfToken)
+  if (available) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
+  const { grants } = useTaskRights(available, pages, csrfToken)
+  const lists = rows.map(row => {
+    const entry = listEntry(row)
+    const grant = grants.get(row.id)
+    if (grant?.version === row.version) entry.actions = grant.actions
+    return entry
+  })
   function order(group: ListEntry['group']) {
     if (!editable || group === 'crm') return
     const siblings = groups[group]

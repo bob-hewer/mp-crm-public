@@ -52,6 +52,7 @@ export function PreferenceComparison({ dark, locale, conflicts, patch }: {
   const fields: Record<string, string> = {
     mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
     timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
+    availableCurrencies: label('availableCurrencies'), defaultCurrency: label('defaultCurrency'),
     notifications: label('notifications'), defaultCountry: label('region'), displayFormat: label('displayFormat'),
   }
   function format(key: string, value: unknown) {

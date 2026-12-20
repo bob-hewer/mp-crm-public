@@ -20,13 +20,16 @@ func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, 
 	if err != nil {
 		return "", err
 	}
-	if permitted(metadata.ScopeAll) {
+	if permitted(metadata.ScopeAll) && (object != "TaskList" || permitted(metadata.ScopeAll|metadata.ScopeListGuest)) {
 		return "TRUE", nil
 	}
 	var masks []string
-	for _, mask := range []metadata.RowScopes{metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
+	for _, mask := range []metadata.RowScopes{metadata.ScopeAll, metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
 		if permitted(mask) {
 			masks = append(masks, fmt.Sprint(mask))
+		}
+		if object == "TaskList" && permitted(mask|metadata.ScopeListGuest) {
+			masks = append(masks, fmt.Sprint(mask|metadata.ScopeListGuest))
 		}
 	}
 	if len(masks) == 0 {

@@ -60,6 +60,7 @@ func TestFactoryValidatesFieldSettings(t *testing.T) {
 		{"auto_number", `{"digits":19,"start":9007199254740991}`, true}, {"auto_number", `{"digits":20}`, false}, {"auto_number", `{"start":9007199254740992}`, false},
 		{"multi_enum", `{"minItems":-1}`, false}, {"multi_url", `{"maxItems":1001}`, false}, {"multi_email", `{"minLength":"4"}`, false},
 		{"integer", `{"min":-2,"max":3,"precision":0}`, true}, {"integer", `{"min":"3","max":-2}`, false}, {"currency", `{"precision":13}`, false},
+		{"currency", `{"defaultCurrency":"EUR"}`, true}, {"currency", `{"defaultCurrency":"eur"}`, false},
 		{"duration", `{"min":-1}`, false}, {"duration", `{"max":315576000}`, true},
 		{"relation", `{"allowCreate":true,"editability":"api_only"}`, false}, {"relation", `{"allowCreate":true,"editability":"read_only_after_create"}`, true},
 	} {

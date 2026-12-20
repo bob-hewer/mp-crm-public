@@ -45,6 +45,10 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 			}
 		}
 	}
+	if object == "TaskList" {
+		guest := "o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o") + " IS DISTINCT FROM " + addArg(args, t.actor.SubjectID) + "::uuid"
+		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", guest, metadata.ScopeListGuest))
+	}
 	expr := "(" + strings.Join(parts, " + ") + ")"
 	if taskPrivateObject(object) {
 		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
@@ -55,7 +59,13 @@ func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action st
 	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) {
 		return "TRUE"
 	}
-	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
+	mask := t.scopeExpr(object, d, d.Scopes(action), args)
+	if object == "TaskList" && action != "read" && action != "read_feed" {
+		// Lifecycle commands filter the selection in SQL without a per-row
+		// Permits call. A guest must never delete or restore the owner's list.
+		return fmt.Sprintf("(%s & %d) <> 0 AND (%s & %d) = 0", mask, d.Scopes(action), mask, metadata.ScopeListGuest)
+	}
+	return fmt.Sprintf("(%s & %d) <> 0", mask, d.Scopes(action))
 }
 
 // Cache row masks only for the current phase of a graph mutation. Every
@@ -158,7 +168,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	return t.checkFields(ref.Object, d, action, matched, fields)
 }
 func (t *recordTx) checkFields(object string, d metadata.RecordAccess, action string, matched metadata.RowScopes, fields []string) error {
-	if d.Admin {
+	if d.Admin && matched&metadata.ScopeListGuest == 0 {
 		return nil
 	}
 	for _, f := range fields {
@@ -362,7 +372,9 @@ func (g *recordGraph) authorizeResult() error {
 	changedMembership := false
 	for _, node := range g.nodes {
 		if node.ref.Object == "TaskList" && !node.create {
-			if _, changed := node.data.Columns["private"]; changed {
+			_, category := node.data.Columns["private"]
+			_, sharing := node.data.Columns["sharingEnabled"]
+			if category || sharing {
 				invalidate = true
 			}
 		}
