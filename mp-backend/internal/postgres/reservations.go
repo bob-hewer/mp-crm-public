@@ -89,7 +89,8 @@ func (t *recordTx) planReservation(id string, version int64, allocations []plann
 	action := "create"
 	if id != "" {
 		action = "update"
-		if len(allocations) == 0 {
+		// A non-nil empty delta checks an assignment edit before the role is chosen.
+		if allocations == nil {
 			action = "delete"
 		}
 	}
@@ -167,7 +168,7 @@ func (t *recordTx) scheduleReservation(plan *reservationPlan, cmd planning.Reser
 				return err
 			}
 			values["assigneeId"] = contact
-		} else if plan.performer != "" {
+		} else if plan.performer != "" && !cmd.KeepAssignee {
 			values["assigneeId"] = nil
 		}
 	}

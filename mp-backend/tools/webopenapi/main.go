@@ -113,6 +113,7 @@ func generate(origin string, raw []byte) (obj, error) {
 			"type": "boolean", "description": "Only for Task. Keep the requested interval in the backlog without creating an automatic booking.",
 		}
 	}
+	shared.Components["schemas"]["UpdateRecord"]["properties"].(obj)["rebook"] = ref("TaskRebooking")
 	for name, schema := range taskSchemas() {
 		shared.Components["schemas"][name] = schema
 	}

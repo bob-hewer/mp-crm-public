@@ -24,6 +24,7 @@ import { useCardSize, type CardDefault } from '../ui/card/card-columns'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
 import { busyBookingTask } from './task-model'
+import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
@@ -161,6 +162,7 @@ function CardSession(props: Props & {
   const focusComments = retiring ? undefined : z.guid().safeParse(new URLSearchParams(search).get('comment')).data
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<unknown>()
+  const rebooking = useTaskRebooking(dark, csrfToken)
   const [departure, confirmLeave] = useState<() => void>()
   const [discard, confirmDiscard] = useState(false)
   const [edits, setEdits] = useState<RecordValues>({})
@@ -467,7 +469,7 @@ function CardSession(props: Props & {
     layout={layout} size={props.size} defaultSize={props.defaultSize} slideIn={!!onEnter} beginClose={beginClose}>
     <FieldSet usage="card" locale={locale}>
       {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
-        previewValues={calculations.previewValues}
+        resolveRebooking={object === 'Task' ? rebooking.resolveRebooking : undefined} previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]
@@ -477,6 +479,7 @@ function CardSession(props: Props & {
         paused={retiring || !snapshot || paused} access={checking ? 'checking' : currentGrants?.includes('update') ? 'granted' : 'denied'}
         error={t('error')} conflict={t('conflict')} /> : render(waiting ? undefined : row)}
     </FieldSet>
+    {rebooking.dialog}
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
       confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}
     {draft && current && <MessageDialog open={discard} tone="warning" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}

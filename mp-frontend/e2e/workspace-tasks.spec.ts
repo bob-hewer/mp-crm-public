@@ -3134,3 +3134,68 @@ test('task drag across Week reaches the offscreen backlog without changing the s
   const changes = [{ id: task, version: 4, values: { deadline: null } }]
   expect(plans).toEqual([changes, changes])
 })
+
+test('a task card confirms rebooking in the selected role before replacing its assignee', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const boardId = 'ce9100b6-47f4-4d37-b6ee-000000000007'
+  const bookingId = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const row = { version: 3, id: task, values: { name: 'Sound check', status: 'open', assigneeId: previous, assigneeName: 'Alex' },
+    relationAccess: { assignee: { canOpen: true } } }
+  const refresh = await liveTaskCard(page, row, schema.fields)
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: task, version: row.version, actions }],
+  } }))
+  await page.route('**/api/web/records/User/query', route => route.fulfill({ json: {
+    items: [{ id: member, version: 2, values: { name: 'Anna' } }],
+  } }))
+  const roles = [list, folder]
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: boardId, version: 1, values: { resources: roles.map(id => ({ id, canOpen: true })) } }],
+  } }))
+  for (const id of roles) await page.route('**/api/web/records/PlanningResource/' + id + '*', route => route.fulfill({ json: {
+    id, version: 5, values: { name: id === list ? 'Studio engineer' : 'Mixer', kind: 'person', contactId: member },
+    relationAccess: { contact: { canOpen: true } },
+  } }))
+  const values = { assigneeId: member }
+  const rebook = { booking: { id: bookingId, version: 7 }, performer: { id: folder, version: 5 } }
+  const replacement = { version: 3, values, rebook }
+  const requests: string[] = []
+  await page.route('**/api/web/records/Task/' + task, route => {
+    const request = route.request()
+    requests.push(request.headers()['idempotency-key'])
+    if (!request.postDataJSON().rebook) {
+      expect(request.postDataJSON()).toEqual({ version: 3, values })
+      return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Task', id: task, field: 'assignee', code: 'task_rebook', params: { boardId, bookingId, bookingVersion: 7 } }] } })
+    }
+    expect(request.postDataJSON()).toEqual(replacement)
+    row.version++
+    Object.assign(row.values, values, { assigneeName: 'Anna' })
+    refresh()
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/tasks/preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, ...replacement }] })
+    return route.fulfill({ json: { items: [{ ...row, version: 4, values: { ...row.values, ...values, assigneeName: 'Anna' } }] } })
+  })
+  await page.goto('/crm/Task/record/' + task)
+  const field = page.locator('[data-placement=assignee]')
+  await expect(field).toContainText('Alex')
+  await field.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rebook for the new assignee' })
+  await expect(dialog).toBeVisible()
+  expect(row.version).toBe(3)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(field).toContainText('Alex')
+  expect(row.version).toBe(3)
+  await field.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  await dialog.getByRole('combobox', { name: 'Performer' }).click()
+  await page.getByRole('option', { name: 'Mixer' }).click()
+  await dialog.getByRole('button', { name: 'Check and rebook' }).click()
+  await expect.poll(() => row.version).toBe(4)
+  await expect(dialog).toHaveCount(0)
+  await expect(field).toContainText('Anna')
+  expect(new Set(requests).size).toBe(3)
+})

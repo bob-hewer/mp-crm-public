@@ -183,6 +183,7 @@
   "tasks.wip": "Tasks in progress (WIP)",
   "tasks.booking": "Personal attendance",
   "tasks.task_performer_wip": "The selected performer has reached the limit of tasks in progress.",
+  "tasks.task_rebook": "Confirm the new assignee’s booking and choose a role.",
   "tasks.task_booking_busy": "A resource is unavailable. Choose another time or save the requested dates without a booking.",
   "tasks.keepBookingBacklog": "Save in backlog",
   "tasks.withoutBooking": "Requested dates only. No resources will be booked.",

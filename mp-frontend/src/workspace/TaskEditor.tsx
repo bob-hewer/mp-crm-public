@@ -13,6 +13,7 @@ import { SelectControl } from '../ui/ChoiceControls'
 import { canReassignTask } from './task-summary'
 import { proposedTaskPlacement } from './task-fields'
 import { useTaskStages } from './task-stages'
+import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import type { RelationRecord } from '../ui/RelationControl'
 import { TaskContextField } from './TaskContextField'
@@ -291,6 +292,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       opening.current.catch(() => { opening.current = undefined })
     }
   }
+  const rebooking = useTaskRebooking(dark, csrfToken)
   const attempted = useRef<TaskChange[]>([])
   const save = useMutation({
     ...quiet,
@@ -331,8 +333,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           const changes = typeof operation === 'object' ? keepTaskInBacklog(attempted.current, operation.backlog)
             : plan.changes
           attempted.current = changes
-          const rows = await taskPlan(changes, csrfToken)
-          review({ changes, rows, key: crypto.randomUUID() })
+          review(await rebooking.preview(changes))
           return
         }
       } else if (edit.row) {
@@ -452,6 +453,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   }
   if (!visible || !source) return null
   return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
+    {rebooking.dialog}
     <Modal title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>
         <h2 className="font-semibold">{title}{edit.row && ' · ' + taskName(edit.row)}</h2>

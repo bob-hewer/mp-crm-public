@@ -4,6 +4,7 @@ import { RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { quiet, useLabels } from './runtime'
 import type { Schema } from './schema'
@@ -28,11 +29,10 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
   const text = (key: string) => i18n._('tasks.' + key)
   const client = useQueryClient()
   const [notice, setNotice] = useState<string>()
+  const rebooking = useTaskRebooking(dark, csrfToken)
   const preview = useMutation({
     ...quiet,
-    mutationFn: async (changes: TaskChange[]): Promise<TaskPreview> => ({
-      changes, rows: await taskPlan(changes, csrfToken), key: crypto.randomUUID(),
-    }),
+    mutationFn: rebooking.preview,
   })
   const apply = useMutation({
     ...quiet,
@@ -84,6 +84,7 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
   }
   const conflict = apply.error instanceof RecordRequestError && apply.error.status === 409
   const feedback = <>
+    {rebooking.dialog}
     {notice && <Alert dark={dark} tone="warning" title={text(notice)} />}
     {preview.error && failure(preview.error, preview.variables)}
     {proposal && schema && <Modal open onClose={() => {
