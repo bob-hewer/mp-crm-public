@@ -52,6 +52,9 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 			success["content"] = jsonContent(ref("WorkflowDraft"))
 		}
 	case "/workflow-inbox":
+		params = append(params, obj{"in": "query", "name": "id", "schema": ref("RecordId"), "description": "Return only the current assignment on this run. Incompatible with cursor."},
+			obj{"in": "query", "name": "cursor", "schema": obj{"type": "string"}, "description": "Use nextCursor from the previous page."},
+			obj{"in": "query", "name": "limit", "schema": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.MaxRequestRecords}})
 		success["content"] = jsonContent(ref("WorkflowInbox"))
 	case "/workflow-runs/{id}/answer":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowRunID"}}
@@ -111,6 +114,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	shared["WorkflowRun"]["properties"].(obj)["recordLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["actorLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["canControl"] = flag
+	shared["WorkflowRun"]["properties"].(obj)["waitRevision"] = ref("RecordVersion")
 	shared["WorkflowRun"]["properties"].(obj)["task"] = ref("WorkflowTask")
 	shared["WorkflowRun"]["properties"].(obj)["approval"] = flag
 	shared["WorkflowRun"]["properties"].(obj)["taskMove"] = object(obj{
@@ -192,8 +196,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"suppressTriggers": flag, "compensation": key, "draftTrigger": enum("action", "schedule", "webhook", "dateField"),
 	}, "label", "object", "scope", "start", "nodes")
 	definition["description"] = "A draft can be incomplete. Publishing checks the graph, field bindings, input types, trigger compatibility, child versions and configured HTTP destinations."
-	answer := object(obj{"node": key, "values": obj{"type": "object", "propertyNames": key}}, "node", "values")
-	answer["description"] = "Submit the pending node and values declared by its form. Approval requires the boolean approved."
+	answer := object(obj{"node": key, "waitRevision": ref("RecordVersion"), "values": obj{"type": "object", "propertyNames": key}}, "node", "values")
+	answer["description"] = "Submit the pending node and values declared by its form. Include waitRevision from the assignment to reject answers to earlier questions on the same node. Approval requires the boolean approved."
 	answer["examples"] = []any{obj{"node": "review", "values": obj{"approved": true}}}
 	page := func(item, cursor obj) obj {
 		return object(obj{"items": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": item}, "nextCursor": cursor}, "items")
@@ -231,7 +235,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 			object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
-		"WorkflowInbox":  object(obj{"items": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("WorkflowRun")}}, "items"),
+		"WorkflowInbox":  page(ref("WorkflowRun"), text),
 		"WorkflowAnswer": answer,
 	}
 }

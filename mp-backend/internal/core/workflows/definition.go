@@ -215,6 +215,12 @@ type Page[T any] struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
+type InboxQuery struct {
+	ID     string
+	Cursor string
+	Limit  int
+}
+
 type DraftSummary struct {
 	Key                string   `json:"key"`
 	Label              string   `json:"label"`
@@ -292,6 +298,7 @@ type TaskMoveForm struct {
 }
 
 type Run struct {
+	WaitRevision int64         `json:"waitRevision,omitempty"`
 	Root         string        `json:"root,omitempty"`
 	Object       string        `json:"object"`
 	RecordID     string        `json:"recordId,omitempty"`
@@ -320,8 +327,9 @@ type Run struct {
 }
 
 type Answer struct {
-	Node   string         `json:"node"`
-	Values map[string]any `json:"values"`
+	WaitRevision int64          `json:"waitRevision,omitempty"`
+	Node         string         `json:"node"`
+	Values       map[string]any `json:"values"`
 }
 
 type Issue struct {
@@ -346,7 +354,7 @@ type Repository interface {
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)
 	RespondWorkflow(context.Context, access.Principal, string, string, Answer) error
-	WorkflowInbox(context.Context, access.Principal) ([]Run, error)
+	WorkflowAssignments(context.Context, access.Principal, InboxQuery) (Page[Run], error)
 }
 
 type Transport interface {

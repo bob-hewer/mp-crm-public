@@ -26,7 +26,7 @@ export const actionSchema = receipt.extend({
 })
 export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
-  recordLabel: z.string().optional(), processLabel: z.string().optional(),
+  waitRevision: z.int().positive().optional(), recordLabel: z.string().optional(), processLabel: z.string().optional(),
   nodeLabel: z.string().optional(), nodeKind: z.string().optional(),
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
@@ -171,15 +171,18 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
   }
 }
 
-async function workflowInbox(signal: AbortSignal) {
-  return z.object({ items: runSchema.array() }).parse(await request('workflow-inbox', { method: 'GET' }, signal)).items
+const assignmentPage = z.object({ items: runSchema.array(), nextCursor: z.string().min(1).optional() })
+
+export async function workflowInboxPage(signal: AbortSignal, params?: URLSearchParams) {
+  const path = params ? 'workflow-inbox?' + params : 'workflow-inbox'
+  return assignmentPage.parse(await request(path, { method: 'GET' }, signal))
 }
 
 export function useWorkflowInbox(enabled: boolean) {
   const subject = useSubject()
   return useQuery({
     ...quiet, enabled, queryKey: ['crm', 'workflowInbox', subject],
-    queryFn: ({ signal }) => workflowInbox(signal),
+    queryFn: async ({ signal }) => (await workflowInboxPage(signal)).items,
   })
 }
 
@@ -195,8 +198,15 @@ function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csr
       const current = runSchema.parse(await request('workflow-runs/' + root, { method: 'GET' }, signal))
       if (['completed', 'failed', 'cancelled'].includes(current.status)) return { done: true }
       if (current.status === 'waiting' && current.delivery === 'inline' && current.form) return { task: current }
-      const inbox = await workflowInbox(signal)
-      return { task: inbox.find(row => row.root === root && row.status === 'waiting' && row.delivery === 'inline') }
+      const seen = new Set<string>()
+      let page = await workflowInboxPage(signal)
+      for (;;) {
+        const task = page.items.find(row => row.root === root && row.status === 'waiting' && row.delivery === 'inline')
+        if (task || !page.nextCursor) return { task }
+        if (seen.has(page.nextCursor)) throw new RecordRequestError(409)
+        seen.add(page.nextCursor)
+        page = await workflowInboxPage(signal, new URLSearchParams({ cursor: page.nextCursor }))
+      }
     },
     refetchInterval: query => query.state.error || query.state.data?.done || query.state.data?.task ||
       query.state.dataUpdateCount >= 30 ? false : 1500,
@@ -279,7 +289,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
       if (Object.keys(issues).length) return
       if (task) {
         await request('workflow-runs/' + task.id + '/answer', {
-          method: 'POST', csrfToken, body: { node: task.node, values },
+          method: 'POST', csrfToken, body: { node: task.node, waitRevision: task.waitRevision, values },
         })
         setAnswered(true)
         onAnswer?.()
