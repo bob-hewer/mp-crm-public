@@ -214,7 +214,8 @@ export function ShellSidebar({
                         if (!movable || !event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
                         event.preventDefault()
                         const offset = event.key === 'ArrowUp' ? -1 : 1
-                        const target = index + offset
+                        let target = index + offset
+                        while (group.items[target] && group.items[target].parentId !== row.parentId) target += offset
                         if (group.items[target]) movable(key, target)
                       }}
                       className={rowStyle} onClick={select}>

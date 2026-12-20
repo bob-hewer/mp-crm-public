@@ -65,10 +65,16 @@ export function moveEntry(entries: NavigationEntry[], id: string, parentId: stri
   if (!row) return entries
   if (parentId !== null && !entries.some(parent => parent.id === parentId && canNest(parent, row))) return entries
   if (row.kind === 'section') return moveSection(entries, source, before)
-  const next = entries.filter(item => item.id !== id)
+  return moveSibling(entries, row, parentId, before)
+}
+
+type SidebarEntry = { id: string; parentId: string | null }
+
+export function moveSibling<T extends SidebarEntry>(entries: T[], row: T, parentId: string | null, before?: string) {
+  const next = entries.filter(item => item.id !== row.id)
   const index = before ? next.findIndex(item => item.id === before && item.parentId === parentId) : next.length
   if (index < 0) return entries
-  next.splice(index, 0, canHaveParent(row) ? { ...row, parentId } : row)
+  next.splice(index, 0, { ...row, parentId })
   return next
 }
 
@@ -76,6 +82,11 @@ export function removeEntry(entries: NavigationEntry[], id: string) {
   const row = entries.find(item => item.id === id)
   if (!row) return entries
   if (row.kind === 'object') return entries.map(item => item === row ? { ...row, parentId: null, hidden: true as const } : item)
+  return removeSidebarEntry(entries, row)
+}
+
+export function removeSidebarEntry<T extends SidebarEntry>(entries: T[], row: T) {
+  const id = row.id
   const children = entries.filter(item => item.parentId === id).map(item => ({ ...item, parentId: null }))
   const next = entries.filter(item => item.parentId !== id)
   next.splice(next.indexOf(row), 1, ...children)

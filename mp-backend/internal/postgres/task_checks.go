@@ -13,7 +13,7 @@ import (
 )
 
 func taskPrivateObject(object string) bool {
-	return object == "Task" || object == "TaskList" || object == "TaskBoard" || object == "TaskStage"
+	return object == "Task" || object == "TaskList" || object == "TaskFolder" || object == "TaskBoard" || object == "TaskStage"
 }
 
 // Imported lists may have an explicit, immutable owner. Existing and new
@@ -70,6 +70,9 @@ func (g *recordGraph) leavesSharedList() (bool, error) {
 func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *[]any) string {
 	if !taskPrivateObject(object) {
 		return "TRUE"
+	}
+	if object == "TaskFolder" {
+		return t.taskFolderVisibility(d, args)
 	}
 	board := object == "TaskBoard" || object == "TaskStage"
 	if board && !t.hasBoardOwners() {

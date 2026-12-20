@@ -1,25 +1,8 @@
-import type { Page, WebSocketRoute } from '@playwright/test'
+import type { WebSocketRoute } from '@playwright/test'
 import { expect, test } from './iam'
-import { actions, id, schema, workspaceRoutes } from './workspace-fixture'
+import { actions, id, schema, watchWorkspace, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'ru-RU' })
-
-async function watch(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
-  const sessions: WebSocketRoute[] = []
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
-    const body = JSON.parse(String(message))
-    if (body.object || body.query || 'field' in body) return record?.(socket, body)
-    expect(body).toEqual({ csrfToken: 'fixture-session-csrf' })
-    sessions.push(socket)
-    socket.send(JSON.stringify({ type: 'ready', personal: true, presence: [], cursor: 0 }))
-  }))
-  return {
-    sessions,
-    notify(...settings: string[]) {
-      sessions.at(-1)!.send(JSON.stringify({ type: 'update', settings, cursor: 0, presence: [] }))
-    },
-  }
-}
 
 test('workspace changes reach two tabs, retain neighboring input and flag simultaneous edits', async ({ page, context, iam }) => {
   iam.state = 'authenticated'
@@ -31,7 +14,7 @@ test('workspace changes reach two tabs, retain neighboring input and flag simult
     workspace: { revision: 1, formatVersion: 1, values: { timeZone: 'UTC', displayFormat: 'national' } },
   }
   const tabs = await Promise.all([page, other].map(async tab => {
-    const channel = await watch(tab)
+    const channel = await watchWorkspace(tab)
     await tab.route('**/api/web/workspace', route => route.fulfill({ json: state }))
     await tab.goto('/crm/general')
     const zone = tab.getByRole('combobox', { name: 'Часовой пояс CRM' })
@@ -83,7 +66,7 @@ test('rechecks a suspended workspace, rejects old replies and restores lost acce
     }
     await route.fulfill({ json })
   })
-  const { sessions, notify } = await watch(page)
+  const { sessions, notify } = await watchWorkspace(page)
   await page.goto('/crm/profile')
   const general = page.locator('[data-shell=menu]').getByRole('button', { name: 'Общие' })
   await expect(general).toBeVisible()
@@ -116,7 +99,7 @@ test('keeps a local name on a conflicting profile change and ignores a late conf
   let version = 1
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
-  const { sessions, notify } = await watch(page)
+  const { sessions, notify } = await watchWorkspace(page)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     aclRevision: 1, canManage: false, adminActions: {},
     workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 0, values: {} },
@@ -170,7 +153,7 @@ test('two open cards follow the menu, schema, layout, views and revoked CRM acce
     await tab.setViewportSize({ width: 1720, height: 900 })
     await workspaceRoutes(tab)
     const streams = new Map<WebSocketRoute, number>()
-    const channel = await watch(tab, socket => {
+    const channel = await watchWorkspace(tab, socket => {
       const selection = 1 + (streams.get(socket) ?? 0)
       streams.set(socket, selection)
       socket.onClose(() => streams.delete(socket))

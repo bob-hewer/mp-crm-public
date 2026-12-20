@@ -531,6 +531,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	})
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
+	t.Run("live task workspace", func(t *testing.T) { testLiveTaskWorkspace(t, web, public) })
 	t.Run("integration owned private list", func(t *testing.T) {
 		web, public := web, public
 		web.T, public.T = t, t

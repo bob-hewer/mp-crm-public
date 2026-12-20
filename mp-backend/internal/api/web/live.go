@@ -478,8 +478,18 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				return
 			}
 		}
-		if frame.Type == "update" && sub.ID != "" && sub.Query != nil {
-			frame.Relations = state.Relations
+		if frame.Type == "update" {
+			// An ACL resync already replaces every task query. In particular,
+			// losing the module must not produce a task activity hint.
+			if prev.Settings.Tasks != state.Settings.Tasks {
+				frame.Settings = append(frame.Settings, "tasks")
+			}
+			if prev.Settings.TaskLists != state.Settings.TaskLists {
+				frame.Settings = append(frame.Settings, "taskLists")
+			}
+			if sub.ID != "" && sub.Query != nil {
+				frame.Relations = state.Relations
+			}
 		}
 		if frame.Type != "update" || frame.Page != nil || len(frame.Relations) > 0 || len(frame.Changes) > 0 || len(frame.Settings) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
 			if err = liveSend(ctx, conn, frame); err != nil {
