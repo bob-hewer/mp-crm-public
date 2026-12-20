@@ -55,6 +55,12 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 	if err != nil {
 		return nil, err
 	}
+	if definitions.installProtectedInverses(catalog) {
+		catalog, err = Compile(definitions.Definitions)
+		if err != nil {
+			return nil, err
+		}
+	}
 	catalog.installationObjects = definitions.installationObjects
 	// A factory definition must never be round-tripped as an installation
 	// object. Retain only the override already filtered by trusted policies.

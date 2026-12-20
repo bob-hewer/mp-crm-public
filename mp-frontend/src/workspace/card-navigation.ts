@@ -1,6 +1,26 @@
 import { matchPath, useLocation } from 'react-router'
 import { z } from 'zod'
-import { cardEntry } from './preferences'
+import { cardDefaults, type CardSettings } from './schema'
+
+const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
+export type ViewSource = 'table' | 'board' | 'calendar' | 'other'
+
+// Keep the source in router history. A direct URL never implies that closing
+// a dialog can go back to a previous page inside this application.
+export function cardEntry(source: z.infer<typeof cardSource> | 'other', pushed = true) {
+  return { cardSource: source, cardBack: pushed }
+}
+const cardState = z.object({ cardSource: cardSource.or(z.literal('other')), cardBack: z.boolean() })
+
+export function recordOpening(target: CardSettings | undefined, state: unknown, draft: boolean) {
+  const entry = cardState.safeParse(state).data
+  const origin = entry?.cardSource ?? 'direct'
+  const key = origin === 'relation'
+    ? draft ? 'createRelatedCard' : 'openRelatedCard'
+    : draft ? 'createCard' : 'openCard'
+  const mode = target?.[key] ?? cardDefaults[key]
+  return { origin, mode, back: !!entry?.cardBack && (origin === 'relation' || mode === 'dialog') }
+}
 
 const address = z.object({
   object: z.string().max(128), section: z.string().max(132).optional(), key: z.string().max(128).optional(),

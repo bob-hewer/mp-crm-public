@@ -133,6 +133,9 @@ func (plan *recordGraph) membershipGraph(version int64, edits []records.Membersh
 	if version < 1 || len(edits) == 0 || len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid
 	}
+	if ref.Object == "User" {
+		return plan.userMembershipGraph(version, edits)
+	}
 	field := edits[0].Field
 	if err := t.checkAccess(ref, "update", []string{field}); err != nil {
 		return nil, err

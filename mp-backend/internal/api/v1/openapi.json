@@ -2590,6 +2590,258 @@
         }
       }
     },
+    "/api/v1/records/{object}/{id}/comments": {
+      "get": {
+        "operationId": "listRecordComments",
+        "summary": "List comments and replies on a record, newest first",
+        "description": "Requires records:read and the read and read_feed grants on the record. Pass nextCursor unchanged as before to read older comments. User visibility determines which author and mention IDs appear. Attachment IDs are omitted.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CommentPage"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "postRecordComment",
+        "summary": "Post a comment or reply on a record",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record. Reply to a comment on the same record and mention only visible, active human users. Send up to 128 KiB of JSON with a new UUID for each comment. Omit Idempotency-Key. Retry with the same ID and content to receive the original comment, including your API user's authorId. Reusing the ID for another author, record or payload returns 409.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Comment"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/comments/{commentId}": {
+      "patch": {
+        "operationId": "editRecordComment",
+        "summary": "Edit a comment body and formatting",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record and must be the comment author. Supply the comment version. A concurrent edit returns 409. Omit Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Comment edited."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRecordComment",
+        "summary": "Remove a comment, preserving replies",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record and must be the comment author. Supply the comment version. A concurrent edit returns 409. Omit Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordVersion"
+            },
+            "description": "Last observed version of the comment."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comment deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
     "/api/v1/records/{object}/{id}/pipeline": {
       "get": {
         "operationId": "getRecordPipeline",
@@ -3764,6 +4016,10 @@
             },
             "description": "Visible nonblocking field problems. Refresh these on detail reads and successful saves. Absence of warnings clears earlier warnings."
           },
+          "bookingRestricted": {
+            "type": "boolean",
+            "description": "This planning resource is unavailable for booking by the current user. It can still be readable for configuration."
+          },
           "ruleStates": {
             "type": "object",
             "additionalProperties": {
@@ -3852,6 +4108,22 @@
           }
         }
       },
+      "TaskRebooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "booking",
+          "performer"
+        ],
+        "properties": {
+          "booking": {
+            "$ref": "#/components/schemas/VersionedID"
+          },
+          "performer": {
+            "$ref": "#/components/schemas/VersionedID"
+          }
+        }
+      },
       "CreateRecord": {
         "type": "object",
         "additionalProperties": false,
@@ -3859,6 +4131,10 @@
           "values"
         ],
         "properties": {
+          "bookingBacklog": {
+            "type": "boolean",
+            "description": "Only for Task. After task_booking_busy, resubmit with true to save the requested interval without an automatic reservation. Existing bookings cannot be replaced this way."
+          },
           "id": {
             "$ref": "#/components/schemas/RecordId"
           },
@@ -3907,6 +4183,62 @@
           "values"
         ],
         "properties": {
+          "bookingBacklog": {
+            "type": "boolean",
+            "description": "Only for Task. After task_booking_busy, resubmit with true to save the requested interval without an automatic reservation. Existing bookings cannot be replaced this way."
+          },
+          "rebook": {
+            "$ref": "#/components/schemas/TaskRebooking",
+            "description": "Only for Task. Confirm the synchronized assignee change after task_rebook with the current booking and the new person's role."
+          },
+          "assignmentResolution": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "revision",
+              "assigneeId"
+            ],
+            "properties": {
+              "revision": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "assigneeId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RecordId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rebookings": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "$ref": "#/components/schemas/RecordId"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/TaskRebooking"
+                },
+                "description": "After each task_rebook, add the confirmation under the affected task UUID. Repeat the full list patch with a new idempotency key."
+              }
+            },
+            "description": "Only for TaskList. Repeat the access change after task_list_assignments with the returned revision. Choose an eligible user or null to clear assignments atomically.",
+            "if": {
+              "required": [
+                "rebookings"
+              ]
+            },
+            "then": {
+              "properties": {
+                "assigneeId": {
+                  "$ref": "#/components/schemas/RecordId"
+                }
+              }
+            }
+          },
           "version": {
             "$ref": "#/components/schemas/RecordVersion"
           },
@@ -5735,6 +6067,10 @@
                   "type": "string",
                   "pattern": "^(#[0-9a-fA-F]{6}|primary|secondary|neutral|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)$"
                 },
+                "openCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "createCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "openRelatedCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "createRelatedCard": { "type": "string", "enum": ["panel", "dialog"] },
                 "tasksEnabled": {
                   "type": "boolean"
                 },
@@ -5743,6 +6079,10 @@
                 },
                 "navigation": {
                   "type": "boolean"
+                },
+                "personalListsOnly": {
+                  "type": "boolean",
+                  "description": "When true on TaskList, creation requires private set to true. Check the row actions for existing lists."
                 },
                 "serviceOnly": {
                   "type": "boolean",
@@ -6731,6 +7071,249 @@
           }
         }
       },
+      "CommentSpan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "bold": {
+            "type": "boolean"
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "strike": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "boolean"
+          },
+          "href": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "Absolute HTTP(S) URL with a host, up to 2048 UTF-8 bytes. Credentials, whitespace, control characters and backslashes are forbidden."
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "const": true
+              }
+            }
+          },
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "bold"
+                ],
+                "properties": {
+                  "bold": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "italic"
+                ],
+                "properties": {
+                  "italic": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "strike"
+                ],
+                "properties": {
+                  "strike": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "href"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "CommentInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Nonblank plain text up to 16384 UTF-8 bytes."
+          },
+          "replyTo": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "mentions": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          "format": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/CommentSpan"
+            },
+            "description": "Ordered, nonempty, nonoverlapping [from, to) ranges in Unicode code points of text. Code is exclusive. Links total at most 16384 UTF-8 bytes."
+          }
+        }
+      },
+      "CommentEdit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "text"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Nonblank plain text up to 16384 UTF-8 bytes."
+          },
+          "format": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/CommentSpan"
+            },
+            "description": "Ordered, nonempty, nonoverlapping [from, to) ranges in Unicode code points of text. Code is exclusive. Links total at most 16384 UTF-8 bytes."
+          }
+        }
+      },
+      "Comment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "text",
+          "createdAt",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "text": {
+            "type": "string",
+            "description": "Plain text. File-only comments and deleted parents have empty text. Attachment IDs are omitted."
+          },
+          "replyTo": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "mentions": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          "format": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/CommentSpan"
+            },
+            "description": "Ordered, nonempty, nonoverlapping [from, to) ranges in Unicode code points of text. Code is exclusive. Links total at most 16384 UTF-8 bytes."
+          },
+          "authorId": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion",
+            "description": "Starts at 1. A higher version on a live comment indicates an edit."
+          },
+          "canEdit": {
+            "type": "boolean",
+            "default": false
+          },
+          "canDelete": {
+            "type": "boolean",
+            "default": false
+          },
+          "deleted": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "CommentPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "canComment",
+          "canAttach"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "canComment": {
+            "type": "boolean"
+          },
+          "canAttach": {
+            "const": false,
+            "description": "Comment uploads require a browser session."
+          }
+        }
+      },
       "PipelineAction": {
         "type": "object",
         "additionalProperties": false,
@@ -7398,6 +7981,26 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/LifecyclePreview"
+            }
+          }
+        }
+      },
+      "CommentPage": {
+        "description": "Comments in descending creation order. If nextCursor is absent, there are no more comments.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CommentPage"
+            }
+          }
+        }
+      },
+      "Comment": {
+        "description": "The posted comment, including on an unchanged retry.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Comment"
             }
           }
         }

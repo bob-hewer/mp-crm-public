@@ -4,7 +4,7 @@ The browser manages destinations on behalf of an API user. The [integration serv
 
 ## Configure a subscription
 
-All operations require a human session and the [`admin/apiKeys` update grant](ACL.md#file-and-administration-permissions). Mutations require the trusted origin and CSRF header. Administrator access to a destination does not grant data access to the recipient. The selected API user needs an active key with `records:read` and both `read` and `read_feed` on the selected object. Assign the appropriate role before subscribing.
+All operations require a human session and the [`admin/outgoing` read grant](ACL.md#file-and-administration-permissions). Mutations also require `outgoing.update`, the trusted origin and CSRF header. Administrator access to a destination does not grant data access to the recipient. The selected API user needs an active key with `records:read` and both `read` and `read_feed` on the selected object. Assign the appropriate role before subscribing.
 
 Send a JSON body up to 16 KiB to `POST /api/web/admin/webhooks`.
 

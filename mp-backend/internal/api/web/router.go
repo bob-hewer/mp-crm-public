@@ -45,6 +45,7 @@ type Registration interface {
 type Providers struct {
 	Environment       EnvironmentSettings
 	Webhooks          *integrations.Outbound
+	Administrators    AdministratorService
 	Credentials       CredentialService
 	Profile           ProfileStore
 	Invitations       InvitationIssuer
@@ -75,6 +76,7 @@ type Providers struct {
 type Router struct {
 	environment       EnvironmentSettings
 	webhooks          *integrations.Outbound
+	administrators    AdministratorService
 	credentials       CredentialService
 	profiles          ProfileStore
 	invitations       InvitationIssuer
@@ -115,6 +117,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 		records: p.RecordAPI,
 		origin:  trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
+		administrators:   p.Administrators,
 		credentials:      p.Credentials,
 		metadataProvider: p.Metadata, canAccessResource: p.CanAccessResource, isAdministrator: p.IsAdministrator, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
@@ -156,8 +159,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET", rt.sessionAction(rt.transferHistory)
 	case "/admin/configuration/export", "/admin/configuration/preview", "/admin/configuration/apply":
 		method, action = "POST", rt.sessionAction(rt.nativeTransfer)
-	case "/admin/metadata/catalogs":
-		method, action = "PUT", rt.adminMetadata
+	case "/admin/metadata/catalogs", "/admin/metadata/localization":
+		method, action = "GET, PUT", rt.adminMetadata
 	case "/admin/metadata/preview":
 		method, action = "POST", rt.adminMetadata
 	case "/admin/metadata":
@@ -213,8 +216,13 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !matched {
-			if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok && key != "" && !strings.Contains(key, "/") {
-				method, action, matched = "GET, PUT", rt.adminACL, true
+			if path, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok {
+				if key, copyRole := strings.CutSuffix(path, "/copy"); key != "" && !strings.Contains(key, "/") {
+					method, action, matched = "GET, PUT", rt.adminACL, true
+					if copyRole {
+						method = "POST"
+					}
+				}
 			} else if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
 				method, action, matched = "GET, PUT", rt.adminACL, true
 			}

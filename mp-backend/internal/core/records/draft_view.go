@@ -47,3 +47,10 @@ type DraftPatch struct {
 	Related       []Node
 	RemoveRelated []string
 }
+
+// TaskDraftSave carries decisions made when saving a task. Both belong
+// to the committed revision's replay identity.
+type TaskDraftSave struct {
+	Context        Ref
+	BookingBacklog bool
+}

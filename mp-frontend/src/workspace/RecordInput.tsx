@@ -48,7 +48,7 @@ export type RecordInputProps = {
   relationScope?: string
   onTableChange?: (target: string, settings: RelationTable) => void
   allowAdd?: boolean
-  createMember?: (target: Schema) => { pending: boolean; open: (initialName?: string) => void } | undefined
+  createMember?: (target: Schema, choices: readonly Schema[]) => { pending: boolean; open: (initialName?: string) => void } | undefined
   pinnedMember?: { id: string; object: string }
   relatedDrafts?: readonly RecordProjection[]
   onEditMember?: (target: Schema, id: string) => void

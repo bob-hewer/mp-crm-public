@@ -1,26 +1,25 @@
 import { useState } from 'react'
-import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
+import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
-  priorityCatalog, scheduleFieldMatches, setting, titleName, translation, withSetting, withTranslation,
+  priorityCatalog, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
+import { cardDefaults, cardMode } from './schema'
 
-const schedule = [
-  ['scheduleStartField', 'scheduleStart', 'datetime'],
-  ['scheduleEndField', 'scheduleEnd', 'datetime'],
-  ['scheduleAllDayField', 'scheduleAllDay', 'boolean'],
-  ['scheduleDurationField', 'scheduleDuration', 'duration'],
-  ['taskDeadlineField', 'scheduleDeadline', 'datetime'],
+const cardRows = [
+  ['openRecord', 'openCard', 'openRelatedCard'],
+  ['createRecordCard', 'createCard', 'createRelatedCard'],
 ] as const
-export const scheduleFields = schedule.map(([key]) => key)
+
 const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-2 @min-[52rem]:grid-cols-3'
 
 type Props = {
   dark: boolean
+  admin?: boolean
   item?: ObjectSummary
   draft: Definition
   fields: DraftField[]
@@ -40,9 +39,9 @@ type Props = {
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
+export function BuilderSettings({ dark, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
-  const { action, b, i18n: { locale } } = useBuilderLabels(dark)
+  const { input, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
   const can = (key: string) => !item || setting(item, key)?.editable === true
   const text = (key: string) => typeof settings[key] === 'string' ? settings[key] : ''
@@ -54,7 +53,6 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
   const definition = compileFields(draft, name, fields)
   const active = Object.entries(definition.fields).filter(([, field]) => !field.settings?.deleted && !field.settings?.archived)
   const fieldLabel = (key: string) => {
-    if (key === '$none') return b('unbound')
     const label = definition.fields[key]?.settings?.label
     const field = item?.fields?.find(field => field.key === key)
     const value = field && item ? fieldCaption(item, field, locale, draft) : typeof label === 'string' ? label : key
@@ -73,9 +71,7 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
   const plural = editedPlural ?? translation(settings, locale).pluralLabel
   const pluralTarget = captionTarget(item, locale, 'pluralLabel')
   const tasks = settings.tasksEnabled === true
-  const hasDates = active.some(([, field]) => field.type === 'date' || field.type === 'datetime')
   const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
-  const start = definition.fields[text('scheduleStartField')]?.type
   const canCreate = !item || item.addFields
   function cardToggle({ key, type }: typeof primaryCardFields[number]) {
     const pending = fields.find(field => field.key === key)
@@ -107,29 +103,6 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
     }
     return <Toggle key={key} dark={dark} label={b(key)} change={toggle} disabled={!canAdd && !canChange}
       checked={fixed || active && (presentation.create !== false || presentation.compact !== false)} />
-  }
-  function toggleSchedule(task: boolean, enabled: boolean) {
-    const patch: Settings = task ? { tasksEnabled: enabled } : { calendarEnabled: enabled }
-    if (task) patch.calendarEnabled = true
-    if (enabled && !settings.scheduleStartField && canCreate) {
-      // New schedule fields are ordinary pending fields. Avoid claiming any
-      // existing field by name alone, including archived or hidden members.
-      const taken = new Set([...Object.keys(definition.fields), ...item?.fields?.map(field => field.key) ?? []])
-      if (!item) taken.add(firstTitle.key)
-      const added: DraftField[] = []
-      for (const [binding, base, type] of schedule) {
-        if (!can(binding) || settings[binding] || !allowed.has(type)) continue
-        let key: string = base
-        for (let n = 2; taken.has(key); n++) key = base + n
-        taken.add(key)
-        added.push({ ...newField(), type, key, label: b(binding), automaticName: base,
-          settings: type === 'boolean' ? { defaultValue: false } : {} })
-        patch[binding] = key
-      }
-      if (patch.scheduleStartField) addFields([...fields, ...added])
-      else for (const binding of scheduleFields) delete patch[binding]
-    }
-    set(patch)
   }
   const pipeline = objectValue(definition.settings.pipeline)
   const stage = typeof pipeline.field === 'string' ? pipeline.field : undefined
@@ -191,9 +164,13 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
       {primaryCardFields.map(cardToggle)}
-      {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
+      {admin && ['assigneeEnabled', 'groupEnabled'].map(key => can(key) &&
+        <Toggle key={key} dark={dark} label={b(key)} checked={(settings[key] ?? setting(item, key)?.value) === true}
+          change={enabled => set({ [key]: enabled })} />)}
+      {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks}
+        change={tasksEnabled => set({ tasksEnabled, calendarEnabled: true })} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
-        disabled={tasks} change={value => toggleSchedule(false, value)} />}
+        disabled={tasks} change={calendarEnabled => set({ calendarEnabled })} />}
       {can('priorityEnabled') && can('priorityField') && <Toggle dark={dark} label={b('priorityEnabled')}
         checked={settings.priorityEnabled === true}
         disabled={!settings.priorityEnabled && !priority && (!priorityId || !canCreate || !allowed.has('enum'))}
@@ -203,24 +180,27 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
-    {calendar && <div className={columns}>
-      {schedule.map(([binding]) => {
-        if (!can(binding)) return null
-        const candidates = active.flatMap(([key, { type }]) => {
-          if (scheduleFields.some(name => name !== binding && settings[name] === key)) return []
-          return scheduleFieldMatches(binding, type, start) ? [key] : []
-        })
-        if (!candidates.length && !text(binding)) return null
-        return <Choice dark={dark} key={binding} label={b(binding)} items={['$none', ...candidates]}
-          value={text(binding) || '$none'} display={fieldLabel} change={key => {
-            const reset = binding === 'scheduleStartField' && (key === '$none' || definition.fields[key]?.type !== start)
-            set({ [binding]: key === '$none' ? undefined : key, ...(reset &&
-              { scheduleEndField: undefined, scheduleAllDayField: undefined, scheduleDurationField: undefined }) })
-          }} />
-      })}
-      {!start && !hasDates && canCreate && allowed.has('datetime') && <ButtonControl label={b('createSchedule')}
-        appearance={action} onClick={() => toggleSchedule(false, true)} />}
-      {!start && <p className="text-sm text-muted">{b('noSchedule')}</p>}
+    {Object.keys(cardDefaults).some(can) && <div className="max-w-2xl overflow-x-auto">
+      <table className="w-full min-w-[36rem] table-fixed text-start text-sm">
+        <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
+        <thead><tr className="text-muted">
+          <td className="w-1/4" />
+          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('direct')}</th>
+          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('relationSource')}</th>
+        </tr></thead>
+        <tbody>{cardRows.map(([operation, direct, related]) => <tr key={operation}>
+          <th scope="row" className="pe-2 text-start font-medium">{b(operation)}</th>
+          {[direct, related].map(key => {
+            const label = b(operation) + ' · ' + b(key === direct ? 'direct' : 'relationSource')
+            return <td key={key} className="p-1">
+              <SelectControl label={label} emptyLabel={label} appearance={input} width="full" disabled={!can(key)}
+                items={cardMode.options} itemLabels={{ panel: b('sideCard'), dialog: b('modalCard') }}
+                value={cardMode.safeParse(settings[key] ?? setting(item, key)?.value).data ?? cardDefaults[key]}
+                onValueChange={value => { if (value) set({ [key]: value }) }} />
+            </td>
+          })}
+        </tr>)}</tbody>
+      </table>
     </div>}
   </section>
 }

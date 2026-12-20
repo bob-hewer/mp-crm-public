@@ -26,6 +26,8 @@ type Object struct {
 	Pipeline      string
 	Transitions   []pipelines.Action
 	Attach        bool
+	ReadFeed      bool
+	Comment       bool
 	Match         bool
 	ServiceValues bool
 	UniqueKeys    [][]string

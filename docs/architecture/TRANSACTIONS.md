@@ -9,7 +9,7 @@ Both record APIs enter the [PostgreSQL repository](../../mp-backend/internal/pos
 3. The [graph writer](../../mp-backend/internal/postgres/records_graph.go) plans the requested nodes and both ends of changed links. The proposed graph supplies the inputs to [validation](FIELD_VALUES_GO.md#validation-on-partial-updates) and [dependent calculations](CALCULATIONS.md#transaction-and-invalidation). A rejected node or constraint rolls back the graph.
 4. The repository flushes [record history](GO_HISTORY.md) before committing. A protected command stores its [replay receipt](../../mp-backend/internal/postgres/records_replay.go) in that transaction. In-process notifications run after a successful commit.
 
-A new role can require a separate publication of the role's initial grants after the row commits. The [pending role store](../../mp-backend/internal/postgres/role_publication.go) prevents an uninitialized role from granting access. Failure of that follow-up step does not undo the committed record.
+A new role can require a separate publication of the role's initial grants after the row commits. The [pending role store](../../mp-backend/internal/postgres/role_publication.go) prevents an uninitialized role from granting access. Failure of that follow-up step does not undo the committed record. The separate [role copy command](ACL.md#role-templates-creation-and-migration) runs the record graph and permission publication in a single database transaction.
 
 ## Conflicts and retries
 

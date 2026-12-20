@@ -6,6 +6,7 @@ import (
 	"errors"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
 	"slices"
 )
@@ -27,8 +28,14 @@ func (r *RecordRepository) LiveState(ctx context.Context, p access.Principal, s 
 			return err
 		}
 		state.ACL, err = recordACLRevision(ctx, t.Tx)
-		if err != nil || ref.Object == "" {
+		if err != nil {
 			return err
+		}
+		if ref.Object == "" {
+			// User changes and ACL changes are global hints. Narrow ordinary
+			// journal wakes to avoid a query per tab for unrelated records.
+			state.Sources = []string{records.SettingsSource}
+			return t.liveSettings(&state)
 		}
 		if err = t.allow(ref.Object, "read"); err != nil {
 			return err
@@ -131,4 +138,52 @@ func (r *RecordRepository) LiveState(ctx context.Context, p access.Principal, s 
 		return records.LiveState{}, err
 	}
 	return state, nil
+}
+
+// Compare only the shared revisions and this subscriber's own overrides.
+// Keep this check bounded independently of the number and size of documents.
+func (t *recordTx) liveSettings(state *records.LiveState) error {
+	settings := &state.Settings
+	var lists []string
+	if err := t.allow("Task", "read"); err == nil {
+		lists = []string{"TaskList", "TaskFolder", "TaskBoard", "TaskStage", "TaskType"}
+		state.Sources = append(state.Sources, "Task")
+		state.Sources = append(state.Sources, lists...)
+	} else if !hiddenCollaborationTarget(err) {
+		return err
+	}
+	// One indexed head per object covers inserts and departures even when
+	// the changed row is no longer readable. Keep IDs and cursors server-side.
+	return t.QueryRow(t.ctx, `SELECT
+		w.revision, coalesce(wp.revision,0), theme.revision, coalesce(tp.revision,0),
+		coalesce((SELECT revision FROM `+preferenceStore+` WHERE section='live.layout' AND user_id IS NULL),0),
+		coalesce((SELECT revision FROM `+preferenceStore+` WHERE section='live.views' AND user_id IS NULL),0),
+		coalesce((SELECT revision FROM `+preferenceStore+` WHERE section='live.views' AND user_id=$1),0),
+		(SELECT version FROM `+tagStore+` WHERE singleton),
+		coalesce((SELECT version FROM `+lifecycle+` WHERE id=$1),1),
+		CASE WHEN $4::text[] IS NOT NULL THEN (SELECT coalesce(max(event_id),0) FROM `+recordChanges+` WHERE object_key='Task') ELSE 0 END,
+		(SELECT coalesce(max((SELECT max(event_id) FROM `+recordChanges+` WHERE object_key=kind)),0) FROM unnest($4::text[]) kind),
+		CASE WHEN $4::text[] IS NOT NULL THEN coalesce((SELECT revision FROM `+preferenceStore+` WHERE section='live.tasks' AND user_id IS NULL),0) ELSE 0 END,
+		coalesce((SELECT revision FROM `+preferenceStore+` WHERE section='live.tasks' AND user_id=$1),0)
+	FROM `+preferenceStore+` w
+	JOIN `+preferenceStore+` theme ON theme.section=$2 AND theme.user_id IS NULL
+	LEFT JOIN `+preferenceStore+` wp ON wp.section=w.section AND wp.user_id=$1
+	LEFT JOIN `+preferenceStore+` tp ON tp.section=theme.section AND tp.user_id=$1
+	WHERE w.section=$3 AND w.user_id IS NULL`, t.actor.SubjectID, preferences.Theme, preferences.Workspace, lists).
+		Scan(&settings.Workspace[0], &settings.Workspace[1], &settings.Theme[0], &settings.Theme[1],
+			&settings.Layout, &settings.Views[0], &settings.Views[1], &settings.Tags, &settings.Profile,
+			&settings.Tasks[0], &settings.TaskLists, &settings.Tasks[1], &settings.Tasks[2])
+}
+
+// A deletion can leave no document and a concurrent insert can commit out of
+// sequence. Track each collection in a version-only, server-private preference
+// section in the same transaction. A personal change advances only its owner.
+func (t *recordTx) advancePresentation(section, owner string) error {
+	_, err := t.Exec(t.ctx, `INSERT INTO `+preferenceStore+` AS p(section,user_id,format_version,revision,settings,digest)
+	VALUES($1,nullif($2,'')::uuid,1,1,'{}',sha256('{}'::bytea))
+	ON CONFLICT(section,user_id) DO UPDATE SET revision=p.revision+1`, section, owner)
+	if err != nil {
+		return err
+	}
+	return signalSettings(t.ctx, t.Tx)
 }

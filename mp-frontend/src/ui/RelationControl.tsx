@@ -15,7 +15,7 @@ import { Modal } from './Modal'
 import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
 import { RelationObjectSelect, type RelationObject } from './RelationObjects'
 import {
-  creationChoices, filterRecords, identityFor, RecordLabel, RelationPicker,
+  creationChoice, filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
 import { Tag, type TagProps } from './Tag'
@@ -47,6 +47,7 @@ type Single = Options & {
 
 export type RelationTableSlot = (props: {
   values: readonly RelationValue[]
+  creations?: Selection['creations']
   pick?: () => void
   remove?: (record: RelationRecord) => void
 }) => ReactNode
@@ -437,8 +438,8 @@ function RelationEditor(props: Single | Multiple) {
     search.current?.focus({ preventScroll: true })
     command.open(initialName)
   } }))
-  const choices = creationChoices({ labels, polymorphic, creations }, object)
-  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : [...choices, ...candidates]
+  const command = creationChoice(creations, object)
+  const items: readonly Option[] = allowCreate || command ? [{ id: null, label: labels.create, command }, ...candidates] : candidates
 
   function create(option: Extract<Option, { id: null }>) {
     if (option.command) return option.command.open(query.trim())
@@ -486,7 +487,7 @@ function RelationEditor(props: Single | Multiple) {
         ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
             onSearch={searchRecords} renderFilter={props.renderFilter}
             multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
-            renderCreate={allowCreate ? renderCreate : undefined} creations={creations} onApply={accept} />
+            renderCreate={allowCreate ? renderCreate : undefined} creations={table ? undefined : creations} onApply={accept} />
         : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
       </FieldSet>
     </Modal>
@@ -495,7 +496,7 @@ function RelationEditor(props: Single | Multiple) {
     const writable = !disabled && !readOnly
     return <>
       {table({
-        values: selected,
+        values: selected, creations: props.creations,
         pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
         remove: writable && (!required || selected.length > 1) ? record => {
           field?.begin()
@@ -542,7 +543,7 @@ function RelationEditor(props: Single | Multiple) {
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
-    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate && choices.length === 0} value={selected}
+    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate && !command} value={selected}
       onValueChange={(next, details) => {
         // Base UI focuses the input synchronously after ChipRemove. Preserve
         // focus without opening a chooser the user did not ask for.

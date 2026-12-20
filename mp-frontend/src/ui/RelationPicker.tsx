@@ -5,7 +5,6 @@ import { IconFilter, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from './ActionControls'
-import { ActionMenu } from './ActionMenu'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
 import { CrmField } from './CrmField'
 import { RelationObjectTabs, type RelationObject, type RelationObjects } from './RelationObjects'
@@ -55,12 +54,9 @@ export type Selection = {
 
 export type Option = RelationValue | { id: null; label: string; command?: MemberCreation }
 
-export function creationChoices({ creations, labels, polymorphic }: Pick<Selection, 'creations' | 'labels' | 'polymorphic'>, object: string) {
-  return (creations ?? []).filter(command => !object || command.object === object).map(command => {
-    const type = polymorphic?.objects.find(item => item.key === command.object)
-    const label = type && !object ? labels.create + ' · ' + type.label : labels.create
-    return { id: null, label, command }
-  })
+// A concrete filter seeds the form. The card header owns type selection.
+export function creationChoice(creations: Selection['creations'], object: string) {
+  return creations?.find(command => !object || command.object === object)
 }
 
 // IDs are unique within an object, not across all candidates.
@@ -134,7 +130,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
   const row = { ...defaultAppearance, dark, variant: 'ghost' } as const
   const button = { ...row, tone: 'content' } as const
   const createButton = { ...button, tone: 'accent', variant: 'subtle' } as const
-  const choices = creationChoices({ labels, creations, polymorphic }, object)
+  const choice = creationChoice(creations, object)
   // The card command leaves this picker. Keep pending choices until Apply or Cancel.
   const changed = selected.length !== value.length || value.some(record => !selectedKeys.has(recordKey(record)))
 
@@ -183,12 +179,8 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
         <div className="ms-auto flex items-center gap-1.25">
           {renderCreate && <ButtonControl label={labels.create} leading={<IconPlus />} autoFocus={view === 'cancelled'}
             appearance={createButton} onClick={() => setView('create')} />}
-          {choices.length === 1 && <ButtonControl label={choices[0].label} leading={<IconPlus />} appearance={createButton}
-            disabled={changed || choices[0].command.pending} onClick={() => choices[0].command.open(search?.trim() ?? '')} />}
-          {choices.length > 1 && <ActionMenu label={labels.create} appearance={createButton}
-            trigger={<ButtonControl label={labels.create} leading={<IconPlus />} appearance={createButton} disabled={changed} />}
-            items={choices.map(({ command, label }) => ({ id: command.object, label, disabled: changed || command.pending,
-              onClick: () => command.open(search?.trim() ?? '') }))} />}
+          {choice && <ButtonControl label={labels.create} leading={<IconPlus />} appearance={createButton}
+            disabled={changed || choice.pending} onClick={() => choice.open(search?.trim() ?? '')} />}
           <Dialog.Close render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
         </div>
       </div>

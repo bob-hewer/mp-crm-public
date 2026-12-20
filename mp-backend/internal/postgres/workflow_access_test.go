@@ -456,12 +456,16 @@ func TestWorkflowNamedActionDelegation(t *testing.T) {
 		t.Fatal("graph grant created a command", err)
 	}
 	r.publishAdminPolicy(t, "actions", `{"designer":{"create":{}}}`)
-	created, err := r.SaveAction(ctx, editor, "check", edit)
-	if err != nil || created.Revision != 1 {
-		t.Fatal(created, err)
+	if _, err := r.SaveAction(ctx, editor, "check", edit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("created a command without view", err)
 	}
 	if _, err := r.ManagedActions(ctx, editor, "", 1); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("creator read catalog", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"create":{}}}`)
+	created, err := r.SaveAction(ctx, editor, "check", edit)
+	if err != nil || created.Revision != 1 {
+		t.Fatal(created, err)
 	}
 	if _, err := r.SaveAction(ctx, editor, "check", created.ActionEdit); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("creator updated a command", err)

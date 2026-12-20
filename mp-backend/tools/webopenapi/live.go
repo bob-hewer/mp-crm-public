@@ -79,6 +79,9 @@ func liveSchemas(recordQuery obj) map[string]obj {
 			"description": "Projected card fields with edits to readable linked records. Refresh the affected relation tables even when page is absent."},
 		"comments": boolean,
 		"personal": boolean,
+		"settings": obj{"type": "array", "minItems": 1, "uniqueItems": true,
+			"items":       obj{"type": "string", "enum": []string{"theme", "workspace", "layout", "views", "tags", "profile", "tasks", "taskLists"}},
+			"description": "Changed workspace collections. Refresh through the authorized HTTP endpoints."},
 		"presence": array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
 	})
 	frame["dependentRequired"] = obj{"page": []string{"selection"}, "relations": []string{"selection"}}

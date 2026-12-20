@@ -11,6 +11,7 @@ import { MessagePopover } from '../ui/feedback/Feedback'
 import { usePersonalLabels } from './Personal'
 import { quiet, type Screen, useSubject } from './runtime'
 import { label } from './schema'
+import { refreshQueries } from './workspace-updates'
 
 // User references are optional and authorization can change independently
 // of the discussion. Never look up users hidden by the record projection.
@@ -49,8 +50,8 @@ export function Presence({ dark, schema, id, panel, writable, discussion }: Prop
   const { peers, report, comments, personal } = discussion ?? {}
   useEffect(() => {
     if (!comments) return
-    void client.invalidateQueries({ queryKey: ['crm', 'activity', 'records/' + schema.object + '/' + id + '/comments'] })
-    void client.invalidateQueries({ queryKey: ['crm', 'files', schema.object, id] })
+    void refreshQueries(client, ['crm', 'activity', 'records/' + schema.object + '/' + id + '/comments'],
+      ['crm', 'files', schema.object, id])
   }, [comments, client, schema.object, id])
   useEffect(() => {
     if (!personal) return

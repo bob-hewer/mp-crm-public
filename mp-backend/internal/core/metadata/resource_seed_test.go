@@ -8,9 +8,9 @@ import (
 	"mpcrm/resources"
 )
 
-// Each new role copies the immutable factory template even if the installation
-// previously removed the live General grants, including tombstones in v1 files.
-func TestRoleCreationCopiesFactoryResourceGrantsToEveryResource(t *testing.T) {
+// Resource seeding honors the supplied template while preserving existing
+// General overrides and tombstones in v1 files.
+func TestRoleResourceSeedUsesSuppliedTemplateAndKeepsLegacyOverrides(t *testing.T) {
 	const sales = "f192d312-6cd1-4aba-be2a-0b797579ea8e"
 	const audit = "35869740-b283-4030-8504-632374d7ad71"
 	roles := RoleKeys{"sales": sales, "auditor": audit}

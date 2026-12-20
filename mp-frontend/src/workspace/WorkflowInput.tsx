@@ -13,10 +13,12 @@ import { useExpressionCatalog } from './expression-catalog'
 import type { FeedbackLabels } from '../ui/feedback/messages'
 import { checkInput } from '../ui/feedback/validation'
 import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
+import { currencyChoices, currencyCodes } from '../ui/currencies'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
 import { editableDocument } from './RecordDocument'
+import { useBoardResources } from './useBoardResources'
 import { WorkflowTargets } from './WorkflowTargets'
 import { parameterTitle } from './workflow-labels'
 import { taskBoardFilter, type Parameters } from './workflow-model'
@@ -25,7 +27,6 @@ import { PreferencesContext } from './preferences'
 import { useLabels } from './runtime'
 
 const RichTextControl = lazy(async () => ({ default: (await import('../ui/RichTextControl')).RichTextControl }))
-const currencies = Intl.supportedValuesOf('currency')
 const amount = z.object({ value: z.string(), currency: z.string() })
 
 type Row = Record<string, string>
@@ -36,7 +37,7 @@ function parseItem(kind: string, value: string, timeZone: string, component?: st
   if (component === 'duration') return durationSeconds(value, 'seconds')
   if (component === 'currency') {
     const row = amount.safeParse(JSON.parse(value)).data
-    if (!row?.value || !currencies.includes(row.currency)) return
+    if (!row?.value || !currencyCodes.includes(row.currency)) return
     const checked = checkInput({ type: 'decimal' }, row.value)
     return checked.status === 'ok' ? { ...row, value: checked.value } : undefined
   }
@@ -107,7 +108,7 @@ type Props = {
   dark: boolean; csrfToken: string; label: string; field: Parameter; required?: boolean; issue?: string; disabled: boolean
   literalControl?: FieldControl
   taskTypeBoard?: string | null
-  bookPerson?: boolean
+  bookingBoard?: string | null
   value: WorkflowValue; change: (value: WorkflowValue) => void
 }
 
@@ -131,20 +132,22 @@ export function LaunchFormula({ dark, label, scope, value, disabled, change, iss
   </div>
 }
 
-export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookPerson, literalControl, ...props }: Props) {
+export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookingBoard, literalControl, ...props }: Props) {
   const { kind } = field
+  const board = useBoardResources(bookingBoard ?? undefined, csrfToken)
   const { t, i18n } = useLabels(props.dark)
   const { locale, t: calendar, feedback } = useInputLabels()
-  const { timeZone, defaultCountry } = useContext(PreferencesContext)
+  const { timeZone, defaultCountry, availableCountries, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
   const collection = kind.endsWith('[]')
   const item = collection ? kind.slice(0, -2) : kind
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
     const item = column.kind.replace(/\[\]$/, '')
     if (item === 'uuid' && column.target) {
+      const bookPerson = bookingBoard !== undefined && column.target === 'PlanningResource'
       const filter = column.target === 'TaskType' ? taskBoardFilter(taskTypeBoard)
         : column.target === 'TaskStage' && taskTypeBoard ? { field: 'board', op: 'has', value: taskTypeBoard }
-        : bookPerson && column.target === 'PlanningResource' ? { field: 'kind', op: 'eq', value: 'person' } : undefined
-      return <WorkflowTargets control={control} object={column.target} filter={filter}
+        : bookPerson ? { field: 'kind', op: 'eq', value: 'person' } : undefined
+      return <WorkflowTargets control={control} object={column.target} filter={filter} candidateIds={bookPerson ? board.ids : undefined}
         dark={props.dark} csrfToken={csrfToken} value={value || undefined} multiple={false} disabled={props.disabled}
         change={ids => update(ids[0] ?? '')} />
     }
@@ -155,17 +158,21 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
       emptyLabel={t('empty')} placeholder={i18n._('flow.choose')} onValueChange={value => update(value ?? '')} />
     const input = { ...control, value, onValueChange: update }
     const component = column.component?.replace(/^multi_/, '')
-    if (component === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry}
+    if (component === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry} availableCountries={availableCountries}
       clearLabel={calendar('clear')} countryLabel={calendar('country')} />
     if (component === 'url') return <UrlControl {...input} clearLabel={calendar('clear')} />
     if (component === 'email') return <InputControl {...input} ref={ref} inputMode="email" />
     if (component === 'long_text') return <TextareaControl {...input} />
     if (component === 'duration') return <CalendarControl {...input} kind="duration" durationPrecision="seconds" locale={locale} t={calendar} />
     if (component === 'currency') {
-      const current = value ? amount.parse(JSON.parse(value)) : { value: '', currency: '' }
+      const current = value ? amount.parse(JSON.parse(value)) : { value: '', currency: defaultCurrency ?? '' }
       return <CurrencyControl {...control} locale={locale} unitLabel={calendar('unit')} emptyLabel={calendar('empty')}
-        value={{ amount: current.value, unit: current.currency }} units={currencies}
-        onValueChange={({ amount, unit }) => update(amount || unit ? JSON.stringify({ value: amount, currency: unit }) : '')} />
+        value={{ amount: current.value, unit: current.currency }} units={currencyChoices(availableCurrencies)}
+        onValueChange={({ amount, unit }) => {
+          // A unit may be chosen first. Clearing an amount also clears the optional parameter.
+          if (!amount && current.value) update('')
+          else update(JSON.stringify({ value: amount, currency: unit }))
+        }} />
     }
     if (component === 'rich_text') {
       const document: unknown = value && JSON.parse(value)

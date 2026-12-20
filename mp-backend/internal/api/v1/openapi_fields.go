@@ -188,6 +188,17 @@ func addRecordSchemas(schemas apiMap, o integrations.Object) {
 		valuesName := schemaName + "Values" + suffix
 		schemas[valuesName] = apiMap{"type": "object", "properties": recordProperties(o, action), "additionalProperties": false}
 		props["values"] = schemaRef(valuesName)
+		// The shared route templates describe every record type. Keep only
+		// confirmations available on this object and through the current key.
+		if o.Object != "Task" {
+			delete(props, "bookingBacklog")
+		}
+		if o.Object != "Task" || !o.Fields["assignee"].Update {
+			delete(props, "rebook")
+		}
+		if o.Object != "TaskList" || !(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
+			delete(props, "assignmentResolution")
+		}
 		if action == "read" {
 			schema["x-mpcrm-actions"] = o.Actions
 			if o.Label != "" {

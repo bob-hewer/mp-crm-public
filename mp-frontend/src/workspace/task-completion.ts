@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow } from '../records'
 import { quiet, useSubject } from './runtime'
 import { fieldVisible, options, type Schema } from './schema'
-import { canPlanTaskField, taskName, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
+import { canPlanTaskField, taskName, refreshTaskViews, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
 
 // Only the factory Task has the completion contract. The source of a CRM
 // root task still uses its own authorized pipeline transitions.
@@ -55,10 +55,6 @@ export function useTaskToggle(options: ToggleOptions) {
     const completion = taskCompletion(schema, row)
     if (completion?.available && completion.target === status) return row
   }
-  function refresh() {
-    return Promise.all(['tasks', 'task-workspace', 'kanban', 'planning', 'calendar', 'workspace-calendar'].map(key =>
-      client.invalidateQueries({ queryKey: ['crm', key] })))
-  }
   const command = useMutation({
     ...quiet, mutationKey,
     mutationFn: async ({ id, version, status }: Toggle) => {
@@ -68,13 +64,13 @@ export function useTaskToggle(options: ToggleOptions) {
         // Apply validates the same status transition and the expected version.
         const [saved] = await taskPlan(changes, options.csrfToken, crypto.randomUUID())
         options.saved?.(saved)
-        await refresh()
+        await refreshTaskViews(client)
       } finally { release?.() }
     },
     onError: (reason, target) => {
       if (reason instanceof RecordRequestError && (reason.status === 409 || reason.status === 403)) {
         void client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] })
-        void refresh()
+        void refreshTaskViews(client)
         options.conflict?.()
       }
       if (reason instanceof RecordRequestError && target.status === 'completed' &&

@@ -190,7 +190,10 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 			}
 		}
 		if id != "" {
-			return t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version)
+			if err := t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version); err != nil {
+				return err
+			}
+			return t.advanceViews(spec.Scope == records.SharedView)
 		}
 		return t.insertView(object, &view, data)
 	})
@@ -214,7 +217,17 @@ func (t *recordTx) insertView(object string, view *records.SavedView, data []byt
 	if errors.Is(err, pgx.ErrNoRows) {
 		return records.ErrConflict
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return t.advanceViews(view.Scope == records.SharedView)
+}
+
+func (t *recordTx) advanceViews(shared bool) error {
+	if shared {
+		return t.advancePresentation("live.views", "")
+	}
+	return t.advancePresentation("live.views", t.actor.SubjectID)
 }
 
 // ShareView copies an owned definition at the displayed version. Both actors
@@ -310,7 +323,8 @@ func (r *RecordRepository) DeleteView(ctx context.Context, p iam.Principal, obje
 		if !write {
 			return records.ErrForbidden
 		}
-		if _, err := t.lockView(object, id, version); err != nil {
+		kind, err := t.lockView(object, id, version)
+		if err != nil {
 			return err
 		}
 		if _, err := t.Exec(ctx, "DELETE FROM "+savedViews+" WHERE id=$1", id); err != nil {
@@ -320,7 +334,10 @@ func (r *RecordRepository) DeleteView(ctx context.Context, p iam.Principal, obje
 		_, err = t.Exec(ctx, `UPDATE `+viewPreferences+` SET version=version+1,
  favorites=array_remove(favorites,$2::uuid),default_id=nullif(default_id,$2::uuid)
  WHERE object_key=$1 AND (default_id=$2 OR $2=ANY(favorites))`, object, id)
-		return err
+		if err != nil {
+			return err
+		}
+		return t.advanceViews(kind.shared)
 	})
 }
 
@@ -371,7 +388,7 @@ func (r *RecordRepository) SetViewPreferences(ctx context.Context, p iam.Princip
 		if tag.RowsAffected() != 1 {
 			return records.ErrVersionConflict
 		}
-		return nil
+		return t.advanceViews(false)
 	})
 	if err != nil {
 		return records.ViewPreferences{}, err

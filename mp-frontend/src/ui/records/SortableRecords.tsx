@@ -58,6 +58,8 @@ const boardSensors = [recordPointer, KeyboardSensor]
 
 export type RecordColumn<T> = { id: string; records: readonly T[] }
 
+export type RecordPointerDrag<T> = (record: T, event: PointerEvent, cancelLocal: () => void) => void
+
 type SortableProps<T, Column extends RecordColumn<T>> = {
   label: string
   className: string
@@ -66,6 +68,7 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   onMove: (record: T, column: Column, index: number) => void
   onMoveColumn?: (from: number, to: number) => void
   automaticIndex?: (record: T, column: Column) => number
+  onPointerDrag?: RecordPointerDrag<T>
   lockColumn?: boolean
   sensors?: ComponentProps<typeof DragDropProvider>['sensors']
   preview: (record: T, keyboard: boolean) => ReactNode
@@ -123,7 +126,7 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number):
 // Each group is a column. Boards and lists share pointer tracking,
 // keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
-  columns, label, className, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn,
+  columns, label, className, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
@@ -173,6 +176,10 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
           keyboardId.current = String(source.id)
           source.element?.scrollIntoView({ block: 'nearest', inline: 'start' })
           void manager.actions.setDropTarget(source.id)
+        }
+        if (onPointerDrag && activatorEvent instanceof PointerEvent) {
+          const row = recordById(String(source.id))
+          if (row !== undefined) onPointerDrag(row, activatorEvent, () => manager.actions.stop({ canceled: true }))
         }
         setDrag({ id: String(source.id), slot: { column: String(source.group), index: source.index } })
       }}

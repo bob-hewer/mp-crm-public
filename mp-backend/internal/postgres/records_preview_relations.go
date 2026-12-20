@@ -82,8 +82,8 @@ func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.
 func (g *recordGraph) addProjectedLink(additions map[endpoint][]records.Ref, owner endpoint, target records.Ref) {
 	additions[owner] = append(additions[owner], target)
 	b, _ := g.t.cat.RelationBinding(owner.anchor.Object, owner.field)
-	if b.InverseField != "" {
-		inverse := endpoint{target, b.InverseField}
+	if key := b.InverseFor(target.Object); key != "" {
+		inverse := endpoint{target, key}
 		additions[inverse] = append(additions[inverse], owner.anchor)
 	}
 }

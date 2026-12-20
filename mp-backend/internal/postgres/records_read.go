@@ -48,8 +48,8 @@ func relationStorage(b metadata.RelationBinding) (table, anchor, member string) 
 
 // Restrict an authorized target selection to a previously authorized source
 // endpoint. The target's own selection supplies the object type and row ACL.
-func (plan *selection) restrictMembers(b metadata.RelationBinding, sourceID string) {
-	table, anchor, member := relationStorage(b)
+func (t *recordTx) restrictMembers(plan *selection, b metadata.RelationBinding, sourceID string) {
+	table, anchor, member := t.projectedRelationStorage(b, &plan.args)
 	id := addArg(&plan.args, sourceID)
 	plan.from += " AND EXISTS (SELECT FROM " + table + " e WHERE e." + anchor + "=" + id + "::uuid AND e." + member + "=o.id)"
 }
@@ -142,6 +142,12 @@ func (t *recordTx) readLinkLabels(grouped map[string]map[string]bool, plan *sele
 			dest = append(dest, &variant)
 		}
 		condition := t.taskVisibility(obj, decision, &args)
+		if reservationObject(obj) {
+			if !readable {
+				continue
+			}
+			condition = "NOT (" + t.bookingRestricted(obj, &args) + ")"
+		}
 		rows, err := t.Query(t.ctx, stmt+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND "+condition, args...)
 		if err != nil {
 			return nil, err
@@ -229,7 +235,7 @@ type recordPageRow struct {
 // A selection has one object, principal and ordered field list. The SQL
 // mask includes every predicate needed by its field and attribute grants.
 // Keep these decisions local even when a transaction reads another page.
-type pageReadAccess [metadata.AnyScope + 1]rowReadAccess
+type pageReadAccess [(metadata.PotentialScopes | metadata.ScopeListGuest) + 1]rowReadAccess
 
 type rowReadAccess struct {
 	decision *metadata.RecordAccess
@@ -274,7 +280,7 @@ func (r *rowReadAccess) field(index int, field string) bool {
 	if r.fields != nil {
 		return r.fields[index]
 	}
-	return r.decision.Admin || r.decision.Permits("read", r.scopes, field)
+	return r.decision.Permits("read", r.scopes, field)
 }
 
 func (r *rowReadAccess) value(field, attribute string) bool {
@@ -282,7 +288,7 @@ func (r *rowReadAccess) value(field, attribute string) bool {
 		owner, ok := r.attrs[attribute]
 		return ok && owner == field
 	}
-	return r.decision.Admin || r.decision.PermitsValue("read", r.scopes, field, attribute)
+	return r.decision.PermitsValue("read", r.scopes, field, attribute)
 }
 
 // GetMany returns the authorized detail projections in input order. Missing or
@@ -467,7 +473,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		if plan.fields != nil && !plan.fields[a.Field] && (plan.liveRules == nil || !plan.liveRules.inputs[a.Field]) {
 			continue
 		}
-		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
+		if !d.Permits("read", metadata.PotentialScopes, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
 			continue
 		}
 		ft := t.defs.FieldTypes[obj.Fields[a.Field].Type]
@@ -542,6 +548,13 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			expr = append(expr, col.sql)
 		}
 	}
+	bookingColumn := -1
+	if (object == "Task" || object == "PlanningResource") && plan.deletedAt == nil {
+		if restricted := t.bookingRestricted(object, &plan.args); restricted != "FALSE" {
+			bookingColumn = len(expr)
+			expr = append(expr, restricted)
+		}
+	}
 	// Attachment reads require an active owner. A trash page can still
 	// display images fetched directly from its active linked records.
 	var picture recordPicture
@@ -578,6 +591,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
+		if bookingColumn >= 0 {
+			dest[bookingColumn] = &out.row.BookingRestricted
+		}
 		dest[0], dest[1], dest[2] = &out.row.ID, &out.row.Version, &out.scopes
 		for i := range outcome {
 			dest[outcomeOffset+i] = &out.outcome[i]
@@ -758,6 +774,27 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		if plan.liveRules != nil {
 			plan.liveRules.removeInputs(t, object, out)
+		}
+	}
+	if object == "Role" {
+		for i := range out {
+			row := &out[i]
+			if row.ID == metadata.GeneralRoleID {
+				if row.RuleStates == nil {
+					row.RuleStates = map[string]records.RuleState{}
+				}
+				state := row.RuleStates["name"]
+				state.Editable = new(false)
+				row.RuleStates["name"] = state
+			}
+		}
+	}
+	if object == "Task" && bookingColumn >= 0 {
+		for i := range out {
+			if out[i].BookingRestricted {
+				lockBookingSchedule(&out[i])
+				out[i].BookingRestricted = false
+			}
 		}
 	}
 	if len(outcome) > 0 {

@@ -130,6 +130,52 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('names stay visible while the amount is available only on an owned row and its card', async ({ page }) => {
+  const amount = { type: 'currency', multiple: false, create: true, update: true, settings: { label: 'Amount' },
+    attributes: [
+      { key: 'amountValue', role: 'value', kind: 'decimal', sortable: true, operators: ['eq'] },
+      { key: 'amountCurrency', role: 'currency', kind: 'text', sortable: true, operators: ['eq'] },
+    ] }
+  const rows = [
+    { id, version: 1, values: { name: 'My order', amountValue: '5.25', amountCurrency: 'USD' } },
+    { id: '95e42062-6aa6-4f4b-88be-bb32837def93', version: 1, values: { name: 'Other order' } },
+  ]
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { name: fields.name, amount },
+  } }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: route.request().postDataJSON().ids.map((id: string) => ({ id, version: 1, actions })),
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let record: string | undefined
+    ws.onMessage(message => {
+      record ??= JSON.parse(String(message)).id
+      const items = rows.filter(row => !record || record === row.id)
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('row', { name: /My order/ })).toContainText('5.25')
+  const other = page.getByRole('row', { name: /Other order/ })
+  await expect(other).toBeVisible()
+  await expect(other).not.toContainText(/5\.25|USD/)
+  const card = page.getByRole('region', { name: 'Record' })
+  const price = card.getByRole('textbox', { name: 'Amount' })
+  for (const row of rows) {
+    await page.getByRole('link', { name: row.values.name }).click()
+    await expect(card.getByRole('textbox', { name: 'Subject' })).toHaveValue(row.values.name)
+    if (row.id === id) await expect(price).toHaveValue('5.25')
+    else {
+      await expect(price).toHaveCount(0)
+      await expect(card).not.toContainText(/5\.25|USD/)
+    }
+    await card.getByRole('button', { name: 'Close', exact: true }).click()
+  }
+})
+
 test('table totals use the complete filtered search and refresh outside the live window', async ({ page }) => {
   const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
   const filter = { field: 'stage', op: 'eq', value: 'new' }
@@ -194,7 +240,7 @@ test('table totals use the complete filtered search and refresh outside the live
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
 })
 
-async function editableTable(page: Page) {
+async function editableTable(page: Page, defaults: Record<string, unknown> = {}) {
   await page.setViewportSize({ width: 2200, height: 900 })
   const values = { name: 'First', memo: 'Original', unitsValue: 124, stage: 'new', email: 'mail@example.org',
     phone: '+12025550129', url: 'http://example.org', decimal: '10.05', duration: 3600 }
@@ -205,7 +251,7 @@ async function editableTable(page: Page) {
     email: editable('email', 'email'), url: editable('url', 'url'), decimal: editable('decimal', 'decimal'),
     duration: editable('duration', 'duration'),
     phone: { ...editable('phone', 'phone'), settings: { label: 'Phone', displayFormat: 'parentheses', defaultCountry: 'US' } } }
-  await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: {
+  await columnWorkspace(page, { ...defaults, 'recordViews.Order': { tabs: { table: {
     columns: Object.keys(columns).map(field => ({ field, width: 200 })),
   } } } })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: columns } }))
@@ -234,8 +280,37 @@ async function editableTable(page: Page) {
   })
   await page.goto('/crm/Order')
   const table = page.getByRole('table')
-  return { table, input: table.getByRole('textbox'), writes, capabilities: () => capabilities, deny: () => { writable = false } }
+  return { table, input: table.getByRole('textbox'), writes,
+    publish(patch: Partial<typeof values>) {
+      Object.assign(values, patch)
+      row.version++
+      push()
+    },
+    capabilities: () => capabilities, deny: () => { writable = false } }
 }
+
+test('a live table highlights only a changed compound column and preserves focus, errors and cell size', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  const { table, input, publish } = await editableTable(page)
+  const marked = table.locator('[data-crm-highlight]')
+  const old = table.getByRole('cell', { name: '124' })
+  await expect(old).toBeVisible()
+  await expect(marked).toHaveCount(0)
+  const size = await old.boundingBox()
+  await table.getByRole('cell', { name: '10.05' }).dblclick()
+  await input.fill('invalid')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  publish({ unitsValue: 125 })
+  await expect(marked).toHaveText('125')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  expect(await marked.evaluate(node => node.getAnimations().length)).toBe(0)
+  expect(await marked.boundingBox()).toEqual(size)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('invalid')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(marked).toHaveCount(0)
+})
 
 test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
   const { table, input, writes, capabilities, deny } = await editableTable(page)
@@ -266,6 +341,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await input.press('Enter')
   await expect(table.getByRole('cell', { name: 'Updated' })).toBeVisible()
   expect(writes).toEqual([{ version: 1, values: { memo: 'Updated' } }])
+  await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   await table.getByRole('cell', { name: '124' }).dblclick()
   await input.fill('not a number')
   await input.press('Enter')
@@ -275,6 +351,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await table.getByRole('cell', { name: 'Updated' }).click()
   await expect(table.getByRole('cell', { name: '123' })).toBeVisible()
   expect(writes[1]).toEqual({ version: 2, values: { unitsValue: 123 } })
+  await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   deny()
   await table.getByRole('cell', { name: 'Updated' }).dblclick()
   await expect.poll(capabilities).toBe(4)
@@ -312,6 +389,109 @@ test('inline table editing preserves the rendered text and saves canonical conta
     await expect(input).toHaveCount(0)
     expect(writes[index]).toEqual({ version: index + 1, values: { [key]: saved } })
   }
+})
+
+test('inline table phone input falls back to the shared region for national numbers only', async ({ page }) => {
+  const { table, input, writes } = await editableTable(page, { availableCountries: ['FR'], defaultCountry: 'FR' })
+  await table.getByRole('cell', { name: '+1 (202) 555-0129' }).dblclick()
+  await input.fill('0123456789')
+  await input.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { phone: '+33123456789' } }])
+  await table.getByRole('cell', { name: '+33 (1) 23-45-67-89' }).dblclick()
+  await input.fill('+44 (20) 7946 0958')
+  await input.press('Enter')
+  await expect.poll(() => writes.at(1)).toEqual({ version: 2, values: { phone: '+442079460958' } })
+})
+
+async function localeRecord(page: Page, key: string, field: object, values: Record<string, string>, defaults: object) {
+  const row = { id, version: 1, values: { name: 'First', ...values } }
+  const writes: unknown[] = []
+  await columnWorkspace(page, { ...defaults,
+    'recordViews.Order': { tabs: { table: { visibleFields: ['name', key] } } } })
+  await page.route('**/api/web/records/Order/schema', route =>
+    route.fulfill({ json: { ...schema, fields: { name: fields.name, [key]: field } } }))
+  await page.route('**/api/web/records/Order/capabilities', route =>
+    route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions }] } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    socket.onMessage(message => {
+      if ('field' in JSON.parse(String(message))) return
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    row.version++
+    Object.assign(row.values, body.values)
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order')
+  return writes
+}
+
+test('a hidden phone region remains visible in the table and card and is detected on typing and paste', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const phone = { ...fields.name, type: 'phone', settings: { label: 'Mobile', displayFormat: 'compact', defaultCountry: 'RU' },
+    attributes: [{ ...fields.name.attributes[0], key: 'mobile' }] }
+  const writes = await localeRecord(page, 'mobile', phone, { mobile: '+33123456789' },
+    { availableCountries: ['RU', 'DE'], defaultCountry: 'DE' })
+  await expect(page.getByRole('cell', { name: '+33123456789' })).toBeVisible()
+  await page.getByRole('link', { name: 'First' }).click()
+  const card = page.locator('[data-record-panel]')
+  const input = card.getByRole('textbox', { name: 'Mobile' })
+  const country = card.getByRole('combobox', { name: 'Country' })
+  await expect(input).toHaveValue('+33123456789')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Updated')
+  await title.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { name: 'Updated' } }])
+  await expect(input).toHaveValue('+33123456789')
+  await input.click()
+  await expect(country).toHaveAccessibleDescription('France +33')
+  await country.click()
+  await expect(page.getByRole('option')).toHaveText(['Russia +7', 'Germany +49'])
+  await page.keyboard.press('Escape')
+  await expect(input).toHaveValue('+33123456789')
+  await input.click()
+  await input.clear()
+  await expect(input).toHaveValue('')
+  await expect(input).toBeFocused()
+  await input.pressSequentially('+77771234567')
+  await expect(country).toHaveAccessibleDescription('Kazakhstan +7')
+  await page.evaluate(() => navigator.clipboard.writeText('+44 (20) 7946 0958'))
+  await page.keyboard.press('Control+v')
+  await expect(country).toHaveText('+44')
+  await expect(input).toHaveValue('20 7946 0958')
+  await input.press('Enter')
+  await expect.poll(() => writes.at(1)).toEqual({ version: 2, values: { mobile: '+442079460958' } })
+})
+
+test('a currency excluded from manual choices stays visible in the table and card during another edit', async ({ page }) => {
+  const price = { ...fields.name, type: 'currency', settings: { label: 'Price', defaultCurrency: 'EUR' }, attributes: [
+    { key: 'priceValue', role: 'value', kind: 'decimal', sortable: true },
+    { key: 'priceCurrency', role: 'currency', kind: 'text', sortable: true },
+  ] }
+  const writes = await localeRecord(page, 'price', price, { priceValue: '13.50', priceCurrency: 'EUR' },
+    { availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD' })
+  await expect(page.getByRole('cell', { name: '13.50 EUR' })).toBeVisible()
+  await page.getByRole('link', { name: 'First' }).click()
+  const card = page.locator('[data-record-panel]')
+  const unit = card.getByRole('combobox', { name: 'Currency' })
+  await expect(card.getByRole('textbox', { name: 'Price' })).toHaveValue('13.50')
+  await expect(unit).toHaveText('€')
+  await expect(unit).toHaveAccessibleDescription(/EUR/)
+  await unit.click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await expect(page.getByRole('option', { name: /EUR/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Updated')
+  await title.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { name: 'Updated' } }])
+  await expect(card.getByRole('textbox', { name: 'Price' })).toHaveValue('13.50')
+  await expect(unit).toHaveText('€')
 })
 
 test('docking a card keeps covered phone and URL cells in the live projection', async ({ page }) => {

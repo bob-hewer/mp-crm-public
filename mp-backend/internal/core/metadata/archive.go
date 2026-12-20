@@ -44,7 +44,7 @@ func (c *Catalog) validateArchives() error {
 			}
 			if f.Inactive() {
 				binding, _ := c.RelationBinding(object, field)
-				if binding.Reversed || binding.InverseField != "" || o.Relations[field].CascadeDelete {
+				if binding.Reversed || binding.InverseField != "" || binding.inverses != nil || o.Relations[field].CascadeDelete {
 					return archiveDependency(object, SourcePointer("fields", field, "settings", "archived"))
 				}
 			}

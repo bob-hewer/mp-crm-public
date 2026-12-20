@@ -785,7 +785,7 @@ func (t *recordTx) canStart(d process) error {
 				}
 			}
 			for _, field := range n.Fields {
-				if !records.ReadableField(t.cat, t.actor, n.Object, field) || !t.decisions[n.Object].Permits("read", metadata.AnyScope, field) {
+				if !records.ReadableField(t.cat, t.actor, n.Object, field) || !t.decisions[n.Object].Permits("read", metadata.PotentialScopes, field) {
 					return records.ErrForbidden
 				}
 			}
@@ -808,7 +808,7 @@ func (t *recordTx) canStart(d process) error {
 					}
 				}
 				for key := range src.Checks() {
-					if !records.ReadableField(t.cat, t.actor, "Task", key) || !t.decisions["Task"].PermitsValue("read", metadata.AnyScope, key, key+"Id") {
+					if !records.ReadableField(t.cat, t.actor, "Task", key) || !t.decisions["Task"].PermitsValue("read", metadata.PotentialScopes, key, key+"Id") {
 						return records.ErrForbidden
 					}
 				}
@@ -831,7 +831,7 @@ func (t *recordTx) canStart(d process) error {
 					return records.ErrForbidden
 				}
 			}
-			if err := t.checkFields(cmd.Object, t.decisions[cmd.Object], op, metadata.AnyScope, fields); err != nil {
+			if err := t.checkFields(cmd.Object, t.decisions[cmd.Object], op, metadata.PotentialScopes, fields); err != nil {
 				return err
 			}
 		}

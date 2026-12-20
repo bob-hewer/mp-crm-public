@@ -106,6 +106,9 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if len(c.InlineChoiceObjects()) != 0 || len(c.UnnamedFieldCatalogs()) != 0 {
 		return fmt.Errorf("%w: choice catalog upgrade", ErrMigrationRequired)
 	}
+	if c.MissingInverseFields() {
+		return fmt.Errorf("%w: polymorphic inverse fields", ErrMigrationRequired)
+	}
 	c = c.WithSourceFiles(src.prior)
 	// Verify the exact candidate, including the semantic transition if a
 	// different definition has been prepared since the last publication.
@@ -128,7 +131,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if _, _, err := src.roleDefinitions(c, &changes, roles, true); err != nil {
 		return err
 	}
-	if len(roles) != 0 || changes.count() != 0 {
+	if len(roles) != 0 || changes.count() != 0 || src.instance.HasCustom() && !c.HasFactoryGeneral() {
 		return fmt.Errorf("%w: pending role changes", ErrMigrationRequired)
 	}
 	if err = src.verifyObserved(); err != nil {
@@ -168,6 +171,10 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 	c, changes, err := src.publicationInputs()
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
+	}
+	c, err = src.completeInverses(c, nil, &changes)
+	if err != nil {
+		return nil, err
 	}
 	var expected string
 	if active := s.active.Load(); active != nil {
@@ -220,7 +227,7 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 		if err != nil {
 			return nil, err
 		}
-		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0
+		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0 && c.HasFactoryGeneral()
 		for key := range src.roles {
 			if pending[key] == "" && src.prior[metadata.RoleDefinitionPath(key)] == nil {
 				onlyRoleACL = false

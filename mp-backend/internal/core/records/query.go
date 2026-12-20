@@ -38,7 +38,7 @@ type QuerySort struct {
 
 // QuerySource identifies the open card independently of each candidate row.
 // Only a trusted draft store supplies Draft. TaskPlacement is an untrusted
-// proposal for the board picker and never supplies $source values.
+// proposal for the board or assignee picker and never supplies $source values.
 type QuerySource struct {
 	Object        string         `json:"object"`
 	ID            string         `json:"id"`
@@ -47,20 +47,21 @@ type QuerySource struct {
 	TaskPlacement map[string]any `json:"taskPlacement,omitempty"`
 }
 
-// TaskBoardPlacement distinguishes an omitted link from an explicit null.
-// Only the browser's board picker accepts these unsaved assignments.
-type TaskBoardPlacement struct {
+// TaskPlacement distinguishes an omitted link from an explicit null.
+// Only the browser's board and assignee pickers accept these unsaved links.
+type TaskPlacement struct {
 	Changes map[string]any
 	Context Ref
 }
 
-func (q Query) BoardPlacement(target string, browser bool) (TaskBoardPlacement, error) {
-	var out TaskBoardPlacement
+func (q Query) TaskPlacement(target string, browser bool) (TaskPlacement, error) {
+	var out TaskPlacement
 	if q.Source == nil || q.Source.TaskPlacement == nil {
 		return out, nil
 	}
 	input := q.Source.TaskPlacement
-	if !browser || target != "TaskBoard" || q.Source.Object != "Task" || q.CandidateField != "board" || len(input) == 0 {
+	picker := target == "TaskBoard" && q.CandidateField == "board" || target == "User" && q.CandidateField == "assignee"
+	if !browser || !picker || q.Source.Object != "Task" || len(input) == 0 {
 		return out, ErrInvalid
 	}
 	out.Changes = make(map[string]any, len(input))

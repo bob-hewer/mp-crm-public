@@ -1,5 +1,7 @@
 import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useContext } from 'react'
+import type { LiveRecords } from '../record-live'
+import { useLiveHighlight } from '../ui/live-highlight'
 import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordProjection, type RecordValues } from '../records'
 import type { TaskHeaderData } from '../ui/card/CardHeader'
 import { CardPriority } from '../ui/card/CardPriority'
@@ -13,9 +15,11 @@ import { quiet, useLabels, type Screen } from './runtime'
 import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
 import { useTaskEditor } from './TaskEditor'
 import { taskCompletion, useTaskToggle } from './task-completion'
-import { taskIssueText } from './TaskPlanReview'
+import { busyBookingTask } from './task-model'
+import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
 
 type Props = Screen & {
+  live?: LiveRecords
   linked?: boolean
   owner?: ScheduleSource
   row?: RecordProjection & { version?: number }
@@ -33,6 +37,8 @@ export function useTaskHeader(props: Props) {
   const { i18n, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const record = useRecordEditor()
+  const highlight = useLiveHighlight(props.live, schema.object)
+  const snapshot = props.live?.rows[0]
   const client = useQueryClient()
   const editor = useTaskEditor(props)
   const completionChange = useTaskToggle({
@@ -52,11 +58,14 @@ export function useTaskHeader(props: Props) {
   })
   const save = useMutation({
     ...quiet,
-    mutationFn: async (changes: RecordValues) => {
+    mutationFn: async ({ changes, version, backlog }: { changes: RecordValues; version: number; backlog?: boolean }) => {
+      if (backlog && row?.version !== version) throw new RecordRequestError(409)
       if (props.linked && row?.version && record) {
         const release = record.track()
         try {
-          await createRecordPatcher({ object: 'Task', id: row.id, version: row.version, csrfToken: props.csrfToken })(changes)
+          const patch = createRecordPatcher({ object: 'Task', id: row.id, version: row.version, csrfToken: props.csrfToken })
+          if (backlog) await patch.keepBookingBacklog(version, changes)
+          else await patch(changes)
         } finally {
           release()
           for (const key of ['tasks', 'task-workspace', 'workspace-calendar']) {
@@ -68,13 +77,16 @@ export function useTaskHeader(props: Props) {
       if (!record || !row || record.snapshot?.id !== row.id) throw new RecordRequestError(409)
       const release = record.track()
       try {
-        const saved = await record.save(changes, live => Object.keys(changes).every(key =>
+        const saved = backlog ? await record.save.keepBookingBacklog(version, changes) : await record.save(changes, live => Object.keys(changes).every(key =>
           live.values[key] === row.values[key] && live.ruleStates?.[key]?.editable !== false && live.ruleStates?.[key]?.visible !== false))
         if (saved) record.diagnostics(saved)
       } catch (reason) {
         record.failure(reason)
         throw reason
       } finally { release() }
+    },
+    onSuccess() {
+      if (schema.object === 'Task') void client.invalidateQueries({ queryKey: ['crm', 'planning'] })
     },
   })
   const fields = new Set<string>()
@@ -105,7 +117,7 @@ export function useTaskHeader(props: Props) {
     }
     const keys = Object.keys(changes)
     if (locked || !keys.length || !keys.every(writable)) return
-    save.mutate(changes)
+    if (row?.version) save.mutate({ changes, version: row.version })
   }
   const priority = priorityKey(schema)
   if (priority && visible(priority, 'enum')) {
@@ -118,7 +130,7 @@ export function useTaskHeader(props: Props) {
     const value = typeof raw === 'string' && (!catalogOnly(field) || choices.some(item => item.key === raw)) ? raw : null
     const canEdit = writable(priority) && choices.some(item => item.active)
     fields.add(priority)
-    task.priority = <CardPriority options={choices} dark={dark} locale={locale} value={value}
+    task.priority = <CardPriority ref={snapshot && highlight(snapshot, priority)} options={choices} dark={dark} locale={locale} value={value}
       disabled={locked || !canEdit} pending={pending && canEdit}
       label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
       onChange={(value: string) => change({ [priority]: value })} />
@@ -128,7 +140,10 @@ export function useTaskHeader(props: Props) {
     {editor.content}
     {completionError && <Alert dark={dark} tone="error" title={completionError instanceof RecordRequestError && completionError.issues.length
       ? taskIssueText(completionError.issues, i18n) : problem(completionError)} />}
-    {save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
+    {save.isError && busyBookingTask(save.error) === row.id && row.version === save.variables.version
+      ? <TaskBookingConflict dark={dark} disabled={locked || !Object.keys(save.variables.changes).every(writable)}
+        keep={() => save.mutate({ ...save.variables, backlog: true })} />
+      : save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
       description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
   </>
   const dates = cardSchedule({ schema, row, draft, grants }, timeZone, props.owner)
@@ -136,6 +151,7 @@ export function useTaskHeader(props: Props) {
     const { value, available, parts } = dates
     task.recordKey = hashKey([row.id, value, available, parts])
     for (const key of Object.values(parts)) if (key) fields.add(key)
+    task.scheduleRef = snapshot && highlight(snapshot, 'schedule', Object.values(parts))
     task.schedule = { value, summary: scheduleText(parts, dates.display, locale, timeZone),
       disabled: locked || !available.interval && !available.deadline, available,
       onChange: next => change(dates.changes(next)) }
@@ -145,6 +161,7 @@ export function useTaskHeader(props: Props) {
   if (completion && (draft || typeof values.status === 'string')) {
     const { checked, mode, target } = completion
     const disabled = locked || !completion.available || !writable('status')
+    task.completionRef = snapshot && highlight(snapshot, 'status')
     task.completion = { checked, indicator: completion.cancelled ? 'cross' : undefined,
       label: i18n._('tasks.' + mode), disabled, onCheckedChange() {
       if (disabled) return

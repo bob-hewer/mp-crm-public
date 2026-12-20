@@ -1,6 +1,6 @@
 import { useDroppable } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
-import type { ReactNode } from 'react'
+import { useImperativeHandle, useRef, type ReactNode, type Ref } from 'react'
 import { SortableRecords } from './SortableRecords'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
@@ -10,6 +10,7 @@ export type BoardColumn<T> = {
   label: string
   color?: string
   colorPicker?: ReactNode
+  dropRef?: Ref<HTMLElement>
   fixed?: boolean
   collapsed?: ReactNode
   quickEntry?: ReactNode
@@ -67,11 +68,14 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
   const drop = useDroppable({ id: column.id, accept: 'record', collisionPriority: 0 })
   const drag = useSortable({ id: 'lane:' + column.id, index, group: 'lanes', type: 'lane', accept: 'lane',
     disabled: !move, transition: { duration: 150 } })
-  if (column.collapsed) return <section aria-label={column.label} className="flex w-10 shrink-0 rounded-lg bg-elevated">
+  const surface = useRef<HTMLElement>(null)
+  useImperativeHandle(column.dropRef, () => surface.current!, [])
+  useImperativeHandle(move ? drag.ref : undefined, () => surface.current!, [])
+  if (column.collapsed) return <section ref={surface} aria-label={column.label} className="flex w-10 shrink-0 rounded-lg bg-elevated">
     {column.collapsed}
   </section>
   return (
-    <section ref={move ? drag.ref : undefined} data-column={column.id} aria-label={column.label}
+    <section ref={surface} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
       className={`flex min-h-0 w-72 min-w-72 flex-1 flex-col overflow-y-auto rounded-lg p-2 ${colorTransition}
