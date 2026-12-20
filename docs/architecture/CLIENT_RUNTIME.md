@@ -44,6 +44,8 @@ An automatic merge of independent edits continues the wait. Invalid input, a fai
 
 The [Vite plugin](../../mp-frontend/vite.config.ts) writes the same build identifier to the `mp-crm-revision` meta tag and the static `/client-revision.json` resource, which also reports the frontend package version. Publish both with the assets from one build. The identifier changes independently of the package version. In development the identifier belongs to one Vite process and Vite handles hot updates within it.
 
+[About](../../mp-frontend/src/ui/shell/AboutAction.tsx) displays the version compiled into the loaded bundle from the [client manifest](../../mp-frontend/package.json). Its build mode distinguishes a [release image](../RELEASING.md#component-version-consistency) from local builds. The revision endpoint may already describe a newer deployment, so checking for updates cannot change the version shown in About.
+
 A single [update notice](../../mp-frontend/src/ClientUpdate.tsx) stays mounted across authentication changes. The active tab compares revisions every 15 seconds and on return to the application. An unavailable or invalid response leaves the page usable. Once a different revision appears, checks stop and a notice offers a reload without moving focus. The notice can be minimized. Reloading requires confirmation and leaves browser unload guards active. Cancelling leaves the current editor mounted. The page never reloads automatically in response to a revision check. This check compares the loaded page with assets at the same origin. It has no dependency on a release registry.
 
 #### Entry forms

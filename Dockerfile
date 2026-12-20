@@ -51,8 +51,12 @@ COPY mp-frontend/src/ src/
 COPY mp-frontend/resources/ resources/
 COPY mp-frontend/public/ public/
 COPY package.json ../package.json
-RUN --network=none node -e 'require("node:assert").equal(require("./package.json").version, require("../package.json").version)' \
-    && node node_modules/vite/bin/vite.js build && test -s dist/index.html
+ARG PRODUCT_VERSION
+RUN --network=none node -e 'const version = require("../package.json").version; \
+    const assert = require("node:assert/strict"); \
+    assert.equal(require("./package.json").version, version); \
+    if (process.env.PRODUCT_VERSION) assert.equal(process.env.PRODUCT_VERSION, version)' \
+    && node node_modules/vite/bin/vite.js build ${PRODUCT_VERSION:+--mode release} && test -s dist/index.html
 
 FROM caddy:2.11.9-alpine AS caddy
 

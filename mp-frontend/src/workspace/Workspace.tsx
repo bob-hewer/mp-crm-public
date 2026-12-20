@@ -15,6 +15,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { avatarInitials } from '../record-images'
+import { AboutAction } from '../ui/shell/AboutAction'
 import { ShellActions } from '../ui/shell/ShellActions'
 import { AccountActions, profileAction, SectionRail, ShellAction } from '../ui/shell/ShellChrome'
 import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/ShellSidebar'
@@ -435,7 +436,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />
-    <ShellAction action="help" t={labels}>{labels('customize')}</ShellAction>
+    <AboutAction t={labels} dark={dark} />
     <ShellAction action="trash" t={labels} active={trash} onClick={() => showSection('trash')} />
     <ShellAction action="settings" t={labels} active={settings} onClick={() => showSection('settings')} />
   </SectionRail>
