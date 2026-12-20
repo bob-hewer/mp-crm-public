@@ -239,7 +239,7 @@ export async function queryAttachmentTree(root: CardSource, query: AttachmentQue
   return treePage.parse(response)
 }
 
-export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
+export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fields?: string[] }, signal?: AbortSignal) {
   const id = record.shape.id.parse(root.id)
   const scope = root.object === 'Task' ? { scope: 'subtree', id } : { scope: 'card', object: record.shape.object.parse(root.object), id }
   const response = await request('tasks/query', {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues,
+  getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues,
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
 
@@ -64,11 +64,11 @@ export function editableTaskField(schema: Schema, name: string, create: boolean)
 // owning field. Check the same grant at drop time and during review.
 export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGrant | undefined, attribute: string) {
   if (grant?.version !== row.version || !grant.actions.includes('update')) return false
-  const field = attribute === 'parentTaskId' ? 'parentTask' : attribute === 'assigneeId' ? 'assignee' :
-    attribute === 'stageId' ? 'stage' : attribute
+  const field = ['parentTaskId', 'assigneeId', 'stageId', 'boardId', 'listId'].includes(attribute)
+    ? attribute.slice(0, -2) : attribute
   const rules = row.ruleStates?.[field]
   if (rules?.visible === false || rules?.editable === false || !editableTaskField(schema, field, false)) return false
-  if (field === 'parentTask' || field === 'predecessors' || field === 'stage') return grant.actions.includes('relate')
+  if (['parentTask', 'predecessors', 'stage', 'board', 'list'].includes(field)) return grant.actions.includes('relate')
   if (field === 'assignee') return grant.actions.includes('relate') || grant.actions.includes('assign')
   return true
 }
@@ -98,29 +98,63 @@ export function listAssignees(list?: RecordRow, subject?: string) {
 export class TaskBranchLimit extends Error {}
 
 // A list query may cover only one page of a branch. Resolve its descendants
-// through the same authorized child query used by the task card.
-export async function planTaskChange(row: RecordRow, values: RecordValues, csrfToken: string, signal?: AbortSignal) {
+// through the same authorized subtree query used by the task card.
+// Every page already includes all levels, even when the parent is off-page.
+export async function taskBranch(row: RecordRow, csrfToken: string, signal?: AbortSignal, fields?: string[]) {
+  const children = new Map<string, RecordRow>()
+  let offset = 0
+  for (;;) {
+    const page = await queryCardTasks({ object: 'Task', id: row.id, csrfToken }, { fields, offset, limit: 200 }, signal)
+    for (const child of page.items) {
+      if (row.id === child.id || children.has(child.id)) throw new RecordRequestError(409)
+      children.set(child.id, child)
+      if (children.size >= 200) throw new TaskBranchLimit()
+    }
+    if (!page.nextOffset) break
+    if (page.nextOffset <= offset) throw new RecordRequestError(409)
+    offset = page.nextOffset
+  }
+  const required = new Map<string, string | null>()
+  for (const child of children.values()) {
+    const typeId = child.values.taskTypeId
+    if (typeof typeId !== 'string' || required.has(typeId)) continue
+    const type = await getRecordFields('TaskType', typeId, ['board'], csrfToken, signal)
+    required.set(typeId, typeof type.values.boardId === 'string' ? type.values.boardId : null)
+  }
+  return { children, required }
+}
+
+export function compatibleStage(row: RecordRow, columns: RecordRow[]) {
+  if (row.ruleStates?.status?.visible === false || !row.values.status) return
+  const outcome = row.values.status === 'in_progress' ? 'open' : row.values.status
+  const matches = columns.filter(column => column.ruleStates?.outcome?.visible !== false &&
+    (column.values.outcome ?? 'open') === outcome)
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function planTaskChange(row: RecordRow, values: RecordValues, branch?: Awaited<ReturnType<typeof taskBranch>>,
+  columns: RecordRow[] = [], stages: Record<string, string | null> = {}) {
   const changes: TaskChange[] = [{ id: row.id, version: row.version, values }]
-  if (!Object.hasOwn(values, 'listId') || values.listId === row.values.listId) return changes
-  const known = new Set([row.id])
-  for (let i = 0; i < changes.length; i++) {
-    let offset = 0
-    for (;;) {
-      const page = await queryCardTasks({ object: 'Task', id: changes[i].id, csrfToken }, { offset, limit: 200 }, signal)
-      for (const child of page.items) {
-        if (known.has(child.id)) throw new RecordRequestError(409)
-        known.add(child.id)
-        if (known.size > 200) throw new TaskBranchLimit()
-        const destination: RecordValues = { listId: values.listId }
-        if (Object.hasOwn(values, 'boardId')) destination.boardId = values.boardId
-        changes.push({ id: child.id, version: child.version, values: destination })
+  const choices: RecordRow[] = []
+  if (branch && 'listId' in values && values.listId !== row.values.listId) {
+    for (const child of branch.children.values()) {
+      const destination: RecordValues = { listId: values.listId }
+      const typeId = child.values.taskTypeId
+      const required = typeof typeId === 'string' && branch.required.get(typeId)
+      const board = required || values.boardId || null
+      if (board !== (child.values.boardId ?? null)) {
+        destination.boardId = board
+        if (board && board === values.boardId && columns.length) {
+          const compatible = compatibleStage(child, columns)
+          if (!compatible) choices.push(child)
+          const stage = compatible ?? columns.find(column => column.id === stages[child.id])
+          if (stage) destination.stageId = stage.id
+        }
       }
-      if (!page.nextOffset) break
-      if (page.nextOffset <= offset) throw new RecordRequestError(409)
-      offset = page.nextOffset
+      changes.push({ id: child.id, version: child.version, values: destination })
     }
   }
-  return changes
+  return { changes, choices }
 }
 
 export async function taskPlan(changes: TaskChange[], csrfToken: string, idempotencyKey?: string) {
