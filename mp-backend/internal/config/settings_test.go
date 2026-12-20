@@ -199,3 +199,51 @@ func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
 	check("google", "next-process-id", "file-secret")
 	check("yandex", "", "")
 }
+
+func TestConnectionSettingsRejectInvalidValuesByName(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "fixture.env", credentials)
+	s, err := OpenSettings("fixture.env", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	for _, bad := range []struct{ name, value, code string }{
+		{"DB_HOST", "postgres://private", "invalid_host"}, {"REDIS_HOST", "cache:6379", "invalid_host"},
+		{"DB_PORT", "0", "invalid_port"}, {"REDIS_PORT", "65536", "invalid_port"},
+		{"DB_NAME", "", "required"}, {"DB_USER", "", "required"},
+		{"DB_PASSWORD", "", "required"}, {"REDIS_PASSWORD", "", "required"},
+	} {
+		_, _, err := s.Prepare(revision, []Change{{Name: bad.name, Value: &bad.value}})
+		var invalid *InvalidSetting
+		if !errors.As(err, &invalid) || invalid.Name != bad.name || invalid.Code != bad.code || bytes.Contains([]byte(err.Error()), []byte("private")) {
+			t.Errorf("missing safe diagnostic for %s", bad.name)
+		}
+	}
+}
+
+func TestBundledDataServicesMatchAcceptedEndpoints(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"DB_PORT=05433\nREDIS_PORT=6380\n")
+	s, err := OpenSettings("settings", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.BundledDataServices() {
+		t.Fatal("original bundled data services not recognized")
+	}
+	revision, _ := s.Environment()
+	for _, tc := range []struct {
+		name, value string
+		bundled     bool
+	}{
+		{"DB_NAME", "another", false}, {"DB_HOST", "another", false}, {"DB_PORT", "5432", false},
+		{"REDIS_HOST", "another", false}, {"REDIS_PORT", "6379", false},
+		{"DB_PORT", "5433", true}, {"DB_PASSWORD", "private", true}, {"REDIS_PASSWORD", "private", true},
+	} {
+		next, restart, err := s.Prepare(revision, []Change{{Name: tc.name, Value: &tc.value}})
+		if err != nil || !restart || next.BundledDataServices() != tc.bundled {
+			t.Errorf("wrong source selection for %s", tc.name)
+		}
+	}
+}

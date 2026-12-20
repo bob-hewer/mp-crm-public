@@ -41,6 +41,11 @@ type Config struct {
 	WorkflowHTTPOrigins      integrations.WorkflowOrigins
 }
 
+const (
+	defaultPostgresPort = "5432"
+	defaultRedisPort    = "6379"
+)
+
 type PostgresConfig struct {
 	Host     string
 	Port     int
@@ -78,20 +83,20 @@ func validate(path string, loaded startup) (Config, error) {
 		{"DB_PASSWORD", pg.Password}, {"REDIS_PASSWORD", redis.Password},
 	} {
 		if setting.value == "" {
-			return Config{}, fmt.Errorf("%s is required", setting.key)
+			return Config{}, &InvalidSetting{Name: setting.key, Code: "required"}
 		}
 	}
 	for _, setting := range []struct{ key, value string }{
 		{"DB_HOST", pg.Host}, {"REDIS_HOST", redis.Host},
 	} {
 		if !validHost(setting.value) {
-			return Config{}, fmt.Errorf("%s must be a hostname or an IP address", setting.key)
+			return Config{}, &InvalidSetting{Name: setting.key, Code: "invalid_host"}
 		}
 	}
-	if pg.Port, err = parsePort("DB_PORT", loaded.public("DB_PORT", "5432")); err != nil {
+	if pg.Port, err = parsePort("DB_PORT", loaded.public("DB_PORT", defaultPostgresPort)); err != nil {
 		return Config{}, err
 	}
-	if redis.Port, err = parsePort("REDIS_PORT", loaded.public("REDIS_PORT", "6379")); err != nil {
+	if redis.Port, err = parsePort("REDIS_PORT", loaded.public("REDIS_PORT", defaultRedisPort)); err != nil {
 		return Config{}, err
 	}
 	defaultMetadata, discoveryErr := defaultMetadataDir()
@@ -321,7 +326,7 @@ func validHost(host string) bool {
 func parsePort(name, value string) (int, error) {
 	port, err := strconv.ParseUint(value, 10, 16)
 	if err != nil || port == 0 {
-		return 0, fmt.Errorf("%s must be an integer between 1 and 65535", name)
+		return 0, &InvalidSetting{Name: name, Code: "invalid_port"}
 	}
 	return int(port), nil
 }

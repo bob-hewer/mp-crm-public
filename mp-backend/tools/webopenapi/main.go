@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/config"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
@@ -335,22 +336,27 @@ func browserSchemas() map[string]obj {
 			"source": obj{"enum": []string{"process", "file", "default", "argument"}}, key: value,
 		}}
 	}
+	editable := config.EditableSettings()
 	return map[string]obj{
 		"InstallationChanges": {
 			"type": "object", "additionalProperties": false, "required": []string{"revision", "changes"},
 			"properties": obj{
 				"revision": obj{"type": "string", "description": "Opaque revision from the current ETag without quotes."},
-				"changes": obj{"type": "array", "minItems": 1, "maxItems": 5, "items": obj{
+				"changes": obj{"type": "array", "minItems": 1, "maxItems": len(editable), "items": obj{
 					"type": "object", "additionalProperties": false, "required": []string{"name"},
 					"properties": obj{
-						"name":  obj{"enum": []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET", "WORKFLOW_HTTP_ORIGINS"}},
+						"name":  obj{"enum": editable},
 						"value": obj{"type": "string", "writeOnly": true},
 						"reset": obj{"const": true},
 					},
 					"oneOf": []obj{{"required": []string{"value"}}, {"required": []string{"reset"}}},
 					"if":    obj{"properties": obj{"name": obj{"const": "WORKFLOW_HTTP_ORIGINS"}}},
 					"then":  obj{"properties": obj{"value": obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}}},
-					"else":  obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}},
+					"else": obj{
+						"if":   obj{"properties": obj{"name": obj{"pattern": "_OAUTH_"}}},
+						"then": obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}},
+						"else": obj{"properties": obj{"value": obj{"minLength": 1, "description": "CRM connection setting. Use a prepared service. CRM does not move data or change service credentials."}}},
+					},
 				}},
 			},
 		},

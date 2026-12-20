@@ -10,11 +10,18 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
+// EnvironmentAdmin identifies the requesting browser for a read-only login
+// check on the proposed database. Never persist it with installation settings.
+type EnvironmentAdmin struct {
+	Principal     iam.Principal
+	SessionDigest string
+}
+
 // The router can publish and edit the projection, but cannot read credentials.
 type EnvironmentSettings interface {
 	Environment() (string, []config.Variable)
 	LastRestart() config.Restart
-	Save(string, []config.Change) (string, []config.Variable, error)
+	Save(string, []config.Change, EnvironmentAdmin) (string, []config.Variable, error)
 }
 
 type environmentRequest struct {
@@ -85,7 +92,9 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 		if !decodeLimitedBody(w, r, &body, "invalid_environment", 32<<10) {
 			return
 		}
-		revision, rows, err = rt.environment.Save(body.revision, body.changes)
+		revision, rows, err = rt.environment.Save(body.revision, body.changes, EnvironmentAdmin{
+			Principal: p, SessionDigest: iam.SessionDigest(rt.credential(r, sessionCookie)),
+		})
 		if err != nil {
 			var invalid *config.InvalidSetting
 			switch {

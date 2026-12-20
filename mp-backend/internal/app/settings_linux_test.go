@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/cli"
+	"mpcrm/internal/config"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
@@ -170,7 +172,7 @@ func TestInstallationRestartConfirmsAndKeepsLogin(t *testing.T) {
 
 // Hold a real command across the drain to introduce a fault after preflight,
 // without racing the service restart or relying on a particular startup speed.
-func (f settingsFixture) beginRestart() (string, context.CancelFunc) {
+func (f settingsFixture) beginRestart(changes map[string]string) (string, context.CancelFunc) {
 	t := f.browser.t
 	t.Helper()
 	ctx, release := context.WithCancel(f.browser.ctx)
@@ -192,7 +194,11 @@ func (f settingsFixture) beginRestart() (string, context.CancelFunc) {
 		t.Fatal(err)
 	}
 	var attempt struct{ Revision string }
-	f.save(202, &attempt)
+	if changes == nil {
+		f.save(202, &attempt)
+	} else {
+		f.change(changes, 202, &attempt)
+	}
 	if f.status()["applicationState"] != "applying_settings" {
 		t.Fatal("missing restart progress")
 	}
@@ -201,7 +207,7 @@ func (f settingsFixture) beginRestart() (string, context.CancelFunc) {
 
 func TestInstallationRestartRejectsLostTrialAndReturnsToAccepted(t *testing.T) {
 	f := settingsServer(t)
-	attempt, release := f.beginRestart()
+	attempt, release := f.beginRestart(nil)
 	if err := os.Remove(os.Getenv("XDG_STATE_HOME") + "/mpcrm/settings/trial"); err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +225,7 @@ func TestInstallationRestartRejectsLostTrialAndReturnsToAccepted(t *testing.T) {
 
 func TestInstallationRestartInterruptedDuringDrain(t *testing.T) {
 	f := settingsServer(t)
-	attempt, _ := f.beginRestart()
+	attempt, _ := f.beginRestart(nil)
 	if err := f.process.call(f.browser.ctx, nil, "shutdown"); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +279,7 @@ func TestInstallationRestartInterruptedDuringDrain(t *testing.T) {
 
 func TestInstallationRestartWaitsForOperatorWhenRecoveryFails(t *testing.T) {
 	f := settingsServer(t)
-	attempt, release := f.beginRestart()
+	attempt, release := f.beginRestart(nil)
 	key := os.Getenv("XDG_STATE_HOME") + "/mpcrm/webhooks/key"
 	if err := os.Rename(key, key+".held"); err != nil {
 		t.Fatal(err)
@@ -293,4 +299,155 @@ func TestInstallationRestartWaitsForOperatorWhenRecoveryFails(t *testing.T) {
 	if h := f.browser.call("GET", settingsURL, "", nil, 200, nil); h.Get("ETag") != f.revision || h.Get("X-Settings-Restart") != attempt {
 		t.Fatal("failed trial was retried")
 	}
+}
+
+func (f settingsFixture) change(changes map[string]string, status int, reply any) {
+	f.browser.t.Helper()
+	items := []map[string]string{}
+	for key, value := range changes {
+		items = append(items, map[string]string{"name": key, "value": value})
+	}
+	data, err := json.Marshal(map[string]any{"revision": json.RawMessage(f.revision), "changes": items})
+	if err != nil {
+		f.browser.t.Fatal(err)
+	}
+	f.browser.call("PUT", settingsURL, f.csrf, data, status, reply)
+}
+
+func TestInstallationConnectionRefusalKeepsLogin(t *testing.T) {
+	f := settingsServer(t)
+	for field, code := range map[string]string{
+		"DB_PASSWORD": "postgres_unavailable", "REDIS_PASSWORD": "redis_unavailable",
+	} {
+		var problem struct {
+			Issues []struct{ Field, Code string }
+		}
+		f.change(map[string]string{field: rand.Text()}, 400, &problem)
+		if len(problem.Issues) != 1 || problem.Issues[0].Field != field || problem.Issues[0].Code != code {
+			t.Fatalf("expected a safe diagnostic for %s, got %+v", field, problem)
+		}
+		headers := f.browser.call("GET", settingsURL, "", nil, 200, nil)
+		if headers.Get("ETag") != f.revision || headers.Get("X-Settings-Restart") != "" || f.status()["applicationState"] != "ready" {
+			t.Fatal("failed preflight changed the active installation")
+		}
+	}
+}
+
+func (f settingsFixture) preparedDatabase() *pgxpool.Pool {
+	t := f.browser.t
+	t.Helper()
+	if err := f.process.call(f.browser.ctx, nil, "maintenance", "enter"); err != nil {
+		t.Fatal(err)
+	}
+	db := testmetadata.DatabaseFromTemplate(t, os.Getenv("DB_NAME"))
+	if err := f.process.call(f.browser.ctx, nil, "maintenance", "leave"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := f.process.call(ctx, nil, "shutdown"); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
+func TestInstallationConnectionRequiresAdministratorSession(t *testing.T) {
+	f := settingsServer(t)
+	db := f.preparedDatabase()
+	if _, err := db.Exec(f.browser.ctx, "UPDATE mpcrm_web_sessions SET revoked_at=clock_timestamp()"); err != nil {
+		t.Fatal(err)
+	}
+	var problem struct {
+		Issues []struct{ Field, Code string }
+	}
+	f.change(map[string]string{"DB_NAME": db.Config().ConnConfig.Database}, 400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Field != "DB_NAME" || problem.Issues[0].Code != "login_unavailable" {
+		t.Fatalf("unexpected failure %+v", problem)
+	}
+	if f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag") != f.revision {
+		t.Fatal("rejected candidate replaced the working connection")
+	}
+}
+
+// The destination changes between the successful preflight and the second
+// connection. The trial must not mark the old installation as damaged.
+func TestInstallationConnectionRollbackProtectsOriginalSessions(t *testing.T) {
+	f := settingsServer(t)
+	db := f.preparedDatabase()
+	changes := map[string]string{"DB_NAME": db.Config().ConnConfig.Database}
+	attempt, release := f.beginRestart(changes)
+	if _, err := db.Exec(f.browser.ctx, "UPDATE mpcrm_session_guard SET identity=gen_random_uuid()"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	status := f.waitForState("ready")
+	if status["settingsFailure"] != "sessions_unavailable" || status["settingsRestart"] != attempt || strconv.Quote(status["settingsRevision"].(string)) != f.revision {
+		t.Fatalf("wrong rollback status %+v", status)
+	}
+	if f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag") != f.revision {
+		t.Fatal("lost original administrator access")
+	}
+	var problem struct {
+		Issues []struct{ Field, Code string }
+	}
+	f.change(changes, 400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Code != "sessions_unavailable" {
+		t.Fatalf("unexpected problem %+v", problem)
+	}
+	if f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("X-Settings-Restart") != attempt {
+		t.Fatal("rejected candidate caused another restart")
+	}
+}
+
+func TestInstallationConnectionSwitchKeepsSessionAndOperatorCommands(t *testing.T) {
+	f := settingsServer(t)
+	db := f.preparedDatabase()
+	name := db.Config().ConnConfig.Database
+	for _, change := range []map[string]string{
+		{"DB_PASSWORD": os.Getenv("DB_PASSWORD")}, {"REDIS_PASSWORD": os.Getenv("REDIS_PASSWORD")}, {"DB_NAME": name},
+	} {
+		var attempt struct{ Revision string }
+		f.change(change, 202, &attempt)
+		status := f.waitForState("ready")
+		if status["settingsRevision"] != attempt.Revision || status["settingsFailure"] != nil || status["bundledDataServices"] != false {
+			t.Fatalf("wrong connection status %+v", status)
+		}
+		f.revision = strconv.Quote(attempt.Revision)
+		var rows []config.Variable
+		if h := f.browser.call("GET", settingsURL, "", nil, 200, &rows); h.Get("ETag") != f.revision {
+			t.Fatal("lost the administrator session after switching connections")
+		}
+		found := false
+		for _, row := range rows {
+			if _, edited := change[row.Name]; !edited {
+				continue
+			}
+			found = true
+			if row.Source != "override" || row.Original == nil {
+				t.Fatal("changed setting lost its source")
+			}
+			if row.Name == "DB_NAME" {
+				if row.Value == nil || *row.Value != name {
+					t.Fatal("wrong active database")
+				}
+			} else if row.Configured == nil || !*row.Configured || row.Value != nil || row.Original.Value != nil {
+				t.Fatal("exposed a connection password")
+			}
+		}
+		if !found {
+			t.Fatal("missing changed setting")
+		}
+	}
+	for _, command := range [][]string{{"postgres", "status"}, {"redis", "status"}, {"maintenance", "enter"}, {"migrate", "status"}, {"maintenance", "leave"}} {
+		if err := f.process.call(f.browser.ctx, nil, command...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Withdrawing a grant on the selected database must affect this session.
+	if _, err := db.Exec(f.browser.ctx, "DELETE FROM mpcrm_iam.administrators"); err != nil {
+		t.Fatal(err)
+	}
+	f.browser.call("GET", settingsURL, "", nil, 403, nil)
 }

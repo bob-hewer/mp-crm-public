@@ -101,10 +101,14 @@ services:
       # Install finishes only after contacting the running server over its socket.
       install:
         condition: service_started
+      # Give bundled services time to initialize. The daemon checks the
+      # selected endpoints, which can differ from these local services.
       db:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
+        required: false
     stop_grace_period: 90s
     volumes:
       - install-state:/var/lib/mpcrm

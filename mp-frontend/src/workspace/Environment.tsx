@@ -12,6 +12,10 @@ import { useLocalSearch } from './local-search'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 
 const origins = 'WORKFLOW_HTTP_ORIGINS'
+const restartFields = new Set([
+  origins, 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
+  'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD',
+])
 const source = z.enum(['default', 'file', 'process', 'argument'])
 const variable = z.strictObject({
   name: z.string(), source: source.or(z.literal('override')),
@@ -62,7 +66,8 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const dirty = Object.keys(edits).length > 0
   useSettingsDraft(dirty, busy)
   const restarting = useContext(InstallationRestart)
-  const applying = !!restart || checking === 'save' && origins in edits
+  const needsRestart = Object.keys(edits).some(name => restartFields.has(name))
+  const applying = !!restart || checking === 'save' && needsRestart
   useLayoutEffect(() => {
     if (!restarting || !applying) return
     restarting.current = true
@@ -161,7 +166,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       setEdits({})
       setSaved(true)
     } catch (error) {
-      if (origins in edits && (!(error instanceof RecordRequestError) || !error.code && [502, 503, 504].includes(error.status))) {
+      if (needsRestart && (!(error instanceof RecordRequestError) || !error.code && [502, 503, 504].includes(error.status))) {
         setRestart({ revision, previous })
       } else setFailure(error)
     } finally { setChecking(undefined) }
@@ -209,7 +214,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const rows = active.filter(row => row.name.toLowerCase().includes(term) || label(row.name).toLowerCase().includes(term))
   return <div className="shell-page flex flex-col">
     <RecordTable label={i18n._('settings.environment')} emptyLabel={label('empty')} data={rows} rowId={row => row.name}
-      renderCell={(item, column, content) => revision && (item.apply === 'live' || item.name === origins) && column === 'pending' ? editor(item) : content}
+      renderCell={(item, column, content) => revision && (item.apply === 'live' || restartFields.has(item.name)) && column === 'pending' ? editor(item) : content}
       columns={[
         { id: 'name', header: label('name'), cell: ({ row }) => <div className="min-w-56 max-w-80 whitespace-normal wrap-anywhere">
           <code className="text-xs font-semibold">{row.original.name}</code>
