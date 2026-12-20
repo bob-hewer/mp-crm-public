@@ -2,7 +2,7 @@
 
 ## Go record API
 
-The [record repository](../../mp-backend/internal/postgres/records.go) enforces one access policy for both the browser and the versioned API. A session must identify a current human User. A key must identify a live credential and its dedicated API User. Key scopes further limit the actions available to that user. The built-in system identity cannot sign in. A human administrator retains full administrative access with or without direct or group roles. Record operations still enforce system-owned fields and credential protections.
+The [record repository](../../mp-backend/internal/postgres/records.go) enforces one access policy for both the browser and the versioned API. A session must identify a current human User. A key must identify a live credential and its dedicated API User. Key scopes further limit the actions available to that user. The built-in system identity cannot sign in. A human administrator retains full administrative access with or without direct or group roles. Record operations still enforce [task list privacy](GO_TASKS.md#visibility-and-assignments), system-owned fields and credential protections.
 
 ### Subjects and grants
 

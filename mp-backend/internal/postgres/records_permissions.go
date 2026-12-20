@@ -46,7 +46,7 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 		}
 	}
 	expr := "(" + strings.Join(parts, " + ") + ")"
-	if taskPrivateObject(object) && !d.Admin {
+	if taskPrivateObject(object) {
 		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
 	}
 	return expr
@@ -85,7 +85,7 @@ func (g *recordGraph) loadRelationScopes(refs map[records.Ref]bool, before bool)
 			return err
 		}
 		needed := d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate") | d.RequiredScopes("create")
-		if needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
+		if !taskPrivateObject(object) && needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
 			continue
 		}
 		args := []any{ids}
@@ -129,9 +129,6 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 		return err
 	}
 	d := t.decisions[ref.Object]
-	if d.Admin {
-		return nil
-	}
 	matched := metadata.ScopeAll
 	needed := d.Scopes(action)
 	if len(fields) != 0 {
