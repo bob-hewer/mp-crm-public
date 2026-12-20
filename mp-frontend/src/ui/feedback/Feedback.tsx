@@ -32,7 +32,7 @@ function MessageIcon({ tone, dark }: ToneProps) {
 
 export function Alert({ tone, dark, title, description, dismiss, onClick, inline }: ToneProps & Message<string | ReactElement> & {
   inline?: boolean
-  dismiss?: { label: string; onClick: () => void }
+  dismiss?: false | { label: string; onClick: () => void }
   onClick?: () => void
 }) {
   const host = useContext(FeedbackContext)

@@ -25,13 +25,13 @@ import {
 } from './preferences'
 
 type Props = {
-  general: boolean
+  page: 'general' | 'preferences' | 'notifications'
   csrfToken: string
   appearance: ReturnType<typeof useEntryPreferences>
   preferences: ReturnType<typeof useWorkspacePreferences>
 }
 
-function PhoneSettings({ preferences, appearance }: Omit<Props, 'general' | 'csrfToken'>) {
+function PhoneSettings({ preferences, appearance }: Omit<Props, 'page' | 'csrfToken'>) {
   const { dark, locale } = appearance
   const { i18n, primary } = useBuilderLabels(dark)
   const { read, save, values } = preferences
@@ -66,7 +66,8 @@ function PhoneSettings({ preferences, appearance }: Omit<Props, 'general' | 'csr
 
 const modes = ['auto', 'desktop', 'mobile'] as const
 const personalKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone', 'notifications'] as const
-export function Settings({ appearance, preferences, general, csrfToken }: Props) {
+export function Settings({ appearance, preferences, page, csrfToken }: Props) {
+  const general = page === 'general'
   const { read, save, conflict } = preferences
   const { dark, locale } = appearance
   const { i18n, t, action, problem } = useBuilderLabels(dark)
@@ -111,26 +112,29 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
   const system = label('system') + ' · ' + systemZone
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
-      {(read.isError || save.isError) && <div>
-        <Alert dark={dark} tone="error" title={conflict && !read.isError ? label('workspaceConflict') : problem(read.error ?? save.error)} />
-        <ButtonControl label={label('discard')} appearance={action} disabled={busy} onClick={() => void reload(false)} />
-        {save.isError && <ButtonControl label={conflict ? label('retry') : t('retry')} appearance={action}
-          disabled={busy} onClick={() => void reload(true)} />}
-      </div>}
-      <Appearance general={general} appearance={appearance}
-        accent={general ? resolvePreferences({ ...data, personal: { revision: 0, values: {} } }).accentColor : preferences.values.accentColor} />
+      {(read.isError || save.isError) && <Alert dark={dark} tone="error" dismiss={false}
+        title={conflict && !read.isError ? label('workspaceConflict') : problem(read.error ?? save.error)}
+        description={<span className="flex flex-wrap gap-1">
+          <ButtonControl label={label('discard')} appearance={action} disabled={busy} onClick={() => void reload(false)} />
+          {save.isError && <ButtonControl label={conflict ? label('retry') : t('retry')} appearance={action}
+            disabled={busy} onClick={() => void reload(true)} />}
+        </span>} />}
+      {page !== 'notifications' && <Appearance general={general} appearance={appearance}
+        accent={general ? resolvePreferences({ ...data, personal: { revision: 0, values: {} } }).accentColor : preferences.values.accentColor} />}
       <div className="grid gap-4" inert={busy || save.isError || !!appearance.preview || unsavedTheme || appearance.saving}>
-        {general ? <>
-          {setting('timeZone', label('zone'), <CrmField standalone dark={dark} label={label('zone')} fieldType="enum" widthUnits="full">
-            {control => <ComboboxControl {...control} width="full" items={[system, ...zones.slice(1)]}
-              value={values.timeZone === systemZone ? system : values.timeZone} emptyLabel={t('empty')}
-              onValueChange={timeZone => { if (timeZone) edit({ timeZone: timeZone === system ? systemZone : timeZone }) }} />}
-          </CrmField>)}
+        {page === 'notifications' ?
+          setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
+            value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
           {data.canManage && <PhoneSettings key={data.workspace.revision} appearance={appearance} preferences={preferences} />}
         </> : <>
           <InterfaceSettings {...appearance} renderReset={(key, title) =>
             <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
               disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />} />
+          {setting('timeZone', label('zone'), <CrmField standalone dark={dark} label={label('zone')} fieldType="enum" widthUnits="full">
+            {control => <ComboboxControl {...control} width="full" items={[system, ...zones.slice(1)]}
+              value={values.timeZone === systemZone ? system : values.timeZone} emptyLabel={t('empty')}
+              onValueChange={timeZone => { if (timeZone) edit({ timeZone: timeZone === system ? systemZone : timeZone }) }} />}
+          </CrmField>)}
           {setting('interfaceMode', label('mode'), <Choice dark={dark} label={label('mode')} items={modes} display={label}
             value={values.interfaceMode} change={value => edit({ interfaceMode: modes.find(item => item === value) })} />)}
           {setting('accentColor', label('accent'), <PaletteChoice label={label('accent')} description="" choices={buttonPalettes}
@@ -147,8 +151,6 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
                 edit({ taskDayStart: value })
               }} />}
           </CrmField>)}
-          {setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
-            value={values.notifications} change={notifications => edit({ notifications })} />)}
           <ButtonControl label={label('resetAll')} className="justify-self-start" appearance={action}
             onClick={() => confirm(true)} />
           <MessageDialog open={reset} dark={dark} size="md" tone="warning" title={label('resetConfirm')} cancelLabel={t('cancel')}

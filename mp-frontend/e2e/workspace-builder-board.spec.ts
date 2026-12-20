@@ -1412,7 +1412,7 @@ test('issues an invitation on demand and drops its link when the administrator c
   })
   await page.goto('/crm')
   await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
-  const accounts = page.getByRole('button', { name: 'Accounts', exact: true })
+  const accounts = page.getByRole('button', { name: 'Users and access', exact: true })
   await accounts.click()
   const dialog = page.getByRole('dialog', { name: 'Accounts' })
   const input = dialog.getByRole('textbox', { name: 'Email' })
@@ -1458,7 +1458,7 @@ test('locates the account before an administrator confirms a password reset or u
   await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
   for (const [mode, button] of [['Password reset', 'Create reset link'], ['Unlock account', 'Confirm unlock']]) {
     const count = changes.length
-    await page.getByRole('button', { name: 'Accounts', exact: true }).click()
+    await page.getByRole('button', { name: 'Users and access', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Accounts' })
     await dialog.getByRole('combobox', { name: 'Action' }).click()
     await page.getByRole('option', { name: mode }).click()
