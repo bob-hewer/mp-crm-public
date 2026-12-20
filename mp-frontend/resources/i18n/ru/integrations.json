@@ -75,6 +75,11 @@
   "integrations.replaceHeaders": "Заменить заголовки",
   "integrations.replaceBody": "Заменить тело запроса",
   "integrations.hiddenValue": "Сохранённое значение скрыто.",
-  "integrations.replacePrivate": "При замене URL сохранённые заголовки и произвольное тело очищаются. Введите их заново для нового получателя.",
-  "integrations.removeRuleHint": "Доставка прекратится. Правило и история доставок станут недоступны."
+  "integrations.replacePrivate": "При добавлении или замене адреса сохранённые заголовки и произвольное тело очищаются. Введите их заново для обоих получателей.",
+  "integrations.removeRuleHint": "Доставка прекратится. Правило и история доставок станут недоступны.",
+  "integrations.primary": "Основной адрес",
+  "integrations.additional": "Дополнительный адрес",
+  "integrations.addAddress": "Добавить адрес",
+  "integrations.removeAddress": "Убрать адрес",
+  "integrations.pauseAddress": "При отключении адреса его ожидающие доставки отменяются. После включения на него поступят только новые события."
 }

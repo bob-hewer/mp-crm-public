@@ -14,7 +14,7 @@ func webhookEndpoints() []endpoint {
 		{"PUT", "/admin/outgoing/{id}", "Publish a new webhook revision", "200", "EditOutgoing"},
 		{"PATCH", "/admin/outgoing/{id}", "Change activation without changing the publisher", "200", "SwitchOutgoing"},
 		{"DELETE", "/admin/outgoing/{id}", "Remove an outgoing webhook", "204", "DeleteOutgoing"},
-		{"GET", "/admin/outgoing/{id}/history", "List the latest 50 deliveries without request or response contents", "200", ""},
+		{"GET", "/admin/outgoing/{id}/history", "List the latest 50 deliveries per recipient without request or response contents", "200", ""},
 		{"GET", "/admin/webhooks", "List outgoing subscriptions for an API key", "200", ""},
 		{"POST", "/admin/webhooks", "Subscribe an API key to record events and receive a one-time signing secret", "201", "SubscribeWebhook"},
 		{"DELETE", "/admin/webhooks/{id}", "Remove an outgoing subscription", "204", ""},

@@ -174,7 +174,7 @@ function DirectRequest(props: Props) {
 }
 
 export function DirectRequestFields({ allowed, issue, fixed, ...props }: Props & {
-  allowed: string[]; issue?: string; fixed?: { url: ReactNode; savedURL?: boolean; headers?: ReactNode; body?: ReactNode }
+  allowed: string[]; issue?: string; fixed?: { addresses: ReactNode; headers?: ReactNode; body?: ReactNode }
 }) {
   const { dark, node, edit } = props
   const { w } = useWorkflowLabels(dark)
@@ -186,11 +186,13 @@ export function DirectRequestFields({ allowed, issue, fixed, ...props }: Props &
     {warning && <div className="col-span-full!"><Alert dark={dark} tone="error" title={warning} /></div>}
     <Choice dark={dark} label={w('httpMethod')} items={httpMethods} value={http.method ?? 'GET'}
       change={key => update({ method: httpMethods.find(m => key === m) })} />
-    <Choice dark={dark} label={w('httpOrigin')} items={allowed} disabled={!allowed.length || fixed?.savedURL} value={http.origin ?? ''}
-      change={origin => update({ origin })} />
-    <div className="col-span-full!">
-      {fixed?.url ?? <BindingField dark={dark} label={w('httpURL')} kind="text" value={http.url} change={url => update({ url })} />}
-    </div>
+    {fixed?.addresses ?? <>
+      <Choice dark={dark} label={w('httpOrigin')} items={allowed} disabled={!allowed.length} value={http.origin ?? ''}
+        change={origin => update({ origin })} />
+      <div className="col-span-full!">
+        <BindingField dark={dark} label={w('httpURL')} kind="text" value={http.url} change={url => update({ url })} />
+      </div>
+    </>}
     <Entry dark={dark} label={w('httpDirectTimeout')} value={http.timeoutSeconds?.toString() ?? ''} placeholder="10"
       change={text => { if (/^(?:[1-9]|10)?$/.test(text)) update({ timeoutSeconds: text ? Number(text) : undefined }) }} />
     {fixed?.body ?? <RequestBody {...props} />}

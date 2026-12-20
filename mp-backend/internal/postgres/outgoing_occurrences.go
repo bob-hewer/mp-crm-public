@@ -64,14 +64,14 @@ func (r *RecordRepository) RunOutgoingOccurrence(ctx context.Context, job jobs.J
 			return err
 		}
 		var tr workflows.Trigger
-		err := t.QueryRow(ctx, "SELECT trigger FROM "+outgoingRules+" WHERE id=$1 AND actor=$2 AND revision=$3 AND active FOR SHARE",
+		err := t.QueryRow(ctx, "SELECT trigger FROM "+outgoingRules+" WHERE id=$1 AND actor=$2 AND $3 BETWEEN trigger_since AND revision AND active FOR SHARE",
 			ticket.RuleID, job.SubjectID, ticket.Revision).Scan(&tr)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		step := jobs.Step{Done: true}
 		if ticket.Source == "schedule" && tr.Scheduled() || ticket.Source == "date" && tr.DateField != "" {
-			if err := t.queueOutgoing(ticket, job.ID); err != nil {
+			if err := t.queueOutgoing(ticket, job.ID, &occurrence.Due); err != nil {
 				return err
 			}
 			step.Processed = 1

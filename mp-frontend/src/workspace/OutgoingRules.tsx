@@ -17,10 +17,14 @@ import { outgoingPath as path, OutgoingEditor } from './OutgoingEditor'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useSubject } from './runtime'
 
-const summary = z.object({ id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive() })
+const summary = z.object({
+  id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive(),
+  primaryDisabled: z.boolean().optional(), additionalActive: z.boolean().optional(),
+})
 const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
 const history = z.object({ items: z.object({
   id: z.guid(), at: z.iso.datetime({ offset: true }), status: z.int().optional(),
+  destination: z.enum(['primary', 'additional']),
   state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled']),
 }).array() })
 type Rule = z.infer<typeof summary>
@@ -64,6 +68,11 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
                 <div className="min-w-0 wrap-anywhere">
                   <h2 className="font-semibold">{item.label}</h2>
                   <p className="text-sm text-muted">{item.object} · {text(item.active ? 'active' : 'inactive')}</p>
+                  {(item.primaryDisabled || item.additionalActive !== undefined) &&
+                    <div className="flex flex-wrap gap-x-3 text-sm text-muted">
+                      <span>{text('primary')} · {text(item.primaryDisabled ? 'inactive' : 'active')}</span>
+                      {item.additionalActive !== undefined && <span>{text('additional')} · {text(item.additionalActive ? 'active' : 'inactive')}</span>}
+                    </div>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {editable && <>
@@ -118,11 +127,18 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
       onClick={() => void result.refetch()} />}>
     {result.isError ? <Alert dark={dark} tone="error" title={problem(result.error)} /> :
       result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-        <RecordList readOnly label={text('deliveryHistory')} emptyLabel={text('noDeliveries')} data={result.data.items} rowId={row => row.id}>
-          {row => <div className="flex flex-1 flex-wrap justify-between gap-2">
-            <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
-            <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
-          </div>}
-        </RecordList>}
+        (['primary', 'additional'] as const).map(destination => {
+          const rows = result.data.items.filter(row => row.destination === destination)
+          if (destination === 'additional' && rule.additionalActive === undefined && !rows.length) return null
+          return <div key={destination} className="grid min-w-0 gap-2">
+            <h3 className="font-semibold">{text(destination)}</h3>
+            <RecordList readOnly label={text(destination)} emptyLabel={text('noDeliveries')} data={rows} rowId={row => row.id}>
+              {row => <div className="flex flex-1 flex-wrap justify-between gap-2">
+                <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
+                <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
+              </div>}
+            </RecordList>
+          </div>
+        })}
   </SettingsDialog>
 }

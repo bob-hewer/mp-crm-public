@@ -35,7 +35,7 @@ func TestJobsDistributeAcrossLanesAndPreserveProgress(t *testing.T) {
 	}
 	for _, g := range groups {
 		lanes := 1
-		if g.ID == "workflows" {
+		if g.ID == "workflows" || g.ID == "webhooks" {
 			lanes = 2
 		}
 		if !g.Enabled || g.Queues != lanes || (g.ID == "mail") != (g.Cron == "*/5 * * * *") {

@@ -337,6 +337,18 @@ test('a webhook editor can manage a known key’s subscriptions without opening 
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
 })
 
+async function outgoingCatalog(page: Page) {
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    object: 'Order', revision: 'r', maxHops: 1, titleField: 'name', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
+    },
+  } }))
+}
+
 test('an outgoing editor creates, reopens, pauses and removes a rule without an API key', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await delegate(page, { outgoing: ['read', 'update'] })
@@ -350,15 +362,7 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   const trigger = { events: ['create'] }
   const detail = () => ({ ...row(), scope: 'record', trigger, keepURL: true,
     ...revision === 2 ? { http: { origin, method: 'POST' }, keepHeaders: true, keepBody: true } : { http } })
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Order', navigation: true, actions: ['read'] },
-  ] } }))
-  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
-    object: 'Order', revision: 'r', maxHops: 1, titleField: 'name', fields: {
-      name: { type: 'short_text', create: true, update: true, multiple: false,
-        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
-    },
-  } }))
+  await outgoingCatalog(page)
   await page.route('**/api/web/admin/outgoing**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? detail()
@@ -432,6 +436,73 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   expect(revision).toBe(4)
   await dialog.getByRole('button', { name: 'Delete webhook' }).click()
   await expect(empty).toBeVisible()
+})
+
+test('an outgoing editor manages both recipients without redirecting saved request values', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const origin = 'https://receiver.example.test'
+  const second = 'https://trial.example.test'
+  const id = subscription.id
+  const shared = { active: true, label: 'Dispatch', object: 'Order', scope: 'record', trigger: { events: ['create'] },
+    http: { method: 'POST', origin }, keepURL: true }
+  let revision = 1
+  await outgoingCatalog(page)
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.url().endsWith('/history')) return route.fulfill({ json: { items: [
+      { id: item.id, destination: 'primary', state: 'delivered', status: 204, at: '2026-03-20T08:30:00Z' },
+      { id: item.userId, destination: 'additional', state: 'failed', status: 503, at: '2026-03-20T08:30:00Z' },
+    ] } })
+    const summary = { id, revision, active: true, label: shared.label, object: shared.object,
+      primaryDisabled: revision === 2 || undefined, additionalActive: revision > 1 ? revision === 2 : undefined }
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id)
+      ? { ...shared, id, revision, ...revision === 1 ? { keepHeaders: true, keepBody: true }
+        : { primaryDisabled: true, additional: { origin: second, active: true, keepURL: true } } }
+      : { items: [summary], more: false, origins: [origin, second] } })
+    expect(req.method()).toBe('PUT')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(req.postDataJSON()).toEqual({ ...shared, revision, ...revision === 1
+      ? { primaryDisabled: true, additional: { origin: second, active: true, url: { literal: '/test' } } }
+      : { additional: { origin: second, active: false, keepURL: true } } })
+    revision++
+    return route.fulfill({ json: { ...shared, id, revision } })
+  })
+  await page.goto('/crm/webhooks')
+  const edit = page.getByRole('button', { name: 'Edit webhook' })
+  await edit.click()
+  const dialog = page.getByRole('dialog')
+  const primary = dialog.getByRole('switch', { name: 'Primary address' })
+  const additional = dialog.getByRole('switch', { name: 'Additional address' })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  await expect(primary).toBeChecked()
+  await expect(dialog.getByRole('button', { name: 'Replace headers' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Add address' }).click()
+  await expect(save).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: /Replace headers|Replace request body/ })).toHaveCount(0)
+  await primary.click()
+  await expect(additional).toBeChecked()
+  const receiver = dialog.getByRole('group', { name: 'Additional address' })
+  await receiver.getByRole('combobox').click()
+  await page.getByRole('option', { name: second }).click()
+  await receiver.getByRole('textbox').fill('/test')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  await edit.click()
+  await expect(primary).not.toBeChecked()
+  await expect(additional).toBeChecked()
+  await expect(receiver.getByRole('button', { name: 'Replace URL' })).toBeVisible()
+  await expect(receiver.getByRole('combobox')).toBeDisabled()
+  await primary.click()
+  await additional.click()
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  expect(revision).toBe(3)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Delivery history' }).click()
+  await expect(dialog.getByRole('region', { name: 'Primary address' })).toContainText('Delivered · HTTP 204')
+  await expect(dialog.getByRole('region', { name: 'Additional address' })).toContainText('Delivery failed · HTTP 503')
 })
 
 test('an outgoing rule keeps tracked fields separate from the fields to send across multiple conditions', async ({ page, iam }) => {
