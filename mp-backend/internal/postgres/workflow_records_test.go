@@ -398,10 +398,13 @@ func TestWorkflowTaskBooking(t *testing.T) {
 	}
 	room := create("PlanningResource", map[string]any{"name": "Room", "kind": "place", "capacity": 1, "timeZone": "UTC"})
 	person := create("PlanningResource", map[string]any{"name": "Doctor", "kind": "person", "capacity": 1, "timeZone": "UTC", "contactId": f.admin.SubjectID})
-	board := create("TaskBoard", map[string]any{"name": "Visits", "requireOutcome": true, "resources": []any{map[string]any{"id": room.ID}}})
+	outside := create("PlanningResource", map[string]any{"name": "Other person", "kind": "person", "capacity": 1, "timeZone": "UTC"})
+	people := create("TaskBoard", map[string]any{"name": "Consultations", "resources": []any{map[string]any{"id": person.ID}}})
+	visits := create("TaskBoard", map[string]any{"name": "Visits", "autoBooking": true, "resources": []any{map[string]any{"id": room.ID}}})
+	board := create("TaskBoard", map[string]any{"name": "Appointments", "requireOutcome": true, "autoBooking": true, "resources": []any{map[string]any{"id": room.ID}, map[string]any{"id": person.ID}}})
 	typ := create("TaskType", map[string]any{"name": "Book a person", "personMode": "booking"})
 	const start, end = "2026-03-02T10:00:00Z", "2026-03-02T11:00:00Z"
-	visit := create("Task", map[string]any{"name": "Private visit", "start": start, "assigneeId": f.admin.SubjectID})
+	visit := create("Task", map[string]any{"name": "Private visit", "boardId": people.ID, "start": start, "assigneeId": f.admin.SubjectID})
 	other := create("Task", map[string]any{"name": "Other visit", "start": start, "end": end})
 	move := func(key string, task records.Row, values string) wf.Run {
 		t.Helper()
@@ -422,8 +425,15 @@ func TestWorkflowTaskBooking(t *testing.T) {
 		}
 		return page.Items[0]
 	}
+	regular := create("Task", map[string]any{"name": "Ordinary", "start": start, "end": end})
+	if result := move("ordinary", regular, fmt.Sprintf(`{"taskTypeId":{"literal":"%s"}}`, typ.ID)); result.Status != "completed" {
+		t.Fatal("type alone requested booking", result)
+	}
+	if page, err := f.TaskAssignments(ctx, f.admin, regular.ID); err != nil || len(page.Items) != 0 {
+		t.Fatal("type alone booked a person", page, err)
+	}
 	run := move("book", visit, fmt.Sprintf(`{"taskTypeId":{"literal":"%s"}}`, typ.ID))
-	if run.Status != "waiting" || run.TaskMove == nil || run.TaskMove.Field != "resourceId" || !run.Form["end"].Required || run.Form["resourceId"].Target != "PlanningResource" {
+	if run.Status != "waiting" || run.TaskMove == nil || run.TaskMove.Field != "resourceId" || run.TaskMove.BoardID != people.ID || !run.Form["end"].Required || run.Form["resourceId"].Target != "PlanningResource" {
 		t.Fatal(run)
 	}
 	if current, err := f.Get(ctx, f.admin, "Task", visit.ID); err != nil || current.Version != visit.Version {
@@ -435,6 +445,9 @@ func TestWorkflowTaskBooking(t *testing.T) {
 	if err := answer(room.ID); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("non-person accepted", err)
 	}
+	if err := answer(outside.ID); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("non-board person accepted", err)
+	}
 	if err := answer(person.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -444,14 +457,14 @@ func TestWorkflowTaskBooking(t *testing.T) {
 	}
 	initial := booking(visit, "Doctor")
 	toBoard := fmt.Sprintf(`{"boardId":{"literal":"%s"}}`, board.ID)
-	if result := move("board", other, toBoard); result.Status != "completed" {
+	if result := move("board", other, fmt.Sprintf(`{"boardId":{"literal":"%s"}}`, visits.ID)); result.Status != "completed" {
 		t.Fatal(result)
 	}
 	booking(other, "Visits")
 	if result := move("busy", visit, toBoard); result.Status != "failed" {
 		t.Fatal("overlapping mandatory slot", result)
 	}
-	if current, err := f.Get(ctx, f.admin, "Task", visit.ID); err != nil || current.Values["boardId"] != nil || current.Values["taskTypeId"] != typ.ID {
+	if current, err := f.Get(ctx, f.admin, "Task", visit.ID); err != nil || current.Values["boardId"] != people.ID || current.Values["taskTypeId"] != typ.ID {
 		t.Fatal("partial update", current, err)
 	}
 	if result := move("shift", visit, fmt.Sprintf(`{"boardId":{"literal":"%s"},"start":{"literal":"2026-03-02T11:00:00Z"},"end":{"literal":"2026-03-02T12:00:00Z"}}`, board.ID)); result.Status != "completed" {
@@ -476,7 +489,7 @@ func TestWorkflowTaskBooking(t *testing.T) {
 	if done := f.run(finish.ID); done.Status != "completed" {
 		t.Fatal(done)
 	}
-	pending := create("Task", map[string]any{"name": "New visit", "start": "2026-03-02T13:00:00Z", "end": "2026-03-02T14:00:00Z"})
+	pending := create("Task", map[string]any{"name": "New visit", "boardId": people.ID, "start": "2026-03-02T13:00:00Z", "end": "2026-03-02T14:00:00Z"})
 	stale := move("stale", pending, fmt.Sprintf(`{"taskTypeId":{"literal":"%s"}}`, typ.ID))
 	if err := f.RespondWorkflow(ctx, f.admin, stale.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"resourceId": person.ID}}); err != nil {
 		t.Fatal(err)

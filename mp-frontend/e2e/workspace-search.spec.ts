@@ -1,6 +1,6 @@
 import { expect, test } from './iam'
 import { savedDealEntry } from './object-save'
-import { actions, fields, id, workspaceRoutes } from './workspace-fixture'
+import { actions, fields, id, orderCardModes, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -239,6 +239,7 @@ test('sidebar search in settings resolves a translated tag to its exact key and 
 test('a draft stays editable after cancelling navigation from either a suggestion or all results', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.route('**/api/web/search', route => route.fulfill({ json: {
     items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }],
   } }))
@@ -254,9 +255,9 @@ test('a draft stays editable after cancelling navigation from either a suggestio
     await search.getByRole('combobox', { name: 'Search' }).fill('Fir')
     if (all) {
       await search.getByRole('option', { name: /All results/ }).click()
-      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'First' }).click()
+      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'First', exact: true }).click()
     } else {
-      await search.getByRole('option', { name: /First/ }).click()
+      await search.getByRole('option', { name: 'First Orders' }).click()
     }
     await leave.getByRole('button', { name: 'Cancel' }).click()
     await expect(page).toHaveURL('/crm/Order/draft/' + id)
@@ -576,6 +577,7 @@ test('search distinguishes personal and CRM time zones alongside record matches 
 test('choosing a work preference from either result list protects an unsaved draft', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()

@@ -1,4 +1,4 @@
-import { useContext, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Resizable } from 'react-resizable'
 import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
@@ -34,7 +34,7 @@ type PanelProps = {
   children: ReactNode
 }
 
-function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose }: PanelProps) {
+function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose, hidden }: PanelProps & { hidden?: boolean }) {
   const panelId = useId()
   const present = useIsPresent()
   const reduced = useReducedMotion()
@@ -160,7 +160,7 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
         tabIndex={maximum > 1 ? 0 : -1} onKeyDown={keyboard} onDoubleClick={() => size.select(1)}
         className={'absolute inset-y-0 z-10 w-2 touch-none focus-visible:outline-accent ' +
           (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
-      <motion.section ref={panel} id={panelId} aria-label={modal ? undefined : label}
+      <motion.section ref={panel} id={panelId} hidden={hidden} aria-label={modal ? undefined : label}
         data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={closing || !present}
         initial={false}
         animate={closing ? offscreen : { x: 0 }} exit={compact ? offscreen : undefined}
@@ -176,6 +176,20 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   )
 }
 
+// Keep the current editor and its write queue mounted. A child panel
+// belongs next to the list, outside the parent canvas and any modal trap.
+const PanelSlot = createContext<((panel: ReactNode) => void) | null>(null)
+
+export function NestedPanel({ children }: { children: ReactNode }) {
+  const show = useContext(PanelSlot)
+  useLayoutEffect(() => {
+    if (!show) return
+    show(children)
+    return () => show(null)
+  }, [show, children])
+  return show ? null : children
+}
+
 // The gallery supplies its comparison controls separately from the record.
 export function RecordCard({ controls, settings, canvas, close, ...panel }: PanelProps & {
   controls?: ReactNode
@@ -183,15 +197,23 @@ export function RecordCard({ controls, settings, canvas, close, ...panel }: Pane
   canvas?: Ref<HTMLDivElement>
   close: () => void
 }) {
+  const [nested, show] = useState<ReactNode>()
   const contents = <>
-    <CardPanel {...panel}>
+    <CardPanel {...panel} hidden={!!nested}>
       <CardCanvas ref={canvas} settings={settings}>{panel.children}</CardCanvas>
     </CardPanel>
     {controls}
   </>
-  return panel.layout.modal
-    ? <Modal title={panel.label} variant="card" open initialFocus="dialog" onClose={close}>{contents}</Modal>
-    : contents
+  return <>
+    <PanelSlot value={show}>
+      {panel.layout.modal
+        ? <Modal title={panel.label} variant="card" open={!nested} keepMounted initialFocus="dialog" onClose={close}>
+          {contents}
+        </Modal>
+        : contents}
+    </PanelSlot>
+    {nested}
+  </>
 }
 
 export function CardCanvas({ ref, children, settings }: {

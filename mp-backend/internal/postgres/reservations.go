@@ -271,6 +271,7 @@ func (t *recordTx) repeatReservation(row records.Row, period planning.Interval) 
 	if board == "" || period.Start.IsZero() || period.End.IsZero() || !period.Start.Before(period.End) {
 		return nil, nil
 	}
+	_, configured := t.defs.Objects["TaskBoard"].Fields["autoBooking"]
 	rows, err := t.Query(t.ctx, `SELECT req.target_id::text,r.version,coalesce(o.`+attr("quantity")+`,1),
  coalesce(b.id::text,''),coalesce(b.`+attr("performerId")+`=req.target_id,false),coalesce(o.id::text,''),
  coalesce(b.`+attr("name")+`,board.`+attr("name")+`)
@@ -278,7 +279,7 @@ func (t *recordTx) repeatReservation(row records.Row, period planning.Interval) 
  JOIN `+objectTable("TaskBoard")+` board ON board.id=req.source_id
  LEFT JOIN `+objectTable("Booking")+` b ON `+activeKeyPredicate("Booking", "b")+` b.`+attr("taskId")+`=$2
  LEFT JOIN `+objectTable("Occupancy")+` o ON `+activeKeyPredicate("Occupancy", "o")+` o.`+attr("bookingId")+`=b.id AND o.`+attr("resourceId")+`=req.target_id
- WHERE req.source_id=$1 ORDER BY req.target_id LIMIT $3`, board, row.ID, planning.MaxAllocations+1)
+ WHERE req.source_id=$1 AND `+boardAutomatic(configured)+` ORDER BY req.target_id LIMIT $3`, board, row.ID, planning.MaxAllocations+1)
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +304,9 @@ func (t *recordTx) repeatReservation(row records.Row, period planning.Interval) 
 	// A reservation can have a wider audience than the task. Reuse its
 	// label or the readable board name, never the private task title.
 	fields := []string{"resourcesIds"}
+	if configured {
+		fields = append(fields, "autoBooking")
+	}
 	if booking == "" {
 		fields = append(fields, "name")
 	}

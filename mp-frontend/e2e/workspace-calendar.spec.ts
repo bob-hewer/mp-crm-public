@@ -94,16 +94,20 @@ test('checks resource availability and submits a versioned booking', async ({ pa
 
 test('the calendar section uses authorized sources from Shell and opens the event card', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions },
+    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions, openCard: 'dialog' },
     { object: 'TaskList', navigation: false, serviceOnly: true, actions },
     { object: 'Order', navigation: true, tasksEnabled: true, label: 'Orders', actions },
     { object: 'Project', navigation: true, tasksEnabled: true, label: 'Projects', actions },
   ] } }))
-  for (const object of ['Order', 'Project']) {
+  for (const object of ['Order', 'Project', 'TaskList']) {
     await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
       ...schema, object, views: { calendarEnabled: false },
     } }))
   }
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/TaskList/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: resource, version: 1, actions }],
+  } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
     items: [{ id: resource, version: 1, values: { name: 'Production', private: true } }],
   } }))
@@ -133,9 +137,16 @@ test('the calendar section uses authorized sources from Shell and opens the even
   await toggle.click()
   await expect(event).toBeHidden()
   await toggle.click()
-  await page.route('**/api/web/records/Task/**', route => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+    type: 'ready', selection: 1, cursor: 1, page: {
+      items: [{ id, version: 3, values: { name: 'Team call' } }], order: [id], total: 1, nextCursor: '',
+    },
+  }))))
   await event.click()
   await expect(page).toHaveURL('/crm/Task/record/' + id)
+  await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toBeVisible()
 })
 
 for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {

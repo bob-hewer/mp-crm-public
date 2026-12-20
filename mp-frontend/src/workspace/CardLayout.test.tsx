@@ -19,7 +19,8 @@ import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
   swapFields, transferWidget,
 } from './card-layout-model'
-import { recordOpening, useWorkspacePreferences } from './preferences'
+import { recordOpening } from './card-navigation'
+import { useWorkspacePreferences } from './preferences'
 import { usePersonalDocument } from './record-view-settings'
 import { describeLayout, layoutDependencies, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
@@ -143,7 +144,7 @@ it.each(['ready', 'revoked'])('never opens a superseded record while loading its
   })
   const card = (id: string) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}><MemoryRouter>
     <Card schema={schema} id={id} admin draft={false} dark={false} csrfToken="csrf"
-      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+      opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
   </MemoryRouter></QueryClientProvider></I18nProvider>
   try {
     const { rerender, container } = render(card(row.id))
@@ -202,7 +203,7 @@ it.each([false, true])('requests linked card placements and keeps their compound
   try {
     render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
       <Card schema={linked} id={row.id} admin draft={draft} dark={false} csrfToken="csrf"
-        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+        opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
     </MemoryRouter></QueryClientProvider></I18nProvider>)
     expect(await screen.findAllByText('London')).toHaveLength(2)
     expect(screen.getAllByText('Artist.City')).toHaveLength(2)
@@ -553,13 +554,16 @@ it('uses the primary fields and a single links section even for imported task la
     blank(0, 'taskContexts'),
     { ...blank(0), rows: [['requestedPerformers'], ['requestedResources'], ['completedAt']] },
   ] }]
-  const record = { object: 'Task', id: row.id, values: { title: 'Order', completedAt: '2026-02-13T10:15:00Z',
+  const record = { object: 'Task', id: row.id, relationAccess: { board: { canOpen: true } },
+    values: { title: 'Order', boardId: nextID, completedAt: '2026-02-13T10:15:00Z',
     isCrmRoot: true, status: 'completed',
     predecessors: [{ id: nextID, name: 'Proofread', canOpen: true }], successors: [],
     requestedPerformers: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', name: 'Director', canOpen: true }],
     requestedResources: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0ce', name: 'Studio', canOpen: true }],
   } }
   mount(url => {
+    if (url.endsWith('/TaskBoard/query')) return Response.json({ items: [{ id: nextID, version: 1,
+      values: { resources: [...record.values.requestedPerformers, ...record.values.requestedResources] } }] })
     if (url === '/api/web/tasks/contexts') return Response.json({ items: [{ id: row.id, object: 'Deal', title: 'Design' }] })
     if (url === '/api/web/records') return Response.json({ revision: model.revision, items: [] })
     if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
@@ -577,7 +581,7 @@ it('uses the primary fields and a single links section even for imported task la
   expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: 'Add waiting task' })).toBeNull()
   expect(screen.queryByText('Completed')).toBeNull()
-  await userEvent.click(screen.getByRole('tab', { name: 'Resources' }))
+  await userEvent.click(await screen.findByRole('tab', { name: 'Resources' }))
   await screen.findByText('Director')
   await screen.findByText('Studio')
   for (const name of ['requestedPerformers', 'requestedResources']) {
@@ -1097,7 +1101,7 @@ it('saves a configured priority from a non-task header without duplicating it in
   try {
     render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
       <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
-        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+        opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
     </MemoryRouter></QueryClientProvider></I18nProvider>)
     await screen.findByRole('textbox', { name: 'author' })
     const priority = screen.getByRole('combobox', { name: 'Urgency' })
@@ -1340,7 +1344,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
   const i18n = createI18n(['en'])
   const card = () => <I18nProvider i18n={i18n}><QueryClientProvider client={client}><MemoryRouter>
     <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
-      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+      opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
   </MemoryRouter></QueryClientProvider></I18nProvider>
   const { rerender } = render(card())
   try {

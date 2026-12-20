@@ -383,7 +383,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
                   ? task.taskMove.boardId ?? null : undefined}
-                bookPerson={task?.taskMove?.field === 'resourceId'}
+                bookingBoard={task?.taskMove?.field === 'resourceId' ? task.taskMove.boardId ?? null : undefined}
                 value={Object.hasOwn(draft, name) ? draft[name] : ''} change={update}
                 issue={issue} disabled={pending} />
               if (!allowExpressions || !action) return entry

@@ -653,6 +653,40 @@ test('search keeps a new object draft until cancellation or successful creation'
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('card opening matrix publishes independent settings and restores them on reload', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const fieldTypes = [{ key: 'short_text', instanceOpen: true }]
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes,
+  } }))
+  await page.goto('/crm/settings/new')
+  await page.getByRole('textbox', { name: 'Ключ объекта', exact: true }).fill('Deal')
+  await page.getByRole('textbox', { name: 'Название в единственном числе' }).fill('Сделка')
+  const matrix = page.getByRole('table', { name: 'Открытие карточки' })
+  await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи'])
+  await expect(matrix.getByRole('rowheader')).toHaveText(['Открыть запись', 'Создать запись'])
+  const panel = 'Боковая карточка'
+  const dialog = 'Модальная карточка'
+  const modes = matrix.getByRole('combobox')
+  await expect(modes).toHaveText([panel, dialog, dialog, dialog])
+  for (const [index, label] of [dialog, panel, panel, panel].entries()) {
+    await modes.nth(index).click()
+    await page.getByRole('option', { name: label }).click()
+  }
+  const { settings } = await saveDeal(page, { ru: true, fieldTypes })
+  expect(settings).toMatchObject({ openCard: 'dialog', openRelatedCard: 'panel', createCard: 'panel', createRelatedCard: 'panel' })
+  await page.reload()
+  await expect(modes).toHaveText([dialog, panel, panel, panel])
+  await page.setViewportSize({ width: 390, height: 670 })
+  const updated = page.waitForRequest(request => request.url().endsWith('/api/web/admin/metadata') && request.method() === 'POST')
+  await matrix.getByRole('combobox', { name: 'Создать запись · Из связи' }).click()
+  await page.getByRole('option', { name: dialog }).click()
+  expect((await updated).postDataJSON().objects.Deal.settings).toMatchObject({ ...settings, createRelatedCard: 'dialog' })
+  await expect(modes).toHaveText([dialog, panel, panel, dialog])
+})
+
 test('ownership switches are independent and reserve their field keys', async ({ page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,

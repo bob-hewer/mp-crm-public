@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import type { CardSettings } from '../src/workspace/schema'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 
 export async function expectColumns(panel: Locator, count: 1 | 2 | 3) {
@@ -25,6 +26,12 @@ export function setupWorkspace() {
     iam.canManageTheme = true
     await workspaceRoutes(page)
   })
+}
+
+export async function orderCardModes(page: Page, settings: CardSettings) {
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Order', navigation: true, label: 'Orders', actions, ...settings }],
+  } }))
 }
 
 export async function workspaceRoutes(page: Page) {

@@ -6,7 +6,12 @@ const booking = 'ce9100b6-47f4-4d37-b6ee-000000000003'
 const slot = 'ce9100b6-47f4-4d37-b6ee-000000000004'
 const task = 'ce9100b6-47f4-4d37-b6ee-000000000005'
 const user = 'ce9100b6-47f4-4d37-b6ee-000000000006'
-const requestTask = { id: task, version: 5, values: { name: 'Demo session', status: 'open',
+const board = 'ce9100b6-47f4-4d37-b6ee-000000000007'
+const placement = { relationAccess: { board: { canOpen: true } } }
+const resources = (ids: string[]) => ({ items: [{ id: board, version: 1, values: {
+  resources: ids.map(id => ({ id, canOpen: true })), autoBooking: false,
+} }] })
+const requestTask = { id: task, version: 5, ...placement, values: { boardId: board, name: 'Demo session', status: 'open',
   requestedPerformers: [{ id: resource, name: 'Technician', canOpen: true }], requestedResources: [] } }
 const actions = ['read', 'update', 'create', 'relate', 'delete']
 const row = { id: resource, version: 3, values: { name: 'Technician', capacity: 2, timeZone: 'Europe/Moscow',
@@ -47,6 +52,7 @@ test.beforeEach(async ({ page, iam }) => {
         } })
       }
       case '/PlanningResource/views': return send(views)
+      case '/TaskBoard/query': return send(resources([resource]))
       case '/PlanningResource/query': return send({ items: [row] })
       case '/PlanningResource/' + resource: return send(row)
       case '/PlanningResource/capabilities': return send({ revision: 'r', items: [{ id: resource, version: 3, actions }] })
@@ -164,7 +170,16 @@ test('imported task card keeps requests separate from bookings and allows one bo
     saved = { start: body.start, end: body.end }
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
+  let allowed: string[] = []
+  await page.route('**/api/web/records/TaskBoard/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ id: board, fields: ['resources', 'autoBooking'] })
+    return route.fulfill({ json: resources(allowed) })
+  })
   await page.goto('/crm/Task/record/' + task)
+  await expect(page.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Demo session')
+  await expect(page.getByRole('tab', { name: 'Resources' })).toHaveCount(0)
+  allowed = [resource]
+  await page.reload()
   await page.getByRole('tab', { name: 'Resources' }).click()
   const section = page.getByRole('tabpanel', { name: 'Resources' })
   await expect(section).toContainText('Technician')
@@ -199,6 +214,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
   const studio = 'ce9100b6-47f4-4d37-b6ee-000000000013'
   const projectRole = 'ce9100b6-47f4-4d37-b6ee-000000000014'
   const mixRole = 'ce9100b6-47f4-4d37-b6ee-000000000015'
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, mixRole]) }))
   const category = (id: string, name: string, requiresPresence: boolean) => ({
     id, version: 1, values: { name, kind: 'person', requiresPresence },
   })
@@ -217,7 +233,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
     return route.fulfill({ json: { items: [] } })
   })
   await page.route('**/api/web/planning/backlog', route => route.fulfill({ json: {
-    items: [{ id: task, version: 5, values: { name: 'Recording' } }],
+    items: [{ id: task, version: 5, ...placement, values: { boardId: board, name: 'Recording' } }],
   } }))
   await page.goto('/crm/PlanningResource')
   await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
@@ -246,7 +262,7 @@ test('resource calendar finds a new interval and assigns the selected performer 
     const request = route.request()
     const body = request.postDataJSON()
     if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
-    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: [{ id: task, version: 5, values: { name: 'Draft' } }] } })
+    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: [{ id: task, version: 5, ...placement, values: { boardId: board, name: 'Draft' } }] } })
     if (request.url().endsWith('/availability')) {
       start ??= Date.parse(body.start) + 3600000
       expect(body.requirements).toEqual([{ resourceId: resource, quantity: 1 }])
@@ -297,7 +313,7 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   const occupancy = () => ({ id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity, ...dates },
     relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } })
   await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: current() }))
-  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { id: task, version: 8, values: { name: 'Design' } } }))
+  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { id: task, version: 8, ...placement, values: { boardId: board, name: 'Design' } } }))
   await page.route('**/api/web/records/Occupancy/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ op: 'has', field: 'booking', value: booking })
     return route.fulfill({ json: { items: [occupancy()] } })
