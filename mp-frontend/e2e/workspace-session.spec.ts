@@ -365,6 +365,126 @@ test('general theme and language defaults never adopt the administrator’s pers
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
 })
 
+test('the CRM time zone is saved separately from the administrator’s own choice', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 2, values: { timeZone: 'Asia/Tokyo', defaultCountry: 'RU' } }
+  const personal = { revision: 1, values: { timeZone: 'Europe/Berlin' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.url()).toMatch(/\/admin\/workspace$/)
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...workspace, values: { timeZone: 'Europe/Moscow', defaultCountry: 'RU' } })
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const shared = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await shared.fill('Moscow')
+  await page.getByRole('option', { name: 'Europe/Moscow', exact: true }).click()
+  expect(workspace.revision).toBe(2)
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(3)
+  await page.reload()
+  await expect(shared).toHaveValue('Europe/Moscow')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toHaveValue('Europe/Berlin')
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
+test('an explicit time zone survives CRM changes and resetting restores inheritance across accounts', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const admin = iam.subjectId
+  const member = { revision: 0, values: {} }
+  let personal = { revision: 2, values: { taskDayStart: '08:00' } }
+  let workspace = { formatVersion: 1, revision: 7, values: { timeZone: 'Europe/Moscow' } }
+  await page.route('**/api/web/workspace{,/preferences}', async route => {
+    const request = route.request()
+    const canManage = iam.subjectId === admin
+    if (request.method() === 'PUT') {
+      expect(canManage).toBe(true)
+      expect(request.url()).toMatch(/\/workspace\/preferences$/)
+      const data = request.postDataJSON()
+      expect(data).toEqual({ workspaceRevision: workspace.revision, revision: personal.revision, values:
+        personal.revision === 2 ? { taskDayStart: '08:00', timeZone: 'Europe/Moscow' } : { taskDayStart: '08:00' } })
+      personal = { revision: personal.revision + 1, values: data.values }
+    }
+    await route.fulfill({ json: { workspace, personal: canManage ? personal : member, canManage } })
+  })
+  await page.goto('/crm/preferences')
+  const zone = page.getByRole('combobox', { name: 'Часовой пояс' })
+  const reset = page.getByRole('button', { name: 'Сбросить · Часовой пояс' })
+  await expect(zone).toHaveValue('Как в CRM · Europe/Moscow')
+  await expect(reset).toBeDisabled()
+  // Pin the current default explicitly before a different administrator changes it.
+  await zone.fill('Moscow')
+  await page.getByRole('option', { name: 'Europe/Moscow', exact: true }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(personal.revision).toBe(3)
+  workspace = { ...workspace, revision: 8, values: { timeZone: 'Asia/Tokyo' } }
+  await page.reload()
+  await expect(zone).toHaveValue('Europe/Moscow')
+  iam.subjectId = 'other-account'
+  iam.canManageTheme = false
+  await page.reload()
+  await expect(zone).toHaveValue('Как в CRM · Asia/Tokyo')
+  await expect(reset).toBeDisabled()
+  await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Общие' })).toHaveCount(0)
+  iam.subjectId = admin
+  iam.canManageTheme = true
+  await page.reload()
+  await expect(zone).toHaveValue('Europe/Moscow')
+  await reset.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(personal.revision).toBe(4)
+  await expect(zone).toHaveValue('Как в CRM · Asia/Tokyo')
+  workspace = { ...workspace, revision: 9, values: { timeZone: 'Europe/Berlin' } }
+  await page.reload()
+  await expect(zone).toHaveValue('Как в CRM · Europe/Berlin')
+  await expect(reset).toBeDisabled()
+})
+
+test('a conflicting CRM time zone is reviewed before retrying with the current phone settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 1, values: { timeZone: 'UTC', displayFormat: 'national' } }
+  const personal = { revision: 3, values: { timeZone: 'Europe/Berlin' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...workspace, values: { ...workspace.values, timeZone: 'Asia/Tokyo' } })
+      if (workspace.revision === 1) {
+        workspace = { ...workspace, revision: 2, values: { timeZone: 'Europe/Moscow', displayFormat: 'compact' } }
+        return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+      }
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const shared = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await shared.fill('Tokyo')
+  await page.getByRole('option', { name: 'Asia/Tokyo' }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
+  await expect(conflict).toContainText('На сервере · Europe/Moscow')
+  await expect(conflict).toContainText('Ваше значение · Asia/Tokyo')
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await conflict.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(3)
+  await page.reload()
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await expect(page.getByRole('combobox', { name: 'Отображение телефона' })).toContainText('Без разделителей')
+})
+
 test('an administrator edits phone defaults in General and finds currency settings in Objects', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -387,7 +507,8 @@ test('an administrator edits phone defaults in General and finds currency settin
   await format.click()
   await page.getByRole('option', { name: 'Без разделителей' }).click()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect.poll(() => workspace.revision).toBe(5)
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(5)
   await page.reload()
   await expect(format).toContainText('Без разделителей')
   await expect(page.getByRole('heading', { name: 'Валюты' })).toBeVisible()

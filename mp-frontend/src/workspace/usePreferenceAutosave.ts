@@ -17,17 +17,18 @@ type Edit<S, P> = {
 type Adapter<S, P> = {
   write: (base: S, patch: P) => Promise<S>
   read: () => Promise<S>
+  revision?: (snapshot: S) => number
   values?: (snapshot: S, patch: P) => ThemeValues
 }
 
 export function usePreferenceAutosave<S extends PersonalDocument, P extends ThemePatch>(
-  snapshot: S | undefined, { write, read, values = data => data.personal.values }: Adapter<S, P>,
+  snapshot: S | undefined, { write, read, revision = data => data.personal.revision, values = data => data.personal.values }: Adapter<S, P>,
 ) {
   const generation = useRef(0)
   const [draft, setDraft] = useState<Edit<S, P>>()
   const [saved, setSaved] = useState<S>()
   // Keep the acknowledged document until the query observes its revision.
-  const data = saved && snapshot && saved.personal.revision > snapshot.personal.revision ? saved : snapshot
+  const data = saved && snapshot && revision(saved) > revision(snapshot) ? saved : snapshot
 
   async function reconcile(origin: S, reason?: unknown) {
     const active = generation.current
@@ -42,7 +43,7 @@ export function usePreferenceAutosave<S extends PersonalDocument, P extends Them
       // document already contains the sent patch, a subsequent toggle back
       // to the original value is an edit against that acknowledged patch.
       const sent = current.uncertain && editThemeValues(base, current.uncertain)
-      const observed = sent && latest.personal.revision > origin.personal.revision &&
+      const observed = sent && revision(latest) > revision(origin) &&
         replaceEqualDeep(remote, mergeSettings(base, sent, remote).value) === remote
       const { value, conflicts } = mergeSettings(observed ? sent : base, editThemeValues(base, current.patch), remote)
       const patch = Object.fromEntries(Object.keys(current.patch).map(key => [key, value[key]])) as P

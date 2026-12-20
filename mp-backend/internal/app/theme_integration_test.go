@@ -2,8 +2,11 @@ package app
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+
+	"mpcrm/internal/core/preferences"
 )
 
 func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
@@ -100,4 +103,93 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values["kanbanColumnWidth"] != 320 {
 		t.Fatal(prefs)
 	}
+}
+
+func testBrowserTimeZones(t *testing.T, admin, member browserIAMClient, adminLogin, memberLogin []byte) {
+	const (
+		iam    = "/api/web/iam/"
+		path   = "/api/web/workspace"
+		shared = "/api/web/admin/workspace"
+		own    = path + "/preferences"
+	)
+	type state struct {
+		Workspace preferences.Defaults
+		Personal  preferences.Personal
+		CanManage bool
+	}
+	type session struct{ CSRFToken string }
+	var a, b session
+	admin.call("GET", iam+"session", "", nil, 200, &a)
+	member.call("GET", iam+"session", "", nil, 200, &b)
+	signInAgain := func(browser browserIAMClient, current *session, login []byte) {
+		t.Helper()
+		browser.call("POST", iam+"logout", current.CSRFToken, nil, 204, nil)
+		browser.call("GET", path, "", nil, 401, nil)
+		var challenge session
+		browser.call("POST", iam+"login/challenge", "", nil, 200, &challenge)
+		browser.call("POST", iam+"login", challenge.CSRFToken, login, 200, current)
+	}
+	read := func(browser browserIAMClient) state {
+		t.Helper()
+		var result state
+		browser.call("GET", path, "", nil, 200, &result)
+		return result
+	}
+	save := func(browser browserIAMClient, current session, target, zone string, want int) {
+		t.Helper()
+		base := read(browser)
+		values := base.Workspace.Values
+		var change any = base.Workspace
+		if target == own {
+			values = base.Personal.Values
+			change = struct {
+				preferences.Personal
+				WorkspaceRevision int64 `json:"workspaceRevision"`
+			}{base.Personal, base.Workspace.Revision}
+		}
+		if zone == "" {
+			delete(values, "timeZone")
+		} else {
+			values["timeZone"], _ = json.Marshal(zone)
+		}
+		body, err := json.Marshal(change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		browser.call("PUT", target, current.CSRFToken, body, want, nil)
+	}
+	check := func(defaultZone, adminZone, memberZone string) {
+		t.Helper()
+		for _, item := range []struct {
+			browser   browserIAMClient
+			canManage bool
+			override  string
+		}{{admin, true, adminZone}, {member, false, memberZone}} {
+			snapshot := read(item.browser)
+			want := ""
+			if item.override != "" {
+				want = strconv.Quote(item.override)
+			}
+			shared, own := string(snapshot.Workspace.Values["timeZone"]), string(snapshot.Personal.Values["timeZone"])
+			if snapshot.CanManage != item.canManage || shared != strconv.Quote(defaultZone) || own != want {
+				t.Fatalf("canManage=%v: unexpected workspace=%s, personal=%s", snapshot.CanManage, shared, own)
+			}
+		}
+	}
+	save(admin, a, shared, "Europe/Moscow", 200)
+	save(member, b, shared, "UTC", 403)
+	check("Europe/Moscow", "", "")
+	save(admin, a, own, "Europe/Berlin", 200)
+	save(admin, a, shared, "Asia/Tokyo", 200)
+	check("Asia/Tokyo", "Europe/Berlin", "")
+	signInAgain(admin, &a, adminLogin)
+	signInAgain(member, &b, memberLogin)
+	check("Asia/Tokyo", "Europe/Berlin", "")
+	save(member, b, own, "UTC", 200)
+	save(admin, a, own, "", 200)
+	check("Asia/Tokyo", "", "UTC")
+	save(admin, a, shared, "Europe/Moscow", 200)
+	signInAgain(admin, &a, adminLogin)
+	signInAgain(member, &b, memberLogin)
+	check("Europe/Moscow", "", "UTC")
 }
