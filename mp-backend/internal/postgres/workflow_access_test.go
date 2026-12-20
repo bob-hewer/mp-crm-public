@@ -495,12 +495,25 @@ func TestWorkflowNamedActionDelegation(t *testing.T) {
 			t.Fatal("stale settings accepted", err)
 		}
 	}
+	opened, err := r.ManagedAction(ctx, editor, "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{}}}`)
+	opened.Settings.Label = "Late edit"
+	if _, err := r.SaveAction(ctx, editor, "check", opened.ActionEdit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an open editor retained the revoked update grant", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{}`)
+	if _, err := r.ManagedAction(ctx, editor, "check"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("graph grants exposed revoked settings", err)
+	}
 	reopened, err := r.WorkflowDraft(ctx, admin, "copy")
 	if err != nil || reopened.Revision != 1 || reopened.Definition.DraftTrigger != "webhook" || reopened.Definition.Label != "Review" || reopened.Definition.Start != "" {
 		t.Fatal("lost unfinished trigger", reopened, err)
 	}
 	buttons, err := r.WorkflowActions(ctx, editor)
-	if err != nil || len(buttons) != 1 || buttons[0].Key != "check" {
+	if err != nil || len(buttons) != 1 || buttons[0].Key != "check" || buttons[0].Label != "Check" {
 		t.Fatal(buttons, err)
 	}
 	if _, err := r.StartWorkflow(ctx, editor, "review", "run", wf.Input{}, "old"); !errors.Is(err, records.ErrNotFound) {

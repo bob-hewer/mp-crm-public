@@ -142,9 +142,17 @@ export const draftSchema = z.object({
   revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
 })
+export const managedAction = z.strictObject({
+  key: workflowKey, process: workflowKey, revision: z.int().positive(), published: z.int().nonnegative(),
+  settings: definition.pick({ label: true, object: true, scope: true, placements: true, parameters: true, button: true }),
+})
+export const actionCatalog = z.object({
+  items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
+  nextCursor: workflowKey.optional(),
+})
 export const catalog = z.object({
   items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
-    hasPublishedInputs: z.boolean().optional(),
+    process: workflowKey.optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),

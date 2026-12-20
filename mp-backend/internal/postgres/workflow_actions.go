@@ -17,7 +17,7 @@ const workflowActions = recordNamespace + ".workflow_actions"
 func checkActionStorage(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass
-		AND attname='action_settings' AND NOT attisdropped)`, workflowRuns).Scan(&installed); err != nil {
+		AND attname='workflow_action_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
 		return err
 	}
 	if !installed {
@@ -28,11 +28,23 @@ func checkActionStorage(ctx context.Context, tx pgx.Tx, migrate bool) error {
 			key text PRIMARY KEY, process text NOT NULL REFERENCES `+workflowDrafts+`,
 			revision bigint NOT NULL CHECK(revision>0), settings jsonb NOT NULL);
 			CREATE INDEX workflow_actions_process ON `+workflowActions+`(process);
-			ALTER TABLE `+workflowRuns+` ADD COLUMN action_settings jsonb`); err != nil {
+			ALTER TABLE `+workflowRuns+` ADD COLUMN action_settings jsonb;
+			ALTER TABLE `+accountRegistration+` ADD COLUMN workflow_action_store oid;
+			UPDATE `+accountRegistration+` SET workflow_action_store='`+workflowActions+`'::regclass::oid WHERE singleton;
+			ALTER TABLE `+accountRegistration+` ALTER COLUMN workflow_action_store SET NOT NULL`); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, "SELECT key,process,revision,settings FROM "+workflowActions+" LIMIT 0")
+	// An empty replacement would silently re-enable embedded placements.
+	var valid bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce(workflow_action_store=to_regclass($1)::oid,false)
+		FROM `+accountRegistration+` WHERE singleton`, workflowActions).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("workflow action storage was lost or replaced")
+	}
+	_, err := tx.Exec(ctx, "SELECT a.key,a.process,a.revision,a.settings,r.action_settings FROM "+workflowActions+" a,"+workflowRuns+" r LIMIT 0")
 	return err
 }
 

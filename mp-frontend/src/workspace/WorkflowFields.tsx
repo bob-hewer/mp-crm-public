@@ -24,7 +24,7 @@ import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { objectKey, type CatalogItem, type FieldInfo } from './schema'
 import { WorkflowChoices, workflowChoices } from './WorkflowChoices'
 import { WorkflowTargets } from './WorkflowTargets'
-import { catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, valueTypes, workflowKey, type Binding, type Definition, type Parameters } from './workflow-model'
+import { actionCatalog, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, valueTypes, workflowKey, type Binding, type Definition, type Parameters } from './workflow-model'
 
 export function useWorkflowLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -90,12 +90,15 @@ export function OptionalChoice({ items, value, change, display, ...props }: Prop
     display={key => key === '$none' ? w('none') : display?.(key) || key} />
 }
 
-export function useWorkflowCatalog(enabled = true, fullGraph = true) {
+export function useWorkflowCatalog(enabled = true, fullGraph = true, actionsOnly = false) {
   const subject = useSubject()
   return useInfiniteQuery({
-    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, fullGraph], initialPageParam: '',
-    queryFn: async ({ pageParam, signal }) =>
-      catalog.parse(await request('admin/workflows' + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)),
+    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, fullGraph, actionsOnly], initialPageParam: '',
+    queryFn: async ({ pageParam, signal }): Promise<z.infer<typeof catalog>> => {
+      const path = actionsOnly ? 'admin/workflow-actions' : 'admin/workflows'
+      const result = await request(path + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)
+      return (actionsOnly ? actionCatalog : catalog).parse(result)
+    },
     getNextPageParam: result => result.nextCursor,
   })
 }

@@ -382,12 +382,27 @@ func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
 			"label": label, "object": "Ticket", "scope": "object", "placements": placements,
 		}}
 	}
+	invalid := write("Hidden graph", "button")
+	invalid["settings"].(object)["nodes"] = object{}
+	web.call("PUT", settings+"/sendTicket", invalid, 400, nil)
 	api := write("Send", "api")
 	api["settings"].(object)["parameters"] = object{"code": object{"kind": "text", "label": "Internal", "required": true}}
 	web.call("PUT", settings+"/sendTicket", api, 200, nil)
 	web.call("PUT", settings+"/sendTicket", api, 409, nil)
 	both := write("Submit", "button", "api")
 	web.call("PUT", settings+"/submitTicket", both, 200, nil)
+	var saved workflows.ManagedAction
+	web.call("GET", settings+"/sendTicket", nil, 200, &saved)
+	if saved.Process != "dispatch" || saved.Revision != 1 || saved.Published != 1 || saved.Settings.Parameters["code"].Label != "Internal" {
+		t.Fatal(saved)
+	}
+	var spec struct{ Paths map[string]json.RawMessage }
+	public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+	for _, key := range []string{"sendTicket", "submitTicket"} {
+		if spec.Paths["/api/v1/actions/"+key+"/run"] == nil || spec.Paths["/api/v1/actions/"+key+"/preview"] == nil {
+			t.Fatal("missing action from discovery", key)
+		}
+	}
 	var commands struct{ Items []workflows.Action }
 	public.call("GET", "/api/v1/actions", nil, 200, &commands)
 	if len(commands.Items) != 2 || commands.Items[0].Key != "sendTicket" || commands.Items[0].Label != "Send" ||
