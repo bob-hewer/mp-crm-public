@@ -255,9 +255,11 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		in["writeOnly"] = true
 		direct[key] = in
 	}
-	event := obj{"events": obj{"type": "array", "minItems": 1, "maxItems": 1, "items": enum("create")}, "filter": selection["filter"]}
-	eventList := object(obj{"conditions": obj{"type": "array", "minItems": 1, "maxItems": workflows.MaxEventConditions, "items": object(event, "events")}}, "conditions")
-	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record"), "trigger": obj{"oneOf": []any{object(event, "events"), eventList}},
+	automatic := maps.Clone(triggerProperties)
+	delete(automatic, "webhookKey")
+	ruleTrigger := object(automatic)
+	ruleTrigger["description"] = "Record scope accepts event conditions, date fields and pipeline transitions. Object scope requires a cron or calendar schedule."
+	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object"), "trigger": ruleTrigger,
 		"http": object(direct, "origin", "method", "url"), "primaryDisabled": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"]}, "active", "origin", "url")}
 	editRule := maps.Clone(createRule)

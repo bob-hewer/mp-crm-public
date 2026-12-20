@@ -251,7 +251,6 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 	// The journal appends this same sorted batch. Keep definition order
 	// within each record and the event start ahead of a date occurrence.
 	for _, e := range batch {
-		var current *records.Row
 		for _, d := range defs[e.Object] {
 			var event bool
 			if !slices.Contains(e.pipelineStarts, d.Key) {
@@ -261,9 +260,7 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 					return nil, err
 				}
 			}
-			field := d.Trigger.DateField
-			_, changed := e.After.Columns[field]
-			reschedule := field != "" && (changed || e.Action != "update")
+			reschedule := e.dateChanged(d.Trigger.DateField)
 			if !event && !reschedule {
 				continue
 			}
@@ -299,26 +296,12 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
        AND frame->'context.id'->>'Data'=$2`, d.Key, e.ID); err != nil {
 				return nil, err
 			}
-			if e.Action == "delete" || e.Action == "purge" {
-				continue
-			}
-			// Every date trigger uses the same authorized final row.
-			if current == nil {
-				row, err := t.read(records.Ref{Object: e.Object, ID: e.ID})
-				if errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrForbidden) {
-					row = records.Row{}
-				} else if err != nil {
-					return nil, err
-				}
-				current = &row
-			}
-			when, _ := current.Values[field].(string)
-			if when == "" {
-				continue
-			}
-			due, err := d.Trigger.Due(when)
+			due, err := t.triggerDate(e, d.Trigger)
 			if err != nil {
-				return nil, records.ErrInvalid
+				return nil, err
+			}
+			if due.IsZero() {
+				continue
 			}
 			if err := start("date", due); err != nil {
 				return nil, err
@@ -326,4 +309,35 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 		}
 	}
 	return links, nil
+}
+
+func (e *pendingChange) dateChanged(field string) bool {
+	_, changed := e.After.Columns[field]
+	return field != "" && (changed || e.Action != "update")
+}
+
+// Reuse the final authorized projection for all date triggers of this record.
+// A removed or inaccessible appointment retires its old occurrence.
+func (t *recordTx) triggerDate(e *pendingChange, tr workflows.Trigger) (time.Time, error) {
+	if e.Action == "delete" || e.Action == "purge" {
+		return time.Time{}, nil
+	}
+	if e.dateRow == nil {
+		row, err := t.read(records.Ref{Object: e.Object, ID: e.ID})
+		if errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrForbidden) {
+			row = records.Row{}
+		} else if err != nil {
+			return time.Time{}, err
+		}
+		e.dateRow = &row
+	}
+	when, _ := e.dateRow.Values[tr.DateField].(string)
+	if when == "" {
+		return time.Time{}, nil
+	}
+	due, err := tr.Due(when)
+	if err != nil {
+		return time.Time{}, records.ErrInvalid
+	}
+	return due, nil
 }

@@ -22,6 +22,7 @@ func jobServices(queue *postgres.JobRepository, store *postgres.RecordRepository
 	}
 	batch.RegisterImport(handlers)
 	handlers.Register(integrations.OutboundGroup, integrations.OutgoingKind, store.RunOutgoing, nil)
+	handlers.RegisterRecovery(integrations.OutboundGroup, integrations.OutgoingOccurrenceKind, store.RunOutgoingOccurrence)
 	handlers.Register(bulk.Group, postgres.TrashRetentionKind, store.RunTrashRetention, nil)
 	handlers.Register(bulk.Group, postgres.BatchJobKind, store.RunRecordBatch, nil)
 	handlers.Register(bulk.Group, bulk.ExportKind, batch.Export, func(ctx context.Context, subject string, payload json.RawMessage) error {

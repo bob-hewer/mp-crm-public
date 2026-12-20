@@ -12,7 +12,7 @@ import { BindingSources, Entry, inspectorGrid, Toggle, useWorkflowLabels } from 
 import { DirectRequestFields } from './WorkflowRequest'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
 import { referenceLabels, workflowIssueLabel } from './workflow-labels'
-import { outgoingSettings, triggerKind, type Definition } from './workflow-model'
+import { availableReferences, outgoingSettings, triggerKind, type Definition } from './workflow-model'
 import { quiet, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 
@@ -66,8 +66,9 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
   const { http, label, object, trigger, scope } = rule
   const definition: Definition = { label, object, trigger, scope, start: '', nodes: {} }
   const [source, select] = useState(triggerKind(definition))
-  const kinds = new Map([['context.actor', 'uuid'], ['context.id', 'uuid'], ['context.version', 'integer']])
-  const keys = [...kinds.keys()]
+  const kinds = new Map([['context.actor', 'uuid'], ['context.id', 'uuid'], ['context.version', 'integer'],
+    ['context.from', 'text'], ['context.to', 'text']])
+  const keys = availableReferences(definition, '')
   const labels = referenceLabels(definition, '', keys, w)
   const save = useMutation({
     ...quiet, mutationFn: async () => {

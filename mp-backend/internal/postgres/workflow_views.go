@@ -41,18 +41,9 @@ func (t *recordTx) viewWorkflows(object string) ([]process, error) {
 			}
 			return nil, err
 		}
-		var eligible []workflows.EventCondition
-		for _, condition := range d.Trigger.EventConditions() {
-			if !slices.Contains(condition.Events, "read") {
-				continue
-			}
-			if err := t.checkEventCondition(object, condition); err != nil {
-				if unavailableEventCondition(err) {
-					continue
-				}
-				return nil, err
-			}
-			eligible = append(eligible, condition)
+		eligible, err := t.viewConditions(object, d.Trigger)
+		if err != nil {
+			return nil, err
 		}
 		if len(eligible) > 0 {
 			d.Trigger.Conditions = eligible
@@ -60,6 +51,32 @@ func (t *recordTx) viewWorkflows(object string) ([]process, error) {
 		}
 	}
 	return allowed, nil
+}
+
+func (t *recordTx) viewConditions(object string, tr workflows.Trigger) ([]workflows.EventCondition, error) {
+	var eligible []workflows.EventCondition
+	for _, condition := range tr.EventConditions() {
+		if !slices.Contains(condition.Events, "read") {
+			continue
+		}
+		if err := t.checkEventCondition(object, condition); err != nil {
+			if unavailableEventCondition(err) {
+				continue
+			}
+			return nil, err
+		}
+		eligible = append(eligible, condition)
+	}
+	return eligible, nil
+}
+
+func (t *recordTx) observeViews(object string) (bool, error) {
+	defs, err := t.viewWorkflows(object)
+	if err != nil || len(defs) > 0 {
+		return len(defs) > 0, err
+	}
+	outgoing, err := t.viewOutgoing(object)
+	return len(outgoing) > 0, err
 }
 
 func (r *RecordRepository) ObserveRecord(ctx context.Context, p access.Principal, ref records.Ref, request string) error {
@@ -74,10 +91,14 @@ func (r *RecordRepository) ObserveRecord(ctx context.Context, p access.Principal
 			return err
 		}
 		defs, err := t.viewWorkflows(ref.Object)
-		if err != nil || len(defs) == 0 {
+		if err != nil {
 			return err
 		}
-		// One receipt covers every matching workflow, even when a publication
+		outgoing, err := t.viewOutgoing(ref.Object)
+		if err != nil || len(defs) == 0 && len(outgoing) == 0 {
+			return err
+		}
+		// One receipt covers every matching workflow and webhook, even when a publication
 		// changes between a successful commit and a retry after a lost reply.
 		cmd := records.ReplayCommand{Key: request, Action: "read", Object: ref.Object,
 			Fingerprint: sha256.Sum256([]byte("view/" + ref.Object + "/" + ref.ID))}
@@ -100,7 +121,7 @@ func (r *RecordRepository) ObserveRecord(ctx context.Context, p access.Principal
 					return records.MutationResponse{}, err
 				}
 			}
-			return records.MutationResponse{Status: 204}, nil
+			return records.MutationResponse{Status: 204}, t.notifyOutgoingView(opening, outgoing)
 		})
 		return err
 	})

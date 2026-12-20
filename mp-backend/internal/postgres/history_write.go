@@ -23,6 +23,7 @@ type historyValues struct {
 }
 
 type pendingChange struct {
+	dateRow           *records.Row // Loaded only when binding committed date triggers.
 	pipelineStarts    []string
 	bookingBacklog    bool
 	releasedPerformer bool
@@ -347,7 +348,7 @@ func (t *recordTx) flushHistory() error {
 		kinds = append(kinds, "relate", "unrelate", "assigned")
 	}
 	defs := t.workflowTriggers(&reads, keys, kinds)
-	outgoing := t.outgoingTriggers(&reads, keys, actions["create"])
+	outgoing := t.outgoingTriggers(&reads, keys, false)
 	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
 		return err
 	}
