@@ -233,6 +233,8 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   })
   await page.goto('/crm/tasks/all')
   const line = page.getByRole('listitem').getByRole('button', { name: row.values.name, exact: true })
+  // Loading row permissions replaces the initial static item with a sortable one.
+  await expect(page.getByRole('listitem', { name: 'Move branch · ' + row.values.name, exact: true })).toBeVisible()
   const original = await line.elementHandle()
   await page.getByRole('button', { name: 'Task actions · Send designs' }).click()
   await page.getByRole('menuitem', { name: 'Add subtask' }).click()
