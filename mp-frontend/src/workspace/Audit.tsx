@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
@@ -9,7 +10,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
-import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
+import { Navigation, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet, useSubject } from './runtime'
 import { objectKey } from './schema'
 
@@ -81,7 +82,7 @@ export function Audit({ dark }: OperationsProps) {
         <Navigation dark={dark} busy={query.isFetching} previous={pages.length ? () => go(pages.slice(0, -1)) : undefined}
           next={next ? () => go([...pages, next]) : undefined} />
       </div>
-      {detail && <OperationDialog dark={dark} title={t('details')} close={() => open(undefined)}>
+      {detail && <SettingsDialog dark={dark} title={t('details')} onClose={() => open(undefined)}>
         <div className="grid min-w-0 gap-2 sm:grid-cols-2">
           <CrmValue fieldType="text" widthUnits="full" label={op('eventId')} value={String(detail.eventId)} />
           <CrmValue fieldType="text" widthUnits="full" label={op('event')} value={op(detail.action)} />
@@ -104,7 +105,7 @@ export function Audit({ dark }: OperationsProps) {
             { id: 'after', header: op('after'), cell: ({ row }) =>
               <span className="block min-w-28 whitespace-pre-wrap wrap-anywhere">{row.original.after}</span> },
           ]} />
-      </OperationDialog>}
+      </SettingsDialog>}
     </section>
   </FieldSet>
 }

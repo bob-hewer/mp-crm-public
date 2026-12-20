@@ -1,15 +1,14 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
 import { CheckboxControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { FieldSet } from '../ui/field-presentation'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Permissions, roleActions } from './BuilderAccess'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
@@ -54,12 +53,6 @@ export function RolePermissions(props: Props) {
     if (dirty) prompt(() => next)
     else next()
   }
-  useEffect(() => {
-    if (!dirty && !saving) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty, saving])
   const editor = {
     ...props, onDirty: changed, onSaving: busy, reload: () => leave(() => reset(value => value + 1)),
     onPublished: () => {
@@ -68,34 +61,26 @@ export function RolePermissions(props: Props) {
       void client.invalidateQueries({ queryKey: ['crm'] })
     },
   }
-  return <Modal title={text('permissions')} open onClose={() => leave(close)}>
-    <FieldSet usage="admin" locale={i18n.locale}>
-      <section className="grid max-h-[90dvh] w-3xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
-        <h2 className="font-semibold wrap-anywhere">{text('permissions')} · {title}</h2>
-        <Tabs.Root value={section} className="@container grid min-w-0 grid-cols-1 gap-3"
-          onValueChange={value => { if (section !== value) leave(() => select(value)) }}>
-          <ViewTabList label={text('permissions')} variant="pill" dark={dark}>
-            {sections.map(name => <ViewTab key={name} value={name} name={text(name)} active={section === name} />)}
-          </ViewTabList>
-          {props.readOnly ? <RoleInspection {...props} object={object} choose={choose} /> : <>
-            <Tabs.Panel value="defaults">
-              {section === 'defaults' && <RoleDefaults {...editor} key={generation} generation={generation} />}
-            </Tabs.Panel>
-            <Tabs.Panel value="overrides">
-              {section === 'overrides' && <RoleObjects {...editor} key={generation} generation={generation}
-                object={object} saving={saving} choose={key => leave(() => choose(key))} />}
-            </Tabs.Panel>
-          </>}
-        </Tabs.Root>
-        <footer className="flex justify-end">
-          <ButtonControl label={t('close')} disabled={saving} appearance={dialogSecondary(dark)} onClick={() => leave(close)} />
-        </footer>
-        {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
-          cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
-          confirm={{ label: b('discard'), onClick: () => { changed(false); prompt(undefined); pending() } }} />}
-      </section>
-    </FieldSet>
-  </Modal>
+  return <SettingsDialog dark={dark} title={text('permissions') + ' · ' + title} onClose={close} busy={saving} dirty={dirty} wide>
+    <Tabs.Root value={section} className="@container grid min-w-0 grid-cols-1 gap-3"
+      onValueChange={value => { if (section !== value) leave(() => select(value)) }}>
+      <ViewTabList label={text('permissions')} variant="pill" dark={dark}>
+        {sections.map(name => <ViewTab key={name} value={name} name={text(name)} active={section === name} />)}
+      </ViewTabList>
+      {props.readOnly ? <RoleInspection {...props} object={object} choose={choose} /> : <>
+        <Tabs.Panel value="defaults">
+          {section === 'defaults' && <RoleDefaults {...editor} key={generation} generation={generation} />}
+        </Tabs.Panel>
+        <Tabs.Panel value="overrides">
+          {section === 'overrides' && <RoleObjects {...editor} key={generation} generation={generation}
+            object={object} saving={saving} choose={key => leave(() => choose(key))} />}
+        </Tabs.Panel>
+      </>}
+    </Tabs.Root>
+    {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
+      cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
+      confirm={{ label: b('discard'), onClick: () => { changed(false); prompt(undefined); pending() } }} />}
+  </SettingsDialog>
 }
 
 function RoleInspection({ id, roleKey, dark, object, choose }: Props & { object: string; choose: (key: string) => void }) {
@@ -216,9 +201,11 @@ function TemplateForm({ base, path, dark, csrfToken, onDirty, onSaving, onPublis
       <RoleResources dark={dark} definition={definition} change={save.isPending ? undefined : change} />
     </fieldset>
     {save.isError && <Failure dark={dark} error={save.error} reload={reload} />}
-    <div><ButtonControl label={b('savePermissions')} appearance={primary} onClick={() => save.mutate()}
-      disabled={save.isPending || invalid || JSON.stringify(definition) === baseline ||
-        save.error instanceof RecordRequestError && save.error.status === 409} /></div>
+    <SettingsDialogActions>
+      <ButtonControl label={b('savePermissions')} appearance={primary} onClick={() => save.mutate()}
+        disabled={save.isPending || invalid || JSON.stringify(definition) === baseline ||
+          save.error instanceof RecordRequestError && save.error.status === 409} />
+    </SettingsDialogActions>
   </div>
 }
 

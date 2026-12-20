@@ -1,9 +1,8 @@
-import { IconX } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { FieldCatalog, catalogOptions } from './BuilderOptions'
-import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
@@ -67,23 +66,15 @@ export function Description({ value, change, ...props }: Entry) {
   </CrmField>
 }
 
-export function FieldDialogFrame({ dark, title, children, close, save, blocked, wide }: {
-  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean; wide?: boolean
+export function FieldDialogFrame({ dark, title, children, close, save, blocked, wide, dirty }: {
+  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean; wide?: boolean; dirty: boolean
 }) {
-  const { action, primary, t, b } = useBuilderLabels(dark)
-  return <Modal title={title} open onClose={close} initialFocus="dialog">
-    <section className={`@container flex max-h-[calc(100dvh-20px)] max-w-full flex-col gap-2.5 p-1.25 ${wide ? 'w-[970px]' : 'w-[630px]'}`}>
-      <header className="flex items-center justify-between gap-2">
-        <h2 className="truncate px-1 font-semibold">{title}</h2>
-        <ButtonControl label={t('close')} appearance={{ ...action, variant: 'ghost' }} iconOnly leading={<IconX />} onClick={close} />
-      </header>
-      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-auto overscroll-contain [&>*]:shrink-0">{children}</div>
-      <footer className="flex justify-end gap-2">
-        <ButtonControl label={t(save ? 'cancel' : 'back')} appearance={dialogSecondary(dark)} onClick={close} />
-        {save && <ButtonControl label={b('applyField')} appearance={primary} disabled={blocked} onClick={save} />}
-      </footer>
-    </section>
-  </Modal>
+  const { primary, t, b } = useBuilderLabels(dark)
+  return <SettingsDialog dark={dark} title={title} onClose={close} wide={wide} dirty={dirty}
+    cancelLabel={t(save ? 'cancel' : 'back')}
+    actions={save && <ButtonControl label={b('applyField')} appearance={primary} disabled={blocked} onClick={save} />}>
+    {children}
+  </SettingsDialog>
 }
 
 export function DraftRequired({ dark, field, conditions, update }: {
@@ -143,10 +134,11 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const catalog = catalogs[field.catalog]
   const requiredControl = !generated.has(field.type) && field.type !== 'image' && setting(summary, 'required')?.editable !== false &&
     <DraftRequired dark={dark} field={field} conditions={conditions} update={update} />
-  return <FieldDialogFrame dark={dark} title={title} close={close} blocked={blocked || !!scopeIssue} save={() => {
-    check(true)
-    if (!issue && !blocked) apply(field, changed)
-  }}>
+  return <FieldDialogFrame dark={dark} title={title} close={close} dirty={field !== initial || !!changed || blocked}
+    blocked={blocked || !!scopeIssue} save={() => {
+      check(true)
+      if (!issue && !blocked) apply(field, changed)
+    }}>
     <FieldBasics {...parameters} draftRequired={requiredControl}>
       <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} value={field.key}
         change={key => update({ key })} />

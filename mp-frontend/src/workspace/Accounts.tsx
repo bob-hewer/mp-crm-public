@@ -6,10 +6,9 @@ import { loginProblem } from '../iam-registration'
 import { page, RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { FieldSet } from '../ui/field-presentation'
 import { Choice, TextEntry } from './BuilderFields'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -103,58 +102,53 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
   const message = error instanceof RecordRequestError && error.status === 409 && invite ? a('exists') :
     error instanceof RecordRequestError && error.code === 'account_not_found' ? a('missing') : problem(error)
   const button = !ready ? 'find' : invite ? 'create' : mode === 'reset' ? 'recover' : mode === 'block' ? 'confirmBlock' : 'confirm'
-  const dismiss = () => { if (!send.isPending) close() }
-  return <Modal title={a('title')} open onClose={dismiss}>
-    <FieldSet usage="admin" locale={i18n.locale}>
-      <form className="grid w-md max-w-full gap-3 p-3" noValidate onSubmit={event => {
-        event.preventDefault()
-        check(true)
-        if (!send.isPending && !issue && !grant && !completed) send.mutate()
-      }}>
-        <h2 className="font-semibold">{a('title')}</h2>
-        {grant ? <>
-          <Alert tone="success" dark={dark} title={a(invite ? 'created' : 'issued')} description={a('private')} />
-          <CrmValue widthUnits="full" fieldType={invite ? 'email' : 'text'}
-            label={i18n._(invite ? 'auth.email' : 'auth.login')} value={grant.login ?? login} />
-          <CrmValue widthUnits="full" fieldType="datetime" label={a('expires')}
-            value={new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'long' }).format(new Date(grant.expiresAt))} />
-          <CrmField standalone widthUnits="full" fieldType="long_text" label={a('link')} dark={dark}>
-            {control => <TextareaControl {...control} readOnly value={grant.url} autoRows={5} />}
-          </CrmField>
-          {copy && <Alert tone={copy === 'copied' ? 'success' : 'error'} dark={dark} title={a(copy)} />}
-        </> : completed ? <Alert tone="success" dark={dark} title={a(mode === 'block' ? 'blocked' : 'unlocked')} description={login} /> : <>
-          {(!target || selectedAccount) && <Choice dark={dark} label={a('action')}
-              items={selectedAccount ? actions.filter(key => key !== 'invitation') : actions}
-              value={mode} disabled={send.isPending} display={a}
-              change={key => {
-                const next = actions.find(item => item === key)
-                if (next) { choose(next); check(false); send.reset() }
-              }} />}
-          {!target ? <>
-            {invite ? <CrmField standalone dark={dark} widthUnits="full" fieldType="email" label={i18n._('auth.email')}
-              description={i18n._('auth.emailHint')} issue={checked && issue ? i18n._(issue) : undefined} disabled={send.isPending}>
-              {control => <InputControl {...control} type="email" required value={value}
-                onValueChange={text => { edit(text); send.reset() }} />}
-            </CrmField> : <TextEntry dark={dark} label={i18n._('auth.login')} value={value} disabled={send.isPending}
-              issue={checked && issue ? i18n._(issue) : undefined}
-              change={text => { edit(text); send.reset() }} />}
-          </> : <>
-            <CrmValue widthUnits="full" fieldType="text" label={a('person')} value={target.name} />
-            <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={login} />
-          </>}
-          <p className="text-sm text-muted">{a(mode + 'Hint')}</p>
-          {send.isError && <Alert tone="error" dark={dark} title={message} />}
-        </>}
-        <footer className="flex flex-wrap justify-end gap-2">
-          {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={dialogSecondary(dark)} label={t('back')}
-            disabled={send.isPending} onClick={() => { select(undefined); send.reset() }} />}
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} disabled={send.isPending} onClick={dismiss} />
-          {grant ? <ButtonControl appearance={primary} leading={<IconCopy />} label={a('copy')} onClick={async () => {
-            try { await navigator.clipboard.writeText(grant.url); copied('copied') }
-            catch { copied('copyFailed') }
-          }} /> : !completed && <ButtonControl type="submit" appearance={primary} label={a(button)} disabled={send.isPending} />}
-        </footer>
-      </form>
-    </FieldSet>
-  </Modal>
+  function submit() {
+    check(true)
+    if (!send.isPending && !issue && !grant && !completed) send.mutate()
+  }
+  return <SettingsDialog dark={dark} title={a('title')} onClose={close} busy={send.isPending} footerClose
+    dirty={!grant && !completed && value !== (selectedAccount?.login ?? '')}
+    explicit={!!grant || !!target && !completed} onSubmit={!target ? submit : undefined} actions={<>
+      {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={dialogSecondary(dark)} label={t('back')}
+        onClick={() => { select(undefined); send.reset() }} />}
+      {grant ? <ButtonControl appearance={primary} leading={<IconCopy />} label={a('copy')} onClick={async () => {
+        try { await navigator.clipboard.writeText(grant.url); copied('copied') }
+        catch { copied('copyFailed') }
+      }} /> : !completed && <ButtonControl type={target ? 'button' : 'submit'} onClick={target ? submit : undefined}
+        appearance={primary} label={a(button)} />}
+    </>}>
+    {grant ? <>
+      <Alert tone="success" dark={dark} title={a(invite ? 'created' : 'issued')} description={a('private')} />
+      <CrmValue widthUnits="full" fieldType={invite ? 'email' : 'text'}
+        label={i18n._(invite ? 'auth.email' : 'auth.login')} value={grant.login ?? login} />
+      <CrmValue widthUnits="full" fieldType="datetime" label={a('expires')}
+        value={new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'long' }).format(new Date(grant.expiresAt))} />
+      <CrmField standalone widthUnits="full" fieldType="long_text" label={a('link')} dark={dark}>
+        {control => <TextareaControl {...control} readOnly value={grant.url} autoRows={5} />}
+      </CrmField>
+      {copy && <Alert tone={copy === 'copied' ? 'success' : 'error'} dark={dark} title={a(copy)} />}
+    </> : completed ? <Alert tone="success" dark={dark} title={a(mode === 'block' ? 'blocked' : 'unlocked')} description={login} /> : <>
+      {(!target || selectedAccount) && <Choice dark={dark} label={a('action')}
+          items={selectedAccount ? actions.filter(key => key !== 'invitation') : actions}
+          value={mode} disabled={send.isPending} display={a}
+          change={key => {
+            const next = actions.find(item => item === key)
+            if (next) { choose(next); check(false); send.reset() }
+          }} />}
+      {!target ? <>
+        {invite ? <CrmField standalone dark={dark} widthUnits="full" fieldType="email" label={i18n._('auth.email')}
+          description={i18n._('auth.emailHint')} issue={checked && issue ? i18n._(issue) : undefined} disabled={send.isPending}>
+          {control => <InputControl {...control} type="email" required value={value}
+            onValueChange={text => { edit(text); send.reset() }} />}
+        </CrmField> : <TextEntry dark={dark} label={i18n._('auth.login')} value={value} disabled={send.isPending}
+          issue={checked && issue ? i18n._(issue) : undefined}
+          change={text => { edit(text); send.reset() }} />}
+      </> : <>
+        <CrmValue widthUnits="full" fieldType="text" label={a('person')} value={target.name} />
+        <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={login} />
+      </>}
+      <p className="text-sm text-muted">{a(mode + 'Hint')}</p>
+      {send.isError && <Alert tone="error" dark={dark} title={message} />}
+    </>}
+  </SettingsDialog>
 }

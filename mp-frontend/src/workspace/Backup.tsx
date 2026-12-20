@@ -15,6 +15,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
+import { SettingsDialogActions } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BackupWarnings, mergeWarnings, warningReport } from './BackupWarnings'
 import { TextEntry } from './BuilderFields'
@@ -231,6 +232,20 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     reset()
     replace(mappings.map((row, i) => i === index ? { ...row, ...patch } : row))
   }
+  const actions = <>
+    {busy && !receipt && (apply.isPending || preview.isPending
+      ? <span role="status">{b(apply.isPending ? 'applying' : 'previewing')}</span>
+      : <ShellLoading>{t('loading')}</ShellLoading>)}
+    {embedded && !embedded.dialog && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
+    {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
+      onClick={embedded?.onReset ?? (() => changeFiles([]))} />
+      : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
+      onClick={() => inspect.mutate()} /> :
+      preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
+        appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :
+        (complete || !!available.length) && <ButtonControl label={b('preview')} appearance={submit}
+          disabled={busy || !selected.length || !complete && invalidMapping} onClick={() => { apply.reset(); preview.mutate() }} />}
+  </>
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)'} aria-label={b('title')}>
       <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-4">
@@ -347,20 +362,8 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
               <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
             { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
           ]} />}
-        <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
-          {busy && !receipt && (apply.isPending || preview.isPending
-            ? <span role="status">{b(apply.isPending ? 'applying' : 'previewing')}</span>
-            : <ShellLoading>{t('loading')}</ShellLoading>)}
-          {embedded && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
-          {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
-            onClick={embedded?.onReset ?? (() => changeFiles([]))} />
-            : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
-            onClick={() => inspect.mutate()} /> :
-            preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
-              appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :
-              (complete || !!available.length) && <ButtonControl label={b('preview')} appearance={submit}
-                disabled={busy || !selected.length || !complete && invalidMapping} onClick={() => { apply.reset(); preview.mutate() }} />}
-        </footer>
+        {embedded?.dialog ? <SettingsDialogActions>{actions}</SettingsDialogActions> :
+          <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">{actions}</footer>}
       </div>
     </section>
   </FieldSet>

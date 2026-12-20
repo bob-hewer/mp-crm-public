@@ -142,31 +142,34 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, busy, error }: ToneProps & Message & {
   open: boolean
   size?: TextSize
   onClose: () => void
   confirm: { label: string; onClick: () => void }
   discard?: { label: string; onClick: () => void }
   cancelLabel?: string
+  busy?: boolean
+  error?: string
 }) {
-  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
+  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel} disabled={busy}
     appearance={dialogSecondary(dark, size)} />} />
   return (
-    <Modal open={open} title={title} onClose={onClose}>
-      <div className="grid w-96 max-w-full gap-3 p-3">
-        <div className="flex min-w-0 items-start gap-2">
+    <Modal open={open} title={null} onClose={onClose} initialFocus="dialog" dismissal={busy ? 'explicit' : 'escape'}>
+      <div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
+        <div className="flex min-h-0 min-w-0 items-start gap-2 overflow-auto overscroll-contain">
           <MessageIcon tone={tone} dark={dark} />
           <div className="min-w-0 wrap-anywhere">
-            <p className={textClasses('h6')}>{title}</p>
+            <Dialog.Title className={textClasses('h6')}>{title}</Dialog.Title>
             {description && <Dialog.Description className="mt-1 text-sm text-muted">{description}</Dialog.Description>}
           </div>
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
+        {error && <Alert inline dark={dark} tone="error" title={error} />}
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {!discard && cancel}
-          <ButtonControl {...confirm}
+          <ButtonControl {...confirm} loading={busy ? 'left' : undefined}
             appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
-          {discard && <ButtonControl {...discard} appearance={dialogSecondary(dark, size)} />}
+          {discard && <ButtonControl {...discard} disabled={busy} appearance={dialogSecondary(dark, size)} />}
           {discard && cancel}
         </div>
       </div>

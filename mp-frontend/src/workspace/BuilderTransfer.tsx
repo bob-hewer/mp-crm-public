@@ -2,10 +2,10 @@ import { IconArrowsExchange } from '@tabler/icons-react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { RecordRequestError, request, requestRaw } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { ButtonControl } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
 import { CrmField } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -198,8 +198,13 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
   }
   const field = { dark, disabled: busy }
   const blocked = busy || overLimit || !objects.length && !count
-  const content = <section className="grid max-h-[85dvh] w-2xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
-    {!standalone && <h2 className="font-semibold">{b('transfer')}</h2>}
+  const actions = !archive && (!importing ?
+    <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
+    ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
+      onClick={() => records.length ? ask(true) : apply.mutate()} /> :
+      pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
+        onClick={() => { apply.reset(); check.mutate() }} />)
+  const content = <>
     {!archive && <p className="text-sm text-muted">{b(importing ? 'importHint' : 'transferHint')}</p>}
     <div className="flex flex-wrap gap-2">
       {[false, true].map(value => <ButtonControl key={String(value)} label={b(value ? 'importDefinitions' : 'exportDefinitions')}
@@ -239,18 +244,20 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
       <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />
     </>}
     {error && <TransferError dark={dark} error={error} />}
-    {!archive && <footer className="flex flex-wrap justify-end gap-2">
-      <ButtonControl label={t('back')} appearance={standalone ? action : dialogSecondary(dark)} disabled={busy} onClick={close} />
-      {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
-        ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
-          onClick={() => records.length ? ask(true) : apply.mutate()} /> :
-        pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
-          onClick={() => { apply.reset(); check.mutate() }} />}
-    </footer>}
     {confirm && ready && result && <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmImportTitle')}
       description={b('modified') + ' · ' + result.objects.length + '. ' + b('importCount') + ' · ' + result.records}
       cancelLabel={t('cancel')} onClose={() => ask(false)}
       confirm={{ label: b('confirmImport'), onClick: () => { ask(false); apply.mutate() } }} />}
+  </>
+  if (standalone) return <section className="grid max-h-[85dvh] w-2xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
+    {content}
+    {!archive && <footer className="flex flex-wrap justify-end gap-2">
+      <ButtonControl label={t('back')} appearance={action} disabled={busy} onClick={close} />
+      {actions}
+    </footer>}
   </section>
-  return standalone ? content : <Modal title={b('transfer')} open onClose={() => { if (!busy) close() }}>{content}</Modal>
+  return <SettingsDialog dark={dark} title={b('transfer')} busy={busy} onClose={close} cancelLabel={t('back')}
+    dirty={!!files.length || !!objects.length || !!Object.keys(sources).length} actions={actions}>
+    {content}
+  </SettingsDialog>
 }
