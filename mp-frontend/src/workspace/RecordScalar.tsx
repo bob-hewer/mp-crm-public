@@ -10,6 +10,7 @@ import { CardTitleControl } from '../ui/card/CardFrame'
 import { durationSeconds, temporalIssue } from '../ui/calendar-values'
 import { ComboboxControl, SelectControl } from '../ui/ChoiceControls'
 import type { FieldControl } from '../ui/CrmField'
+import { currencyChoices } from '../ui/currencies'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { describeIssue } from '../ui/feedback/messages'
 import { checkInput, type EditorField } from '../ui/feedback/validation'
@@ -29,7 +30,6 @@ export const scalarTypes = new Set([
   'short_text', 'long_text', 'phone', 'url', 'email', 'boolean', 'integer', 'decimal',
   'currency', 'date', 'datetime', 'duration', 'enum', 'multi_enum',
 ])
-const currencies = Intl.supportedValuesOf('currency')
 
 type Value = string | string[] | boolean | null
 type Draft = { value: Value; unit: string }
@@ -57,7 +57,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     required: mode === 'saved' && control.required }
   const session = useFieldSession()
   const editing = session?.editing
-  const { timeZone } = useContext(PreferencesContext)
+  const { timeZone, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
   const country = usePhoneCountry(field)
   const formatPhone = usePhoneFormat(field)
   const display = useFieldDisplay()
@@ -70,7 +70,7 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
     else if (kind === 'duration' && typeof saved === 'number') value = duration(saved)
     else if (kind === 'datetime' && typeof saved === 'string') value = localDateTime(saved, timeZone)
     else value = saved == null ? '' : String(saved)
-    return { value, unit: typeof stored === 'string' && stored ? stored : fixed ?? '' }
+    return { value, unit: typeof stored === 'string' ? stored : '' }
   }
 
   function parse({ value, unit }: Draft): Parsed {
@@ -171,9 +171,14 @@ export function RecordScalar({ control, name, field, row, mode, onChange, onInva
       : <SelectControl {...select} renderItem={renderChoice} value={text || null} onValueChange={update} />
     case 'multi_enum': return <MultiChoiceControl {...select} create={create} leading={leading} accent={key => byKey.get(key)?.color} removeLabel={t('remove')} value={Array.isArray(value) ? value : []}
       onValueChange={update} />
-    case 'currency': return <CurrencyControl {...control} endContent={endContent} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
-      value={{ amount: text, unit }} units={fixed ? [fixed] : unit && !currencies.includes(unit) ? [unit, ...currencies] : currencies}
-      clearLabel={clearLabel} onValueChange={next => change({ value: next.amount, unit: next.unit })} />
+    case 'currency': {
+      const choices = currencyChoices(availableCurrencies)
+      // Keep the suggestion out of the draft until the user enters an amount.
+      const selected = unit || fixed || choices.find(code => code === field.settings?.defaultCurrency) || defaultCurrency || ''
+      return <CurrencyControl {...control} endContent={endContent} locale={locale} unitLabel={t('unit')} emptyLabel={t('empty')}
+        value={{ amount: text, unit: selected }} units={fixed ? choices.filter(code => code === fixed) : choices}
+        clearLabel={clearLabel} onValueChange={next => change({ value: next.amount, unit: next.unit })} />
+    }
     case 'date':
     case 'datetime':
     case 'duration': return <CalendarControl {...input} displayText={view} kind={kind} locale={locale} t={t}

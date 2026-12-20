@@ -405,6 +405,8 @@
   "builder.suffix": "Suffix",
   "builder.displayFormat": "Display format",
   "builder.defaultCountry": "Default country",
+  "builder.noFixedCurrency": "Allow currency selection",
+  "builder.inheritCurrency": "Use CRM default",
   "builder.fixedCurrency": "Fixed currency",
   "builder.format": "Number format",
   "builder.displayMode": "Display mode",

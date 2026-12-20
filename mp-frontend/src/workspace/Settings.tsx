@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { IconRestore } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import { getCountries, getCountryCallingCode } from 'react-phone-number-input'
@@ -10,12 +11,14 @@ import { calendarFormats } from '../ui/calendar-values'
 import { CalendarControl } from '../ui/CalendarControl'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
+import { currencyChoices, currencyCodes, currencyLabels } from '../ui/currencies'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
+import { LocaleAvailability, LocaleChoice } from './LocaleChoices'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
 import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
@@ -25,7 +28,7 @@ import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
   dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
-  type WorkspaceSnapshot, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
+  type WorkspaceSnapshot, type CurrencyDefaults, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
 type Props = {
@@ -46,23 +49,26 @@ function TimeZoneField({ dark, title, value, fallback, change }: {
   </CrmField>
 }
 
-type SharedDefaults = PhoneDefaults & { timeZone?: string }
+type SharedDefaults = PhoneDefaults & CurrencyDefaults & { timeZone?: string }
 
 function WorkspaceDefaults({ base, appearance, pending, save }: {
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
 }) {
   const { dark, locale } = appearance
   const target = useSettingTarget()
-  const { i18n, primary } = useBuilderLabels(dark)
+  const { i18n, primary, t } = useBuilderLabels(dark)
   // Shared edits enter the same revision and conflict checks only on explicit save.
   const [patch, setPatch] = useState<Partial<SharedDefaults>>({})
   const draft = { ...base, ...patch }
   function change<K extends keyof SharedDefaults>(key: K, value: SharedDefaults[K]) {
-    const next = { ...patch, [key]: value }
-    if (value === base[key]) delete next[key]
-    setPatch(next)
+    setPatch(patch => {
+      const next = { ...patch, [key]: value }
+      if (replaceEqualDeep(base[key], value) === base[key]) delete next[key]
+      return next
+    })
   }
   const label = (id: string) => i18n._('settings.' + id)
+  const currencies = currencyLabels(locale)
   const countries = new Intl.DisplayNames(locale, { type: 'region' })
   const options = getCountries().map(code => ({
     code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
@@ -72,6 +78,19 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   return <section className="grid gap-3" inert={pending}>
     <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
+    <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
+    <div ref={target('availableCurrencies')}><LocaleAvailability dark={dark} label={label('availableCurrencies')}
+      items={currencyCodes} labels={currencies} fallback={label('allCurrencies')} value={draft.availableCurrencies}
+      change={codes => {
+        change('availableCurrencies', codes)
+        if (draft.defaultCurrency && !currencyChoices(codes).includes(draft.defaultCurrency)) change('defaultCurrency', undefined)
+      }} /></div>
+    <div ref={target('defaultCurrency')}><LocaleChoice dark={dark} label={label('defaultCurrency')}
+      items={currencyChoices(draft.availableCurrencies)} labels={currencies} fallback={label('noCurrency')}
+      value={draft.defaultCurrency} change={code => change('defaultCurrency', code)} /></div>
+    <p className="text-sm text-muted">{label('currencyField')}{' '}
+      <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
+    </p>
     <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
     <div ref={target('region')}><CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
       {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
@@ -105,7 +124,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const [time, setTime] = useState<string>()
   const unsavedTheme = !!appearance.issue && Object.keys(appearance.issue.edit.patch).length > 0
   const layer = general ? 'workspace' : 'personal'
-  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults>>(read.data, {
+  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults>>(read.data, {
     revision: data => data[layer].revision,
     write: (base, patch) => save.mutateAsync({ layer, patch, base }),
     read: async () => {
@@ -159,16 +178,10 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
-          {data.canManage && <>
-            <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
-              base={{ defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
-                timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />
-            <section className="grid justify-items-start gap-2">
-              <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
-              <p className="text-sm text-muted">{label('currencyField')}</p>
-              <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
-            </section>
-          </>}
+          {data.canManage && <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
+            base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
+              defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
+              timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
           <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
           <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>

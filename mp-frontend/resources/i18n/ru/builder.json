@@ -405,6 +405,8 @@
   "builder.suffix": "Суффикс",
   "builder.displayFormat": "Формат отображения",
   "builder.defaultCountry": "Страна по умолчанию",
+  "builder.noFixedCurrency": "Разрешить выбор валюты",
+  "builder.inheritCurrency": "Как в настройках CRM",
   "builder.fixedCurrency": "Фиксированная валюта",
   "builder.format": "Формат числа",
   "builder.displayMode": "Вид контрола",

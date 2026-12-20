@@ -310,6 +310,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		"allowCustomOptions", "options", "materialized", "allowCreate", "displayMode", "displayFormat",
 		"relativeDisplay", "format", "defaultCountry",
 	}
+	if t.actor.KeyID == "" && f.Type == "currency" {
+		settings = append(settings, "defaultCurrency")
+	}
 	if labelsOnly {
 		settings = []string{"label", "description"}
 	} else if f.Type == "image" {
