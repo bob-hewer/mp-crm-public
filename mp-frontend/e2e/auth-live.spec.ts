@@ -103,12 +103,20 @@ async function checkDisabledOutgoingRule(page: Page, origin: string) {
   const additional = dialog.getByRole('group', { name: /^(Additional address|Дополнительный адрес)$/ })
   await additional.getByRole('textbox').fill('/disabled-other')
   await additional.getByRole('switch').click()
+  const rate = dialog.getByRole('switch', { name: /^(Rate limit|Ограничение частоты)$/ })
+  const requests = dialog.getByRole('textbox', { name: /^(Requests|Число запросов)$/ })
+  await expect(rate).not.toBeChecked()
+  await rate.click()
+  await requests.fill('7')
+  await dialog.getByRole('combobox', { name: /^(Period|Период)$/ }).click()
+  await page.getByRole('option', { name: /^(Minute|Минута)$/ }).click()
   const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/outgoing') && r.request().method() === 'POST')
   await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
   const saved = await response
   expect(saved.status()).toBe(201)
   const rule = await saved.json()
-  expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] }, http: { origin },
+  expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] },
+    http: { origin, rateLimit: { requests: 7, period: 'minute' } },
     additional: { origin, active: false, keepURL: true } })
   expect(rule.additional).not.toHaveProperty('url')
   await expect(dialog).toHaveCount(0)
@@ -116,6 +124,8 @@ async function checkDisabledOutgoingRule(page: Page, origin: string) {
   const row = page.getByRole('article').filter({ hasText: label })
   await row.getByRole('button', { name: /^(Edit webhook|Изменить вебхук)$/ }).click()
   await expect(trigger).toHaveText(update)
+  await expect(rate).toBeChecked()
+  await expect(requests).toHaveValue('7')
   await expect(additional.getByRole('switch')).not.toBeChecked()
   await expect(additional.getByRole('button', { name: /^(Replace URL|Заменить URL)$/ })).toBeVisible()
   await expect(active).not.toBeChecked()

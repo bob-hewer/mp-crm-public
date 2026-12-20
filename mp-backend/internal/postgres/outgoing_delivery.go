@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
@@ -98,9 +100,13 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		return jobs.Step{}, jobs.ErrPermanent
 	}
 	var payload workflows.HTTPPayload
-	err := r.run(ctx, access.Principal{SubjectID: job.SubjectID}, func(t *recordTx) error {
+	var until time.Time
+	err := r.runMutation(ctx, access.Principal{SubjectID: job.SubjectID}, "", func(t *recordTx) error {
 		var err error
 		payload, err = r.outgoingPayload(t, job, ticket)
+		if err == nil {
+			until, err = r.reserveHTTP(t, httpAddress(payload), payload.Interval)
+		}
 		return err
 	})
 	var issue *workflows.Issue
@@ -108,7 +114,13 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 	step := jobs.Step{Done: true}
 	switch {
 	case err == nil:
+		if !until.IsZero() {
+			return jobs.Step{NotBefore: until}, nil
+		}
 		response, sendErr := r.workflowRequests.Request(ctx, job.ID, payload)
+		if response.Status == http.StatusTooManyRequests {
+			return r.pauseOutgoing(ctx, job, httpAddress(payload), response)
+		}
 		state, status = "failed", response.Status
 		if sendErr == nil && status >= 200 && status < 300 {
 			state = "delivered"
@@ -124,5 +136,25 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		State  string `json:"state"`
 		Status int    `json:"status,omitempty"`
 	}{state, status})
+	return step, err
+}
+
+func (r *RecordRepository) pauseOutgoing(ctx context.Context, job jobs.Job, digest []byte, response workflows.HTTPResponse) (jobs.Step, error) {
+	if err := jobs.BeginAtomicStep(ctx); err != nil {
+		return jobs.Step{}, err
+	}
+	var step jobs.Step
+	err := r.runMutation(ctx, access.Principal{SubjectID: job.SubjectID}, "", func(t *recordTx) error {
+		if err := reserveJobFinish(ctx, t.Tx, job); err != nil {
+			return err
+		}
+		until, err := r.pauseHTTP(t, digest, response)
+		if err != nil {
+			return err
+		}
+		step = jobs.Step{NotBefore: until}
+		return finishReservedJobTx(ctx, t.Tx, job, step)
+	})
+	step.Committed = err == nil
 	return step, err
 }

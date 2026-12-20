@@ -353,7 +353,7 @@ it('a template keeps data references but clears inbound and nested outbound inte
         } } },
       } } },
       { start: 'direct', nodes: { direct: { kind: 'http', label: 'Dispatch by API', http: {
-        method: 'PATCH', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 9,
+        method: 'PATCH', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 9, rateLimit: { requests: 6, period: 'minute' },
         headerEntries: [{ key: { literal: 'X-Workflow-Private' }, value: { literal: 'private' } }],
         bodyEntries: [{ key: { literal: 'actor' }, value: { ref: 'context.actor' } }],
       } } } },
@@ -402,7 +402,7 @@ it('a template keeps data references but clears inbound and nested outbound inte
         } } },
       } } },
       { start: 'direct', nodes: { direct: { kind: 'http', label: 'Dispatch by API', http: {
-        method: 'PATCH', timeoutSeconds: 9, headerEntries: [{ key: missing, value: missing }],
+        method: 'PATCH', timeoutSeconds: 9, rateLimit: { requests: 6, period: 'minute' }, headerEntries: [{ key: missing, value: missing }],
         bodyEntries: [{ key: missing, value: { ref: 'context.actor' } }],
       } } } },
       { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {

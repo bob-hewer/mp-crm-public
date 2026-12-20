@@ -70,6 +70,8 @@ const binding = z.codec(
 )
 const bindings = z.record(z.string(), binding)
 const httpEntry = z.strictObject({ key: binding, value: binding })
+export const httpPeriods = z.enum(['second', 'minute', 'hour'])
+export const maxHTTPRequests = 1_000_000
 export const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const command = z.strictObject({
   taskSource: z.strictObject({
@@ -98,6 +100,7 @@ const stepFields = z.strictObject({
   fields: z.string().array().optional(), test: binding.optional(), process: workflowKey.optional(),
   items: binding.optional(), limit: z.int().min(1).max(200).optional(), with: bindings.optional(),
   http: z.strictObject({
+    rateLimit: z.strictObject({ requests: z.int().min(1).max(maxHTTPRequests), period: httpPeriods }).optional(),
     origin: z.string().optional(), url: binding.optional(), method: z.enum(httpMethods).optional(),
     bodyMode: z.enum(['none', 'raw', 'record', 'fields', 'changes']).optional(),
     rawBody: z.string().optional(), bodyFields: z.string().array().max(1000).optional(),

@@ -55,6 +55,11 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 		return result, errUnavailable
 	}
 	defer res.Body.Close()
+	// Quota responses are scheduling signals, even with a malformed body.
+	retryAfter := res.Header.Get("Retry-After")
+	if res.StatusCode == http.StatusTooManyRequests {
+		return workflows.HTTPResponse{Status: res.StatusCode, RetryAfter: retryAfter}, nil
+	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, workflows.MaxRequestBytes+1))
 	if err != nil {
 		return result, errUnavailable
@@ -73,8 +78,8 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 			return result, jobs.ErrPermanent
 		}
 	}
-	// A definite HTTP response, including a 4xx or 5xx, is workflow data.
-	return workflows.HTTPResponse{Status: res.StatusCode, ContentType: contentType, Body: body}, nil
+	// Other definite responses, including 4xx and 5xx, are workflow data.
+	return workflows.HTTPResponse{Status: res.StatusCode, RetryAfter: retryAfter, ContentType: contentType, Body: body}, nil
 }
 
 func setBodyType(req *http.Request, body []byte) {

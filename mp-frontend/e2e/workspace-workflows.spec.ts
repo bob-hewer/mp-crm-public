@@ -1864,6 +1864,11 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await choose('HTTP method', 'PATCH')
   await url.fill('/orders')
   await input('Timeout in seconds (1–10)').fill('5')
+  const limit = page.getByRole('switch', { name: 'Rate limit' })
+  await expect(limit).not.toBeChecked()
+  await limit.click()
+  await input('Requests').fill('20')
+  await choose('Period', 'Hour')
   await page.getByRole('button', { name: 'Add HTTP header' }).click()
   await input('HTTP header').fill('X-Workflow-Trace')
   await input('Header value').fill('review')
@@ -1877,13 +1882,16 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await expect(page.getByText('Draft saved')).toBeVisible()
   expect(saved?.nodes.send).not.toHaveProperty('destination')
   expect(saved?.nodes.send).toMatchObject({ kind: 'http', next: 'end', http: {
-    method: 'PATCH', origin, url: { literal: '/orders' }, timeoutSeconds: 5,
+    method: 'PATCH', origin, url: { literal: '/orders' }, timeoutSeconds: 5, rateLimit: { requests: 20, period: 'hour' },
     headerEntries: [{ key: { literal: 'X-Workflow-Trace' }, value: { literal: 'review' } }],
     bodyEntries: [{ key: { literal: 'state' }, value: { literal: 'ready' } }],
   } })
   await page.reload()
   await expect(url).toHaveValue('/orders')
   await expect(input('Property value')).toHaveValue('ready')
+  await expect(limit).toBeChecked()
+  await expect(input('Requests')).toHaveValue('20')
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toContainText('Hour')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 

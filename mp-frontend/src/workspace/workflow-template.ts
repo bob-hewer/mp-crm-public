@@ -26,7 +26,7 @@ export function draftFromTemplate(source: Definition, label: string): Draft {
     if (!http) continue
     // Copy request structure explicitly. Addresses and raw text stay with the source.
     step.http = {
-      method: http.method, timeoutSeconds: http.timeoutSeconds,
+      method: http.method, timeoutSeconds: http.timeoutSeconds, rateLimit: http.rateLimit,
       bodyMode: http.bodyMode, bodyFields: http.bodyFields,
       body: http.body && clean(http.body), headers: http.headers && cleanMap(http.headers),
       bodyEntries: http.bodyEntries?.map(cleanEntry), headerEntries: http.headerEntries?.map(cleanEntry),
