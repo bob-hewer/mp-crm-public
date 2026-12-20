@@ -99,8 +99,8 @@ func TestWorkflowInboxPaginatesParallelAssignmentsAcrossRestartAndAnswer(t *test
 	}
 	pending := first.Items[0]
 	cursor := monitor("", pending.ID)
-	if cursor == "" {
-		t.Fatal("missing monitoring continuation")
+	if cursor == "" || cursor != first.NextCursor {
+		t.Fatal("inbox and monitor must continue after the same assignment", cursor, first.NextCursor)
 	}
 	values := map[string]any{"message": "Details"}
 	if pending.Approval {

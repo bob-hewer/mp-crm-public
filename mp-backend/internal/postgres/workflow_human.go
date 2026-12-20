@@ -308,6 +308,10 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 	return page.Items, err
 }
 
+func assignmentCursor(at time.Time, id string) string {
+	return at.UTC().Format(time.RFC3339Nano) + "," + id
+}
+
 // The two projections share ordering and record visibility. Only a human
 // administrator may omit the assignee predicate, even with delegated graph access.
 func (t *recordTx) assignmentRows(q workflows.InboxQuery, monitor bool, projection string) (pgx.Rows, error) {
@@ -374,7 +378,7 @@ func (r *RecordRepository) WorkflowMonitor(ctx context.Context, p access.Princip
 		var ids []string
 		_, err = pgx.ForEachRow(rows, []any{&at, &item.ID, &item.Process, &item.Version, &item.Node, &item.ProcessLabel, &item.NodeLabel, &item.NodeKind}, func() error {
 			if len(ids) == limit {
-				page.NextCursor = last.UTC().Format(time.RFC3339Nano) + "," + ids[limit-1]
+				page.NextCursor = assignmentCursor(last, ids[limit-1])
 				return nil
 			}
 			page.Items = append(page.Items, item)
@@ -429,7 +433,7 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 		}
 		if len(out) > q.Limit {
 			out = out[:q.Limit]
-			page.NextCursor = created[q.Limit-1].UTC().Format(time.RFC3339Nano) + "," + out[q.Limit-1].ID
+			page.NextCursor = assignmentCursor(created[q.Limit-1], out[q.Limit-1].ID)
 		}
 		// Static tasks use only the narrow query. Resolve dynamic captions
 		// after the page and its current record permissions have been applied.
