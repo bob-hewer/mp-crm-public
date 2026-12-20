@@ -11,6 +11,7 @@ import { cardEntry, recordOpening } from './card-navigation'
 import { DraftFields, useRecordEditor } from '../ui/field-edit'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useDraftGuard } from '../unsaved'
+import type { RecordInputProps } from './RecordInput'
 import { fieldVisible, relationCreationAllowed, type catalog, type Schema } from './schema'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 
@@ -59,6 +60,7 @@ export function detachedMembers(schema: Schema, draft: z.infer<typeof recordDraf
 
 type Props = Screen & {
   row: RecordProjection
+  onOpen?: RecordInputProps['onOpen']
   member?: { owner: RecordProjection }
   revision?: number
   relatedDrafts?: readonly RecordProjection[]
@@ -187,7 +189,7 @@ export function useMemberCreation(props: Props) {
       <MemberCard key={child.id} schema={target} modal={draft.modal} dark={dark} csrfToken={csrfToken} title={title}
         submitLabel={existing ? t('apply') : title} initialName={draft.initialName} child={child}
         owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={schema.fields[draft.field]?.inverseField}
-        inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues}
+        inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues} onOpen={props.onOpen}
         stale={stale} disabled={disabled || save.isPending} error={save.error}
         close={() => { if (!save.isPending) setDraft(undefined) }} submit={save.mutate} />
     </DraftFields>
