@@ -30,6 +30,14 @@ The avatar menu and the settings sidebar open the same [profile page](../../mp-f
 
 Sign-out sends the session CSRF token to `POST /api/web/iam/logout`. After a 204 the client clears the current session state and reads the entry state again. A 401 or 403 also triggers a session check, with no automatic resubmission. Other failures leave an explicit retry available.
 
+#### Leaving autosaved settings
+
+The [entry point](../../mp-frontend/src/main.tsx) creates a React Router data router. Each authenticated workspace mounts one [AutosaveNavigation](../../mp-frontend/src/workspace/AutosaveNavigation.tsx) with a single `useBlocker` for links, programmatic navigation including global search, and Back or Forward. A session change unmounts the blocker and drops its pending destination. Session checks and access revocation remain independent of saving.
+
+The active editor reports unconfirmed input, queued requests and errors with `usePageAutosave`. The blocker also checks the account theme queue, which can receive edits outside settings. Keep the current page mounted until both queues finish. The router preserves the requested history operation and location state. For actions that bypass the router, such as sign-out or entering the independently saved permissions panel, use `useAfterAutosave`. Switching between tabs that share the same object draft keeps the editor mounted.
+
+An automatic merge of independent edits continues the wait. Invalid input, a failed [object publication](GO_METADATA.md#object-autosave) or [preference write](PREFERENCES.md#preference-autosave), and a conflict requiring review cancel the destination. The user can correct, retry or discard the input on the source page. A later successful retry leaves that page open until the user chooses a destination again. A confirmed object discard applies only to that editor. The [browser guard](../../mp-frontend/src/unsaved.ts) requests a native warning during reload or tab closure while input is pending. The browser decides whether to display it and cannot guarantee completion of a request on unload.
+
 #### Application updates
 
 The [Vite plugin](../../mp-frontend/vite.config.ts) writes the same build identifier to the `mp-crm-revision` meta tag and the static `/client-revision.json` resource, which also reports the frontend package version. Publish both with the assets from one build. The identifier changes independently of the package version. In development the identifier belongs to one Vite process and Vite handles hot updates within it.
