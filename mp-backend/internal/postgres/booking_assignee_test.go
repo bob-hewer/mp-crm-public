@@ -15,6 +15,105 @@ import (
 	"mpcrm/internal/core/tasks"
 )
 
+func TestTaskListRebooking(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			ctx := t.Context()
+			r, _, admin := aclRecordFixture(t, nil)
+			type values = map[string]any
+			create := func(object string, data values) records.Row {
+				t.Helper()
+				return fCreate(t, r, admin, object, data)
+			}
+			worker := discussionMember(t, r, admin, "worker@example.com")
+			members := []any{values{"id": worker.SubjectID}}
+			create("Group", values{"name": "Readers", "roles": []any{values{"id": metadata.GeneralRoleID}}, "users": members})
+			list := create("TaskList", values{"name": "Sessions", "private": true, "members": members})
+			person := func(name, id string) records.Row {
+				return create("PlanningResource", values{"name": name, "kind": "person", "contactId": id, "capacity": 1, "timeZone": "UTC"})
+			}
+			from, to := person("Engineer", worker.SubjectID), person("Producer", admin.SubjectID)
+			board := create("TaskBoard", values{"name": "Studio", "listId": list.ID, "resources": []any{values{"id": from.ID}, values{"id": to.ID}}})
+			bookings := map[string]records.Row{}
+			for i := range count {
+				task := create("Task", values{"name": fmt.Sprintf("Visit %d", i), "listId": list.ID, "boardId": board.ID})
+				cmd := reservationFixture(from)
+				cmd.TaskID, cmd.TaskVersion, cmd.PerformerID = task.ID, task.Version, from.ID
+				cmd.Start, cmd.End = cmd.Start.Add(time.Duration(i)*time.Hour), cmd.End.Add(time.Duration(i)*time.Hour)
+				booking, err := r.Reserve(ctx, admin, cmd)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bookings[task.ID] = booking
+			}
+			check := func(changed bool) {
+				t.Helper()
+				who, performer := worker.SubjectID, from.ID
+				if changed {
+					who, performer = admin.SubjectID, to.ID
+				}
+				for id, original := range bookings {
+					task, err := r.Get(ctx, admin, "Task", id)
+					if err != nil || task.Values["assigneeId"] != who {
+						t.Fatal("assignment", task, err)
+					}
+					booking, err := r.Get(ctx, admin, "Booking", original.ID)
+					if err != nil || booking.Values["performerId"] != performer {
+						t.Fatal("performer", booking, err)
+					}
+					if _, err := r.Get(ctx, worker, "Task", id); !changed && err != nil || changed && !errors.Is(err, records.ErrNotFound) {
+						t.Fatal("membership", changed, err)
+					}
+				}
+			}
+			h := replayHTTP{recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot}, admin}
+			payload := values{"version": list.Version, "values": values{"sharingEnabled": false}}
+			submit := func() error {
+				t.Helper()
+				body, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _, err = h.execute(t, "PATCH", "/records/TaskList/"+list.ID, string(body), records.NewID())
+				return err
+			}
+			issues := records.ValidationIssues(submit())
+			if len(issues) != 1 || issues[0].Code != "task_list_assignments" || issues[0].Params["count"] != count {
+				t.Fatal(issues)
+			}
+			resolution := values{"revision": issues[0].Params["revision"], "assigneeId": admin.SubjectID}
+			payload["assignmentResolution"] = resolution
+			choices := map[string]records.Rebooking{}
+			for range count {
+				err := submit()
+				issues = records.ValidationIssues(err)
+				if len(issues) != 1 || issues[0].Code != "task_rebook" {
+					t.Fatal("expected a role selection", issues, err)
+				}
+				id := issues[0].ID
+				booking, ok := bookings[id]
+				if !ok || issues[0].Params["bookingId"] != booking.ID || issues[0].Params["bookingVersion"] != booking.Version {
+					t.Fatal(issues)
+				}
+				check(false)
+				resolution["rebookings"] = choices
+				choice := records.Rebooking{Booking: records.VersionedID{ID: booking.ID, Version: booking.Version + 1}, Performer: records.VersionedID{ID: to.ID, Version: to.Version}}
+				choices[id] = choice
+				if err := submit(); !errors.Is(err, records.ErrVersionConflict) {
+					t.Fatal("stale booking", err)
+				}
+				check(false)
+				choice.Booking.Version--
+				choices[id] = choice
+			}
+			if err := submit(); err != nil {
+				t.Fatal("confirmed rebooking", err)
+			}
+			check(true)
+		})
+	}
+}
+
 func TestBookingAssigneeClearsOnlyThePerformer(t *testing.T) {
 	ctx := t.Context()
 	r, _, admin := recordFixture(t, nil)

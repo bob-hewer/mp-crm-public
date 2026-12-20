@@ -87,10 +87,29 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Ch
 		revision, _ := choice["revision"].(string)
 		target, explicit := choice["assigneeId"]
 		id, _ := target.(string)
-		if !ok || len(choice) != 2 || !assignmentRevision.MatchString(revision) || !explicit || target != nil && !records.ValidID(id) {
+		if !ok || !assignmentRevision.MatchString(revision) || !explicit || target != nil && !records.ValidID(id) {
 			return cmd, records.ErrInvalid
 		}
-		cmd.AssignmentResolution = &records.AssignmentResolution{Revision: revision, AssigneeID: id}
+		resolution := &records.AssignmentResolution{Revision: revision, AssigneeID: id}
+		if raw, present := choice["rebookings"]; present {
+			delete(choice, "rebookings")
+			items, _ := raw.(map[string]any)
+			if len(items) == 0 || id == "" {
+				return cmd, records.ErrInvalid
+			}
+			resolution.Rebookings = make(map[string]records.Rebooking, len(items))
+			for task, item := range items {
+				rebook, err := decodeRebooking(item)
+				if !records.ValidID(task) || err != nil {
+					return cmd, records.ErrInvalid
+				}
+				resolution.Rebookings[task] = *rebook
+			}
+		}
+		if len(choice) != 2 {
+			return cmd, records.ErrInvalid
+		}
+		cmd.AssignmentResolution = resolution
 	}
 	if id, exists := m["id"]; exists {
 		var ok bool

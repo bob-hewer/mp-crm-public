@@ -89,11 +89,23 @@ func (g *recordGraph) resolveListAssignments() error {
 	if err := t.authorizeBatch("Task", cmd); err != nil {
 		return err
 	}
+	// Keep each confirmation on its authorized task. The transaction's
+	// booking check verifies the current reservation and performer versions.
+	remaining := len(choice.Rebookings)
 	for page := range slices.Chunk(items, records.MaxRequestRecords) {
 		cmd.Items = page
 		if err := t.applyPage("Task", cmd, "", 0, int64(len(page))); err != nil {
 			return err
 		}
+		for _, task := range page {
+			if rebook, ok := choice.Rebookings[task.ID]; ok {
+				t.trackChange(records.Ref{Object: "Task", ID: task.ID}).rebook = &rebook
+				remaining--
+			}
+		}
+	}
+	if remaining != 0 {
+		return records.ErrVersionConflict
 	}
 	return nil
 }
