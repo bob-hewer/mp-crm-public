@@ -1,7 +1,7 @@
 package postgres
 
 import (
-	"maps"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -63,6 +63,10 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	if err != nil || done.Revision == f.base || !slices.Equal(done.Warnings, preview.Warnings) {
 		t.Fatal(err, done.Warnings)
 	}
+	beforeRestart, _ := f.catalog.Snapshot().RecordACL("TaskFolder", map[string]bool{metadata.GeneralRoleID: true})
+	if len(beforeRestart.Grants) != 9 {
+		t.Fatal("General must be applied during restore", beforeRestart)
+	}
 	f.launch(t)
 	cat := f.catalog.Snapshot()
 	for role, expected := range map[string]map[string]string{
@@ -82,10 +86,12 @@ func TestRestoreArchiveTaskFolderPermissions(t *testing.T) {
 	if !ok || !general.Admin["tasks"]["read"] || general.Admin["crm"]["read"] || !general.Admin["apiKeys"]["read"] {
 		t.Fatal(general.Admin)
 	}
-	// No other factory General privileges should survive a complete policy.
-	read, ok := cat.RecordACL("TaskFolder", map[string]bool{metadata.GeneralRoleID: true})
-	if !ok || len(read.Grants) != 1 || read.Grants[0].Action != "read" || read.Grants[0].Scope != "all" ||
-		!maps.Equal(read.Grants[0].FieldAccess, map[string]metadata.AccessLevel{"position": metadata.AccessNone}) {
+	// A field restriction in the archive must not override the release's
+	// General grants. The migrated object's ownership still applies.
+	generalRoles := map[string]bool{metadata.GeneralRoleID: true}
+	factory, _ := cat.RecordACL("User", generalRoles)
+	read, ok := cat.RecordACL("TaskFolder", generalRoles)
+	if !ok || read.OwnerField != "owner" || len(factory.Grants) != 9 || !reflect.DeepEqual(read.Grants, factory.Grants) {
 		t.Fatal(read)
 	}
 	write, ok := cat.RecordACL("TaskFolder", map[string]bool{editor: true})

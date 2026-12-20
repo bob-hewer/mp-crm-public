@@ -280,6 +280,9 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 		}
 		var base *metadata.RoleTemplate
 		if key == general {
+			// Object permissions always follow the release. Independent resource
+			// grants still use the previous recipe as their migration baseline.
+			current.Objects = recipe.Objects
 			base = recipe
 		}
 		output, err := roleDocument(current, base)

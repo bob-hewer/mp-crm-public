@@ -2,59 +2,52 @@ package metadata
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
+	"testing/fstest"
 
 	"mpcrm/resources"
 )
 
-func TestExplicitGeneralObjectDocumentDoesNotInheritSeedGrants(t *testing.T) {
+// P0: normalizing legacy files must grant exactly the current General actions,
+// even when the previous complete policy intentionally denied every action.
+func TestNormalizeGeneralObjectPoliciesFromFactory(t *testing.T) {
+	factory := resources.Factory()
 	for _, tc := range []struct {
 		name, policy string
-		read, create bool
 	}{
-		{"missing", "", true, true},
-		{"complete deny", `{"FormatVersion":2,"RevisionVersion":1,"general":{}}`, false, false},
-		{"complete read only", `{"FormatVersion":2,"RevisionVersion":1,"general":{"read":{"all":{}}}}`, true, false},
-		{"legacy sparse deny", `{"FormatVersion":1,"RevisionVersion":1,"general":{"create":{"all":null}}}`, true, false},
+		{"missing", ""},
+		{"complete deny", `{"FormatVersion":2,"RevisionVersion":1,"general":{}}`},
+		{"complete read only", `{"FormatVersion":2,"RevisionVersion":1,"general":{"read":{"all":{"fields":["name"]}}}}`},
+		{"legacy sparse deny", `{"FormatVersion":1,"RevisionVersion":1,"general":{"create":{"all":null}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := sourceFiles(map[string]string{"definition/objects/Proposal.json": `{}`})
+			path := ObjectACLPath("Proposal")
 			if tc.policy != "" {
-				files[ObjectACLPath("Proposal")] = sourceFiles(map[string]string{"acl": tc.policy})["acl"]
+				files[path] = &fstest.MapFile{Data: []byte(tc.policy)}
 			}
-			c, err := Load(resources.Factory(), files)
+			_, changes, err := NormalizeOverrides(factory, files)
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, _ := c.ObjectACL("Proposal")
-			has := func(action string) bool {
-				return slices.ContainsFunc(p.Grants, func(g RoleGrant) bool { return g.RoleID == GeneralRoleID && g.Action == action })
+			raw := changes["Proposal"]
+			if raw == nil {
+				t.Fatal("missing materialized policy")
 			}
-			if has("read") != tc.read || has("create") != tc.create {
-				t.Fatal(p.Grants)
-			}
-			_, changes, err := NormalizeOverrides(resources.Factory(), files)
+			files[path] = &fstest.MapFile{Data: raw}
+			c, err := Load(factory, files)
 			if err != nil {
 				t.Fatal(err)
 			}
-			pending, ok := changes["Proposal"]
-			if tc.name == "missing" || tc.name == "legacy sparse deny" {
-				if !ok {
-					t.Fatal("missing materialized policy")
-				}
-			} else if ok {
-				t.Fatal("rewrote already complete policy", string(pending))
+			got, _ := c.ObjectACL("Proposal")
+			want, _ := c.ObjectACL("User")
+			if !reflect.DeepEqual(got.Grants, want.Grants) {
+				t.Fatalf("General did not receive the factory grants: %+v", got.Grants)
 			}
-			if ok {
-				var d map[string]json.RawMessage
-				if err = json.Unmarshal(pending, &d); err != nil || d["general"] == nil || string(d["FormatVersion"]) != "2" {
-					t.Fatalf("invalid policy %s: %v", pending, err)
-				}
-				fresh, err := LoadChanges(resources.Factory(), files, nil, changes)
-				if err != nil || fresh.Digest() != c.Digest() {
-					t.Fatal("materialization changed effective grants", err)
-				}
+			if _, changes, err := NormalizeOverrides(factory, files); err != nil || len(changes) != 0 {
+				t.Fatalf("repeated upgrade: %v %v", changes, err)
 			}
 		})
 	}
@@ -104,11 +97,11 @@ func TestNewRoleSeedIsIndependentAndCannotRegrantRevokedAccess(t *testing.T) {
 	}
 	files[path].Data = seed
 	active := load()
-	p, _ := active.ObjectACL("Proposal")
-	if len(p.Grants) != 9 || slices.ContainsFunc(p.Grants, func(g RoleGrant) bool { return g.RoleID != id }) {
-		t.Fatalf("new role must inherit the original template; got %s", seed)
+	p, _ := active.RecordACL("Proposal", map[string]bool{GeneralRoleID: true})
+	sales, _ := active.RecordACL("Proposal", map[string]bool{id: true})
+	if len(p.Grants) != 9 || len(sales.Grants) != 9 {
+		t.Fatalf("expected both template entries, got %s", seed)
 	}
-	p.Grants = []RoleGrant{}
 	deny, err := active.ACLOverride("Proposal", p)
 	if err != nil {
 		t.Fatal(err)

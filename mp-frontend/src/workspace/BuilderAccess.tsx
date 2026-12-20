@@ -1,66 +1,100 @@
 import { IconSettings } from '@tabler/icons-react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { request } from '../records'
+import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
+import { AccessMatrix } from './AccessMatrix'
 import { useRoleOptions } from './builder-access'
-import { caption, roleScope, type Grant, type ObjectSummary, type Policy } from './builder-model'
-import { canAssign, effectiveScope, operation, roleActions, type GrantPolicy } from './access-levels'
-import { quiet } from './runtime'
+import { caption, policy, roleScope, type FieldSummary, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { canAssign, effectiveScope, operation, roleActions, type AccessDraft, type GrantPolicy } from './access-levels'
+import { quiet, useSubject } from './runtime'
 
-type Props = {
-  dark: boolean; csrfToken: string; item: ObjectSummary; base: Policy
-  reload: () => void; onPublished: (key: string) => void; onDirty?: (dirty: boolean) => void
-  onSaving?: (pending: boolean) => void
+export type AccessSource = {
+  item: ObjectSummary; revision: string; onPublished: (key: string) => void | Promise<void>
+}
+type Props = AccessSource & {
+  dark: boolean; csrfToken: string; field?: FieldSummary
+  onDirty: (dirty: boolean) => void; onSaving: (pending: boolean) => void
 }
 
-export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, onSaving }: Props) {
+export function Permissions({ dark, csrfToken, item, revision, field, onPublished, onDirty, onSaving }: Props) {
   const { t, b, primary, action, problem } = useBuilderLabels(dark)
+  const subject = useSubject()
+  const client = useQueryClient()
+  const path = 'admin/acl/' + item.key
+  const acl = useQuery({
+    ...quiet, staleTime: Infinity, queryKey: ['crm', 'builder', 'acl', subject, item.key, revision],
+    queryFn: async ({ signal }) => policy.parse(await request(path, { method: 'GET' }, signal)),
+  })
   const { roles, names } = useRoleOptions(csrfToken)
-  const [role, choose] = useState(base.defaultRoleId)
-  const [changes, setDraft] = useState<Policy>()
-  const draft = changes ?? base
-  const choices = new Set([base.defaultRoleId, ...Object.keys(names), ...base.grants.map(g => g.roleId)])
-  const dirty = JSON.stringify(draft) !== JSON.stringify(base)
-  function change(next: Policy) {
-    setDraft(next)
-    onDirty?.(JSON.stringify(next) !== JSON.stringify(base))
-  }
+  // Keep both the grants and their field metadata pinned to the original
+  // revision during a refresh. A full replacement cannot be rebased silently.
+  const [changes, setDraft] = useState<{ base: Policy; item: ObjectSummary; field?: FieldSummary; draft: AccessDraft }>()
+  const [discard, prompt] = useState(false)
+  const base = changes?.base ?? acl.data
+  const draft = changes ? { ...changes.base, grants: changes.draft.grants } : base
   const save = useMutation({
     ...quiet,
-    onMutate: () => onSaving?.(true),
-    mutationFn: () => request('admin/acl/' + item.key, { method: 'PUT', csrfToken, body: draft }),
+    onMutate: () => onSaving(true),
+    mutationFn: (body: Policy) => request(path, { method: 'PUT', csrfToken, body }),
     onSuccess: async () => {
       await onPublished(item.key)
       setDraft(undefined)
+      onDirty(false)
     },
-    onSettled: () => onSaving?.(false),
+    onSettled: () => onSaving(false),
   })
-  return <section className="grid gap-4">
+  const changed = base && (base.revision !== revision || acl.data && base.revision !== acl.data.revision)
+  const conflict = changed || save.error instanceof RecordRequestError && save.error.status === 409
+  function change(next: AccessDraft) {
+    if (!base || save.isPending) return
+    const dirty = JSON.stringify(next.grants) !== JSON.stringify(base.grants)
+    setDraft(dirty ? { base, item: changes?.item ?? item, field: changes?.field ?? field, draft: next } : undefined)
+    onDirty(dirty)
+  }
+  function reload() {
+    prompt(false)
+    setDraft(undefined)
+    onDirty(false)
+    save.reset()
+    void client.invalidateQueries({ queryKey: ['crm', 'builder'] })
+    void roles.refetch()
+  }
+  const error = !save.isPending && (conflict || save.isError || acl.isError) && <div className="grid gap-2">
+    <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(save.error ?? acl.error)} />
+    <div><ButtonControl appearance={action} label={t('reload')} onClick={() => changes ? prompt(true) : reload()} /></div>
+  </div>
+  if (!base || !draft || !changes && changed) return error || <ShellLoading>{t('loading')}</ShellLoading>
+  const choices = new Set([base.defaultRoleId, ...Object.keys(names)])
+  return <section className="grid min-w-0 gap-4">
     <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-48 flex-1"><Choice dark={dark} label={b('pickRole')} items={[...choices]} value={role}
-          display={id => names[id] ?? (id === base.defaultRoleId ? b('role') : id)} change={choose} /></div>
-        {roles.hasNextPage && <ButtonControl label={b('moreRoles')} appearance={action} disabled={roles.isFetching}
-          onClick={() => void roles.fetchNextPage()} />}
-      </div>
+      <AccessMatrix dark={dark} heading={b('pickRole')} emptyLabel={b('noRoles')} field={changes?.field ?? field} rows={[...choices].map(role => ({
+        key: role, role, object: item.key, item: changes?.item ?? item, policy: draft, baseline: changes?.draft.baseline ?? base.grants,
+        name: names[role] ?? b('role'), change: role === base.defaultRoleId ? undefined : change,
+      }))} />
+      {roles.hasNextPage && <div><ButtonControl label={b('moreRoles')} appearance={action} disabled={roles.isFetching}
+        onClick={() => void roles.fetchNextPage()} /></div>}
       {roles.isError && <div className="flex items-center gap-2">
         <Alert dark={dark} tone="warning" title={b('roleLoadFailed')} />
         <ButtonControl appearance={action} label={t('retry')} onClick={() => void roles.refetch()} />
       </div>}
-      <RoleGrantFields dark={dark} item={item} role={role} draft={draft} change={role === base.defaultRoleId ? undefined : grants => change({ ...draft, grants })} />
     </fieldset>
-    {save.isError && <div className="grid gap-2">
-      <Alert dark={dark} tone="error" title={problem(save.error)} />
-      <div><ButtonControl appearance={action} label={t('reload')} onClick={reload} /></div>
-    </div>}
+    {error}
+    {discard && <MessageDialog open dark={dark} tone="warning" title={b('discardTitle')}
+      cancelLabel={t('cancel')} onClose={() => prompt(false)}
+      confirm={{ label: b('discard'), onClick: reload }} />}
     <SettingsDialogActions>
-      <ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
-        disabled={!dirty || save.isPending} />
+      <div className="flex flex-wrap justify-end gap-2">
+        {!field && <ButtonControl appearance={action} label={t('cancel')} onClick={() => prompt(true)}
+          disabled={!changes || save.isPending} />}
+        <ButtonControl appearance={primary} label={b('save')} onClick={() => save.mutate(draft)}
+          disabled={!changes || save.isPending || !!conflict} />
+      </div>
     </SettingsDialogActions>
   </section>
 }

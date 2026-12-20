@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -661,6 +662,95 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				check(card)
 			}
 		}
+		t.Run("object and field access share the role publication", func(t *testing.T) {
+			// Two administrators use distinct browser sessions on the same
+			// disposable server. All assertions go through the HTTP contracts.
+			const login = "invoice.admin"
+			password := rand.Text()
+			verifier, err := iam.HashPassword(ctx, password)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := accounts.WithRegistrationLock(ctx, func(tx iam.RegistrationTx) error {
+				return tx.CreateAdministrator(ctx, iam.RegistrationIdentity{Login: login, Name: "Invoice admin"}, verifier)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			otherJar, err := cookiejar.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := admin
+			second.t, second.client = t, &http.Client{Jar: otherJar, Timeout: client.Timeout}
+			var challenge, editor struct{ CSRFToken string }
+			second.call("POST", auth+"login/challenge", "", nil, 200, &challenge)
+			second.call("POST", auth+"login", challenge.CSRFToken, marshal(body{"login": login, "password": password}), 200, &editor)
+			var extra records.Row
+			admin.call("POST", "/api/web/records/Role", operator.CSRFToken, marshal(body{"values": body{
+				"key": "invoiceReaders", "name": "Invoice readers", "users": []body{{"id": who.SubjectID}, {"id": key.UserID}},
+			}}), 201, &extra)
+
+			const path = "/api/web/admin/acl/FieldInvoice"
+			edit := func() metadata.ACLView {
+				t.Helper()
+				var view metadata.ACLView
+				second.call("GET", path, "", nil, 200, &view)
+				if view.DefaultRoleID != metadata.GeneralRoleID || len(grantsForRole(view.ObjectACL, metadata.GeneralRoleID)) == 0 {
+					t.Fatal("object editor lost General")
+				}
+				if !reflect.DeepEqual(grantsForRole(view.ObjectACL, role.ID), read().Policies["FieldInvoice"].Grants) {
+					t.Fatal("role and object projections differ")
+				}
+				return view
+			}
+			checkAmount := func(visible bool) {
+				t.Helper()
+				for api := range invoices {
+					var row records.Row
+					callInvoice(api, "GET", "/"+invoices[!api].ID, nil, 200, &row)
+					_, present := row.Values["amountValue"]
+					if present != visible || row.Values["name"] != "Invoice" {
+						t.Fatalf("wrong field access for API=%t: %v", api, row.Values)
+					}
+				}
+			}
+			before := edit()
+			// Save two roles in a single object replacement. Only the second
+			// role now allows the amount on another user's invoice.
+			general := grantsForRole(before.ObjectACL, metadata.GeneralRoleID)
+			batch := before
+			batch.Grants = append(general,
+				metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"amount": metadata.AccessNone}},
+				metadata.RoleGrant{RoleID: extra.ID, Action: "read", Scope: "all", Fields: []string{"amount"}})
+			admin.call("PUT", path, operator.CSRFToken, marshal(batch), 204, nil)
+			updated := edit()
+			if !reflect.DeepEqual(metadata.CanonicalACL(updated.ObjectACL), metadata.CanonicalACL(batch.ObjectACL)) {
+				t.Fatal("object replacement changed an untouched grant")
+			}
+			second.call("PUT", path, editor.CSRFToken, marshal(before), 409, nil)
+			invalid := updated
+			invalid.Grants = append(general, metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: "own"},
+				metadata.RoleGrant{RoleID: extra.ID, Action: "read", Scope: "all", Fields: []string{"unknown"}})
+			second.call("PUT", path, editor.CSRFToken, marshal(invalid), 400, nil)
+			invalid.Grants = grantsForRole(updated.ObjectACL, role.ID)
+			second.call("PUT", path, editor.CSRFToken, marshal(invalid), 403, nil)
+			if !reflect.DeepEqual(edit(), updated) {
+				t.Fatal("rejected change published part of the draft")
+			}
+			checkAmount(true)
+			for i, grant := range updated.Grants {
+				if grant.RoleID == extra.ID {
+					updated.Grants[i].FieldAccess = map[string]metadata.AccessLevel{"amount": metadata.AccessNone}
+				}
+			}
+			second.call("PUT", path, editor.CSRFToken, marshal(updated), 204, nil)
+			checkAmount(false)
+			publishRows("FieldInvoice", []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}})
+			edit()
+			checkAmount(true)
+			admin.call("PATCH", "/api/web/records/Role/"+extra.ID, operator.CSRFToken,
+				marshal(body{"version": extra.Version, "values": body{"users": []body{}}}), 200, nil)
+		})
 		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
 		var site records.Row
 		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
