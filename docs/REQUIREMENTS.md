@@ -216,6 +216,8 @@ Resource configuration and booking must be independent role permissions. A resou
 
 Each board determines which resources a task can book. Without a board or with an empty selection, a task has no resources tab and cannot be selected for a booking. An assignee or a linked record alone reserves no time. Manual bookings can use a subset of the allowed resources. Automatic bookings must include the full set for the entire interval. Upgrades preserve existing bookings and schedules. Board moves and changes to booking rules must reject incompatible bookings without releasing them.
 
+The [resource calendar backlog](architecture/GO_RESOURCES.md#browser-operations) must show eligible open and in-progress tasks without an active booking, even when they have a requested start and end. A requested interval occupies no capacity. Users can drag a task to a time slot or open it to choose resources and time. Confirmation reserves all selected resources together and removes the task from the backlog. Cancellation and conflicts preserve the original task dates and any existing booking.
+
 When a scheduled task repeats on a board with automatic booking, reserve the board’s resources for the next interval. If the required capacity is unavailable, create the occurrence in the planning backlog without an assigned interval.
 
 ### Background execution in the Go backend
