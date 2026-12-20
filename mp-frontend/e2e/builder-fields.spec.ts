@@ -21,12 +21,12 @@ test('a settings reader searches catalogs and translations independently without
   } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { metadata: ['read'] },
+    canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'], localization: ['read'] },
   } }))
   const deal = savedDealEntry({ settings: { label: 'Deal', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
   const other = { ...savedDealEntry({ settings: { label: 'Sale', translations: { ru: { label: 'Продажа' } } } }), key: 'Sale' }
   const archived = { ...savedDealEntry({ settings: { label: 'Contract', archived: true } }), key: 'Contract' }
-  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+  await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision, objects: [deal, other, archived], relationTargets: [], fieldTypes: [],
     optionCatalogs: { 'eeb11b42-42e5-4db4-b254-c9faf388e537': { key: 'customerLevel', name: 'Levels', options: ['standard'] } },
   } }))

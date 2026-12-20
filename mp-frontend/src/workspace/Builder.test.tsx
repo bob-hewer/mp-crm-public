@@ -2235,9 +2235,9 @@ it('keeps unsaved system tags after a version conflict and discards them only on
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
 })
 
-it('shows system tags read-only to a delegated metadata manager', async () => {
+it('shows system tags read-only to a delegated catalog manager', async () => {
   const tag = { key: 'a4d278e5', label: 'Priority', labels: { ru: 'Приоритет' }, active: true, color: '#64748b' }
-  const { calls } = mount(url => Response.json(url === path ? metadata : { version: 1, items: [tag] }),
+  const { calls } = mount(url => Response.json(url === path + '/catalogs' ? metadata : { version: 1, items: [tag] }),
     'catalogs', { admin: false, canManage: true })
   fireEvent.click(await screen.findByRole('row', { name: /Tags.*Priority/ }))
   expect(await screen.findByDisplayValue('Priority')).toHaveAttribute('readonly')
@@ -2245,7 +2245,7 @@ it('shows system tags read-only to a delegated metadata manager', async () => {
   expect(screen.queryByRole('textbox', { name: 'Option key' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save list' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add option' })).toBeNull()
-  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, tagsPath])
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path + '/catalogs', tagsPath])
 })
 
 it('opens a shared catalog by a visible field and preserves published identities when editing options', async () => {
@@ -2339,7 +2339,7 @@ it('creates an independent empty list and returns to the directory even with no 
   await click('Save list')
   await screen.findByRole('row', { name: /New list.*0 \/ 0/ })
   expect(screen.getByRole('row', { name: /Existing/ })).toBeVisible()
-  const put = calls.mock.calls.find(([url]) => url === path + '/catalogs')![1]
+  const put = calls.mock.calls.find(([url, init]) => url === path + '/catalogs' && init.method === 'PUT')![1]
   const body = JSON.parse(String(put.body))
   expect(body).toEqual({ revision, id: expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/), name: 'New list', key: 'orderStatus', options: [] })
   expect(body.id).not.toBe(first)
@@ -2738,7 +2738,23 @@ it('shows translations in the separate localization directory without administra
   fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
   expect(await screen.findByText('Заказ')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-  expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path + '/localization'])
+})
+it('edits translations without requesting source or submitting object definitions', async () => {
+  const item = { ...custom, properties: [...custom.properties,
+    { path: '/settings/translations', editable: true, value: { ru: { label: 'Заказ' } } },
+  ] }
+  const { calls, published } = mount((_, init) => Response.json(init.method === 'GET'
+    ? { ...metadata, objects: [item] } : { revision: candidate }), 'localization', { admin: false, canManage: true })
+  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
+  await input('Singular translation', 'Purchase')
+  await waitFor(() => expect(published).toHaveBeenCalled(), { timeout: 2500 })
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [path + '/localization', 'GET'], [path + '/localization', 'PUT'],
+  ])
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    revision, object: 'Order', translations: { ru: { label: 'Заказ' }, en: { label: 'Purchase' } },
+  })
 })
 it('opens a list read-only without any object definition or update grant', async () => {
   const optionCatalogs = { [first]: { name: 'Statuses', options: [{ key: 'todo', label: 'In progress', color: '#808080' }] } }
@@ -2791,6 +2807,19 @@ it.each([{ admin: false, canManage: true }, { admin: true, canManage: false }])(
     expect(screen.queryByLabelText('Configuration file')).toBeNull()
     expect(calls).not.toHaveBeenCalled()
   })
+
+it('creates a localized title as the base label when translation editing is closed', async () => {
+  const { calls, published } = mount((_, init) => init.method === 'GET'
+    ? Response.json(metadata) : Response.json({ revision: candidate }), 'new', { admin: false, canManage: true }, 'ru')
+  await input('Ключ объекта', 'Client')
+  await input('Название в единственном числе', 'Клиент')
+  await click('Сохранить')
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Client'))
+  const doc = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Client
+  expect(doc.settings.translations).toBeUndefined()
+  expect(doc.settings.titleField).toBe('name')
+  expect(doc.fields.name.settings.label).toBe('Название')
+})
 
 it('allows a delegated manager to save a new object without fetching an existing document', async () => {
   const { calls, published } = mount((url, init) => {

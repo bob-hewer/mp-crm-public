@@ -231,18 +231,11 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				raw, _ = json.Marshal(indexes)
 			}
 		}
-		if key == "translations" && raw != nil {
-			var messages map[string]Translation
-			if json.Unmarshal(raw, &messages) != nil || !c.ObjectSetting(object, "/settings/label").Visible || !c.ObjectSetting(object, "/settings/pluralLabel").Visible {
-				raw = nil
+		if key == "translations" && !c.visibleTranslations(object, raw) {
+			if c.ObjectSetting(object, "/settings/translations").Visible {
+				properties.add(ManagerProperty{Path: "/settings/translations", Kind: desc.Kind, Declaration: &desc})
 			}
-			for _, text := range messages {
-				for field := range text.Fields {
-					if !c.translatable(object, field) {
-						raw = nil
-					}
-				}
-			}
+			continue
 		}
 		if objectFieldSetting(key) && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its

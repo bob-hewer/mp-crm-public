@@ -50,7 +50,7 @@ import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
 import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { useAutosave } from './useAutosave'
-import { useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
+import { translationSource, useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
 
 type Props = {
   dark: boolean
@@ -58,6 +58,7 @@ type Props = {
   object?: string
   admin?: boolean
   canManage?: boolean
+  canLocalize?: boolean
   onSelect?: (key?: string) => void
   onPublished: (object: string) => void | Promise<void>
   onCreated?: (object: string) => void
@@ -135,6 +136,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   const leaveEditor = useAfterAutosave(permissionsSaving ? undefined : leave) ?? leave
   const reload = () => leave(() => reset(value => value + 1))
   const result = useBuilderCatalog({
+    section: !admin && (selected === 'catalogs' || selected === 'localization') ? selected : undefined,
     locale: i18n.locale, admin, canManage, generation, enabled: !dirty || !!selected && selected !== 'new',
   })
   const data = result.data
@@ -146,7 +148,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   const translations = selected === 'localization' && data?.objects.filter(item => {
     const property = setting(item, 'translations')
     return item.open && !setting(item, 'archived')?.value &&
-      (canTransfer ? item.instance && property?.editable : property?.value != null)
+      (canManage ? item.instance && property?.editable : property?.value != null)
   })
   const languageObject = translations && translations.some(item => item.key === translated) ? translated : undefined
   const existing = picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
@@ -274,8 +276,9 @@ function Existing(props: EditorProps & {
   const access = admin && !props.localization && selectedTab === 'permissions'
   // A factory definition is not exportable. Only its explicit overrides from
   // the authorized manager response can serve as a complete editing source.
-  const overrides = item.instance === false ? item.overrideSource : undefined
-  const authored = admin && canManage && item.open && (item.instance !== false || !!overrides)
+  const localized = useMemo(() => !admin && props.localization ? translationSource(item) : undefined, [item, admin, props.localization])
+  const overrides = item.instance === false ? item.overrideSource : localized
+  const authored = (admin || !!localized) && canManage && item.open && (item.instance !== false || !!overrides)
   const source = useObjectSource(item.key, data.revision, csrfToken, authored && !overrides)
   const definition = overrides ?? source.data
   const unavailable = !authored || source.error instanceof RecordRequestError && source.error.status === 403
@@ -338,7 +341,7 @@ function Existing(props: EditorProps & {
 }
 
 function Editor({ data: incoming, source: definition, item: current, paused, onReopen, onAutosaved, dark, csrfToken,
-  admin, canManage, onPublished, reload, onDirty, tab: existingTab, query = '', archived = false }: EditorProps & {
+  admin, canManage, canLocalize = admin, onPublished, reload, onDirty, tab: existingTab, query = '', archived = false }: EditorProps & {
   source: Definition; item?: ObjectSummary; tab?: string; query?: string; archived?: boolean
 }) {
   const { t, b, action, primary, problem, i18n: { locale } } = useBuilderLabels(dark)
@@ -450,13 +453,14 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     accept(attempted.current)
     return saved(object)
   })
+  const translationsOnly = tab === 'translations' && !admin
   const publish = usePublication(key, csrfToken, (object, nextRevision) => {
     revision.current = nextRevision
     remember(lastWrite.current)
     if (placements.size && isCurrent()) return tablesPublication.mutate(nextRevision)
     accept(attempted.current)
     if (isCurrent()) return saved(object)
-  })
+  }, translationsOnly)
   const submitted = publish.variables
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
@@ -638,9 +642,10 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const background = item && definitionDirty && !peerDirty && !placements.size && !Object.keys(changes).length &&
     !problems.some(Boolean) && preparationAvailable(source, definitionWithPipeline())
   function publication(): Publication {
+    if (translationsOnly) return { revision: revision.current, objects: { [key]: draft } }
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
-    if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title)
+    if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title, canLocalize)
     normalizeViewBindings(doc)
     if (item && (name === caption(item) || captionTarget(item, locale, 'label') === 'translation')) {
       if (settings.label === undefined) delete doc.settings.label
@@ -675,7 +680,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function compare() {
     const local = publication()
-    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
+    return <BuilderConflict translationsOnly={translationsOnly} dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
       auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
         attempted.current = snapshot
         lastWrite.current = { draft: local, body, snapshot }

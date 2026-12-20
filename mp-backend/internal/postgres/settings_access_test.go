@@ -57,7 +57,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		for _, key := range []string{"general", "settings_manager"} {
 			files[metadata.RoleDefinitionPath(key)] = &fstest.MapFile{Data: starter}
 		}
-		for k, actions := range map[string][]string{"storage": {"read"}, "metadata": {"update"}, "apiKeys": {"create", "update"}} {
+		for k, actions := range map[string][]string{"storage": {"read"}, "metadata": {"read", "update"}, "apiKeys": {"read", "create", "update"}} {
 			if k == "storage" && grantUpdate {
 				actions = append(actions, "update")
 			}
@@ -73,7 +73,7 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 		if object != "" {
 			files["definition/objects/Shared.json"] = &fstest.MapFile{Data: []byte(object)}
 			// A definition save includes the same explicit per-role policy the web publisher authors.
-			policy, err := json.Marshal(map[string]any{"FormatVersion": 2, "RevisionVersion": 1, "$ownerField": "createdBy", "general": testmeta.InitialGeneralGrants(), "settings_manager": testmeta.InitialGeneralGrants()})
+			policy, err := json.Marshal(map[string]any{"FormatVersion": 2, "RevisionVersion": 1, "$ownerField": "createdBy", "general": testmeta.InitialGeneralGrants(), "settings_manager": map[string]any{}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,8 +136,8 @@ func TestDelegatedSettingsMutationsPinPriorGrantsUntilCommit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.ListRecordKeys(ctx, human, "", 10, 0); !errors.Is(err, iam.ErrKeyForbidden) {
-		t.Fatal("management without list permission", err)
+	if _, err := accounts.ListRecordKeys(ctx, human, "", 10, 0); err != nil {
+		t.Fatal("editor could not list keys", err)
 	}
 	key, err := accounts.IssueRecordKey(ctx, human, "Managed key", []string{iam.RecordReadScope})
 	if err != nil {

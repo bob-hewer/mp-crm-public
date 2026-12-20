@@ -36,13 +36,13 @@ export const workspaceSnapshot = z.object({
   adminActions: z.object({
     jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
     audit: actions, automations: actions, triggers: actions, webhooks: actions,
-    users: actions, roles: actions, sharedFilters: actions,
+    users: actions, groups: actions, roles: actions, sharedFilters: actions, outgoing: actions, catalogs: actions, localization: actions,
   }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 
-export function canEditMetadata(snapshot?: WorkspaceSnapshot) {
-  const permissions = snapshot?.adminActions?.metadata
+export function canEditMetadata(snapshot?: WorkspaceSnapshot, section: 'metadata' | 'catalogs' = 'metadata') {
+  const permissions = snapshot?.adminActions?.[section]
   return snapshot?.canManage === true || !!permissions?.includes('read') && permissions.includes('update')
 }
 

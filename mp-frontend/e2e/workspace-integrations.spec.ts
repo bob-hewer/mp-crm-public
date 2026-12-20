@@ -8,7 +8,7 @@ const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', userId: '09d8cc4f-db6
 const subscription = { id: '4c05a852-167c-4dba-ad46-009222fbdf15', keyId: item.id,
   object: 'Order', actions: ['create'], origin: 'https://receiver.example.org' }
 
-function delegate(page: Page, adminActions: { apiKeys: string[]; webhooks?: string[] }) {
+function delegate(page: Page, adminActions: { apiKeys?: string[]; webhooks?: string[]; outgoing?: string[] }) {
   return page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions,
@@ -63,7 +63,8 @@ test('an administrator issues an integration and can return to it without redisp
 
 test('opening a protected dialog cancels Back while a menu resize is still saving', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await delegate(page, { apiKeys: ['create'] })
+  await delegate(page, { apiKeys: ['read', 'create', 'update'] })
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
   let release!: () => void
   const hold = new Promise<void>(resolve => { release = resolve })
   await page.route('**/api/web/theme/preferences', async route => {
@@ -92,7 +93,8 @@ test('opening a protected dialog cancels Back while a menu resize is still savin
 
 test('browser history cannot dismiss integration input, an in-flight request or its one-time result', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await delegate(page, { apiKeys: ['create'] })
+  await delegate(page, { apiKeys: ['read', 'create', 'update'] })
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
   let finish!: () => void
   const issued = new Promise<void>(resolve => { finish = resolve })
   await page.route('**/api/web/admin/api-keys', async route => {
@@ -123,14 +125,15 @@ test('browser history cannot dismiss integration input, an in-flight request or 
   await expect(page).toHaveURL('/crm/profile')
 })
 
-test('a delegated API key creator can reopen Integrations without access to other administration screens', async ({ page, iam }) => {
+test('a delegated API editor can reopen Integrations without access to other administration screens', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await delegate(page, { apiKeys: ['create'] })
+  await delegate(page, { apiKeys: ['read', 'create', 'update'] })
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
   await page.goto('/crm/integrations')
   const administration = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
   await expect(administration.getByRole('button')).toHaveText(['Integrations'])
   await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['API'])
-  await expect(page.getByTestId('work-area').getByRole('button', { name: 'Search', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('work-area').getByRole('button', { name: 'Search', exact: true })).toBeVisible()
   const create = page.getByRole('button', { name: 'New integration' })
   await expect(create).toBeVisible()
   await page.route('**/api/web/admin/api-keys', route => {
@@ -174,7 +177,7 @@ test('workflow trigger permissions leave outgoing subscriptions closed for a key
 
 test('a key manager opens outgoing subscriptions from Integrations and returns to API with browser history', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await delegate(page, { apiKeys: ['read', 'update'] })
+  await delegate(page, { apiKeys: ['read', 'create', 'update'], outgoing: ['read', 'update'] })
   await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [item], more: false } }))
   await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route => route.fulfill({ json: { items: [subscription] } }))
   await page.goto('/crm/integrations')
@@ -183,7 +186,7 @@ test('a key manager opens outgoing subscriptions from Integrations and returns t
   const tabs = page.getByRole('tablist', { name: 'Integrations' })
   await expect(tabs.getByRole('tab')).toHaveText(['API', 'Outgoing webhooks'])
   await expect(page.getByRole('button', { name: 'Rotate key' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Roles and groups|New integration/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Roles and groups/ })).toHaveCount(0)
   await tabs.getByRole('tab', { name: 'Outgoing webhooks' }).click()
   await expect(page).toHaveURL('/crm/webhooks')
   await expect(menu.getByRole('button')).toHaveAttribute('aria-current', 'page')
@@ -286,9 +289,9 @@ test('integration tabs search all pages by name and retain independent queries',
   await expect(area.getByRole('article')).toHaveCount(1)
 })
 
-test('an update-only delegate can manage a known key’s subscriptions without opening the key directory', async ({ page, iam }) => {
+test('a webhook editor can manage a known key’s subscriptions without opening the key directory', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await delegate(page, { apiKeys: ['update'] })
+  await delegate(page, { outgoing: ['read', 'update'] })
   let removed = false
   await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route =>
     route.fulfill({ json: { items: removed ? [] : [subscription] } }))

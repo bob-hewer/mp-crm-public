@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 6,
+  "RevisionVersion": 7,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -66,6 +66,21 @@
       "update": false
     },
     "storage": {
+      "read": false,
+      "update": false
+    },
+    "groups": {
+      "read": false
+    },
+    "outgoing": {
+      "read": false,
+      "update": false
+    },
+    "catalogs": {
+      "read": false,
+      "update": false
+    },
+    "localization": {
       "read": false,
       "update": false
     }

@@ -65,7 +65,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
   const source = useQuery({
     ...quiet, enabled: !!id, staleTime: Infinity, queryKey: ['crm', 'builder', 'column-colors', subject, revision],
     queryFn: async ({ signal }) => {
-      const data = manager.parse(await request('admin/metadata', { method: 'GET' }, signal))
+      const data = manager.parse(await request('admin/metadata/catalogs', { method: 'GET' }, signal))
       if (data.revision !== revision) throw new RecordRequestError(409)
       return data.optionCatalogs
     },

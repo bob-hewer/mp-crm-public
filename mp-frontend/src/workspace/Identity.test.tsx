@@ -16,13 +16,18 @@ const definition = {
     create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
     read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
   } },
+  settings: {
+    schema: { read: true, update: false }, automation: { read: true, update: false },
+    integrations: { read: true, update: false, denyRead: ['outgoing'] },
+    access: { read: true, update: false, denyRead: ['users'] }, system: { read: false, update: false },
+  },
   admin: {
     users: { read: false }, roles: { read: true }, sharedFilters: { update: false },
     audit: { read: false }, automations: { read: true, create: false, update: false },
     webhooks: { update: false }, triggers: { update: false }, jobs: { create: false, update: false },
     metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true },
     actions: { read: true, create: false, update: false }, apiKeys: { read: true, create: false, update: false },
-  }, files: { logs: { read: false, delete: false } },
+  }, files: { logs: { read: false, create: false, delete: false }, backups: { read: false, create: true, delete: false } },
 }
 const catalog = { revision, items: ['Role', 'User', 'Group'].map(object => ({
   object, navigation: false, actions: ['read', 'update'],
@@ -62,11 +67,37 @@ it('holds settings and both module switches until one revision-bound save', asyn
   await click('Role permissions')
   expect((await screen.findAllByRole('tab')).map(tab => tab.getAttribute('aria-label'))).toEqual(['Settings', 'CRM', 'Tasks'])
   expect(screen.queryByRole('switch')).toBeNull()
-  for (const name of ['Create · API keys', 'Edit · Workflow actions', 'Read · Audit log', 'Create · Automations',
-    'Edit · Automation triggers', 'Edit · Incoming webhooks', 'Create · Background jobs',
-    'Create queues and configure job groups and schedules', 'Read · User directory', 'Read · Roles and groups', 'Edit · Shared filters']) {
-    await userEvent.click(screen.getByRole('checkbox', { name }))
+  const settings = screen.getByRole('table', { name: 'Settings' })
+  expect(within(settings).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Section', 'View', 'Edit'])
+  expect(screen.queryByRole('checkbox')).toBeNull()
+  expect(screen.queryByText('Backups')).toBeNull()
+  const choose = async (name: string, value: string) => {
+    await userEvent.click(screen.getByRole('combobox', { name }))
+    await userEvent.click(await screen.findByRole('option', { name: value }))
   }
+  const transfers = screen.getByRole('table', { name: 'File transfers via API' })
+  expect(within(transfers).getByRole('combobox', { name: 'Upload · Backup files' })).toHaveTextContent('Yes')
+  await choose('Upload · Backup files', 'No')
+  expect(within(transfers).getByRole('combobox', { name: 'Download · Backup files' })).toHaveTextContent('No')
+  await click('Integrations')
+  expect(screen.getByRole('combobox', { name: 'View · API' })).toHaveTextContent('Same as section')
+  expect(screen.queryByRole('combobox', { name: 'Edit · API' })).toBeNull()
+  await choose('Edit · Integrations', 'Yes')
+  await choose('Edit · API', 'No')
+  await choose('View · Integrations', 'No')
+  expect(screen.queryByRole('combobox', { name: 'Edit · Integrations' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'View · API' })).toBeNull()
+  await choose('View · Integrations', 'Yes')
+  await choose('Edit · Integrations', 'Yes')
+  expect(screen.getByRole('combobox', { name: 'Edit · API' })).toHaveTextContent('No')
+  expect(screen.getByRole('combobox', { name: 'View · Outgoing webhooks' })).toHaveTextContent('No')
+  expect(screen.queryByRole('combobox', { name: 'Edit · Outgoing webhooks' })).toBeNull()
+  await choose('View · Outgoing webhooks', 'Same as section')
+  await click('Users and access')
+  expect(screen.queryByRole('combobox', { name: /^Edit · (Users|Groups|Roles)/ })).toBeNull()
+  await choose('View · Users', 'Same as section')
+  await choose('View · Roles', 'No')
+  await choose('Edit · Shared filters', 'Yes')
   for (const tab of ['CRM', 'Tasks']) {
     await userEvent.click(screen.getByRole('tab', { name: tab }))
     const toggle = await screen.findByRole('switch', { name: tab === 'CRM' ? 'CRM access' : 'Task workspace access' })
@@ -83,10 +114,10 @@ it('holds settings and both module switches until one revision-bound save', asyn
   const [url, init] = writes[0]
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...definition,
-    admin: { ...definition.admin, crm: { read: false }, tasks: { read: false }, audit: { read: true },
-      users: { read: true }, roles: { read: false }, sharedFilters: { update: true },
-      automations: { ...definition.admin.automations, create: true }, triggers: { update: true }, webhooks: { update: true }, jobs: { create: true, update: true },
-      apiKeys: { ...definition.admin.apiKeys, create: true }, actions: { ...definition.admin.actions, update: true } } } })
+    files: { ...definition.files, backups: { read: false, create: false, delete: false } },
+    admin: { ...definition.admin, crm: { read: false }, tasks: { read: false }, sharedFilters: { update: true } },
+    settings: { ...definition.settings, access: { read: true, update: false, denyRead: ['roles'] },
+      integrations: { read: true, update: true, denyUpdate: ['apiKeys'] } } } })
 })
 
 it('refreshes a clean role and keeps an edited version separate after another publication', async () => {
@@ -109,6 +140,21 @@ it('refreshes a clean role and keeps an edited version separate after another pu
 
 const reader = { admin: false, canReadRoles: true }
 
+it('pairs directory visibility with record reading and leaves account changes to administrators', async () => {
+  mount('Role', url => url.endsWith('/metadata') ? Response.json({
+    revision, relationTargets: [], fieldTypes: [], objects: [],
+  }) : Response.json({ revision, definition, roleId: id, policies: {
+    User: { availableScopes: ['all', 'own'], grants: [{ roleId: id, action: 'read', scope: 'all' }] },
+    Group: { availableScopes: ['all', 'own'], grants: [] },
+  } }))
+  await click('Role permissions')
+  await click('Users and access')
+  expect(screen.getByText(/To open a directory/)).toBeVisible()
+  const table = await screen.findByRole('table', { name: 'Role permissions' })
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Object', 'Read', 'Private fields'])
+  expect(within(table).getAllByRole('combobox', { name: /^Read · / })).toHaveLength(2)
+})
+
 it('reads the selected role only without requesting the metadata manager or editable object policies', async () => {
   const calls = mount('Role', () => Response.json({
     revision, definition, roleId: id, policies: {
@@ -122,10 +168,10 @@ it('reads the selected role only without requesting the metadata manager or edit
   }), userId, reader)
   expect(screen.queryByRole('button', { name: 'Copy role' })).toBeNull()
   await click('Role permissions')
-  const checkbox = await screen.findByRole('checkbox', { name: 'Read · Roles and groups' })
-  expect(checkbox).toBeChecked()
-  await userEvent.click(checkbox)
-  expect(checkbox).toBeChecked()
+  await click('Users and access')
+  expect(screen.getByRole('row', { name: /^Roles/ })).toHaveTextContent('Yes')
+  expect(screen.getByRole('row', { name: /^Users No/ })).toHaveTextContent('No')
+  expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
   expect(screen.getByRole('switch')).toBeChecked()
@@ -149,7 +195,7 @@ it('copies General without submitting its members and opens the new editable per
   await userEvent.type(screen.getByRole('textbox', { name: 'Role key' }), 'reviewers')
   await click('Create copy')
   expect(await screen.findByRole('dialog', { name: 'Role permissions · Reviewers' })).toBeVisible()
-  expect(await screen.findByRole('checkbox', { name: 'Read · Logs' })).toBeEnabled()
+  expect(await screen.findByRole('combobox', { name: 'Download · Logs' })).toBeEnabled()
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
     ['/api/web/admin/acl/roles/general/copy', 'POST'], ['/api/web/admin/acl/roles/reviewers', 'GET'],
   ])
@@ -167,7 +213,8 @@ it('keeps General read-only for administrators in the role editor', async () => 
     Invoice: { availableScopes: ['all', 'own'], grants: [{ roleId: id, action: 'read', scope: 'all' }] },
   } }), 'admin', { admin: true, canReadRoles: true }, general)
   await click('Role permissions')
-  expect(await screen.findByRole('checkbox', { name: 'Read · Logs' })).toBeDisabled()
+  expect(await screen.findByRole('row', { name: /^Logs/ })).toHaveTextContent('No')
+  expect(screen.queryByRole('combobox')).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
   expect(await screen.findByRole('row', { name: /Sales invoice/ })).toHaveTextContent('All')
   expect(screen.queryByRole('combobox')).toBeNull()
@@ -203,16 +250,17 @@ it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving',
   const calls = mount('Role', (_url, init) => init.method === 'GET'
     ? Response.json({ revision, definition, roleId: id, policies: {} }) : new Response(null, { status }))
   await click('Role permissions')
-  await userEvent.click(await screen.findByRole('checkbox', { name: 'Read · Logs' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Download · Logs' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Yes' }))
   await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(status === 409 ? /data has changed/ : /Could not complete/)
   const save = screen.getByRole('button', { name: 'Save' })
   if (status === 409) expect(save).toBeDisabled()
   else expect(save).toBeEnabled()
-  expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  expect(screen.getByRole('combobox', { name: 'Download · Logs' })).toHaveTextContent('Yes')
   await click('Back')
   await click('Cancel')
-  expect(screen.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  expect(screen.getByRole('combobox', { name: 'Download · Logs' })).toHaveTextContent('Yes')
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
 })
 

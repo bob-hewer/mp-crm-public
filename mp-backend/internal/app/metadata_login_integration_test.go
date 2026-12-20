@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
@@ -62,7 +63,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 		accounts = db.Accounts().WithLoginLimits(iam.LoginLimits{Name: 2, IPInitial: 3, IPAfterHour: 2, IPAfterDay: 2})
 		recordRepository := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
-		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, keys: accounts, snapshot: store.Snapshot})
+		providers := webProviders(accounts, sessions, store, recordRepository)
+		providers.Webhooks, err = integrations.NewOutbound(recordRepository, make([]byte, 32), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, providers, recordAPI{repository: recordRepository, keys: accounts, snapshot: store.Snapshot})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -793,7 +799,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			base := read()
 			base.Definition.Admin["crm"]["read"] = enabled[0]
 			base.Definition.Admin["tasks"]["read"] = enabled[1]
-			base.Definition.Admin["metadata"]["read"] = true
+			base.Definition.Settings["schema"] = metadata.SectionAccess{Read: true, DenyRead: []string{"catalogs", "localization"}}
 			command := map[string]any{"revision": base.Revision, "definition": base.Definition,
 				"policies": map[string][]metadata.RoleGrant{"ProjectSite": grants, "Task": grants}}
 			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
@@ -899,7 +905,11 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatal("role copy lost an effective module override")
 		}
 		denied := read()
-		for _, actions := range denied.Definition.Admin {
+		for name := range denied.Definition.Settings {
+			denied.Definition.Settings[name] = metadata.SectionAccess{}
+		}
+		for _, resource := range []string{"crm", "tasks", "sharedFilters"} {
+			actions := denied.Definition.Admin[resource]
 			for action := range actions {
 				actions[action] = false
 			}

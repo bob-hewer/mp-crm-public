@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"mpcrm/internal/core/metadata"
@@ -73,7 +75,7 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	apply()
 	member.call("GET", keys, "", nil, 200, nil)
 	issue(403, nil)
-	writePolicy("apiKeys", grant("create")+","+grant("update"))
+	writePolicy("apiKeys", grant("read")+","+grant("create")+","+grant("update"))
 	apply()
 	member.call("GET", manager, "", nil, 200, &view)
 	var saved struct{ Revision string }
@@ -179,4 +181,128 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	member.call("GET", manager, "", nil, 403, nil)
 	issue(403, nil)
 
+	const editor = "/api/web/admin/acl/roles/ordinaryMember"
+	read := func() metadata.RoleInspection {
+		t.Helper()
+		var view metadata.RoleInspection
+		admin.call("GET", editor, "", nil, 200, &view)
+		return view
+	}
+	save := func(edit func(*metadata.RoleTemplate), status int) {
+		t.Helper()
+		view := read()
+		if len(view.Definition.Settings) == 0 {
+			t.Fatal("missing settings matrix")
+		}
+		edit(&view.Definition)
+		body, err := json.Marshal(view.RoleView)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admin.call("PUT", editor, operator.CSRFToken, body, status, nil)
+	}
+	editIntegrations := func(section metadata.SectionAccess) {
+		t.Helper()
+		save(func(role *metadata.RoleTemplate) { role.Settings["integrations"] = section }, 204)
+	}
+	section := metadata.SectionAccess{Read: true, Update: true, DenyRead: []string{"outgoing"}}
+	editIntegrations(section)
+	member.call("GET", keys, "", nil, 200, nil)
+	issue(201, &key)
+	resource := keys + "/" + key.ID
+	hooks := "/api/web/admin/webhooks?keyId=" + key.ID
+	member.call("GET", hooks, "", nil, 403, nil)
+	member.call("POST", resource+"/rotate", subject.CSRFToken, nil, 200, nil)
+	section.Read, section.Update = false, false
+	editIntegrations(section)
+	apply()
+	if !slices.Equal(read().Definition.Settings["integrations"].DenyRead, []string{"outgoing"}) {
+		t.Fatal("closing the section lost an explicit denial")
+	}
+	member.call("GET", keys, "", nil, 403, nil)
+	issue(403, nil)
+	member.call("DELETE", resource, subject.CSRFToken, nil, 403, nil)
+	section.Read, section.Update = true, true
+	section.DenyUpdate = []string{"apiKeys"}
+	editIntegrations(section)
+	member.call("GET", keys, "", nil, 200, nil)
+	member.call("GET", hooks, "", nil, 403, nil)
+	issue(403, nil)
+	member.call("POST", resource+"/rotate", subject.CSRFToken, nil, 403, nil)
+	member.call("DELETE", resource, subject.CSRFToken, nil, 403, nil)
+	section.DenyRead, section.DenyUpdate = nil, []string{"outgoing"}
+	editIntegrations(section)
+	member.call("GET", hooks, "", nil, 200, nil)
+	member.call("DELETE", "/api/web/admin/webhooks/"+records.NewID(), subject.CSRFToken, nil, 403, nil)
+	member.call("DELETE", resource, subject.CSRFToken, nil, 204, nil)
+	save(func(role *metadata.RoleTemplate) {
+		role.Settings["access"] = metadata.SectionAccess{Read: true, Update: true}
+	}, 400)
+	save(func(role *metadata.RoleTemplate) {
+		role.Settings["integrations"] = metadata.SectionAccess{Update: true}
+	}, 400)
+	save(func(role *metadata.RoleTemplate) {
+		role.Settings["system"] = metadata.SectionAccess{Read: true, DenyRead: []string{"backups"}}
+	}, 400)
+	save(func(role *metadata.RoleTemplate) { role.Admin["apiKeys"]["read"] = false }, 400)
+	// Backup file transfer is independent of creating or restoring a CRM backup.
+	save(func(role *metadata.RoleTemplate) { role.Files["backups"]["create"] = true }, 204)
+	if files := read().Definition.Files["backups"]; !files["create"] || files["read"] || files["delete"] {
+		t.Fatal("upload expanded the transfer grants")
+	}
+	save(func(role *metadata.RoleTemplate) { role.Files["backups"]["create"] = false }, 204)
+	save(func(role *metadata.RoleTemplate) { role.Files["backups"]["delete"] = true }, 400)
+	const catalogs = manager + "/catalogs"
+	const translations = manager + "/localization"
+	schema := func(denied ...string) {
+		t.Helper()
+		save(func(role *metadata.RoleTemplate) {
+			role.Settings["schema"] = metadata.SectionAccess{Read: true, Update: true, DenyRead: denied}
+		}, 204)
+	}
+	schema("metadata", "localization")
+	member.call("GET", manager, "", nil, 403, nil)
+	member.call("GET", translations, "", nil, 403, nil)
+	var lists metadata.ManagerView
+	member.call("GET", catalogs, "", nil, 200, &lists)
+	if len(lists.Objects) != 0 || len(lists.FieldTypes) != 0 || len(lists.OptionCatalogs) == 0 {
+		t.Fatal("catalog-only grant exposed object definitions or lost the directory")
+	}
+	list := func(revision string) []byte {
+		return []byte(fmt.Sprintf(`{"revision":%q,"id":"0e12881a-f3c5-4982-9bbc-a3502c2ae46b","key":"regions","name":"Region","options":[]}`, revision))
+	}
+	member.call("PUT", catalogs, subject.CSRFToken, list(lists.Revision), 200, nil)
+	member.call("POST", manager, subject.CSRFToken, change(lists.Revision), 403, nil)
+	schema("catalogs", "localization")
+	var objects metadata.ManagerView
+	member.call("GET", manager, "", nil, 200, &objects)
+	if len(objects.OptionCatalogs) > 0 || len(objects.Objects) == 0 {
+		t.Fatal("object-only grant exposed catalogs or lost object definitions")
+	}
+	member.call("GET", catalogs, "", nil, 403, nil)
+	member.call("PUT", catalogs, subject.CSRFToken, list(objects.Revision), 403, nil)
+	translated := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedNote":{"settings":{"translations":{"ru":{"label":"Документ"}}},"fields":{"label":{"type":"short_text"}}}}}`, objects.Revision))
+	member.call("POST", manager, subject.CSRFToken, translated, 403, nil)
+	member.call("POST", manager+"/preview", subject.CSRFToken, translated, 403, nil)
+	schema("metadata", "catalogs")
+	member.call("GET", manager, "", nil, 403, nil)
+	var captions metadata.ManagerView
+	member.call("GET", translations, "", nil, 200, &captions)
+	if len(captions.OptionCatalogs) > 0 || len(captions.FieldTypes) > 0 || len(captions.Objects) == 0 {
+		t.Fatal("translation projection crossed section boundaries")
+	}
+	localize := []byte(fmt.Sprintf(`{"revision":%q,"object":"DelegatedNote","translations":{"ru":{"label":"Документ"}}}`, captions.Revision))
+	member.call("PUT", translations, subject.CSRFToken, localize, 200, nil)
+	member.call("PUT", translations, subject.CSRFToken, localize, 409, nil)
+	member.call("GET", translations, "", nil, 200, &captions)
+	if !slices.ContainsFunc(captions.Objects, func(obj metadata.ManagerObjectView) bool {
+		return obj.Key == "DelegatedNote" && slices.ContainsFunc(obj.Properties, func(property metadata.ManagerProperty) bool {
+			return property.Path == "/settings/translations" && string(property.Value) == `{"ru":{"label":"Документ"}}`
+		})
+	}) {
+		t.Fatal("delegated translation did not persist")
+	}
+	member.call("PUT", editor, subject.CSRFToken, []byte(`{}`), 403, nil)
+	member.call("GET", "/api/web/admin/configuration/history", "", nil, 403, nil)
+	member.call("POST", unblock, subject.CSRFToken, []byte(`{"ip":"192.0.2.77"}`), 403, nil)
 }

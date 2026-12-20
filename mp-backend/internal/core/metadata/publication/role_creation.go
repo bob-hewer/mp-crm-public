@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -221,6 +222,47 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 			return err
 		}
 		mergeResources(admin, files)
+	}
+	if operator && c.ValidResourceAction("admin", "outgoing", "read") {
+		// Apply the matrix after legacy role upgrades and independent
+		// resource overrides, before accepting any of their source files.
+		for _, key := range slices.Sorted(maps.Keys(defs)) {
+			if pending[key] != "" {
+				continue
+			}
+			prior, ok := c.EffectiveRoleDefinition(key)
+			if !ok {
+				return records.ErrUnavailable
+			}
+			next, _ := c.EffectiveRoleDefinition(key)
+			next.UpgradeSettings(prior.Settings == nil)
+			if reflect.DeepEqual(prior, next) {
+				continue
+			}
+			admin, _, err := c.MigrateRoleResources(src.roles, key, prior, next, source, false)
+			if err != nil {
+				return err
+			}
+			mergeResources(admin, nil)
+			var base *metadata.RoleTemplate
+			if key == metadata.GeneralRoleKey {
+				base, err = previousRecipe(ch.Roles[key])
+				if err == nil && base == nil {
+					base, err = previousRecipe(src.observed[metadata.RoleDefinitionPath(key)])
+				}
+				if err != nil {
+					return err
+				}
+			}
+			// Independent file and module overrides are not template defaults.
+			stored := defs[key]
+			stored.Admin = editedResources(stored.Admin, prior.Admin, next.Admin)
+			stored.Settings = next.Settings
+			ch.Roles[key], err = roleDocument(stored, base)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

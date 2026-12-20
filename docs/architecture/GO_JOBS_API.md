@@ -8,9 +8,9 @@ The [jobs screen](../../mp-frontend/src/workspace/Jobs.tsx) at `/crm/jobs` separ
 
 ## Operating the queues
 
-The [`admin/jobs` policy](ACL.md#file-and-administration-permissions) defines three independent grants. Under `/admin/jobs`, GET requests require `read` and changes to queues, groups and schedules require `update`. The `create` grant applies to [record updates with `runAt`](RECORDS.md#selecting-and-changing-multiple-records). It gives no access to global runs or queue settings. The server checks the current permission in the transaction that performs each operation. Human administrators have all three permissions.
+The [`admin/jobs` policy](ACL.md#file-and-administration-permissions) maps View and Edit to three commands. Under `/admin/jobs`, GET requests require `read` and changes to queues, groups and schedules require `update`. The `create` grant applies to [record updates with `runAt`](RECORDS.md#selecting-and-changing-multiple-records). Editing Background jobs supplies all three grants. The server checks the current permission in the transaction that performs each operation. Human administrators have all three permissions.
 
-The browser shows **Background jobs** in Settings for any of the three [delegated workspace actions](PREFERENCES.md#delegated-workspace-actions). Readers can review queues, runs and schedules. Changing queue settings or editing a listed schedule also requires `update`. A delegate with only `update` can schedule a new export without loading the protected lists. Personal imports, exports and cancellation of an owned run use their own permissions.
+The browser shows **Background jobs** in Settings with the [delegated read grant](PREFERENCES.md#delegated-workspace-actions). Readers can review queues, runs and schedules. Changing queue settings or editing a listed schedule also requires `update`. Personal imports, exports and cancellation of an owned run use their own permissions.
 
 In **Queues**, choose **Add queue**, select an existing group and confirm the increase in parallel jobs. Each additional queue can run one more job, subject to shared server capacity. The queue inherits the group's dispatch settings and cannot be removed through this API. If the response is lost, refresh the queue count before retrying. Each successful request adds another queue.
 

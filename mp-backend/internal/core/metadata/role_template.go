@@ -25,8 +25,9 @@ type RoleTemplate struct {
 		OwnerField string            `json:"ownerField"`
 		Actions    map[string]string `json:"actions"`
 	} `json:"objects"`
-	Admin map[string]map[string]bool `json:"admin"`
-	Files map[string]map[string]bool `json:"files"`
+	Settings map[string]SectionAccess   `json:"settings,omitempty"`
+	Admin    map[string]map[string]bool `json:"admin"`
+	Files    map[string]map[string]bool `json:"files"`
 }
 
 func ReadGeneralRoleTemplate(root fs.FS) (RoleTemplate, error) {
@@ -67,6 +68,9 @@ func DecodeRoleDefinition(key string, raw []byte) (RoleTemplate, error) {
 
 func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 	var t RoleTemplate
+	if err := validateSettings(doc); err != nil {
+		return t, AtSourcePath("/settings", err)
+	}
 	if err := decodeSource(doc, &t); err != nil {
 		return t, err
 	}
@@ -207,6 +211,9 @@ func (c *Catalog) EmptyRoleDefinition() RoleTemplate {
 		return resources
 	}
 	def.Admin, def.Files = denied("admin"), denied("files")
+	if c.ValidResourceAction("admin", "outgoing", "read") {
+		def.UpgradeSettings(false)
+	}
 	return def
 }
 
@@ -275,6 +282,12 @@ func (d RoleTemplate) clone() RoleTemplate {
 			n[k] = maps.Clone(v)
 		}
 		return n
+	}
+	d.Settings = maps.Clone(d.Settings)
+	for key, section := range d.Settings {
+		section.DenyRead = slices.Clone(section.DenyRead)
+		section.DenyUpdate = slices.Clone(section.DenyUpdate)
+		d.Settings[key] = section
 	}
 	d.Admin = clone(d.Admin)
 	d.Files = clone(d.Files)
