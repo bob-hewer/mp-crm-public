@@ -21,7 +21,7 @@ import type { TaskChange } from './task-model'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
-import { saveTaskListOrder, taskNavigation, weekStarts, type ListEntry, type useTaskLists } from './task-lists'
+import { saveTaskListOrder, taskNavigation, weekPeriods, type WeekPeriod, type ListEntry, type useTaskLists } from './task-lists'
 
 const filterIcons = new Map([
   ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck], ['unassigned', IconUserMinus],
@@ -43,7 +43,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   const text = (key: string) => i18n._('tasks.' + key)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const navigation = usePersonalDocument('taskNavigation', taskNavigation, preferences)
-  const weekStart = navigation.current?.weekStart ?? 'monday'
+  const period = navigation.current?.weekStart ?? 'calendar'
+  const weekStart = period === 'today' ? period : preferences.values.firstDayOfWeek
+  const setWeekPeriod = (value: WeekPeriod) => navigation.setDraft({ ...navigation.current, weekStart: value })
   const [dialog, show] = useState<Edit>()
   const lists = catalog.find(item => item.object === 'TaskList')
   const board = catalog.find(item => item.object === 'TaskBoard')
@@ -84,9 +86,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     const result: ShellMenuGroup[] = [{
       id: 'task-filters', label: text('Task'),
       items: filters.map(({ id, label }) => ({ id, label, icon: filterIcons.get(id) ?? IconList,
-        select: () => go('/tasks/' + id), actions: id === 'week' && menu(text('weekSettings'), weekStarts.map(value => ({
-          id: value, label: text(value + 'Week'), icon: weekStart === value && <IconCheck />,
-          onClick: () => navigation.setDraft({ ...navigation.current, weekStart: value }),
+        select: () => go('/tasks/' + id), actions: id === 'week' && menu(text('weekSettings'), weekPeriods.map(value => ({
+          id: value, label: text(value + 'Week'), icon: period === value && <IconCheck />,
+          onClick: () => setWeekPeriod(value),
         }))),
       })),
     }]
@@ -134,7 +136,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
         show(undefined)
       }} />}
   </>
-  return { groups, content, weekStart, crm: navigation.current?.crm, boardTarget: target, clearTarget: () => setTarget(undefined) }
+  return { groups, content, weekStart, setWeekPeriod, crm: navigation.current?.crm, boardTarget: target, clearTarget: () => setTarget(undefined) }
 }
 
 function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {

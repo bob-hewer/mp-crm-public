@@ -31,14 +31,14 @@ import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { maxBoardLanes, type ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
 import { canPlanTaskField, editableTaskField, taskPlan, taskScopes, taskSections } from './task-model'
-import { taskAssignee, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
+import { deadlineForDay, taskAssignee, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
 import { taskOrder } from './task-order'
 import { taskIssueText } from './TaskPlanReview'
 import { useTaskRights } from './task-rights'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
-  fixedGroup?: 'assignee'
+  fixedGroup?: 'assignee' | 'deadline'
   onSelection: (selection?: { id?: string; aggregate: boolean }) => void
   boardFields: (id?: string) => string[] | undefined
   options?: ViewSettings; order?: LiveQuery['sort']; updateSettings: (patch: ViewSettings) => void
@@ -64,6 +64,9 @@ function TaskOverview(props: Props) {
     return () => onSelection()
   }, [aggregate, onSelection])
   if (!group) return null
+  if (group === 'deadline' && !taskGroupingProjection(schema, group).length) {
+    return <Alert dark={dark} tone="warning" title={b('deadlineUnavailable')} />
+  }
   const settings = { ...options, groupBy: group, boardPipeline: undefined,
     ...options?.groupBy && options.groupBy !== group && { laneOrder: [], hidden: [], createInOptions: [] } }
   const task = props.catalog.find(row => row.object === 'Task')
@@ -252,13 +255,14 @@ function ListBoards(props: Props) {
   </FieldSet>
 }
 
-function useBoardTasks({ scope, weekStart, csrfToken }: Props, boardId: string | undefined, enabled: boolean,
+function useBoardTasks({ scope, weekStart, csrfToken, fixedGroup }: Props, boardId: string | undefined, enabled: boolean,
   schema: Schema, extra: string[]) {
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
   const selection = scope.startsWith('crm-') ? { scope: 'crm', object: scope.slice(4) } :
     z.guid().safeParse(scope).success ? { scope: 'list', id: scope } : { scope }
-  const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
+  const dates = fixedGroup === 'deadline' ? { timeZone, weekStart, deadlineWeek: true } :
+    scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const fields = [...new Set(['name', 'position', 'status', ...(boardId ? ['stage'] : []), ...extra])].filter(key => schema.fields[key])
   const filter = { ...selection, ...dates, boardId, ...displayProjection(fields, schema), limit: 50 }
   return useInfiniteQuery({
@@ -282,6 +286,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const [expanded, expand] = useWorkspaceState('tasks.backlog.' + scope, z.boolean(), false)
   const { setup, grouping } = props
   const byAssignee = grouping === 'assignee'
+  const byDeadline = grouping === 'deadline'
   const { timeZone } = useContext(PreferencesContext)
   const stages = grouping ? [] : setup?.custom ? [...setup.choices.values()] :
     lanes(schema.fields.status, b, options?.laneOrder).filter(stage => stage.value !== null)
@@ -304,14 +309,14 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const rows = [...records.values()]
   const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows, timeZone, b,
     locale: i18n.locale, weekStart: props.weekStart, order: options?.laneOrder }) : undefined
-  const move = setup?.custom ? setup.move : summary && summary.length > maxBoardLanes ? undefined : (from: number, to: number) => {
+  const move = setup?.custom ? setup.move : byDeadline || summary && summary.length > maxBoardLanes ? undefined : (from: number, to: number) => {
     const laneOrder = summary ? summary.map(column => column.id) : stages.map(stage => stage.value)
     laneOrder.splice(to, 0, ...laneOrder.splice(from, 1))
     updateSettings({ groupBy: grouping ?? 'status', laneOrder })
   }
   const pages = []
   for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const readOnly = !!grouping && !byAssignee
+  const readOnly = !!grouping && !byAssignee && !byDeadline
   const { rights, grants } = useTaskRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
   const unassignedIDs = new Set(unassigned.flatMap(page => page.items.map(row => row.id)))
   for (const page of assigned) for (const row of page.items) unassignedIDs.delete(row.id)
@@ -323,6 +328,11 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     return canPlanTaskField(schema, row, grant, field)
   }
   function dropChanges(row: RecordRow, lane: BoardColumn<RecordRow>, index: number) {
+    if (byDeadline) {
+      if (!canWrite(row, 'deadline')) throw new RecordRequestError(403)
+      const deadline = deadlineForDay(lane.id, timeZone, row.values.deadline)
+      return [{ id: row.id, version: row.version, values: { deadline } }]
+    }
     if (byAssignee) {
       // These are projections of the list. Reassignment must never rank a
       // card, change its stage or transfer it to a different board.
@@ -450,19 +460,19 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   return <>
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
     {transfer.isError && <Alert tone="error" dark={dark} onClick={() => open(transfer.variables.row.id)}
-      description={byAssignee && transfer.error instanceof RecordRequestError ? taskIssueText(transfer.error.issues, i18n) : undefined}
-      title={byAssignee ? problem(transfer.error) : code && ['planLimit', 'orderUnavailable', 'orderMore'].includes(code) ? i18n._('tasks.' + code) :
+      description={grouping && transfer.error instanceof RecordRequestError ? taskIssueText(transfer.error.issues, i18n) : undefined}
+      title={grouping ? problem(transfer.error) : code && ['planLimit', 'orderUnavailable', 'orderMore'].includes(code) ? i18n._('tasks.' + code) :
         code === 'PIPELINE_CAPACITY' ? t('capacity') : b('moveFailed')} />}
     {rights.some(page => page.isError) && <LoadError dark={dark} error={rights.find(page => page.isError)?.error}
       reload={() => { for (const page of rights) if (page.isError) void page.refetch() }} />}
     <div className="flex min-h-0 flex-1 flex-col items-start">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} readOnly={readOnly}
         columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
-        canMove={row => byAssignee ? canWrite(row, 'assigneeId') :
+        canMove={row => byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', 'position'].some(key => canWrite(row, key))}
         onMoveColumn={move && ((from, to) => move(from - start, to - start))}
         onMove={(row, lane, index) => {
-          if (byAssignee && (lane.id === 'unavailable' || lane.records.includes(row))) return
+          if (grouping && (lane.id === 'unavailable' || lane.records.includes(row))) return
           if (!readOnly) transfer.mutate({ row, lane, index })
         }}>
         {row => <RecordCard title={name(row)} onOpen={() => open(row.id)}

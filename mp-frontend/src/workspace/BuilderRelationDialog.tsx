@@ -13,7 +13,7 @@ import {
 } from './builder-model'
 import { useObjectSource } from './builder-publication'
 import {
-  canCascade, kindFor, occupiedKeys, pairedField, publishedSide, related, relationKinds, relationProblem, suggestedKey,
+  canCascade, creationFor, kindFor, occupiedKeys, pairedField, publishedSide, related, relationKinds, relationProblem, suggestedKey,
   uniqueRelation, type ManualNames, type RelationEdit, type RelationEdits, type RelationKind,
 } from './builder-relations'
 import type { TableChanges } from './BuilderRelationTables'
@@ -56,17 +56,28 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   const [checked, check] = useState(false)
   const [leftPatch, patchLeft] = useState<Partial<DraftField>>({})
   const [rightPatches, patchRight] = useState(() => new Map<string, Partial<DraftField>>())
-  const [target, chooseTarget] = useState(base.target)
+  const [fixed, chooseTarget] = useState(base.target)
   const [allowed, chooseAllowed] = useState(base.targets)
-  const opposite = objects.find(o => o.key === target)
-  const self = !!target && target === object
-  const bound = published && pairedField(object, published, opposite)
-  const [kind, chooseKind] = useState<RelationKind>(() => previous?.kind ??
-    kindFor(base.type, bound && typeOf(bound), !!published && uniqueRelation(draft, item, base.key)))
+  const [kind, chooseKind] = useState<RelationKind>(() => {
+    const peer = published && pairedField(object, published, objects.find(o => o.key === fixed))
+    return previous?.kind ?? kindFor(base.type, peer && typeOf(peer), !!published && uniqueRelation(draft, item, base.key))
+  })
   const [mode, chooseMode] = useState<string | undefined>(() => previous &&
     (previous.peer?.published?.key ?? (previous.peer ? '$new' : '$none')))
   const [type, peerType] = relationKinds[kind]
   const poly = !peerType
+  // The publisher propagates one editable reverse field's creation switch
+  // to the other parents. Their labels, keys and cascades stay independent.
+  const target = poly ? allowed.find(key => {
+    if (key === object && !published) return true
+    const side = objects.find(o => o.key === key)
+    if (!side?.open) return false
+    return published ? pairedField(object, published, side)?.open : side.addRelations
+  }) ?? '' : fixed
+  const opposite = objects.find(o => o.key === target)
+  const self = !!target && target === object
+  const bound = published && pairedField(object, published, opposite)
+  const polyInverse = bound && typeOf(bound).startsWith('parent')
   const kinds = (Object.keys(relationKinds) as RelationKind[]).filter(key =>
     types.includes(relationKinds[key][0]) && (key !== 'oneToOne' || !item || setting(item, 'indexes')?.editable))
   const editable = !!apply && (!published || published.open && !!draft.fields?.[published.key])
@@ -116,9 +127,10 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   for (const owner of owners) modes.set(owner.key, caption(owner) + ' · ' + owner.key)
   const selected = bound?.key ?? (mode && modes.has(mode) ? mode : published ? '$none' : modes.keys().next().value)
   const existing = bound ?? owners.find(f => f.key === selected)
-  const adding = !bound && selected === '$new'
-  const showRight = !poly && !!target && (adding || !!existing)
-  const load = showRight && !!admin && !!apply && !self && !!opposite?.open &&
+  const adding = !bound && (poly ? !published && !!target && targets.includes(object) && (self || !!admin) : selected === '$new')
+  const hasPeer = !!target && (adding || !!existing)
+  const showRight = !poly && !polyInverse && hasPeer
+  const load = hasPeer && !!admin && !!apply && !self && !!opposite?.open &&
     opposite.instance !== false && (adding || !!existing?.open)
   const query = useObjectSource(target, revision, csrfToken, load)
   const source = self ? draft : opposite?.instance === false ? opposite.overrideSource : load ? query.data : undefined
@@ -128,14 +140,16 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   const rightConditions = self ? leftConditions : conditionChoices(source ?? {}, [], opposite, locale)
   const prior = previous?.peer
   const samePeer = prior?.object === target && prior.published?.key === existing?.key
-  const rightId = target + ':' + selected
+  const rightId = poly && adding ? '$poly' : target + ':' + selected
   const rightPatch = rightPatches.get(rightId) ?? {}
   const rightManual = manualNames(rightPatch, samePeer ? prior.manual : undefined)
   const leftManual = manualNames(leftPatch, previous?.manual)
   const rightBase: DraftField = samePeer && !(self && existing) ? prior.value : existing && opposite ?
     { ...publishedSide(opposite, existing, source ?? {}, locale), cardTable: self ? tables?.get(existing.key) : undefined } : newField()
-  const right = { ...rightBase, ...rightPatch, type: peerType ?? rightBase.type, target: object }
+  const right = { ...rightBase, ...rightPatch, type: existing ? rightBase.type : peerType ?? 'relation_many', target: object }
   const left = { ...base, ...leftPatch, type, target: poly ? '' : target, targets: poly ? allowed : [] }
+  // A missing historical flag means false. Only prefill a new single-parent relation.
+  if (!published && !initial && leftPatch.cascade === undefined) left.cascade = kind === 'parent' && canCascade(object)
   const first = poly ? allowed[0] : target
   if (self && adding && rightManual.key) leftKeys.add(right.key)
   if (!published) {
@@ -165,7 +179,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   function save() {
     check(true)
     if (!apply || issue || blocked) return
-    apply(left, { kind, manual: leftManual, peer: showRight ? {
+    apply(left, { kind, manual: leftManual, peer: hasPeer && (!poly || existing || right.settings.allowCreate === false) ? {
       object: target, source: source ?? {}, value: right, published: existing, manual: rightManual,
     } : undefined })
     close()
@@ -192,10 +206,13 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     const descriptor = field ?? { key: from.key, open: true, properties: fieldTypes.find(item => item.key === from.type)?.properties }
     const property = setting(descriptor, 'allowCreate')
     if (!property?.editable || !enabled) return
+    const disabled = from.settings.disabledCreateTargets
+    const allowed = relationCreationAllowed(from.settings.allowCreate ?? property.value) &&
+      !(polyInverse && Array.isArray(disabled) && disabled.includes(object))
     return <div className="grid gap-1">
-      <Toggle dark={dark} label={b('allowCreate')} checked={relationCreationAllowed(from.settings.allowCreate ?? property.value)}
-        change={allowCreate => change({ settings: { ...from.settings, allowCreate } })} />
-      <p className="wrap-anywhere text-sm text-muted">{b('createFrom')} · {from.label} ({from.key})</p>
+      <Toggle dark={dark} label={b('allowCreate')} checked={allowed}
+        change={allowCreate => change({ settings: polyInverse ? creationFor(from, object, allowCreate) : { ...from.settings, allowCreate } })} />
+      <p className="wrap-anywhere text-sm text-muted">{poly ? b('polyInverse') : `${b('createFrom')} · ${from.label} (${from.key})`}</p>
     </div>
   }
   function heading(name: string, field: DraftField) {
@@ -215,8 +232,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[52rem]:grid-cols-3">
       <section className={panel} aria-label={b('sourceSide')}>
         <h3 className="wrap-anywhere font-semibold">{heading(label(object) || b('sourceSide'), left)}</h3>
-        {showRight && creation(right, existing, rightEditable, changeRight)}
-        {poly && creation(left, published, editable, changeLeft)}
+        {hasPeer && creation(right, existing, rightEditable, changeRight)}
         <BuilderRelationSide {...side} object={object} value={left} published={published} editable={editable}
           cascade={canCascade(object, published) && (!published || !!draft.relations?.[published.key])}
           issue={checked && leftIssue || undefined}
@@ -224,7 +240,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
       </section>
       <section className={panel + ' order-first @min-[52rem]:order-none'} aria-label={b('relationSettings')}>
         <h3 className="font-semibold">{b('relationSettings')}</h3>
-        {published ? <CrmValue widthUnits="full" fieldType="text" label={b('relationKind')} value={b(kind)} framed /> :
+        {published ? <CrmValue widthUnits="full" fieldType="text" label={b('relationKind')} value={b(polyInverse ? kindFor(typeOf(bound)) : kind)} framed /> :
           <Choice dark={dark} label={b('relationKind')} value={kind} items={kinds} display={b}
             change={next => changeKind(next as RelationKind)} />}
         {poly && (!published || canExpand) ? <CrmField standalone dark={dark} widthUnits="full" fieldType="multi_enum"
@@ -245,7 +261,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
       </section>
       <section className={panel} aria-label={b('targetSide')}>
         <h3 className="wrap-anywhere font-semibold">{!poly && target ? heading(label(target), right) : b('targetSide')}</h3>
-        {!poly && target && creation(left, published, editable, changeLeft)}
+        {!poly && !polyInverse && target && creation(left, published, editable, changeLeft)}
         {loading ? <p>{t('loading')}</p> : failed ? <>
           <Alert dark={dark} tone="error" title={problem(query.error)} />
           <ButtonControl label={t('reload')} appearance={action} onClick={() => void query.refetch()} />
@@ -254,8 +270,11 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
           cascade={canCascade(target, existing) && (!existing || !!source?.relations?.[existing.key])}
           issue={checked && rightIssue || undefined}
           change={changeRight} /> :
-          <p className="text-sm text-muted">{b(poly ? 'polyInverse' : !target ? 'missingTarget' :
-            canAdd ? 'noInverse' : 'inverseUnavailable')}</p>}
+          poly ? allowed.map(key => {
+            const field = published && pairedField(object, published, objects.find(o => o.key === key))
+            return <p key={key} className="wrap-anywhere text-sm text-muted">{label(key)}{field && ` · ${caption(field)} (${field.key})`}</p>
+          }) : polyInverse ? <p className="wrap-anywhere text-sm text-muted">{caption(bound)} ({bound.key})</p> :
+          <p className="text-sm text-muted">{b(!target ? 'missingTarget' : canAdd ? 'noInverse' : 'inverseUnavailable')}</p>}
       </section>
     </div>
   </FieldDialogFrame>

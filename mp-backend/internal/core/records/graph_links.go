@@ -47,8 +47,7 @@ func (g *Graph) SetLinks(ref Ref, key string, targets ...Ref) error {
 		}
 		// A later replacement supersedes incompatible member
 		// edits made from the opposite endpoint.
-		return binding.InverseField != "" &&
-			e.Target == ref && e.Anchor.Object == binding.TargetObject && e.Field == binding.InverseField &&
+		return e.Target == ref && e.Field == binding.InverseFor(e.Anchor.Object) &&
 			e.Add != seen[e.Anchor]
 	})
 	return nil
@@ -152,10 +151,10 @@ func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref,
 	if !ok {
 		return nil, ErrInvalid
 	}
-	otherKey, otherObject := b.InverseField, b.TargetObject
-
 	for _, other := range g.order {
-		if otherKey == "" || other.ref.Object != otherObject {
+		otherObject := other.ref.Object
+		otherKey := b.InverseFor(otherObject)
+		if otherKey == "" {
 			continue
 		}
 		_, otherType, ok := g.catalog.RecordField(otherObject, otherKey)
@@ -190,7 +189,7 @@ func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref,
 		switch {
 		case edit.Anchor == ref && edit.Field == key:
 			target = edit.Target
-		case edit.Target == ref && edit.Anchor.Object == otherObject && edit.Field == otherKey:
+		case edit.Target == ref && edit.Field == b.InverseFor(edit.Anchor.Object):
 			target = edit.Anchor
 		default:
 			continue
@@ -258,10 +257,10 @@ func (g *Graph) EditMembership(anchor Ref, key string, target Ref, add bool) err
 			return err
 		}
 	default:
-		g.setMembershipEdit(MembershipEdit{anchor, key, target, add}, binding.InverseField)
+		g.setMembershipEdit(MembershipEdit{anchor, key, target, add}, binding.InverseFor(target.Object))
 	}
 	for _, change := range inverse {
-		if err := g.SetLinks(change.ref, binding.InverseField, change.members...); err != nil {
+		if err := g.SetLinks(change.ref, binding.InverseFor(change.ref.Object), change.members...); err != nil {
 			return err
 		}
 	}
@@ -301,21 +300,19 @@ type inverseAssignment struct {
 // endpoint. Never turn a partial projection of stored members into a replacement.
 // Keep the original edit for authorization on its own endpoint.
 func (g *Graph) assignedInverseEdits(b metadata.RelationBinding, anchor, target Ref, add, replace bool) ([]inverseAssignment, error) {
-	if b.InverseField == "" {
-		return nil, nil
-	}
-	_, ft, ok := g.catalog.RecordField(b.TargetObject, b.InverseField)
-	if !ok {
-		return nil, ErrInvalid
-	}
 	var changes []inverseAssignment
 	for _, other := range g.order {
 		// Replacing a singular link also releases the anchor from any
 		// explicitly assigned collection of a previous parent.
-		if other.ref.Object != b.TargetObject || (other.ref != target && !replace) {
+		key := b.InverseFor(other.ref.Object)
+		if key == "" || (other.ref != target && !replace) {
 			continue
 		}
-		members, assigned, err := g.directLinks(other, b.InverseField, ft, nil, true)
+		_, ft, ok := g.catalog.RecordField(other.ref.Object, key)
+		if !ok {
+			return nil, ErrInvalid
+		}
+		members, assigned, err := g.directLinks(other, key, ft, nil, true)
 		if err != nil {
 			return nil, err
 		}

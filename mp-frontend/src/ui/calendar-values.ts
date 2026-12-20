@@ -1,5 +1,23 @@
 import { format, isValid, parseISO } from 'date-fns'
+import { createContext, useContext } from 'react'
+import type { Temporal } from 'temporal-polyfill'
 import { checkInput } from './feedback/validation'
+
+export const firstDaysOfWeek = ['monday', 'sunday'] as const
+export type FirstDayOfWeek = typeof firstDaysOfWeek[number]
+export const CalendarLocaleContext = createContext<{
+  firstDayOfWeek: FirstDayOfWeek; timeZone?: string
+}>({ firstDayOfWeek: 'monday' })
+
+export function useCalendarLocale() {
+  const { firstDayOfWeek, timeZone } = useContext(CalendarLocaleContext)
+  return { firstDay: firstDayOfWeek === 'sunday' ? 0 : 1, timeZone } as const
+}
+
+export function startOfCalendarWeek(date: Temporal.PlainDate, firstDayOfWeek: FirstDayOfWeek) {
+  const offset = firstDayOfWeek === 'sunday' ? date.dayOfWeek % 7 : date.dayOfWeek - 1
+  return date.subtract({ days: offset })
+}
 
 export type CalendarKind = 'date' | 'datetime' | 'time' | 'dateRange' | 'datetimeRange'
 export type TemporalKind = CalendarKind | 'duration'

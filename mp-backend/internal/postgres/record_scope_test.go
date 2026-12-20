@@ -451,10 +451,16 @@ func TestRelationDisplayAndNavigation(t *testing.T) {
 }
 
 func TestInverseCreationChecksBothFields(t *testing.T) {
+	for _, kind := range []string{"relation", "parent", "parent_many"} {
+		t.Run(kind, func(t *testing.T) { checkInverseCreation(t, kind) })
+	}
+}
+
+func checkInverseCreation(t *testing.T, kind string) {
 	ctx := t.Context()
 	r, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"box"}}}`)},
-		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"relation"}},"relations":{"box":{"targets":["Box"]}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"` + kind + `"}},"relations":{"box":{"targets":["Box"]}}}`)},
 	})
 	type values = map[string]any
 	actor := discussionMember(t, r, admin, "boxeditor")
@@ -506,7 +512,15 @@ func TestInverseCreationChecksBothFields(t *testing.T) {
 			t.Fatal(err)
 		}
 		linked, err := r.Get(ctx, actor, "Item", id)
-		if err != nil || linked.Values["boxId"] != box.ID {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "parent_many" {
+			members, _ := linked.Values["box"].([]any)
+			if len(members) != 1 || members[0].(values)["id"] != box.ID || members[0].(values)["parentType"] != "Box" {
+				t.Fatal(linked)
+			}
+		} else if linked.Values["boxId"] != box.ID || kind == "parent" && linked.Values["boxParentType"] != "Box" {
 			t.Fatal(linked, err)
 		}
 	}

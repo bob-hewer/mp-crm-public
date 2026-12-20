@@ -89,18 +89,26 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	// Workspace defaults are independent of theme and belong to the instance.
 	const workspace = "/api/web/workspace"
 	const settings = "/api/web/admin/workspace"
-	phone := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU"}}`)
-	member.call("PUT", settings, b.CSRFToken, phone, 403, nil)
-	admin.call("PUT", settings, a.CSRFToken, phone, 200, nil)
-	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320}}`)
+	locale := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU","firstDayOfWeek":"sunday"}}`)
+	member.call("PUT", settings, b.CSRFToken, locale, 403, nil)
+	admin.call("PUT", settings, a.CSRFToken, locale, 200, nil)
+	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320,"firstDayOfWeek":"monday","taskNavigation":{"weekStart":"today"}}}`)
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 200, nil)
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 409, nil)
 	var prefs struct {
 		Workspace struct{ Values map[string]string }
-		Personal  struct{ Values map[string]int }
+		Personal  struct {
+			Values struct {
+				KanbanColumnWidth int
+				FirstDayOfWeek    string
+				TaskNavigation    struct{ WeekStart string }
+			}
+		}
 	}
 	member.call("GET", workspace, "", nil, 200, &prefs)
-	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values["kanbanColumnWidth"] != 320 {
+	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values.KanbanColumnWidth != 320 ||
+		prefs.Workspace.Values["firstDayOfWeek"] != "sunday" || prefs.Personal.Values.FirstDayOfWeek != "monday" ||
+		prefs.Personal.Values.TaskNavigation.WeekStart != "today" {
 		t.Fatal(prefs)
 	}
 }

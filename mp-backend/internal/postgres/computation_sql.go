@@ -335,7 +335,7 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	owner := p.selectValue(p.row + ".id")
 	from := calculationTable(b.TargetObject, member)
 	var where string
-	if b.OwnerCardinality == "many" {
+	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
 		edge := c.alias()
 		source, target := "source_id", "target_id"
 		if b.Reversed {

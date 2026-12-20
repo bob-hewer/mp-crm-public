@@ -200,7 +200,7 @@
   "builder.newInverse": "Create a field",
   "builder.noInverse": "No inverse field",
   "builder.inverseUnavailable": "An inverse field is unavailable for this relation.",
-  "builder.polyInverse": "A relation to several object types has no inverse field.",
+  "builder.polyInverse": "From the inverse field of each selected object.",
   "builder.extendTargets": "You can add objects. Published targets must stay selected.",
   "builder.uniqueRelation": "Saving will add a unique index to the field on the current object.",
   "builder.cascade": "Cascade delete",

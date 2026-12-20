@@ -99,19 +99,21 @@ function sourceLink({ schema, owner, inverse }: Props, name: string) {
   const field = inverse && schema.fields[inverse]
   if (!inverse || !field || !field.targets?.includes(owner.object)) return
   const values: RecordValues = {}
-  if (field.relation === 'many') {
-    values[inverse] = [{ id: owner.id }]
+  if (field.relation === 'many' || field.relation === 'parents') {
+    const member = { id: owner.id, ...field.relation === 'parents' && { parentType: owner.object } }
+    values[inverse] = [member]
     return { field, key: inverse, values, show(row: RecordProjection) {
       const current = row.values[inverse]
       const others = Array.isArray(current) ? current.filter(item =>
         item && typeof item === 'object' && !Array.isArray(item) && item.id !== owner.id) : []
-      row.values[inverse] = [{ id: owner.id, name, canOpen: true }, ...others]
+      row.values[inverse] = [{ ...member, name, canOpen: true }, ...others]
     } }
   }
-  if (field.relation !== 'one') return
-  const binding = relationBinding(inverse, { ...field, relation: 'one' })
-  if (!binding.id) return
+  if (field.relation !== 'one' && field.relation !== 'parent') return
+  const binding = relationBinding(inverse, { ...field, relation: field.relation })
+  if (!binding.id || binding.parent && !binding.type) return
   values[binding.id] = owner.id
+  if (binding.type) values[binding.type] = owner.object
   return { field, key: inverse, values, show(row: RecordProjection) {
     Object.assign(row.values, values)
     if (binding.name) row.values[binding.name] = name

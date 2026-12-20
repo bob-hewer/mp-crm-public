@@ -14,6 +14,7 @@ import '@fullcalendar/react/themes/classic/theme.css'
 import '@fullcalendar/react/themes/classic/palette.css'
 import './ShellCalendar.css'
 import { ButtonControl } from '../ActionControls'
+import { useCalendarLocale } from '../calendar-values'
 import { SelectControl } from '../ChoiceControls'
 import { ControlGroup } from '../ControlGroup'
 import { Hint } from '../Hint'
@@ -66,7 +67,6 @@ export const timeSlots = {
 const appearance = {
   expandRows: true,
   dayMaxEvents: true,
-  firstDay: 1,
   views: {
     timeGrid: timeSlots,
     dayGridMonth: { dayMinWidth },
@@ -130,6 +130,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   setup?: CalendarSetup
 }) {
   const { t, locale, dark } = context
+  const { firstDay } = useCalendarLocale()
   const calendar = useRef<CalendarRef>(null)
   const pressedRow = useRef<{ id: string; x: number; y: number } | null>(null)
   const toolbarHost = useCalendarToolbar()
@@ -248,7 +249,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
           {/* Changing locale in place refreshes FullCalendar's NowTimer during React render.
               Recreate that timer with the same view and date. Bookings live outside the grid. */}
           <FullCalendar key={locale} ref={calendar} plugins={activePlugins} schedulerLicenseKey="AGPL-My-Frontend-And-Backend-Are-Open-Source"
-            {...appearance} {...setup.options} views={views} {...(resources && { resources })}
+            {...appearance} {...setup.options} firstDay={firstDay} views={views} {...(resources && { resources })}
             // The linked scrollers need a measurable header width even when the upper pane owns the scale.
             {...(setup.hideTimelineHeader && { tableHeaderClass: 'invisible h-0 overflow-hidden' })}
             {...timeline?.options} initialView={mode} initialDate={timeline?.options.mpTimeline.center ?? anchor} locale={locale === 'ru' ? ru : 'en'}

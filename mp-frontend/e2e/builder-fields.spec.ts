@@ -598,6 +598,10 @@ test('saved date and rich text defaults use the administrative calendar and docu
   const date = dialog.getByRole('textbox', { name: 'Default value' })
   await expect(date).toHaveValue('12/15/2026')
   await expect(dialog.getByRole('button', { name: 'Choose date' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Choose date' }).click()
+  await expect(page.getByRole('columnheader').filter({ hasText: /Monday|Sunday/ }).first()).toHaveAccessibleName('Monday')
+  await page.keyboard.press('Escape')
+  await expect(date).toHaveValue('12/15/2026')
   await date.selectText()
   await date.pressSequentially('12242026')
   await expect(date).toHaveValue('12/24/2026')
@@ -826,7 +830,7 @@ test('selects a field type from the available options and tries local choices wi
   } })
 })
 
-test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
+async function relationBuilder(page: Page, objects: Record<string, Definition>) {
   const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
   const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
     key, instanceOpen: true,
@@ -834,13 +838,6 @@ test('configures a relation from both objects, retaining manual captions and end
       .map(name => ({ path: '/settings/' + name, editable: true, ...(name === 'editability' &&
         { declaration: { choices: ['editable', 'read_only'] } }) })),
   }))
-  const settings = (label: string, pluralLabel: string) => ({
-    label, pluralLabel, translations: { ru: { label, pluralLabel } },
-  })
-  const objects: Record<string, Definition> = {
-    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
-    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
-  }
   let saves = 0
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
@@ -890,6 +887,18 @@ test('configures a relation from both objects, retaining manual captions and end
   const creation = 'Разрешить создание'
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  return { dialog, left, right, middle, key, name, cascade, creation, apply, save, saves: () => saves }
+}
+
+test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
+  const settings = (label: string, pluralLabel: string) => ({
+    label, pluralLabel, translations: { ru: { label, pluralLabel } },
+  })
+  const objects: Record<string, Definition> = {
+    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
+    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
+  }
+  const { dialog, left, right, middle, key, name, cascade, creation, apply, save, saves } = await relationBuilder(page, objects)
   await page.goto('/crm/settings/Invoice')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('button', { name: 'Добавить связь' }).click()
@@ -918,7 +927,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await apply.click()
   await expect(save).toHaveCount(0)
   await expect(page.getByRole('cell', { name: 'Контакты', exact: true })).toBeVisible()
-  expect(saves).toBe(1)
+  expect(saves()).toBe(1)
   await page.getByRole('cell', { name: 'Контакты', exact: true }).click()
   await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
   await right.getByRole('textbox', { name }).fill('Отмена')
@@ -929,7 +938,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
   await page.getByRole('button', { name: 'Отменить изменения' }).click()
   await expect(dialog).toHaveCount(0)
-  expect(saves).toBe(1)
+  expect(saves()).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
   expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBeUndefined()
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
@@ -956,7 +965,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(page.getByRole('alert')).toHaveCount(0)
   await apply.click()
   await expect(save).toHaveCount(0)
-  await expect.poll(() => saves).toBe(2)
+  await expect.poll(saves).toBe(2)
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
@@ -977,10 +986,63 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
   await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
   await field.getByRole('button', { name: 'Применить изменения' }).click()
-  await expect.poll(() => saves).toBe(3)
+  await expect.poll(saves).toBe(3)
   expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
     filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
   })
+})
+
+test('configures polymorphic creation for the current object and preserves other targets', async ({ page }) => {
+  const parent = (key: string, label: string): Definition => ({
+    settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreate: false } } },
+    relations: { [key]: { targets: ['Item'], inverseOf: 'owner' } },
+  })
+  const objects: Record<string, Definition> = {
+    Order: parent('lines', 'Заказ'), Project: parent('items', 'Проект'),
+    Item: { settings: { label: 'Позиция', pluralLabel: 'Позиции' },
+      fields: { owner: { type: 'parent', settings: { label: 'Родитель', allowCreate: false } } },
+      relations: { owner: { targets: ['Order', 'Project'] } } },
+  }
+  const { dialog, left, creation, cascade, apply, saves } = await relationBuilder(page, objects)
+  const create = left.getByRole('switch', { name: creation })
+  const remove = left.getByRole('switch', { name: cascade })
+  async function open(object: string) {
+    await page.goto('/crm/settings/' + object)
+    await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+    await page.getByRole('cell', { name: object === 'Item' ? 'Родитель' : 'Позиции', exact: true }).click()
+    await expect(create).toBeVisible()
+    await expect(dialog.getByRole('switch', { name: creation })).toHaveCount(1)
+    await expect(dialog.getByRole('switch', { name: cascade })).toHaveCount(1)
+  }
+  await open('Project')
+  await expect(create).not.toBeChecked()
+  await create.click()
+  await apply.click()
+  await expect.poll(saves).toBe(1)
+  expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreate: true, disabledCreateTargets: ['Order'] })
+  expect(objects.Project.fields?.items.settings?.allowCreate).toBe(false)
+  await open('Order')
+  await expect(create).not.toBeChecked()
+  await open('Project')
+  await expect(create).toBeChecked()
+  await open('Item')
+  await expect(create).not.toBeChecked()
+  await expect(remove).not.toBeChecked()
+  await create.click()
+  await remove.click()
+  await apply.click()
+  await expect.poll(saves).toBe(2)
+  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(true)
+  expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: true })
+  await open('Item')
+  await expect(create).toBeChecked()
+  await expect(remove).toBeChecked()
+  await create.click()
+  await remove.click()
+  await apply.click()
+  await expect.poll(saves).toBe(3)
+  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(false)
+  expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: false })
 })
 
 async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
