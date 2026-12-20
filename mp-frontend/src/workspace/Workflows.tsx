@@ -11,17 +11,19 @@ import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { SwitchControl } from '../ui/ValueControls'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { useLocalSearch } from './local-search'
+import { useAfterAutosave, usePageAutosave } from './AutosaveNavigation'
 import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
-import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { describeStep, Entry, PendingParameter, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
 import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
@@ -54,6 +56,7 @@ function readsGraph(props: Props) {
 const Canvas = lazy(async () => ({ default: (await import('./WorkflowCanvas')).WorkflowCanvas }))
 const workflows = '/crm/workflows'
 const endpoint = 'admin/workflows'
+type ActionResult = 'save' | 'publish'
 
 export function WorkflowActions(props: Omit<Props, 'workflowKey' | 'actionsOnly'>) {
   const [params] = useSearchParams()
@@ -64,6 +67,19 @@ export function Workflows(props: Props) {
   const { dark, actionsOnly, workflowKey: key } = props
   const location = useLocation()
   const root = actionsOnly ? location.pathname : workflows
+  const navigate = useNavigate()
+  const [notice, notify] = useState<ActionResult>()
+  // SettingsDialog has already obtained consent to discard, or the server
+  // accepted the action. Only a pending account write can still delay closing.
+  const afterSave = useAfterAutosave(proceed => proceed())
+  function closeAction(result?: ActionResult) {
+    function finish() {
+      notify(result)
+      void navigate(root, { replace: true })
+    }
+    if (afterSave) afterSave(finish)
+    else finish()
+  }
   const { i18n, t, w, problem, action } = useWorkflowLabels(dark)
   const [params] = useSearchParams()
   const readable = props.admin || !!props.canRead
@@ -78,21 +94,40 @@ export function Workflows(props: Props) {
     ...quiet, queryKey: ['crm', 'workflow', subject, key, readsGraph(props)], enabled: readable && !!key, staleTime: Infinity,
     queryFn: async ({ signal }) => draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(key), { method: 'GET' }, signal)),
   })
+  const showList = actionsOnly ? readable || creatable : !create && !key
+  useEffect(() => {
+    if (create || key) notify(undefined)
+  }, [create, key])
+  function editor() {
+    if (!readable && (key || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
+    if (!key && !create) return notice && <SaveFeedback dark={dark} tone="success" title={w(notice + 'Done')} />
+    if (create && !actionsOnly && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
+    if (key && (draft.isError || !draft.data)) {
+      const status = draft.isError ? <Alert inline={actionsOnly} tone="error" dark={dark} title={problem(draft.error)} />
+        : <ShellLoading>{t('loading')}</ShellLoading>
+      const retry = draft.isError && <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
+      if (actionsOnly) return <SettingsDialog dark={dark} title={w('actionSettings')} onClose={() => closeAction()} actions={retry}>
+        {status}
+      </SettingsDialog>
+      return <div className="flex flex-wrap items-center gap-2">
+        {draft.isError && <Link className="crm-link" to={root}>{w('title')}</Link>}
+        {status}
+        {retry}
+      </div>
+    }
+    const source = key && draft.data ? draft.data : newDraft(
+      pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
+      !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
+      props.admin || !!actionsOnly || !!props.canAddAction,
+    )
+    return <Editor key={key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
+      {...props} closeAction={closeAction} source={source} />
+  }
   return <FieldSet usage="admin" locale={i18n.locale}><DragDropProvider>
-    <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (!create && !key ? 'flex flex-col' : actionsOnly ? 'p-3 sm:p-5' : 'p-2')} aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
-      {!readable && (key || actionsOnly && !creatable) ? <Alert tone="error" dark={dark} title={t('denied')} /> :
-        create && !actionsOnly && readable && names.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-        create ? <Editor key={pipeline ? pipeline.object : 'create'} {...props} source={newDraft(
-          pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
-          !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
-          props.admin || !!actionsOnly || !!props.canAddAction,
-        )} /> :
-        !key ? <Library {...props} /> :
-        draft.isError ? <div className="flex flex-wrap items-center gap-2">
-          <Link className="crm-link" to={root}>{w('title')}</Link>
-          <Alert tone="error" dark={dark} title={problem(draft.error)} />
-          <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
-        </div> : !draft.data ? <ShellLoading>{t('loading')}</ShellLoading> : <Editor key={'edit:' + key + ':' + readsGraph(props)} {...props} source={draft.data} />}
+    <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (showList ? 'flex flex-col' : 'p-2')}
+      aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
+      {showList && <Library {...props} />}
+      {editor()}
     </section>
   </DragDropProvider></FieldSet>
 }
@@ -246,8 +281,7 @@ function List(props: Props & { tab: string }) {
     (!actionsOnly || row.placements?.length && (admin || !row.combined)) &&
     (!term || [title(row), row.key, row.label, object(row), status(row)].some(value => value.toLocaleLowerCase(locale).includes(term)))) ?? []
   const columns: RecordColumns<Row>[number][] = [
-    { id: 'name', header: w(actionsOnly ? 'buttonLabel' : 'label'), cell: ({ row }) =>
-      <Link to={path(row.original)} className="crm-link">{title(row.original)}</Link> },
+    { id: 'name', header: w(actionsOnly ? 'buttonLabel' : 'label'), cell: ({ row }) => title(row.original) },
     { id: 'object', header: w('object'), cell: ({ row }) => object(row.original) },
   ]
   if (actionsOnly) columns.push(
@@ -289,7 +323,8 @@ function List(props: Props & { tab: string }) {
       description={issue ? change.variables?.row.label : undefined} />}
     {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
-        rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))} />
+        rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))}
+        renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') :
       w(actionsOnly ? hasNextPage ? 'noActionsPage' : 'noActions' : 'empty')}</p>}
     {readable && hasNextPage && (!term || isError) && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
@@ -305,13 +340,11 @@ function List(props: Props & { tab: string }) {
   </WorkflowTabs>
 }
 
-function Editor(props: Props & { source: Draft }) {
+function Editor(props: Props & { source: Draft; closeAction: (result?: ActionResult) => void }) {
   const { dark, csrfToken, items, workflowKey: initial, source, actionsOnly, admin, canRead, canCreate, canUpdate } = props
   const writable = admin || !!(initial ? canUpdate : canCreate)
   const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
   const navigate = useNavigate()
-  const location = useLocation()
-  const root = actionsOnly ? location.pathname : workflows
   const client = useQueryClient()
   const subject = useSubject()
   const [customKey, setKey] = useState(initial || '')
@@ -342,9 +375,15 @@ function Editor(props: Props & { source: Draft }) {
   const scope = current?.graph ?? definition
   const local = { ...definition, ...scope }
   const dirty = !base.revision || base.definition !== definition
-  useDraftGuard(base.definition !== definition || !initial && !!customKey)
+  const [unfinished, count] = useState(0)
+  const registerParameter = useCallback(() => {
+    count(previous => previous + 1)
+    return () => count(previous => previous - 1)
+  }, [])
+  const changed = base.definition !== definition || !initial && !!customKey || unfinished > 0
+  useDraftGuard(!actionsOnly && changed)
   const validKey = workflowKey.safeParse(key).success
-  const ready = validKey && (!actionsOnly || admin || !!definition.placements?.length)
+  const ready = validKey && !unfinished && (!actionsOnly || admin || !!definition.placements?.length)
   const incompleteTrigger = !actionsOnly && launchSource !== 'combined' && triggerKind(definition) !== launchSource
   const canInsert = writable && nodeKeys.length < 64
   const edge = innerGraph(node, branch) ? branch : branch === 'else' && node && branching(node.kind) ? 'else' : 'next'
@@ -395,10 +434,8 @@ function Editor(props: Props & { source: Draft }) {
     onSuccess: (next, operation) => {
       withdraw.reset()
       remember(next, operation !== 'save')
-      if (!initial) {
-        const nextPath = actionsOnly ? '?edit=' + key : root + '/' + key
-        return navigate(admin || canRead ? nextPath : root, { replace: true })
-      }
+      if (actionsOnly && (operation === 'save' || operation === 'publish')) return props.closeAction(operation)
+      if (!initial) return navigate(admin || canRead ? workflows + '/' + key : workflows, { replace: true })
       report(undefined)
       set(next.definition)
       selectSource(next.definition.draftTrigger ?? triggerKind(next.definition))
@@ -492,6 +529,9 @@ function Editor(props: Props & { source: Draft }) {
     return id
   }
   const busy = execute.isPending || launch.isPending || !initial && execute.isSuccess
+  // Back/Forward also change the dialog URL. An explicit form needs user
+  // input before leaving, even when no request is currently in flight.
+  usePageAutosave(!!actionsOnly && (changed || busy || withdraw.isPending), true)
   // Delegate pointer activation to the palette without turning the whole
   // region into a drag handle. Each button keeps its keyboard click behavior.
   const palette = useRef<HTMLElement>(null)
@@ -514,11 +554,11 @@ function Editor(props: Props & { source: Draft }) {
         ? w(issue.input) : issue.input && w('invalidSetting'),
     ].filter(Boolean).join(' · ') : undefined
   const close = () => show(undefined)
-  const leave = () => void navigate(root)
+  const leave = () => actionsOnly ? props.closeAction() : void navigate(workflows)
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
   const feedback = <>
-    {error && <Alert inline tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
+    {error && <Alert inline={!actionsOnly} tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
     {invalid && <Alert inline tone="error" dark={dark} title={[
       locations.has(invalid.node) && stepTitle(locations.get(invalid.node)!.step, w), w(invalid.kind),
     ].filter(Boolean).join(' · ')} />}
@@ -531,34 +571,57 @@ function Editor(props: Props & { source: Draft }) {
   </details>
   const settings = <Settings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
-  return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className={actionsOnly ? 'grid min-w-0 gap-3' : 'flex h-full min-h-[26rem] min-w-0 flex-col gap-2'}>
+  const commands = <>
+    {!!base.revision && <>
+      <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
+      <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending || unfinished > 0}
+        onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
+      {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
+    </>}
+    {admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
+      onClick={() => launch.mutate()} />}
+    {writable && <ButtonControl label={w('save')} disabled={busy || !ready || !dirty || withdraw.isPending || withdraw.isError}
+      appearance={action} onClick={() => execute.mutate('save')} />}
+    {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
+      onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
+    {!active && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
+      <ButtonControl label={w('publish')} disabled={busy || !ready || incompleteTrigger || dirty && !writable}
+        appearance={primary} onClick={publish} />}
+  </>
+  const dialogs = <>
+    {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
+    {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
+      picked={{ action: launch.data, title: launch.data.label }} close={close} />}
+    {(dialog === 'leave' || dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
+      <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
+        title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
+        cancelLabel={t('cancel')}
+        confirm={{ label: t('confirm'), onClick: () => {
+          close()
+          if (dialog === 'deleteGroup') removeSelected()
+          else if (dialog === 'leave') leave()
+          else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
+        } }} />}
+  </>
+  if (actionsOnly) return <SettingsDialog dark={dark} title={initial ? base.definition.button?.label || base.definition.label || initial : w('newAction')}
+    onClose={leave} dirty={changed} busy={busy || withdraw.isPending} cancelLabel={writable ? t('cancel') : undefined} actions={commands}>
+    <p className="text-sm text-muted">{w(admin ? 'actionHelp' : 'delegatedActionHelp')} {readsGraph(props) && initial && !changed && !busy &&
+      <Link to={workflows + '/' + initial} className="crm-link">{w('editSteps')}</Link>}</p>
+    {feedback}
+    <fieldset disabled={!writable} className="grid min-w-0 gap-2">
+      <PendingParameter value={registerParameter}>{settings}</PendingParameter>
+      {processKey}
+    </fieldset>
+    {dialogs}
+  </SettingsDialog>
+  return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className="flex h-full min-h-[26rem] min-w-0 flex-col gap-2">
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
         onClick={() => dirty ? show('leave') : leave()} />
       <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
-      {!!base.revision && <>
-        <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
-        <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
-          onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
-        {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
-      </>}
-      {admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
-        onClick={() => launch.mutate()} />}
-      {writable && <ButtonControl label={w('save')} disabled={busy || !ready || !dirty || withdraw.isPending || withdraw.isError}
-        appearance={action} onClick={() => execute.mutate('save')} />}
-      {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
-        onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
-      {!active && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
-        <ButtonControl label={w('publish')} disabled={busy || !ready || incompleteTrigger || dirty && !writable}
-          appearance={primary} onClick={publish} />}
+      {commands}
     </header>
-    {actionsOnly && <p className="text-sm text-muted">{w(admin ? 'actionHelp' : 'delegatedActionHelp')} {readsGraph(props) && initial && !dirty &&
-      <Link to={workflows + '/' + initial} className="crm-link">{w('editSteps')}</Link>}</p>}
-    {actionsOnly ? <fieldset disabled={busy || !writable} className="mx-auto grid w-full max-w-xl gap-2 rounded-lg border border-divider bg-surface p-3">
-      {feedback}
-      {settings}
-      {processKey}
-    </fieldset> : <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
+    <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
       @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
       <section inert={!writable} ref={palette} aria-label={w('addStep')} className="min-w-0 overflow-y-auto rounded-lg bg-surface p-2
         @max-[500px]:max-h-56 @min-[500px]:@max-[1100px]:h-[65dvh]">
@@ -634,19 +697,7 @@ function Editor(props: Props & { source: Draft }) {
           </fieldset>
         </Tabs.Panel>
       </Tabs.Root>
-    </div>}
-    {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
-    {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
-      picked={{ action: launch.data, title: launch.data.label }} close={close} />}
-    {(dialog === 'leave' || dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
-      <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
-        title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
-        cancelLabel={t('cancel')}
-        confirm={{ label: t('confirm'), onClick: () => {
-          close()
-          if (dialog === 'deleteGroup') removeSelected()
-          else if (dialog === 'leave') leave()
-          else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
-        } }} />}
+    </div>
+    {dialogs}
   </div></WorkflowIntegrations>
 }
