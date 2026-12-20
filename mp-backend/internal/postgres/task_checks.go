@@ -85,6 +85,9 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 	}
 	list := alias + "." + attr("listId")
 	visible := "(" + list + " IS NULL OR EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl.id=" + list + " AND " + t.taskListAllows("tl", subject) + "))"
+	if object == "Task" && !d.Admin {
+		visible += " AND " + t.taskCRMVisibility(args)
+	}
 	// The administrator exemption covers CRM object grants only. List
 	// privacy also applies through the parent board of a column.
 	if board && !d.Admin {
@@ -126,6 +129,26 @@ type taskScope struct {
 }
 
 func (t *recordTx) validateTaskChanges() error {
+	if err := t.validateTaskGraph(); err != nil {
+		return err
+	}
+	var direct, branches []string
+	for id, c := range t.history {
+		if c.Object != "Task" || c.Action == "delete" || c.Action == "purge" {
+			continue
+		}
+		if c.affects("parentTask") && c.Action != "create" {
+			branches = append(branches, id)
+		} else if c.affects("assignee", "list") {
+			direct = append(direct, id)
+		}
+	}
+	return t.checkTaskAssignments(direct, branches)
+}
+
+// Archive restore also validates the graph, before historical accounts and
+// their permissions are installed. It does not make new assignments.
+func (t *recordTx) validateTaskGraph() error {
 	if err := t.validateTaskStages(); err != nil {
 		return err
 	}

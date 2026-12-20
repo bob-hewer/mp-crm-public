@@ -731,7 +731,7 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
       return Response.json({ items: [{ id: first, version: 1, values: { name: 'Production' } }] })
     }
     if (path === 'POST records/User/query') {
-      expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1 } })
+      expect(body).toMatchObject({ candidateField: 'assignee', source: { id: second, object: 'Task', draftRevision: 1, taskPlacement: { listId: list } } })
       return Response.json({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: first, version: 1, values: { name: 'Ben' } }] })
     }
     if (path === 'PATCH records/Task/drafts/' + second) {

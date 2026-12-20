@@ -1310,6 +1310,51 @@ test('the task menu reorders writable lists by pointer and keyboard and keeps fi
   await expect(page).toHaveURL('/crm/tasks/all')
 })
 
+test('CRM quick entry selects an assignee for the chosen record before saving the draft', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+    { object: 'Deal', label: 'Sessions', navigation: true, actions, tasksEnabled: true },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    ...shared, object: 'Deal', fields: { name: field('name') },
+  } }))
+  await page.route('**/api/web/records/Deal/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 3, values: { name: 'Session 4' } }],
+  } }))
+  await page.route('**/api/web/records/Task/drafts', route => route.fulfill({ json: { id: task, revision: 1, values: {} } }))
+  const taskContext = { object: 'Deal', id: list }
+  await page.route('**/api/web/records/User/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ candidateField: 'assignee',
+      source: { object: 'Task', id: task, draftRevision: 1, taskPlacement: { taskContext } } })
+    return route.fulfill({ json: { items: [{ id: member, version: 1, values: { name: 'Anna' } }] } })
+  })
+  const values = { name: 'Check vocal', assigneeId: member }
+  await page.route('**/api/web/records/Task/drafts/' + task, route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 1, values })
+    return route.fulfill({ json: { id: task, revision: 2, values } })
+  })
+  let saved: object | undefined
+  await page.route('**/api/web/records/Task/drafts/' + task + '/save', route => {
+    saved = route.request().postDataJSON()
+    return route.fulfill({ json: { id: task, version: 1, values } })
+  })
+  await page.goto('/crm/tasks/crm-Deal')
+  const entry = page.getByRole('textbox', { name: 'Add task' })
+  await entry.fill('Check vocal')
+  await expect(page.getByRole('button', { name: 'More task settings' })).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'CRM link' }).click()
+  await page.getByRole('option', { name: /Session 4/ }).click()
+  await page.getByRole('button', { name: 'More task settings' }).click()
+  await page.getByRole('combobox', { name: 'Assignee' }).click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect.poll(() => saved).toEqual({ revision: 2, taskContext })
+  await expect(entry).toHaveValue('')
+})
+
 test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'
@@ -1350,7 +1395,7 @@ test('a private list uses real task drafts, eligible members, predecessor previe
         discarded++
         return route.fulfill({ status: 204 })
       case 'POST ' + path + '/User/query':
-        expect(req.postDataJSON()).toMatchObject({ candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 1 } })
+        expect(req.postDataJSON()).toMatchObject({ candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 1, taskPlacement: { listId: list } } })
         return send({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: previous, version: 2, values: { name: 'Ben' } }] })
       case 'PATCH ' + path + '/Task/drafts/' + task:
         expect(req.postDataJSON()).toEqual({ revision: 1, values: { name: 'Send designs', listId: list, assigneeId: member } })

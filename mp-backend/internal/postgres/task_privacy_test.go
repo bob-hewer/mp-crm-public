@@ -131,6 +131,16 @@ func checkPrivateTaskList(t *testing.T, createdByAPI bool) {
 		check(outsider, false)
 		check(owner, true)
 		if grant {
+			picker := records.Query{CandidateField: "assignee", Limit: 10, Source: &records.QuerySource{Object: "Task", ID: task.ID}}
+			page, err := r.Query(ctx, admin, "User", picker)
+			if err != nil || len(page.Items) == 0 {
+				t.Fatal("invitee task assignees", page, err)
+			}
+			for _, candidate := range page.Items {
+				if candidate.ID != admin.SubjectID && candidate.ID != owner.SubjectID {
+					t.Fatal("assignment exposed another invitee", candidate)
+				}
+			}
 			for _, guest := range []iam.Principal{member, admin} {
 				card, err := r.Get(ctx, guest, "TaskList", list.ID)
 				if err != nil {

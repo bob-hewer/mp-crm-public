@@ -188,6 +188,17 @@ for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
     await expect(rail.getByRole('button', { name: 'Tasks', exact: true })).toHaveCount(Number(tasks))
     await expect(rail.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(Number(crm || tasks))
   })
+  if (tasks && !crm) test('tasks-only access rejects a direct CRM task list even with a cached catalog', async ({ page }) => {
+    await workspace(page)
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Task', navigation: false, serviceOnly: true, actions: [...actions, 'create'] },
+      { object: 'Meeting', navigation: true, label: 'Meetings', actions, tasksEnabled: true },
+    ] } }))
+    await page.goto('/crm/tasks/crm-Meeting')
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(page.locator('[data-shell=menu]')).not.toContainText('Meetings')
+    await expect(page.getByRole('textbox', { name: 'Add task' })).toHaveCount(0)
+  })
   for (const [key, path] of [['crm', '/crm/Meeting'], ['tasks', '/crm/tasks']]) {
     if (modules.includes(key)) continue
     test('module grants reject a direct link to ' + path + ' · ' + label, async ({ page }) => {
