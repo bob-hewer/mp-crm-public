@@ -331,7 +331,7 @@ it('binds only eligible public integration IDs to a webhook trigger and an HTTP 
 it('a template keeps data references but clears inbound and nested outbound integration settings', async () => {
   const trigger = { webhookKey: id }
   const load = { kind: 'read', object: 'Album', fields: ['owner'], next: 'split', query: { limit: 10 } }
-  const source = { label: 'Dispatch', object: 'Album', scope: 'selection', trigger, start: 'load', nodes: {
+  const source = { label: 'Dispatch', object: 'Album', scope: 'record', trigger, start: 'load', nodes: {
     load,
     split: { kind: 'parallel', branches: [
       { start: 'each', nodes: { each: { kind: 'foreach', items: { ref: 'load.items' }, limit: 10,
@@ -345,6 +345,13 @@ it('a template keeps data references but clears inbound and nested outbound inte
         headerEntries: [{ key: { literal: 'X-Workflow-Private' }, value: { literal: 'private' } }],
         bodyEntries: [{ key: { literal: 'actor' }, value: { ref: 'context.actor' } }],
       } } } },
+      { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
+        method: 'POST', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 7,
+        bodyMode: 'fields', bodyFields: ['owner'],
+      } } } },
+      { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text', destination: record,
+        http: { bodyMode: 'raw', rawBody: 'private {{context.id}}', timeoutSeconds: 6 },
+      } } },
     ] },
   } }
   const writes: unknown[] = []
@@ -362,6 +369,8 @@ it('a template keeps data references but clears inbound and nested outbound inte
     return Response.json({ revision: 1, published: 0, definition: body.definition })
   }, '/crm/workflows?new=1&template=review')
   await screen.findByRole('button', { name: 'Choose incoming webhook' })
+  expect(screen.getByRole('button', { name: 'Send text · Choose subscription · Request body' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /^Export owner · Approved origin.*URL/ })).not.toHaveTextContent('Request body')
   expect(screen.queryByText('Private account')).toBeNull()
   await userEvent.click(screen.getByText('For integrations'))
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Process key' }).value).toMatch(/^wf[a-z0-9]+$/)
@@ -372,7 +381,7 @@ it('a template keeps data references but clears inbound and nested outbound inte
   await waitFor(() => expect(writes).toHaveLength(1))
   const missing = { draft: { kind: 'json', source: '' } }
   expect(writes).toEqual([{ revision: 0, definition: {
-    label: 'Copy of Dispatch', object: 'Album', scope: 'selection', draftTrigger: 'webhook', trigger: {},
+    label: 'Copy of Dispatch', object: 'Album', scope: 'record', draftTrigger: 'webhook', trigger: {},
     start: 'load', nodes: { load, split: { kind: 'parallel', branches: [
       { start: 'each', nodes: { each: { kind: 'foreach', items: { ref: 'load.items' }, limit: 10,
         body: { start: 'send', nodes: { send: { kind: 'http', label: 'Notify',
@@ -384,6 +393,12 @@ it('a template keeps data references but clears inbound and nested outbound inte
         method: 'PATCH', timeoutSeconds: 9, headerEntries: [{ key: missing, value: missing }],
         bodyEntries: [{ key: missing, value: { ref: 'context.actor' } }],
       } } } },
+      { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
+        method: 'POST', timeoutSeconds: 7, bodyMode: 'fields', bodyFields: ['owner'],
+      } } } },
+      { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text',
+        http: { bodyMode: 'raw', timeoutSeconds: 6 },
+      } } },
     ] } },
   } }])
 })

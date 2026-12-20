@@ -91,11 +91,19 @@ A native daemon started in the checkout root or `mp-backend` discovers the root 
 
 #### Environment variables
 
+Administrators can search the read-only [Environment variables](../docs/ARCHITECTURE.md#installation-variables) tab in **Administration → System**. It shows the settings loaded at startup, including defaults for optional inputs. Compose supplies the installation file as process environment. The server cannot observe separate host-only overrides or the port Docker selects when given `0`.
+
 The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
 
 | Setting | Meaning |
 | --- | --- |
-| `COMPOSE_PROJECT_NAME` | Required for the development stack. Choose a unique project name per checkout. |
+| `MPCRM_ENV_FILE` | Path to a native dotenv file. If unset, use checkout discovery as described above. |
+| `XDG_STATE_HOME` | Absolute base directory for private [installation state](../docs/architecture/GO_STORAGE.md#installation-and-backup). Defaults to `~/.local/state`. |
+| `XDG_RUNTIME_DIR` | Absolute base for the [operator socket](../docs/architecture/GO_CLI.md). Without an explicit runtime directory or this variable, use a private per-user directory under the system temporary directory. |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR` | CA bundle path and colon-separated CA directories passed to [storage adapters](../docs/architecture/STORAGE_ADAPTERS.md). System trust applies by default. |
+| `COMPOSE_PROJECT_NAME` | Required by the shipped stacks. Choose a unique project name per installation. |
+| `COMPOSE_FILE` | Compose manifest path. Source installations select `compose.yaml`. Otherwise Compose uses its normal discovery rules. |
+| `MP_CRM_IMAGE_REPOSITORY`, `MP_CRM_IMAGE_TAG` | Production image repository and tag. Both come from the release or source installer. No fallback. |
 | `DB_HOST`, `DB_PORT` | PostgreSQL endpoint, defaults to `db:5432` |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Required database and login |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |

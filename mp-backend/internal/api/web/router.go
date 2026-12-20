@@ -15,6 +15,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/clientip"
+	"mpcrm/internal/config"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/core/storage/httpapi"
@@ -43,6 +44,7 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Environment       []config.Variable
 	Webhooks          *integrations.Outbound
 	Credentials       CredentialService
 	Profile           ProfileStore
@@ -71,6 +73,7 @@ type Providers struct {
 }
 
 type Router struct {
+	environment       []config.Variable
 	webhooks          *integrations.Outbound
 	credentials       CredentialService
 	profiles          ProfileStore
@@ -103,6 +106,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
 	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+		environment: p.Environment,
 		attachments: p.Attachments,
 		storage: httpapi.Admin{
 			Provider: p.Storage, Status: p.StorageStatus, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
@@ -132,6 +136,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.issueInvitation)
 	case "/documents/convert":
 		method, action = "POST", rt.sessionAction(convertDocument)
+	case "/admin/environment":
+		method, action = "GET", rt.sessionAction(rt.readEnvironment)
 	case "/admin/workflow-fields":
 		method, action = "GET, POST", rt.sessionAction(rt.workflowFields)
 	case "/options":

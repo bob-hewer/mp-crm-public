@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Audit } from './Audit'
+import { Environment } from './Environment'
 import { Jobs } from './Jobs'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
@@ -32,6 +33,29 @@ function fill(name: string, value: string) {
   fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('reads active installation values, units and secret presence without edit commands', async () => {
+  const fetch = mount(Environment, path => {
+    expect(path).toBe('GET admin/environment')
+    return Response.json([
+      { name: 'SESSION_TTL_MINUTES', default: '1440', value: '90', unit: 'minutes', source: 'file', pending: null, apply: 'restart' },
+      { name: 'DB_PASSWORD', configured: true, source: 'process', pending: null, apply: 'restart' },
+      { name: 'SSL_CERT_FILE', default: '', value: '', source: 'default', pending: null, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', default: '', value: '', source: 'default', pending: null, apply: 'restart' },
+    ])
+  })
+  const table = await screen.findByRole('table', { name: 'Environment variables' })
+  const session = within(table).getByRole('row', { name: /SESSION_TTL_MINUTES/ })
+  expect(session).toHaveTextContent('90 min')
+  expect(session).toHaveTextContent('1440 min')
+  expect(session).toHaveTextContent('Configuration file')
+  expect(session).toHaveTextContent('Restart CRM')
+  expect(within(table).getByRole('row', { name: /DB_PASSWORD/ })).toHaveTextContent('Configured')
+  expect(within(table).getByRole('row', { name: /WORKFLOW_HTTP_ORIGINS/ })).toHaveTextContent('Disabled')
+  expect(within(table).getByRole('row', { name: /SSL_CERT_FILE/ })).toHaveTextContent('System trust store')
+  expect(within(table).queryByRole('textbox')).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
 
 it('pages the audit by event, filters on object and record, and renders projected details', async () => {
   const event = { eventId: 7, object: 'Album', id: record, action: 'update', at, version: 3, before: { name: 'Old' }, after: { name: 'New' } }

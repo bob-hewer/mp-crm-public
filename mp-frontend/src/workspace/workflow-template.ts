@@ -27,8 +27,7 @@ export function draftFromTemplate(source: Definition, label: string): Draft {
     // Copy request structure explicitly. Addresses and raw text stay with the source.
     step.http = {
       method: http.method, timeoutSeconds: http.timeoutSeconds,
-      ...'bodyMode' in http ? { bodyMode: http.bodyMode } : {},
-      ...'bodyFields' in http ? { bodyFields: http.bodyFields } : {},
+      bodyMode: http.bodyMode, bodyFields: http.bodyFields,
       body: http.body && clean(http.body), headers: http.headers && cleanMap(http.headers),
       bodyEntries: http.bodyEntries?.map(cleanEntry), headerEntries: http.headerEntries?.map(cleanEntry),
     }
@@ -60,7 +59,7 @@ export function missingIntegrations(locations: Map<string, Location>, webhook: b
       fields.push('missingHeaders')
     }
     if (http.body && unfinished(http.body) || http.bodyEntries?.some(unfinishedEntry) || Object.values(step.with ?? {}).some(unfinished) ||
-      'bodyMode' in http && http.bodyMode === 'raw' && !('rawBody' in http && http.rawBody)) fields.push('httpBodyMode')
+      http.bodyMode === 'raw' && !http.rawBody) fields.push('httpBodyMode')
     if (fields.length) missing.set(id, fields)
   }
   return missing

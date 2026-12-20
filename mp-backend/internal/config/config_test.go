@@ -380,3 +380,81 @@ func TestTrustedLoginProxySetting(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"DB_PORT=5436\nHTTP_ENABLED=1\nMP_CRM_HOST=crm.test\nHTTP_PORT=8080\nHTTP_TRUSTED_ORIGIN=\nSSL_CERT_FILE=/unused\n")
+	t.Setenv("MPCRM_ENV_FILE", "settings")
+	t.Setenv("COMPOSE_PROJECT_NAME", "sample")
+	t.Setenv("MP_CRM_IMAGE_TAG", "sample-tag")
+	t.Setenv("REDIS_PUBLISH_PORT", "0")
+	t.Setenv("SSL_CERT_FILE", "/certs/trusted.pem")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]Variable{}
+	for _, row := range cfg.Environment("/var/lib/mpcrm") {
+		rows[row.Name] = row
+	}
+	for _, name := range strings.Fields(`
+		DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
+		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST
+		STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
+		SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS WORKFLOW_HTTP_ORIGINS
+		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR
+		COMPOSE_PROJECT_NAME COMPOSE_FILE MP_CRM_IMAGE_REPOSITORY MP_CRM_IMAGE_TAG
+		POSTGRES_PORT REDIS_PUBLISH_PORT`) {
+		if rows[name].Apply == "" {
+			t.Errorf("missing installation setting or apply method for %s", name)
+		}
+	}
+	for k, want := range map[string]string{
+		"MPCRM_ENV_FILE": "settings", "SSL_CERT_FILE": "/certs/trusted.pem", "COMPOSE_PROJECT_NAME": "sample",
+		"MP_CRM_IMAGE_TAG": "sample-tag", "POSTGRES_PORT": "5436", "REDIS_PUBLISH_PORT": "0",
+		"HTTP_TRUSTED_ORIGIN": "http://crm.test:8080", "HTTP_ENABLED": "true", "STORAGE_DIR": "/var/lib/mpcrm/storage-data",
+		"MAX_UPLOAD_SIZE_MIB": "200", "SESSION_TTL_MINUTES": "1440", "LOGIN_ACCOUNT_ATTEMPTS": "10",
+	} {
+		if rows[k].Value == nil || *rows[k].Value != want {
+			t.Errorf("unexpected effective %s", k)
+		}
+	}
+	if rows["HTTP_TRUSTED_ORIGIN"].Source != "default" || rows["MAX_UPLOAD_SIZE_MIB"].Unit != "MiB" ||
+		rows["SESSION_IDLE_MINUTES"].Unit != "minutes" || rows["LOGIN_IP_INITIAL_ATTEMPTS"].Unit != "attempts" ||
+		rows["REDIS_PUBLISH_PORT"].Apply != "deployment" {
+		t.Fatal("missing units, source or deployment semantics")
+	}
+}
+
+func TestInstallationVariablesDistinguishDerivedDefaultsFromOverrides(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+
+		"HTTP_ENABLED=true\nMP_CRM_HOST=crm.test\nHTTP_PORT=80\nHTTP_TRUSTED_ORIGIN=https://crm.test\n"+
+		"SESSION_TTL_MINUTES=0090\nMETADATA_DIR=/custom\nSTORAGE_DIR=/files\n")
+	cfg, err := Load("settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range cfg.Environment("/state") {
+		var fallback, active string
+		switch row.Name {
+		case "HTTP_TRUSTED_ORIGIN":
+			fallback, active = "http://crm.test", "https://crm.test"
+		case "SESSION_TTL_MINUTES":
+			fallback, active = "1440", "90"
+		case "STORAGE_DIR":
+			fallback, active = "/state/storage-data", "/files"
+		case "METADATA_DIR":
+			fallback, active = "/state/custom/metadata", "/custom"
+			if _, err := os.Stat("/data/mpcrm"); err == nil {
+				fallback = "/data/mpcrm/custom/metadata"
+			}
+		default:
+			continue
+		}
+		if row.Source != "file" || *row.Default != fallback || *row.Value != active {
+			t.Errorf("wrong default or active value for %s", row.Name)
+		}
+	}
+}

@@ -217,10 +217,14 @@ func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan
 		return Plan{}, err
 	}
 	plan.Nodes = d.ExecutionNodes()
-	for _, step := range plan.Nodes {
+	for id, step := range plan.Nodes {
+		if step.NeedsHTTPRecord() {
+			if issue := step.HTTP.recordIssue(c, d); issue != "" {
+				return Plan{}, &Issue{Node: id, Input: issue}
+			}
+		}
 		if step.Delivery == "inline" || children[step.Process].Inline {
 			plan.Inline = true
-			break
 		}
 	}
 	return plan, nil
@@ -506,6 +510,11 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			return "destination"
 		}
 		if n.HTTP != nil {
+			if n.HTTP.BodyMode == "raw" {
+				if _, err := n.HTTP.renderBody(f); err != nil {
+					return "http.rawBody"
+				}
+			}
 			if !n.HTTP.Body.empty() && !f.accepts(n.HTTP.Body, "json") {
 				return "http.body"
 			}

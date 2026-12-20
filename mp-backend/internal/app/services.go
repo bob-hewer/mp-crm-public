@@ -129,6 +129,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
+		providers.Environment = cfg.Environment(stateDir)
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status

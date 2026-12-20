@@ -83,6 +83,19 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         }
         await expect(about).toBeFocused()
 
+        // Only the disposable lifecycle fixture has known configuration.
+        // Compare booleans to keep actual installation values out of reports.
+        await page.goto('/crm/environment')
+        const variables = page.getByRole('table', { name: /^(Environment variables|Переменные окружения)$/ })
+        await expect(variables).toBeVisible()
+        async function hasCell(name: string, value: RegExp) {
+          const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+          return row.getByRole('cell', { name: value }).isVisible()
+        }
+        expect(await hasCell('DB_USER', /^mpcrm$/)).toBe(true)
+        expect(await hasCell('DB_PASSWORD', /^(Configured|Задан)$/)).toBe(true)
+        expect(await hasCell('WORKFLOW_HTTP_ORIGINS', /^(Default|По умолчанию)$/)).toBe(true)
+
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.
         const catalog = page.waitForResponse('**/api/web/records')
