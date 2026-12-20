@@ -33,13 +33,49 @@ async function checkWithCleanup(page: Page, name: string, check: () => Promise<v
   await cleanup()
 }
 
-// Only the consent screen is synthetic. The installed CRM owns the
+async function checkGoogleSignIn(page: Page, configured: boolean) {
+  await page.getByRole('button', { name: /^(Connect|Подключить) Google Drive$/ }).click()
+  const editor = page.getByRole('dialog', { name: /Google Drive/ })
+  await expect(editor.getByLabel(/Service account key|Ключ сервисного аккаунта/)).toBeAttached()
+  const signIn = editor.getByRole('button', { name: /^(Sign in with Google|Войти через Google)$/ })
+  if (configured) {
+    let attempts = 0
+    const start = '**/api/web/admin/storage/oauth/start'
+    await page.route(start, route => { attempts++; return route.abort() })
+    await page.route('https://accounts.google.com/**', route => { attempts++; return route.abort() })
+    await signIn.click()
+    const warning = page.getByRole('dialog', { name: /^(Full access to|Полный доступ к) Google Drive$/ })
+    await expect(warning).toContainText(/outside the selected folder|за пределами выбранной папки/)
+    await warning.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
+    await expect(warning).toHaveCount(0)
+    await expect(signIn).toBeVisible()
+    await expect(page).toHaveURL('/crm/storage-connections')
+    expect(attempts).toBe(0)
+    await page.unroute(start)
+  } else {
+    await expect(signIn).toHaveCount(0)
+  }
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+}
+
+async function checkStorageSignIn(page: Page, configured: boolean) {
+  const catalog = new URL('/crm/storage-connections', baseURL).href
+  // The first response headers can belong to a canceled request. Read only a
+  // completed GET issued by this catalog, after the previous page is gone.
+  const providers = page.waitForEvent('requestfinished', request =>
+    request.method() === 'GET' && request.url().endsWith('/api/web/admin/storage/oauth') && request.headers().referer === catalog)
+  await page.goto(catalog)
+  const response = await (await providers).response()
+  expect(response?.status()).toBe(200)
+  expect(await response!.json()).toEqual(configured ? ['google_drive', 'yandex_disk'] : [])
+  await checkGoogleSignIn(page, configured)
+  await checkYandexSignIn(page, configured)
+}
+
+// Only the Yandex consent screen is synthetic. The installed CRM owns the
 // callback, the session, the unchanged catalog and the live client settings.
 async function checkYandexSignIn(page: Page, configured: boolean) {
-  const providers = page.waitForResponse('**/api/web/admin/storage/oauth')
-  await page.goto('/crm/storage-connections')
-  const available: string[] = await (await providers).json()
-  expect(available.includes('yandex_disk')).toBe(configured)
   const connect = page.getByRole('button', { name: /^(Connect Yandex Disk|Подключить Яндекс Диск)$/ })
   if (!configured) {
     await expect(connect).toHaveCount(0)
@@ -456,7 +492,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await expect(ready).toHaveCount(2)
         expect(await hasCell(secret, /^(Configured|Задан)$/)).toBe(true)
         expect((await variables.getByLabel(secret, { exact: true }).inputValue()).length).toBe(0)
-        await checkYandexSignIn(page, true)
+        await checkStorageSignIn(page, true)
         await page.goto('/crm/environment')
         for (const name of [client, secret, yandexClient, yandexSecret]) {
           const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
@@ -465,7 +501,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await saveSettings()
         await expect(ready).toHaveCount(0)
         expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
-        await checkYandexSignIn(page, false)
+        await checkStorageSignIn(page, false)
         await page.goto('/crm/environment')
 
         // A service restart must preserve this session and change the real
