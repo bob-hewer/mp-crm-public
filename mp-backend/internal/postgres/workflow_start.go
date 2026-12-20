@@ -16,6 +16,7 @@ import (
 )
 
 type launch struct {
+	Action             *workflows.ActionSettings
 	Revision           *int64
 	Parent, Cause, Key string
 	Depth              int
@@ -35,6 +36,7 @@ func (t *recordTx) queueStep(id, node string, iteration int, due time.Time) erro
 }
 
 type acceptedWorkflow struct {
+	action *workflows.ActionSettings
 	workflows.Receipt
 	key         string
 	fingerprint []byte
@@ -46,8 +48,8 @@ func (a acceptedWorkflow) matches(key string, fingerprint []byte) bool {
 
 func (t *recordTx) workflowReceipt(request string) (acceptedWorkflow, error) {
 	var a acceptedWorkflow
-	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint FROM "+workflowRuns+
-		" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint)
+	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings FROM "+workflowRuns+
+		" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action)
 	return a, err
 }
 
@@ -72,9 +74,9 @@ func (t *recordTx) beginProcess(d process, f workflows.Frame, in launch) (workfl
 	}
 	id := records.NewID()
 	tag, err := t.Exec(t.ctx, `INSERT INTO `+workflowRuns+`
- (id,key,version,actor,credential,request_key,fingerprint,status,node,parent,cause,depth,frame,model,wake_at,acl_revision)
- VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,'pending',$8,NULLIF($9,'')::uuid,$10,$11,$12,$13,$14,$15)
- ON CONFLICT(actor,request_key) DO NOTHING`, id, d.Key, d.Version, t.actor.SubjectID, t.actor.KeyID, in.Key, in.Fingerprint, d.Start, in.Parent, in.Cause, in.Depth, raw, t.cat.Digest(), requestedStart(in.Due), in.Revision)
+ (id,key,version,actor,credential,request_key,fingerprint,status,node,parent,cause,depth,frame,model,wake_at,acl_revision,action_settings)
+ VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,'pending',$8,NULLIF($9,'')::uuid,$10,$11,$12,$13,$14,$15,$16)
+ ON CONFLICT(actor,request_key) DO NOTHING`, id, d.Key, d.Version, t.actor.SubjectID, t.actor.KeyID, in.Key, in.Fingerprint, d.Start, in.Parent, in.Cause, in.Depth, raw, t.cat.Digest(), requestedStart(in.Due), in.Revision, in.Action)
 	if err != nil {
 		return receipt, err
 	}
@@ -143,12 +145,26 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			}
 		}
 		var version int64
-		if previous.key == key {
-			version = previous.Version
+		processKey := key
+		var settings *workflows.ActionSettings
+		if previous.ID != "" && bytes.Equal(previous.fingerprint, fp[:]) {
+			processKey, version, settings = previous.key, previous.Version, previous.action
+		} else if mode != "webhook" {
+			err := t.QueryRow(ctx, "SELECT process,settings FROM "+workflowActions+" WHERE key=$1", key).Scan(&processKey, &settings)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
-		d, err := t.process(key, version)
+		d, err := t.process(processKey, version)
 		if err != nil {
 			return err
+		}
+		params := d.Parameters
+		if settings != nil {
+			if settings.CheckTarget(d.Definition) != nil {
+				return records.ErrNotFound
+			}
+			d.Scope, d.Placements, params = settings.Scope, settings.Placements, settings.Parameters
 		}
 		if !d.visible(p, mode == "webhook") {
 			return records.ErrNotFound
@@ -156,7 +172,7 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 		if err := t.canStart(d); err != nil {
 			return err
 		}
-		if previous.ID != "" && !previous.matches(key, fp[:]) {
+		if previous.ID != "" && !previous.matches(d.Key, fp[:]) {
 			return records.ErrReplayKeyConflict
 		}
 		f := d.InitialFrame()
@@ -189,10 +205,14 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			}
 			f.Put("context.ids", "uuid[]", input.IDs)
 		}
-		if err := d.Parameters.BindInput(f, input); err != nil {
+		if settings != nil {
+			// Declare optional inputs omitted by the action for graph evaluation.
+			d.Parameters.DeclareInputs(f)
+		}
+		if err := params.BindInput(f, input); err != nil {
 			return err
 		}
-		if err := t.checkWorkflowTargets(d.Parameters, f, "input"); err != nil {
+		if err := t.checkWorkflowTargets(params, f, "input"); err != nil {
 			return err
 		}
 		if mode == "preview" {
@@ -203,7 +223,7 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			out = previous.Receipt
 			return nil
 		}
-		out, err = t.beginProcess(d, f, launch{Cause: mode, Key: request, Fingerprint: fp[:]})
+		out, err = t.beginProcess(d, f, launch{Action: settings, Cause: mode, Key: request, Fingerprint: fp[:]})
 		return err
 	})
 	return

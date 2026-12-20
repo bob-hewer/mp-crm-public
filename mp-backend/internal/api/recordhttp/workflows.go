@@ -21,6 +21,8 @@ import (
 func matchWorkflow(path string) (Route, bool) {
 	route := Route{workflow: true, Methods: "GET"}
 	switch path {
+	case "/admin/workflow-actions":
+		route.operation = "managed_actions"
 	case "/admin/workflows":
 		route.operation = "workflow_drafts"
 	case "/admin/workflows/http-origins":
@@ -67,6 +69,10 @@ func matchWorkflow(path string) (Route, bool) {
 				return Route{}, false
 			}
 		case "admin":
+			if key == "workflow-actions" && workflows.ValidName(suffix) {
+				route.ID, route.Methods, route.operation = suffix, "GET, PUT", "managed_action"
+				break
+			}
 			if key != "workflows" {
 				return Route{}, false
 			}
@@ -88,7 +94,7 @@ func matchWorkflow(path string) (Route, bool) {
 }
 
 func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
-	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
+	list := path.operation == "managed_actions" || path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
 	if !list && r.URL.RawQuery != "" {
 		return Result{}, records.ErrInvalid
 	}
@@ -131,7 +137,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	case "observe_record":
 		err := repo.ObserveRecord(ctx, p, records.Ref{Object: path.Object, ID: path.ID}, requestID)
 		return Result{Status: http.StatusNoContent}, err
-	case "workflow_drafts", "workflow_runs":
+	case "managed_actions", "workflow_drafts", "workflow_runs":
 		for key, values := range q {
 			if len(values) != 1 || values[0] == "" || key != "limit" && key != "cursor" && key != "process" {
 				return Result{}, records.ErrInvalid
@@ -145,9 +151,13 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 			}
 		}
 		cursor, process := q.Get("cursor"), q.Get("process")
-		if path.operation == "workflow_drafts" {
+		if path.operation != "workflow_runs" {
 			if process != "" || cursor != "" && !workflows.ValidName(cursor) {
 				return Result{}, records.ErrInvalid
+			}
+			if path.operation == "managed_actions" {
+				page, err := repo.ManagedActions(ctx, p, cursor, limit)
+				return Result{http.StatusOK, page}, err
 			}
 			page, err := repo.WorkflowDrafts(ctx, p, cursor, limit)
 			return Result{http.StatusOK, page}, err
@@ -197,6 +207,18 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	case "workflow_run":
 		run, err := repo.WorkflowRun(ctx, p, path.ID)
 		return Result{http.StatusOK, run}, err
+	case "managed_action":
+		if r.Method == http.MethodGet {
+			action, err := repo.ManagedAction(ctx, p, path.ID)
+			return Result{http.StatusOK, action}, err
+		}
+		var edit workflows.ActionEdit
+		raw, err := json.Marshal(body)
+		if len(body) != 3 || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+			return Result{}, records.ErrInvalid
+		}
+		action, err := repo.SaveAction(ctx, p, path.ID, edit)
+		return Result{http.StatusOK, action}, err
 	case "workflow_draft":
 		if r.Method == http.MethodDelete {
 			revision, ok := parseVersion(body["revision"])
