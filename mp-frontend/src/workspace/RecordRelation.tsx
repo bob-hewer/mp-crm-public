@@ -10,7 +10,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { RecordTable, RecordTitleLink, type TableWindow } from '../ui/records/RecordTable'
 import { RelationObjectSelect } from '../ui/RelationObjects'
-import type { CandidateFilterProps } from '../ui/RelationPicker'
+import { creationChoice, type CandidateFilterProps } from '../ui/RelationPicker'
 import type { FieldControl } from '../ui/CrmField'
 import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import {
@@ -24,7 +24,7 @@ import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import { useFieldDisplay } from './field-display'
-import { label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
+import { canCreateRelated, label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
 import { defaultMapping } from './calendar-model'
 import { boardFields, dataset, details } from './board-model'
@@ -205,7 +205,7 @@ export function useReferenceOptions(targets: readonly string[], parent: boolean,
   const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: false })
   const objectInfo = (key?: string) => catalog.data?.items.find(item => item.object === key)
   return {
-    canCreate: (object: string) => !!objectInfo(object)?.actions.includes('create'),
+    objectInfo,
     labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
       close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') },
     recordAccent: (record: RelationValue) => objectInfo(record.object ?? target)?.color ?? 'primary',
@@ -233,7 +233,7 @@ function Relation(props: Props & {
   const parent = field.relation === 'parent' || field.relation === 'parents'
   const multiple = field.relation === 'many' || field.relation === 'parents'
   const target = parent ? undefined : field.targets?.[0]
-  const { canCreate, ...references } = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
+  const { objectInfo, ...references } = useReferenceOptions(field.targets ?? [], parent, failed, props.relatedDrafts)
   const binding = relationBinding(name, { ...field, relation: parent ? 'parent' : 'one', update: editable })
   const read = (source: RecordProjection) => {
     if (multiple) {
@@ -261,25 +261,27 @@ function Relation(props: Props & {
     return value ? [value] : []
   }
   const values = read(row)
-  // Only an opened chooser needs the target schema. A reopened root draft
-  // also needs the title field for each of its linked, unsaved children.
+  // Load creation schemas for an open chooser or a visible table command.
+  // A reopened root draft also needs titles for its linked, unsaved children.
   const [requested, requestCreation] = useState(false)
   const search = useCallback((text: string, object: string, filter?: object) => {
     requestCreation(true)
     onSearch(text, object, filter)
   }, [onSearch])
   const ordinary = props.relationView !== 'table'
-  const createMember = ordinary && editable && props.allowAdd !== false && requested && props.createMember
-  const targets = ordinary ? (field.targets ?? []).filter(key => {
-    if (createMember && canCreate(key)) return true
+  const createMember = editable && props.allowAdd !== false && (!ordinary || requested) && props.createMember
+  const targets = (field.targets ?? []).filter(key => {
+    if (createMember && canCreateRelated(field, objectInfo(key))) return true
     return props.relatedDrafts?.some(child => child.object === key && child.id !== props.pinnedMember?.id &&
       values.some(member => member.canOpen && member.id === child.id && (member.object ?? target) === key))
-  }) : []
+  })
   const results = useQueries({ queries: targets.map(object => schemaQuery(subject, object, locale)) })
   const schemas = new Map(results.flatMap(result => result.isSuccess ? [[result.data.object, taskFieldSchema(result.data, {})] as const] : []))
-  const creations = createMember ? [...schemas].flatMap(([object, schema]) => {
-    const command = canCreate(object) && createMember(schema)
-    return command ? [{ ...command, object }] : []
+  // Do not open a one-type form just because its schema arrived first.
+  const choices = [...schemas.values()].filter(item => canCreateRelated(field, objectInfo(item.object)))
+  const creations = createMember && !results.some(result => result.isPending) ? choices.flatMap(schema => {
+    const command = createMember(schema, choices)
+    return command ? [{ ...command, object: schema.object }] : []
   }) : undefined
   function draftMember(member: RelationValue): RelationValue {
     if (!member.canOpen) return member
@@ -381,11 +383,11 @@ export function RelationNavigation({ onOpen, children }: { onOpen?: Props['onOpe
 
 // Membership comes from the source card. Only visible, navigable members
 // may supply more columns. Never reconstruct IDs from labels or array order.
-function RelationTable({ source: props, values, pick, remove, polymorphic }: Parameters<RelationTableSlot>[0] & {
+function RelationTable({ source: props, values, pick, remove, polymorphic, creations }: Parameters<RelationTableSlot>[0] & {
   source: Props
   polymorphic?: Parameters<typeof RelationObjectSelect>[0]['config']
 }) {
-  const { field, dark, control, onOpen, createMember, csrfToken, relatedDrafts, onEditMember } = props
+  const { field, dark, control, onOpen, csrfToken, relatedDrafts, onEditMember } = props
   const editor = useRecordEditor()
   const { t, locale } = useInputLabels()
   const subject = useSubject()
@@ -394,6 +396,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
   const [selected, select] = useState<RelationMode>('table')
   const labels = useLabels(dark)
   const [filter, choose] = useState('')
+  const create = creationChoice(creations, filter)
   const [window, show] = useState<TableWindow>()
   const object = polymorphic ? filter : field.targets?.[0] ?? ''
   const source = useQuery({ ...schemaQuery(subject, object, locale), enabled: !!object })
@@ -498,7 +501,8 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     {!edit.active && view.commands}
     {edit.cancelButton}
     {!edit.active && polymorphic && <RelationObjectSelect config={polymorphic} value={filter} appearance={action} onChange={key => { select('table'); choose(key) }} />}
-    {!edit.active && pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick} create={schema && createMember?.(schema)}
+    {!edit.active && pick && <RelationTableActions appearance={action} expanded={expanded} pick={pick}
+      create={create && { pending: create.pending, open: () => { close(); create.open('') } }}
       attachLabel={t('attachRelation')} createLabel={t('create')} moreLabel={t('relationActions')} />}
     {!edit.active && schema && showTable && expanded && props.onTableChange &&
       <RelationTableMenu dark={dark} csrfToken={csrfToken} schema={schema} expanded settings={table}
@@ -540,7 +544,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
           if (relatedDrafts?.some(item => item.id === id && item.object === key)) {
             if (!props.editable || !onEditMember || props.pinnedMember?.id === id || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
             return <Button className={textClasses('link', 'sm')}
-              onClick={() => schema?.object === key ? onEditMember(schema, id) : choose(key)}>{value}</Button>
+              onClick={member.editDraft ?? (() => schema?.object === key ? onEditMember(schema, id) : choose(key))}>{value}</Button>
           }
           return edit.cell(member, column, onOpen
             ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
