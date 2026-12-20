@@ -206,7 +206,25 @@ func (p Plan) PublicationDefinition() (Definition, error) {
 }
 
 func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan, error) {
-	if err := d.validateSettings(c, children); err != nil {
+	return d.compile(c, children, false)
+}
+
+// Only the standalone HTTP editor can validate a request with no object.
+// Published graphs still need an object even for their global actions.
+func (d Definition) ValidateOutgoingRequest(c *metadata.Catalog) error {
+	global := d.Scope == "global"
+	if global {
+		if d.Object != "" || !d.Trigger.Empty() {
+			return &Issue{Input: "scope"}
+		}
+		d.Scope = "object"
+	}
+	_, err := d.compile(c, nil, global)
+	return err
+}
+
+func (d Definition) compile(c *metadata.Catalog, children map[string]Plan, global bool) (Plan, error) {
+	if err := d.validateSettings(c, children, global); err != nil {
 		return Plan{}, err
 	}
 	f := d.InitialFrame()
@@ -230,7 +248,7 @@ func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan
 	return plan, nil
 }
 
-func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Plan) error {
+func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Plan, global bool) error {
 	if err := d.ValidateDraft(); err != nil {
 		return err
 	}
@@ -238,7 +256,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 	if d.DraftTrigger != "" {
 		return bad("trigger." + d.DraftTrigger)
 	}
-	if !c.ObjectUse(d.Object).Visible || d.Label == "" || len(d.Label) > 256 || d.Scope == "" {
+	if !global && !c.ObjectUse(d.Object).Visible || d.Label == "" || len(d.Label) > 256 || d.Scope == "" {
 		return bad("object")
 	}
 	if !d.Parameters.validTargets(c) {

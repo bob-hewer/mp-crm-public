@@ -132,6 +132,12 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := checkOutgoingRules(ctx, tx, migrate); err != nil {
 		return err
 	}
+	if err := checkOutgoingActions(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkWebhookAlerts(ctx, tx, migrate); err != nil {
+		return err
+	}
 	if err := reconcileWebhooks(ctx, tx); err != nil {
 		return err
 	}

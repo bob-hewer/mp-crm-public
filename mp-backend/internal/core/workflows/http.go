@@ -116,6 +116,7 @@ func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
 }
 
 type HTTPPayload struct {
+	RetryCount          *int
 	Interval            time.Duration
 	Origin, Method, URL string
 	Body                []byte

@@ -24,6 +24,7 @@ type AdditionalDestination struct {
 }
 
 type RuleSettings struct {
+	Parameters      workflows.Parameters   `json:"parameters,omitempty"`
 	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
 	Additional      *AdditionalDestination `json:"additional,omitempty"`
 	KeepURL         bool                   `json:"keepURL,omitempty"`
@@ -43,12 +44,20 @@ type OutgoingRule struct {
 	RuleSettings
 }
 
+type DeliveryAttempt struct {
+	At         time.Time `json:"at"`
+	RetryCount int       `json:"retryCount"`
+	Status     int       `json:"status,omitempty"`
+}
+
 type Delivery struct {
-	Destination string    `json:"destination"`
-	ID          string    `json:"id"`
-	At          time.Time `json:"at"`
-	State       string    `json:"state"`
-	Status      int       `json:"status,omitempty"`
+	Attempts    []DeliveryAttempt `json:"attempts,omitempty"`
+	NextAt      *time.Time        `json:"nextAt,omitempty"`
+	Destination string            `json:"destination"`
+	ID          string            `json:"id"`
+	At          time.Time         `json:"at"`
+	State       string            `json:"state"`
+	Status      int               `json:"status,omitempty"`
 }
 
 type RuleSummary struct {
@@ -67,6 +76,7 @@ type RulePage struct {
 }
 
 type ExampleInput struct {
+	Values map[string]any `json:"values,omitempty"`
 	OutgoingRule
 	Version    int64     `json:"version,omitempty"`
 	PreparedAt time.Time `json:"preparedAt,omitzero"`
@@ -96,6 +106,7 @@ type OutgoingStore interface {
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)
+	RecoverOutgoing(context.Context, access.Principal, string, int64, bool, string) (OutgoingRule, error)
 	DeleteOutgoing(context.Context, access.Principal, string, int64) error
 	SaveOutgoing(context.Context, access.Principal, string, int64, RuleSettings) (OutgoingRule, error)
 	OutgoingHistory(context.Context, access.Principal, string) ([]Delivery, error)
@@ -104,13 +115,21 @@ type OutgoingStore interface {
 // Reuse exactly the trigger, binding and body checks of a direct HTTP step.
 // No workflow is created or executed on behalf of this rule.
 func (r RuleSettings) Definition() workflows.Definition {
-	return workflows.Definition{Label: r.Label, Object: r.Object, Scope: r.Scope, Trigger: r.Trigger,
+	return workflows.Definition{Label: r.Label, Object: r.Object, Scope: r.Scope, Trigger: r.Trigger, Parameters: r.Parameters,
 		Start: "send", Nodes: map[string]workflows.Node{"send": {Kind: "http", HTTP: &r.HTTP, Next: "done"}, "done": {Kind: "end"}}}
 }
 
 func (r RuleSettings) Validate(c *metadata.Catalog, requests WorkflowRequests) error {
 	tr := r.Trigger
-	if strings.TrimSpace(r.Label) == "" || r.Object == "User" || tr.WebhookKey != "" || tr.Empty() {
+	if strings.TrimSpace(r.Label) == "" || r.Object == "User" || tr.WebhookKey != "" {
+		return records.ErrInvalid
+	}
+	if r.Scope != "record" && r.Scope != "object" && r.Scope != "global" {
+		return records.ErrInvalid
+	}
+	// An empty trigger explicitly selects actions. An unfinished list of
+	// automatic conditions must never silently turn into an action-only rule.
+	if tr.Empty() && (tr.Events != nil || tr.Conditions != nil || tr.Fields != nil) || !tr.Empty() && len(r.Parameters) > 0 {
 		return records.ErrInvalid
 	}
 	if r.Additional != nil {
@@ -124,7 +143,7 @@ func (r RuleSettings) Validate(c *metadata.Catalog, requests WorkflowRequests) e
 }
 
 func (r RuleSettings) validateRequest(c *metadata.Catalog, requests WorkflowRequests) error {
-	if err := r.Definition().Validate(c, nil); err != nil {
+	if err := r.Definition().ValidateOutgoingRequest(c); err != nil {
 		return err
 	}
 	address, err := r.HTTP.Address(nil, true)
@@ -200,6 +219,7 @@ func (r OutgoingRule) associatedData(actor string) []byte {
 
 // Embed the original request to read installations with one recipient.
 type sealedRequest struct {
+	Parameters workflows.Parameters `json:"parameters,omitempty"`
 	workflows.HTTPOptions
 	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
 	Additional      *AdditionalDestination `json:"additional,omitempty"`
@@ -209,7 +229,7 @@ func (w *Outbound) SealRule(r OutgoingRule, actor string) ([]byte, error) {
 	if w == nil {
 		return nil, records.ErrUnavailable
 	}
-	raw, err := json.Marshal(sealedRequest{r.HTTP, r.PrimaryDisabled, r.Additional})
+	raw, err := json.Marshal(sealedRequest{HTTPOptions: r.HTTP, PrimaryDisabled: r.PrimaryDisabled, Additional: r.Additional, Parameters: r.Parameters})
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +245,7 @@ func (w *Outbound) OpenRule(r *OutgoingRule, actor string, sealed []byte) error 
 	if err != nil || json.Unmarshal(raw, &request) != nil {
 		return records.ErrInvalid
 	}
+	r.Parameters = request.Parameters
 	r.HTTP, r.PrimaryDisabled, r.Additional = request.HTTPOptions, request.PrimaryDisabled, request.Additional
 	return nil
 }

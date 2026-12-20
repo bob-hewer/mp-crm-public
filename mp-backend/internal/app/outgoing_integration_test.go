@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/integrations"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/postgres"
@@ -82,7 +83,7 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		t.Fatal(err)
 	}
 	send := func(ctx context.Context, id string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
-		if p.URL != origin+"/accept" && p.URL != origin+"/unavailable" && p.URL != origin+"/private-primary" && p.URL != origin+"/private-secondary" {
+		if p.URL != origin+"/accept" && p.URL != origin+"/unavailable" && p.URL != origin+"/private-dispatch" && p.URL != origin+"/private-primary" && p.URL != origin+"/private-secondary" {
 			t.Error("unexpected destination")
 			return workflows.HTTPResponse{}, records.ErrInvalid
 		}
@@ -162,7 +163,7 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		}
 		for {
 			primary, secondary := history()
-			if secondary.State == "failed" && secondary.Status == http.StatusServiceUnavailable {
+			if secondary.State == "retrying" && secondary.Status == http.StatusServiceUnavailable {
 				if primary.State == "delivered" && primary.Status == http.StatusAccepted {
 					break
 				}
@@ -179,6 +180,83 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		}
 		admin.call("DELETE", path, object{"revision": rule.Revision}, 204, nil)
 
+		t.Run("selection action sends once per row and recipient", func(t *testing.T) {
+			web := admin
+			web.T = t
+			var saved integrations.OutgoingRule
+			web.call("POST", root, object{
+				"label": "On demand", "active": true, "scope": "record", "object": "JobSample", "trigger": object{},
+				"http":       object{"origin": origin, "method": "POST", "url": object{"literal": "/private-dispatch"}, "bodyMode": "fields", "bodyFields": []string{"name"}},
+				"additional": object{"active": true, "origin": origin, "url": object{"literal": "/private-secondary"}},
+			}, 201, &saved)
+			var next records.Row
+			web.call("POST", web.recordsPath("JobSample"), object{"values": object{"name": "Next", "memo": "hidden"}}, 201, &next)
+			const edit = "/api/web/admin/workflow-actions/dispatch"
+			const command = "/api/v1/actions/dispatch"
+			settings := object{"label": "Dispatch", "object": "JobSample", "scope": "selection", "placements": []string{"api", "button"}}
+			action := object{"revision": 0, "outgoingId": saved.ID, "settings": settings}
+			web.call("PUT", edit, action, 200, nil)
+			var managed workflows.ManagedAction
+			web.call("GET", edit, nil, 200, &managed)
+			if managed.OutgoingID != saved.ID || managed.Published != saved.Revision || managed.Settings.Scope != "selection" {
+				t.Fatal(managed)
+			}
+			var key struct{ Token, UserID string }
+			web.call("POST", "/api/web/admin/api-keys", object{"name": "Dispatch", "scopes": []string{"records:read", "records:write"}}, 201, &key)
+			api := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+			input := object{"ids": []string{next.ID, row.ID}}
+			api.call("POST", command+"/preview", input, 403, nil)
+			web.call("POST", web.recordsPath("Role"), object{"values": object{"name": "Dispatcher", "key": "dispatcher", "users": []object{{"id": key.UserID}}}}, 201, nil)
+			web.grantRole("dispatcher", func(def *metadata.RoleTemplate) { def.Admin["crm"]["read"] = true }, map[string][]string{"JobSample": {"read"}})
+			var paths struct{ Paths map[string]json.RawMessage }
+			api.call("GET", "/api/v1/openapi.json", nil, 200, &paths)
+			if paths.Paths[command+"/run"] == nil {
+				t.Fatal("action missing from discovery")
+			}
+			for _, bad := range []object{{"id": row.ID}, {"ids": []string{row.ID, row.ID}}, {"ids": []string{}}} {
+				api.call("POST", command+"/preview", bad, 400, nil)
+				web.call("POST", "/api/web/actions/dispatch/preview", bad, 400, nil)
+			}
+			api.call("POST", command+"/preview", input, 200, nil)
+			web.call("POST", "/api/web/actions/dispatch/preview", input, 200, nil)
+			var receipt, replay workflows.Receipt
+			api.idempotencyKey = "send-selection"
+			api.call("POST", command+"/run", input, 202, &receipt)
+			api.call("POST", command+"/run", object{"ids": []string{row.ID, next.ID}}, 409, nil)
+			settings["placements"] = []string{"button"}
+			action["revision"] = 1
+			web.call("PUT", edit, action, 200, nil)
+			api.call("POST", command+"/run", input, 202, &replay)
+			if receipt != replay || !records.ValidID(receipt.ID) {
+				t.Fatal("lost receipt after changing the action", receipt, replay)
+			}
+			api.idempotencyKey = "next"
+			api.call("POST", command+"/run", input, 404, nil)
+			seen := map[string]bool{}
+			positions := map[string]int{}
+			deadline := time.After(10 * time.Second)
+			for range 4 {
+				select {
+				case got := <-examples:
+					var record workflows.HTTPRecord
+					want := []records.Row{next, row}
+					i := positions[got.path]
+					if seen[got.id] || i >= len(want) || json.Unmarshal([]byte(got.body), &record) != nil || record.Event != "action" || record.ID != want[i].ID || len(record.Data) != 1 || record.Data["name"] != want[i].Values["name"] {
+						t.Fatal("wrong delivery or rows out of order", got)
+					}
+					seen[got.id] = true
+					positions[got.path]++
+				case <-deadline:
+					t.Fatal("missing requests", positions)
+				}
+			}
+			var history struct{ Items []integrations.Delivery }
+			web.call("GET", root+"/"+saved.ID+"/history", nil, 200, &history)
+			if len(history.Items) != 4 {
+				t.Fatal("duplicate delivery", history)
+			}
+			web.call("DELETE", root+"/"+saved.ID, object{"revision": saved.Revision}, 204, nil)
+		})
 		t.Run("test inactive webhook with private request settings", func(t *testing.T) {
 			admin.T = t
 			var saved object

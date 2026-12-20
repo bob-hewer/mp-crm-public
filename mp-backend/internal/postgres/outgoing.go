@@ -85,6 +85,9 @@ func (t *recordTx) validateOutgoing(rule integrations.OutgoingRule, requests int
 	if err := rule.Validate(t.cat, requests); err != nil {
 		return err
 	}
+	if rule.Scope == "global" {
+		return nil
+	}
 	if err := t.allow(rule.Object, "read"); err != nil {
 		return err
 	}
@@ -171,11 +174,18 @@ func (r *RecordRepository) Outgoing(ctx context.Context, p access.Principal, id 
 }
 
 func (r *RecordRepository) SaveOutgoing(ctx context.Context, p access.Principal, id string, revision int64, input integrations.RuleSettings) (integrations.OutgoingRule, error) {
-	return r.editOutgoing(ctx, p, id, revision, input, nil)
+	return r.editOutgoing(ctx, p, id, revision, input, nil, "")
 }
 
 func (r *RecordRepository) ActivateOutgoing(ctx context.Context, p access.Principal, id string, revision int64, active bool) (integrations.OutgoingRule, error) {
-	return r.editOutgoing(ctx, p, id, revision, integrations.RuleSettings{}, &active)
+	return r.editOutgoing(ctx, p, id, revision, integrations.RuleSettings{}, &active, "")
+}
+
+func (r *RecordRepository) RecoverOutgoing(ctx context.Context, p access.Principal, id string, revision int64, active bool, destination string) (integrations.OutgoingRule, error) {
+	if destination != "primary" && destination != "additional" {
+		return integrations.OutgoingRule{}, records.ErrInvalid
+	}
+	return r.editOutgoing(ctx, p, id, revision, integrations.RuleSettings{}, &active, destination)
 }
 
 // An edit confined to one recipient preserves the other's queued work.
@@ -218,7 +228,7 @@ func (pub outgoingPublication) next(actor string, old integrations.OutgoingRule,
 	return next
 }
 
-func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal, id string, revision int64, input integrations.RuleSettings, activate *bool) (integrations.OutgoingRule, error) {
+func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal, id string, revision int64, input integrations.RuleSettings, activate *bool, restore string) (integrations.OutgoingRule, error) {
 	var rule integrations.OutgoingRule
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if err := t.outgoingAccess("update"); err != nil {
@@ -247,6 +257,20 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 				actor = pub.actor
 				input = rule.RuleSettings
 				input.Active = *activate
+				switch restore {
+				case "primary":
+					if !input.PrimaryDisabled {
+						return records.ErrInvalid
+					}
+					input.PrimaryDisabled = false
+				case "additional":
+					if input.Additional == nil || input.Additional.Active {
+						return records.ErrInvalid
+					}
+					a := *input.Additional
+					a.Active = true
+					input.Additional = &a
+				}
 			}
 		}
 		if err := input.ApplySaved(rule); err != nil {
@@ -255,48 +279,53 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 		next := pub.next(actor, rule, input)
 		rule.RuleSettings = input
 		rule.Revision++
-		if activate == nil || *activate {
+		if activate == nil || *activate || restore != "" {
 			if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 				return err
 			}
 		}
-		sealed, err := r.outgoing.SealRule(rule, actor)
-		if err != nil {
-			return err
-		}
-		statement := `INSERT INTO ` + outgoingRules + `(id,revision,actor,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since)
+		return r.storeOutgoing(t, rule, pub, next, previousStart)
+	})
+	return rule.Redacted(), err
+}
+
+func (r *RecordRepository) storeOutgoing(t *recordTx, rule integrations.OutgoingRule, pub, next outgoingPublication, previousStart string) error {
+	ctx := t.ctx
+	sealed, err := r.outgoing.SealRule(rule, next.actor)
+	if err != nil {
+		return err
+	}
+	statement := `INSERT INTO ` + outgoingRules + `(id,revision,actor,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since)
    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
-		if id != "" {
-			statement = `UPDATE ` + outgoingRules + ` SET revision=$2,actor=$3,label=$4,active=$5,object_key=$6,scope=$7,trigger=$8,sealed=$9,
+	if pub.actor != "" {
+		statement = `UPDATE ` + outgoingRules + ` SET revision=$2,actor=$3,label=$4,active=$5,object_key=$6,scope=$7,trigger=$8,sealed=$9,
    primary_since=$10,additional_since=$11,trigger_since=$12,
    primary_started=CASE WHEN primary_since=$10 THEN primary_started ELSE clock_timestamp() END,
    additional_started=CASE WHEN additional_since IS NOT DISTINCT FROM $11 THEN additional_started ELSE clock_timestamp() END
    WHERE id=$1`
-		}
-		_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed, next.primary, next.additional, next.trigger)
-		if err != nil {
-			return err
-		}
-		// Cancel pending deliveries immediately. A worker may already
-		// hold a ticket, so it also checks the publication before I/O.
-		var stopped []string
-		if pub.primary > 0 && next.primary == 0 {
-			stopped = append(stopped, id+":primary")
-		}
-		if pub.additional != nil && *pub.additional > 0 && (next.additional == nil || *next.additional == 0) {
-			stopped = append(stopped, id+":additional")
-		}
-		if len(stopped) > 0 {
-			_, err = t.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET state='canceled',checkpoint=NULL
+	}
+	_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, next.actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed, next.primary, next.additional, next.trigger)
+	if err != nil {
+		return err
+	}
+	// Cancel superseded deliveries, including sleeping probes, without
+	// erasing their earlier attempts. Claimed work rechecks before I/O.
+	var stopped []string
+	if pub.primary > 0 && next.primary != pub.primary {
+		stopped = append(stopped, rule.ID+":primary")
+	}
+	if pub.additional != nil && *pub.additional > 0 && (next.additional == nil || *next.additional != *pub.additional) {
+		stopped = append(stopped, rule.ID+":additional")
+	}
+	if len(stopped) > 0 {
+		_, err = t.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET state='canceled'
             WHERE group_id=$1 AND kind=$2 AND serial_key=ANY($3) AND state='queued'`, integrations.OutboundGroup, integrations.OutgoingKind, stopped)
-		}
-		if err != nil || !rule.Active || !rule.Trigger.Scheduled() || next.trigger != rule.Revision {
-			return err
-		}
-		ticket := outgoingTicket{RuleID: rule.ID, Revision: rule.Revision, Source: "schedule"}
-		return t.scheduleOutgoing(ticket, actor, rule.Trigger, t.evaluationTime, previousStart == rule.Trigger.StartAt)
-	})
-	return rule.Redacted(), err
+	}
+	if err != nil || !rule.Active || !rule.Trigger.Scheduled() || next.trigger != rule.Revision {
+		return err
+	}
+	ticket := outgoingTicket{RuleID: rule.ID, Revision: rule.Revision, Source: "schedule"}
+	return t.scheduleOutgoing(ticket, next.actor, rule.Trigger, t.evaluationTime, previousStart == rule.Trigger.StartAt)
 }
 
 func (r *RecordRepository) DeleteOutgoing(ctx context.Context, p access.Principal, id string, revision int64) error {
@@ -318,20 +347,30 @@ func (r *RecordRepository) OutgoingHistory(ctx context.Context, p access.Princip
 		if err := t.outgoingAccess("read"); err != nil {
 			return err
 		}
-		// Limit each recipient independently, including a removed address.
-		rows, err := t.Query(ctx, `SELECT j.id::text,j.created_at,d.destination,coalesce(j.checkpoint->>'state',j.state),
-   coalesce((j.checkpoint->>'status')::integer,0)
+		// Retain the current probe even when over 50 newer events have
+		// piled up. Bound both lookups with the recipient indexes.
+		rows, err := t.Query(ctx, `SELECT j.id::text,j.created_at,d.destination,
+   CASE WHEN j.state IN ('running','failed','canceled') THEN j.state ELSE coalesce(nullif(j.checkpoint->>'state',''),j.state) END,
+   coalesce((j.checkpoint->>'status')::integer,0),j.checkpoint->'attempts',
+   CASE WHEN j.state='queued' AND j.checkpoint IS NOT NULL THEN j.due END
    FROM `+outgoingRules+` r CROSS JOIN (VALUES ('primary'),('additional')) d(destination)
    CROSS JOIN LATERAL (
-     SELECT id,created_at,checkpoint,state FROM mpcrm_jobs.jobs
-     WHERE group_id=$2 AND kind=$3 AND serial_key=r.id::text||':'||d.destination
-     ORDER BY created_at DESC,id DESC LIMIT 50
-   ) j WHERE r.id=$1 ORDER BY j.created_at DESC,j.id DESC`, id, integrations.OutboundGroup, integrations.OutgoingKind)
+     SELECT id,created_at,checkpoint,state,due FROM mpcrm_jobs.jobs WHERE id IN (
+        (SELECT id FROM mpcrm_jobs.jobs
+          WHERE group_id=$2 AND kind=$3 AND serial_key=r.id::text||':'||d.destination
+          ORDER BY created_at DESC,id DESC LIMIT 50)
+        UNION
+        SELECT id FROM mpcrm_jobs.jobs
+          WHERE group_id=$2 AND kind=$3 AND serial_key=r.id::text||':'||d.destination
+            AND state IN ('queued','running') AND checkpoint IS NOT NULL
+     )
+     ORDER BY (state IN ('queued','running') AND checkpoint IS NOT NULL) DESC,created_at DESC,id DESC LIMIT 50
+   ) j WHERE r.id=$1 ORDER BY (j.state IN ('queued','running') AND j.checkpoint IS NOT NULL) DESC,j.created_at DESC,j.id DESC`, id, integrations.OutboundGroup, integrations.OutgoingKind)
 		if err != nil {
 			return err
 		}
 		var item integrations.Delivery
-		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status}, func() error { items = append(items, item); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status, &item.Attempts, &item.NextAt}, func() error { items = append(items, item); return nil })
 		return err
 	})
 	return items, err

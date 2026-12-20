@@ -657,3 +657,201 @@ test('an outgoing editor previews a record and explicitly tests both paused addr
   await expect(dialog.getByText(body)).toHaveCount(0)
   expect(calls).toEqual(['preview', 'test'])
 })
+
+test('webhook recovery in the administrator bell, history and address controls', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const row = { id: subscription.id, revision: 3, active: false, label: 'Dispatch', object: 'Order',
+    primaryDisabled: true, additionalActive: false }
+  const notice = { id: item.id, category: 'webhook_disabled', createdAt: item.createdAt,
+    webhookId: row.id, webhookLabel: row.label }
+  await page.route('**/api/web/notifications**', route => route.fulfill({ json: { items: [notice], unread: 1 } }))
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/history')) return route.fulfill({ json: { items: [
+      { id: item.id, destination: 'primary', state: 'retrying', status: 503, at: item.createdAt,
+        nextAt: '2026-03-20T08:30:30Z', attempts: [
+          { at: item.createdAt, retryCount: 0, status: 404 },
+          { at: '2026-03-20T08:30:10Z', retryCount: 1, status: 503 },
+        ] },
+      { id: item.userId, destination: 'additional', state: 'waiting', status: 429, at: item.createdAt,
+        nextAt: '2026-03-20T10:30:00Z' },
+    ] } })
+    if (request.method() === 'GET') return route.fulfill({ json: { items: [row], more: false } })
+    expect(request.method()).toBe('PATCH')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ revision: row.revision, active: true,
+      recover: row.revision === 3 ? 'primary' : 'additional' })
+    row.additionalActive = row.revision === 4
+    row.revision++
+    row.active = true
+    row.primaryDisabled = false
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Notifications', description: 'Unread 1' }).click()
+  const inbox = page.getByRole('list', { name: 'Notifications' })
+  await expect(inbox).toContainText('Webhook disabled')
+  await inbox.getByRole('link', { name: 'Dispatch' }).click()
+  const rule = page.getByRole('article').filter({ hasText: 'Dispatch' })
+  const restore = rule.getByRole('button', { name: 'Restore and enable webhook · Primary address' })
+  await expect(restore).toBeVisible()
+  await restore.click()
+  await expect(rule.getByRole('switch')).toBeChecked()
+  await page.reload()
+  await rule.getByRole('button', { name: 'Restore · Additional address' }).click()
+  await expect(rule).toContainText('Additional address · Active')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await rule.getByRole('button', { name: 'Delivery history' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Retry scheduled · HTTP 503')
+  await expect(dialog).toContainText('Waiting for quota · HTTP 429')
+  await expect(dialog.locator('time[datetime="2026-03-20T08:30:30Z"]')).toBeVisible()
+  await dialog.getByText('Attempts · 2').click()
+  await expect(dialog).toContainText('Retry 0 · HTTP 404')
+  await expect(dialog).toContainText('Retry 1 · HTTP 503')
+  await delegate(page, { outgoing: ['read'] })
+  await page.reload()
+  await expect(rule.getByRole('button', { name: 'Delivery history' })).toBeVisible()
+  await expect(rule.getByRole('button', { name: /Restore/ })).toHaveCount(0)
+})
+
+test('a webhook action can send selected fields without watching a change', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await outgoingCatalog(page)
+  const id = subscription.id
+  const origin = 'https://receiver.example.test'
+  const rule = { id, label: 'On demand', object: 'Order', active: true, scope: 'record', revision: 1, trigger: {}, keepURL: true,
+    http: { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] } }
+  let created = false
+  let saved = false
+  const settings = { label: 'Send orders', scope: 'selection', object: 'Order', placements: ['button', 'api'] }
+  const command = { key: 'sendOrders', outgoingId: id, settings, revision: 1, published: 1 }
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? rule
+      : { items: created ? [rule] : [], more: false, origins: [origin] } })
+    expect(req.method()).toBe('POST')
+    expect(req.postDataJSON()).toEqual({ label: rule.label, object: rule.object, active: true, scope: 'record',
+      trigger: {}, http: { ...rule.http, url: { literal: '/dispatch' } } })
+    created = true
+    return route.fulfill({ status: 201, json: rule })
+  })
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [command] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/sendOrders', route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({ revision: 0, outgoingId: id, settings })
+      saved = true
+    }
+    return route.fulfill({ json: command })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'New webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: /Webhook name/ }).fill(rule.label)
+  await dialog.getByRole('combobox', { name: 'Trigger type' }).click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Tracked fields' })).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/dispatch')
+  await dialog.getByRole('combobox', { name: 'Request body' }).click()
+  await expect(page.getByRole('option', { name: /Changes only/ })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Selected fields (JSON)' }).click()
+  await dialog.getByRole('combobox', { name: 'Fields to send' }).click()
+  await page.getByRole('option', { name: /^name$/i }).click()
+  await page.keyboard.press('Escape')
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  await page.getByRole('link', { name: 'Add action' }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Outgoing webhook' })).toContainText(rule.label)
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(command.key)
+  await dialog.getByRole('combobox', { name: 'Run for' }).click()
+  await expect(page.getByRole('option')).toHaveText(['Record', 'Selected records'])
+  await page.getByRole('option', { name: 'Selected records' }).click()
+  await dialog.getByRole('combobox', { name: 'Launch via' }).click()
+  await page.getByRole('option', { name: 'Integration API' }).click()
+  await page.keyboard.press('Escape')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('link', { name: settings.label }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Run for' })).toContainText('Selected records')
+  await expect(dialog.getByRole('link', { name: 'Edit steps' })).toHaveCount(0)
+})
+
+test('a global webhook previews explicit inputs and launches from the rail without a record', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await outgoingCatalog(page)
+  const id = subscription.id
+  const origin = 'https://receiver.example.test'
+  const parameters = { region: { kind: 'text', label: 'Region', required: true } }
+  const settings = { label: 'Sync now', scope: 'global', object: '', placements: ['button'] }
+  const command = { key: 'syncNow', outgoingId: id, settings, revision: 1, published: 1 }
+  let active = true
+  let saved = false
+  const rule = () => ({ id, label: 'Region sync', object: '', active, scope: 'global', revision: 1, trigger: {}, keepURL: true,
+    parameters, keepBody: true, http: { method: 'POST', origin } })
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.url().endsWith('/preview')) {
+      expect(req.postDataJSON()).toEqual({ ...rule(), values: { region: 'sample' } })
+      return route.fulfill({ json: { items: [{ destination: 'primary' }], method: 'POST', preparedAt: '2026-05-01T00:00:00Z' } })
+    }
+    if (req.method() === 'PATCH') {
+      expect(req.postDataJSON()).toEqual({ active: false, revision: 1 })
+      active = false
+    } else expect(req.method()).toBe('GET')
+    return route.fulfill({ json: req.url().endsWith(id) ? rule() : { items: [rule()], more: false, origins: [origin] } })
+  })
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [command] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/syncNow', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 0, outgoingId: id, settings })
+    saved = true
+    return route.fulfill({ json: command })
+  })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: active && saved
+    ? [{ key: command.key, version: 1, ...settings, parameters, outgoing: true }] : [] } }))
+  await page.route('**/api/web/actions/syncNow/*', route => {
+    expect(route.request().postDataJSON()).toEqual({ values: { region: 'north' } })
+    if (route.request().url().endsWith('/preview')) return route.fulfill({ json: { version: 1 } })
+    expect(route.request().headers()['idempotency-key']).toBeTruthy()
+    return route.fulfill({ status: 202, json: { id: item.id, version: 1 } })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('combobox', { name: 'Trigger type' })).toContainText('Action')
+  await expect(dialog.getByRole('combobox', { name: 'Run for' })).toContainText('Global action')
+  await expect(dialog.getByRole('combobox', { name: /^(Object|Sample record)$/ })).toHaveCount(0)
+  const region = dialog.getByRole('textbox', { name: 'Region', exact: true })
+  await expect(region).toBeVisible()
+  await region.fill('sample')
+  await dialog.getByRole('button', { name: 'Preview request' }).click()
+  await expect(dialog.getByRole('button', { name: 'Send test request' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await page.goto('/crm/workflow-actions?new=1')
+  await dialog.getByRole('combobox', { name: 'Target', exact: true }).click()
+  await page.getByRole('option', { name: 'Outgoing webhook' }).click()
+  await dialog.getByRole('combobox', { name: 'Outgoing webhook' }).click()
+  await page.getByRole('option', { name: 'Region sync' }).click()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(command.key)
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  const bolt = page.getByRole('button', { name: 'Global actions', exact: true })
+  await bolt.click()
+  await dialog.getByRole('button', { name: settings.label }).click()
+  await region.fill('north')
+  await dialog.getByRole('button', { name: 'Check inputs' }).click()
+  await dialog.getByRole('button', { name: 'Send webhook' }).click()
+  await expect(dialog).toContainText('Webhook queued')
+  await expect(dialog.getByRole('button', { name: 'Check status' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.goto('/crm/webhooks')
+  await expect(bolt).toBeVisible()
+  await page.getByRole('switch', { name: /Active.*Region sync/ }).click()
+  await expect(bolt).toHaveCount(0)
+})

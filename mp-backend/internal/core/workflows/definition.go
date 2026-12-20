@@ -276,6 +276,7 @@ type RunSummary struct {
 }
 
 type Action struct {
+	Outgoing   bool       `json:"outgoing,omitempty"`
 	Key        string     `json:"key"`
 	Label      string     `json:"label"`
 	Version    int64      `json:"version"`

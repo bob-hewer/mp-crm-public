@@ -14,8 +14,8 @@ func workflowEndpoints() []endpoint {
 		{"POST", "/admin/workflow-fields", "Publish a hidden scalar field for workflow steps as an administrator", "200", "CreateWorkflowField"},
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
 		{"GET", "/admin/workflow-actions", "List launch settings without exposing workflow drafts", "200", ""},
-		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow", "200", ""},
-		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without publishing the workflow", "200", "SaveAction"},
+		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow or outgoing webhook", "200", ""},
+		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without changing its target", "200", "SaveAction"},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
 		{"GET", "/workflow-runs", "List accessible runs, newest first. Administrators can inspect all initiators", "200", ""},
@@ -122,6 +122,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	}
 	shared["WorkflowAction"]["properties"].(obj)["button"] = ref("WorkflowButton")
 	shared["WorkflowAction"]["properties"].(obj)["inline"] = flag
+	shared["WorkflowAction"]["properties"].(obj)["outgoing"] = flag
 	for _, projection := range []string{"WorkflowEntry", "WorkflowRun"} {
 		fields := shared[projection]["properties"].(obj)
 		fields["nodeLabel"], fields["nodeKind"] = text, text
@@ -265,8 +266,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	automatic := maps.Clone(triggerProperties)
 	delete(automatic, "webhookKey")
 	ruleTrigger := object(automatic)
-	ruleTrigger["description"] = "Record scope accepts event conditions, date fields and pipeline transitions. Object scope requires a cron or calendar schedule."
-	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object"), "trigger": ruleTrigger,
+	ruleTrigger["description"] = "An empty trigger accepts actions only. Record scope also accepts event conditions, date fields and pipeline transitions. Object scope supports schedules."
+	managedAction := object(obj{"outgoingLabel": text, "key": key, "process": key, "outgoingId": ref("RecordId"), "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "published", "revision", "settings")
+	saveAction := object(obj{"revision": revision, "process": key, "outgoingId": ref("RecordId"), "settings": ref("ActionSettings")}, "revision", "settings")
+	for _, schema := range []obj{managedAction, saveAction} {
+		schema["oneOf"] = []obj{{"required": []string{"process"}}, {"required": []string{"outgoingId"}}}
+	}
+	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object", "global"), "parameters": ref("WorkflowParameters"), "trigger": ruleTrigger,
 		"http": object(direct, "origin", "method", "url"), "primaryDisabled": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"]}, "active", "origin", "url")}
 	editRule := maps.Clone(createRule)
@@ -274,6 +280,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"keepURL": flag, "keepBody": flag, "keepHeaders": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"], "keepURL": flag}, "active", "origin")})
 	preview := maps.Clone(editRule)
+	preview["values"] = obj{"type": "object", "additionalProperties": obj{}}
 	preview["id"], preview["recordId"] = ref("RecordId"), ref("RecordId")
 	test := maps.Clone(preview)
 	test["version"], test["preparedAt"] = ref("RecordVersion"), obj{"type": "string", "format": "date-time"}
@@ -285,7 +292,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	visibleRule["http"] = object(safe, "origin", "method")
 	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
 	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
-	delivery := object(obj{"id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
+	attempt := object(obj{"at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
+	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"PreviewOutgoing":       object(preview, "label", "object", "scope", "trigger", "active", "http"),
@@ -294,7 +302,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"OutgoingPage":          object(obj{"items": list(overview), "more": flag, "origins": list(text)}, "items", "more"),
 		"CreateOutgoing":        object(createRule, "label", "object", "scope", "trigger", "active", "http"),
 		"EditOutgoing":          object(editRule, "revision", "label", "object", "scope", "trigger", "active", "http"),
-		"SwitchOutgoing":        object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
+		"SwitchOutgoing":        object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),
 		"DeleteOutgoing":        object(obj{"revision": ref("RecordVersion")}, "revision"),
 		"OutgoingRule":          object(visibleRule, "id", "revision", "label", "object", "scope", "trigger", "active", "http", "keepURL"),
 		"OutgoingHistory":       object(obj{"items": list(delivery)}, "items"),
@@ -304,9 +312,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"WorkflowButton":        button,
 		"WorkflowTask":          task,
 		"ActionSettings":        actionSettings,
-		"ManagedAction":         object(obj{"key": key, "process": key, "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "process", "published", "revision", "settings"),
+		"ManagedAction":         managedAction,
 		"ManagedActionPage":     page(ref("ManagedAction"), key),
-		"SaveAction":            object(obj{"revision": revision, "process": key, "settings": ref("ActionSettings")}, "revision", "process", "settings"),
+		"SaveAction":            saveAction,
 		"WorkflowDraftPage":     page(draftSummary, key),
 		"WorkflowRunPage":       page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{
@@ -320,7 +328,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"SaveWorkflow":   object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
-			object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
+			object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
 		"WorkflowMonitor": page(object(obj{

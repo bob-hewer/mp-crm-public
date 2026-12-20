@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -38,6 +39,7 @@ func (t *recordTx) queueStep(id, node string, iteration int, due time.Time) erro
 type acceptedWorkflow struct {
 	action *workflows.ActionSettings
 	workflows.Receipt
+	outgoingID  string
 	key         string
 	fingerprint []byte
 }
@@ -48,8 +50,8 @@ func (a acceptedWorkflow) matches(key string, fingerprint []byte) bool {
 
 func (t *recordTx) workflowReceipt(request string) (acceptedWorkflow, error) {
 	var a acceptedWorkflow
-	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings FROM "+workflowRuns+
-		" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action)
+	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings,'' FROM "+workflowRuns+
+		" WHERE actor=$1 AND request_key=$2 UNION ALL SELECT id::text,version,'',fingerprint,settings,rule_id::text FROM "+outgoingLaunches+" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action, &a.outgoingID)
 	return a, err
 }
 
@@ -145,35 +147,60 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			}
 		}
 		var version int64
+		var outgoingID string
 		processKey := key
 		var settings *workflows.ActionSettings
 		if previous.ID != "" && bytes.Equal(previous.fingerprint, fp[:]) {
-			processKey, version, settings = previous.key, previous.Version, previous.action
+			processKey, version, settings, outgoingID = previous.key, previous.Version, previous.action, previous.outgoingID
 		} else if mode != "webhook" {
-			err := t.QueryRow(ctx, "SELECT process,settings FROM "+workflowActions+" WHERE key=$1", key).Scan(&processKey, &settings)
+			err := t.QueryRow(ctx, "SELECT coalesce(process,''),settings,coalesce(outgoing_id::text,'') FROM "+workflowActions+" WHERE key=$1", key).Scan(&processKey, &settings, &outgoingID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
-		d, err := t.process(processKey, version)
-		if err != nil {
-			return err
+		var rule integrations.OutgoingRule
+		var d process
+		var err error
+		if outgoingID != "" {
+			if version == 0 {
+				rule, _, err = r.loadOutgoing(t, outgoingID, false)
+				if err != nil {
+					return err
+				}
+				if !rule.Active || rule.PrimaryDisabled && (rule.Additional == nil || !rule.Additional.Active) || checkOutgoingTarget(rule, *settings) != nil {
+					return records.ErrNotFound
+				}
+				d.Definition = rule.Definition()
+				d.Version = rule.Revision
+			} else {
+				d.Version = version
+				d.Object = settings.Object
+			}
+		} else {
+			d, err = t.process(processKey, version)
+			if err != nil {
+				return err
+			}
 		}
 		params := d.Parameters
 		if settings != nil {
-			if settings.CheckTarget(d.Definition) != nil {
+			if outgoingID == "" && settings.CheckTarget(d.Definition) != nil {
 				return records.ErrNotFound
 			}
 			// A replay uses the exact input contract captured on acceptance.
 			if previous.ID == "" {
-				*settings = launchSettings(p, d, *settings)
+				*settings = launchSettings(p, d.Parameters, *settings)
 			}
 			d.Scope, d.Placements, params = settings.Scope, settings.Placements, settings.Parameters
 		}
 		if !d.visible(p, mode == "webhook") {
 			return records.ErrNotFound
 		}
-		if err := t.canStart(d); err != nil {
+		if outgoingID != "" {
+			if err := t.outgoingLaunchAccess(d.Object); err != nil {
+				return err
+			}
+		} else if err := t.canStart(d); err != nil {
 			return err
 		}
 		if previous.ID != "" && !previous.matches(d.Key, fp[:]) {
@@ -187,6 +214,7 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 		if d.Scope != "record" && input.ID != "" || d.Scope != "selection" && input.IDs != nil {
 			return records.ErrInvalid
 		}
+		var selection []records.Row
 		repo := &RecordRepository{transaction: t}
 		switch d.Scope {
 		case "record":
@@ -194,6 +222,7 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			if err != nil {
 				return err
 			}
+			selection = []records.Row{row}
 			f.Put("context.id", "uuid", input.ID)
 			f.Put("context.version", "integer", row.Version)
 		case "selection":
@@ -207,7 +236,15 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			if len(rows) != len(input.IDs) {
 				return records.ErrForbidden
 			}
+			selection = rows
 			f.Put("context.ids", "uuid[]", input.IDs)
+		}
+		if outgoingID != "" && version == 0 && len(rule.HTTP.BodyFields) > 0 {
+			for _, row := range selection {
+				if err := t.checkOutgoingRecord(records.Ref{Object: d.Object, ID: row.ID}, "action", rule); err != nil {
+					return err
+				}
+			}
 		}
 		if settings != nil {
 			// Declare optional inputs omitted by the action for graph evaluation.
@@ -226,6 +263,10 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 		if previous.ID != "" {
 			out = previous.Receipt
 			return nil
+		}
+		if outgoingID != "" {
+			out, err = t.beginOutgoingAction(rule, *settings, f, selection, request, fp[:])
+			return err
 		}
 		out, err = t.beginProcess(d, f, launch{Action: settings, Cause: mode, Key: request, Fingerprint: fp[:]})
 		return err
