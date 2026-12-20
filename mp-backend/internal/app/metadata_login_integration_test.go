@@ -507,6 +507,98 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				public.call("GET", publicPath+"/"+own.ID, nil, 404, nil)
 			}
 		}
+		// A single role grants both principals the same field permissions.
+		// Each can see both titles and only its own amount, even after the
+		// administrator publishes changes for a different object.
+		admin.call("POST", manager, operator.CSRFToken, save(read().Revision, "FieldInvoice", `{"fields":{
+			"amount":{"type":"currency"},"memo":{"type":"short_text"},"hidden":{"type":"short_text"},
+			"privateNote":{"type":"short_text","settings":{"protected":true}}
+		}}`), 200, nil)
+		// The manager can list a field for permissions without allowing its
+		// type or settings to be inspected. Actions follow record write rules.
+		var matrix metadata.ManagerView
+		admin.call("GET", manager, "", nil, 200, &matrix)
+		checked := 0
+		for _, object := range matrix.Objects {
+			for _, field := range object.Fields {
+				switch object.Key + "." + field.Key {
+				case "Task.name":
+					if field.Open || !slices.Contains(field.GrantActions, "create") || !slices.Contains(field.GrantActions, "update") {
+						t.Fatalf("missing closed task field operations: %+v", field)
+					}
+				case "FieldInvoice.createdAt", "ProjectCaption.caption":
+					if !slices.Equal(field.GrantActions, []string{"read", "read_feed"}) {
+						t.Fatalf("unexpected generated field operations: %+v", field)
+					}
+				default:
+					continue
+				}
+				checked++
+			}
+		}
+		if checked != 3 {
+			t.Fatalf("manager omitted matrix fields: %d", checked)
+		}
+		publishRows := func(object string, rows []metadata.RoleGrant) {
+			t.Helper()
+			view := read()
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{
+				"revision": view.Revision, "definition": view.Definition, "policies": map[string][]metadata.RoleGrant{object: rows},
+			}), 204, nil)
+		}
+		publishRows("FieldInvoice", []metadata.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"hidden": metadata.AccessNone, "amount": metadata.AccessOwn}},
+			{RoleID: role.ID, Action: "create", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"memo": metadata.AccessNone}},
+			{RoleID: role.ID, Action: "update", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"name": metadata.AccessNone}},
+		})
+		type body = map[string]any
+		callInvoice := func(api bool, method, suffix string, payload any, status int, result any) {
+			t.Helper()
+			if api {
+				public.call(method, public.recordsPath("FieldInvoice")+suffix, payload, status, result)
+				return
+			}
+			var data []byte
+			if payload != nil {
+				data = marshal(payload)
+			}
+			member.call(method, "/api/web/records/FieldInvoice"+suffix, session.CSRFToken, data, status, result)
+		}
+		invoices := map[bool]records.Row{}
+		for _, api := range []bool{false, true} {
+			for _, key := range []string{"hidden", "privateNote", "memo"} {
+				callInvoice(api, "POST", "", body{"values": body{"name": "Denied", key: "x"}}, 403, nil)
+			}
+			var row records.Row
+			callInvoice(api, "POST", "", body{"values": body{"name": "Invoice", "amountValue": "3.75", "amountCurrency": "USD"}}, 201, &row)
+			callInvoice(api, "PATCH", "/"+row.ID, body{"version": row.Version, "values": body{"name": "Denied"}}, 403, nil)
+			callInvoice(api, "PATCH", "/"+row.ID, body{"version": row.Version, "values": body{"memo": "Accepted", "amountValue": "5.25", "amountCurrency": "USD"}}, 200, &row)
+			invoices[api] = row
+		}
+		publishRows("Task", []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own"}})
+		for api, own := range invoices {
+			other := invoices[!api]
+			callInvoice(api, "PATCH", "/"+other.ID, body{"version": other.Version, "values": body{"amountValue": "1", "amountCurrency": "USD"}}, 403, nil)
+			check := func(row records.Row) {
+				t.Helper()
+				_, amount := row.Values["amountValue"]
+				_, currency := row.Values["amountCurrency"]
+				if row.Values["name"] != "Invoice" || amount != (row.ID == own.ID) || amount != currency || amount && row.Values["amountValue"] != "5.25" {
+					t.Fatalf("incorrect invoice projection for API=%t: %+v", api, row)
+				}
+			}
+			var page records.QueryPage
+			callInvoice(api, "POST", "/query", body{"fields": []string{"name", "amount"}}, 200, &page)
+			if len(page.Items) != 2 {
+				t.Fatalf("expected both invoices on the page, got %d", len(page.Items))
+			}
+			for _, item := range page.Items {
+				check(item)
+				var card records.Row
+				callInvoice(api, "GET", "/"+item.ID, nil, 200, &card)
+				check(card)
+			}
+		}
 		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
 		var site records.Row
 		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
@@ -548,7 +640,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			}
 			member.call("GET", "/api/web/profile", "", nil, 200, nil)
 			member.call("GET", auth+"session", "", nil, 200, nil)
-			member.call("GET", manager, "", nil, 200, nil)
+			var delegated metadata.ManagerView
+			member.call("GET", manager, "", nil, 200, &delegated)
+			for _, object := range delegated.Objects {
+				for _, field := range object.Fields {
+					if len(field.GrantActions) != 0 {
+						t.Fatal("delegated metadata view exposed role editor operations")
+					}
+				}
+			}
 		}
 		// A malformed grant, a different role, or a stale revision must
 		// reject the entire edit, including a valid module change.

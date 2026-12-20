@@ -14,7 +14,7 @@ import { useShellLabels } from '../ui/shell/shell-labels'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { RoleGrantFields } from './BuilderAccess'
 import { AccessMatrix } from './AccessMatrix'
-import { canAssign, effectiveScope, roleActions } from './access-levels'
+import { canAssign, effectiveScope, roleActions, type AccessDraft } from './access-levels'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
@@ -92,13 +92,14 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   })
   const [definition, set] = useState(snapshot.definition)
   const [discard, prompt] = useState(false)
-  const [policies, setPolicies] = useState<Record<string, Grant[]>>({})
+  const [drafts, setDrafts] = useState<Record<string, AccessDraft>>({})
+  const policies = Object.fromEntries(Object.entries(drafts)
+    .filter(([key, draft]) => JSON.stringify(draft.grants) !== JSON.stringify(snapshot.policies[key].grants))
+    .map(([key, draft]) => [key, draft.grants]))
   const edited = Object.keys(policies).length > 0
   const dirty = edited || JSON.stringify(definition) !== JSON.stringify(snapshot.definition)
-  function change(object: string, grants: Grant[]) {
-    const next = { ...policies, [object]: grants }
-    if (JSON.stringify(grants) === JSON.stringify(snapshot.policies[object].grants)) delete next[object]
-    setPolicies(next)
+  function change(object: string, draft: AccessDraft) {
+    setDrafts({ ...drafts, [object]: draft })
   }
   const save = useMutation({
     ...quiet,
@@ -129,7 +130,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
         {name === section && (objects.isError ?
           <Failure dark={dark} error={objects.error} reload={() => dirty ? prompt(true) : reload()} /> :
           objects.isLoading ? <ShellLoading>{t('loading')}</ShellLoading> :
-          <RoleObjects dark={dark} section={name} snapshot={snapshot} policies={policies} objects={objects.data}
+          <RoleObjects dark={dark} section={name} snapshot={snapshot} drafts={drafts} objects={objects.data}
             selected={selected[name] ?? ''} choose={key => choose({ ...selected, [name]: key })}
             change={readOnly ? undefined : change} />)}
       </Tabs.Panel>)}
@@ -182,9 +183,9 @@ function RoleResources({ dark, definition, change }: {
   </section>)}</>
 }
 
-function RoleObjects({ dark, section, snapshot, policies, change, objects, selected, choose }: {
-  dark: boolean; section: typeof sections[number]; snapshot: Inspection; policies: Record<string, Grant[]>
-  change?: (object: string, grants: Grant[]) => void; objects?: ObjectSummary[]
+function RoleObjects({ dark, section, snapshot, drafts, change, objects, selected, choose }: {
+  dark: boolean; section: typeof sections[number]; snapshot: Inspection; drafts: Record<string, AccessDraft>
+  change?: (object: string, draft: AccessDraft) => void; objects?: ObjectSummary[]
   selected: string; choose: (key: string) => void
 }) {
   const { b, i18n } = useBuilderLabels(dark)
@@ -193,16 +194,16 @@ function RoleObjects({ dark, section, snapshot, policies, change, objects, selec
   if (!keys.length) return section === 'settings' ? null : <p>{i18n._('identity.empty')}</p>
   const key = keys.includes(selected) ? selected : keys[0]
   const current = snapshot.policies[key]
-  const grants = policies[key] ?? current.grants
+  const grants = drafts[key]?.grants ?? current.grants
   const items = new Map(objects?.map(item => [item.key, item]))
   const item = items.get(key)
   if (section === 'crm') return <AccessMatrix dark={dark} heading={b('object')} rows={keys.map(object => {
     const item = items.get(object)
     const policy = snapshot.policies[object]
     return {
-      key: object, role: snapshot.roleId, object, item, original: policy.grants,
+      key: object, role: snapshot.roleId, object, item, baseline: drafts[object]?.baseline ?? policy.grants,
       name: item ? caption(item) : factoryCaptions(object, i18n.locale)?.label || object,
-      policy: { ...policy, grants: policies[object] ?? policy.grants },
+      policy: { ...policy, grants: drafts[object]?.grants ?? policy.grants },
       change: change && (next => change(object, next)),
     }
   })} />
@@ -213,7 +214,7 @@ function RoleObjects({ dark, section, snapshot, policies, change, objects, selec
         return entry ? caption(entry) : factoryCaptions(name, i18n.locale)?.label || name
       }} />
     {change && item ? <RoleGrantFields key={key} dark={dark} item={item} role={snapshot.roleId}
-      draft={{ ...current, grants }} change={next => change(key, next)} /> :
+      draft={{ ...current, grants }} change={next => change(key, { grants: next, baseline: current.grants })} /> :
       <GrantDetails dark={dark} object={key} policy={current} />}
   </section>
 }

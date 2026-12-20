@@ -56,6 +56,7 @@
   "identity.matrix.comment": "Комментарии",
   "identity.matrix.attach": "Вложения",
   "identity.matrix.protected_fields": "Приватные поля",
+  "identity.matrix.inherit": "Как у объекта",
   "identity.matrix.none": "Нет",
   "identity.matrix.own": "Свои",
   "identity.matrix.group": "Группа",

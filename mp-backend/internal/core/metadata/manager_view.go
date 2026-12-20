@@ -38,6 +38,7 @@ type ManagerObjectView struct {
 	Fields         []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
+	GrantActions    []string               `json:"grantActions,omitempty"`
 	CalculationKind string                 `json:"calculationKind,omitempty"`
 	ScopeTarget     string                 `json:"scopeTarget,omitempty"`
 	Program         *formula.Program       `json:"program,omitempty"`

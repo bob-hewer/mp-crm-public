@@ -1,7 +1,10 @@
-import { setting, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { setting, type FieldSummary, type Grant, type ObjectSummary, type Policy } from './builder-model'
 
 export const roleActions = ['read', 'create', 'update', 'delete', 'relate', 'assign',
   'read_feed', 'comment', 'attach', 'protected_fields']
+// The baseline includes field edits even while an operation is narrowed or
+// disabled. Only grants are published, never the temporary baseline.
+export type AccessDraft = { grants: Grant[]; baseline: Grant[] }
 export type GrantPolicy = Pick<Policy, 'grants' | 'availableScopes' | 'ownerField'>
 
 export function effectiveScope(policy: GrantPolicy, key: string) {
@@ -16,8 +19,11 @@ export function canAssign(policy: GrantPolicy, item?: ObjectSummary) {
 const order = ['none', 'own', 'group', 'all']
 const binary = (action: string) => action === 'create' || action === 'protected_fields'
 
-function widest(grants: Grant[]) {
-  return grants.reduce((scope, grant) => order.indexOf(grant.scope) > order.indexOf(scope) ? grant.scope : scope, 'none')
+function widest(grants: Grant[], scope = (grant: Grant) => grant.scope) {
+  return grants.reduce((level, grant) => {
+    const next = scope(grant)
+    return order.indexOf(next) > order.indexOf(level) ? next : level
+  }, 'none')
 }
 
 // Display the effective limit without rewriting dormant group levels or
@@ -33,7 +39,7 @@ export function operation(policy: GrantPolicy, role: string, action: string) {
   const current = scope(action)
   const value = !enabled ? 'none' : binary(action) && current !== 'none' ? 'all' :
     options.includes(current) ? current : read
-  return { value, options, enabled, binary: binary(action) }
+  return { value, options, enabled, binary: binary(action), inherited: undefined }
 }
 
 type Level = NonNullable<Grant['fieldAccess']>[string]
@@ -44,6 +50,69 @@ function access(grant: Grant, field: string): Level {
 
 function union(levels: Level[]): Level {
   return levels.reduce((left, right) => order.indexOf(left) > order.indexOf(right) ? left : right, 'none')
+}
+
+function limit(a: string, b: string) {
+  return order.indexOf(a) < order.indexOf(b) ? a : b
+}
+
+function fieldScope(policy: GrantPolicy, role: string, action: string, key: string) {
+  const grants = policy.grants.filter(grant => grant.roleId === role && grant.action === action)
+  return effectiveScope(policy, widest(grants, grant => limit(grant.scope, access(grant, key))))
+}
+
+export function fieldOperation(policy: GrantPolicy, role: string, action: string, field: FieldSummary) {
+  if (!field.grantActions?.includes(action)) return
+  const parent = operation(policy, role, action)
+  if (setting(field, 'protected')?.value && operation(policy, role, 'protected_fields').value === 'none') {
+    return { ...parent, value: 'none', enabled: false }
+  }
+  const read = fieldScope(policy, role, 'read', field.key)
+  const inherited = action === 'read' || action === 'create' && read !== 'none'
+    ? parent.value : limit(parent.value, read)
+  const current = fieldScope(policy, role, action, field.key)
+  const matchesParent = parent.binary ? current !== 'none' : order.indexOf(current) >= order.indexOf(inherited)
+  const value = inherited === 'none' ? 'none' : matchesParent ? 'inherit' : current
+  const narrower = parent.options.filter(key => order.indexOf(key) < order.indexOf(inherited)).reverse()
+  return { value, inherited, binary: parent.binary, enabled: inherited !== 'none', options: ['inherit', ...narrower] }
+}
+
+export function changeField(draft: AccessDraft, role: string, action: string, field: FieldSummary, scope: string): AccessDraft {
+  const selected = (grant: Grant) => grant.roleId === role && grant.action === action
+  const baseline = draft.baseline.some(selected) ? draft.baseline : [...draft.baseline, ...draft.grants.filter(selected)]
+  const key = field.key
+  function apply(grants: Grant[]) {
+    const current = grants.filter(selected)
+    const top = widest(current)
+    return grants.map(grant => {
+      if (!selected(grant)) return grant
+      const allowed = access(grant, key)
+      // Restore the field on the widest grant. Opening an unrelated, narrower
+      // grant as well could lift an attribute restriction on that grant's rows.
+      if (grant.scope !== top && (scope === 'inherit' || order.indexOf(allowed) <= order.indexOf(scope))) return grant
+      const next = { ...grant }
+      const fieldAccess = { ...grant.fieldAccess }
+      if (scope === 'inherit') {
+        delete fieldAccess[key]
+        if (grant.fields && !grant.fields.includes(key)) next.fields = [...grant.fields, key]
+      } else if (scope === 'own' || scope === 'group' || scope === 'none') fieldAccess[key] = scope
+      if (Object.keys(fieldAccess).length) next.fieldAccess = fieldAccess
+      else delete next.fieldAccess
+      if (allowed === 'none' && scope !== 'none') {
+        // Old policies can keep an entire field on a separate, narrower
+        // grant. Carry its attribute exceptions to the reopened grant.
+        for (const { key: attr } of field.attributes ?? []) {
+          if (next.attributeAccess?.[attr] || !current.some(g => g.attributeAccess?.[attr])) continue
+          const ceiling = widest(current, g => limit(g.scope, limit(access(g, key), g.attributeAccess?.[attr] ?? 'all')))
+          if (ceiling === 'none' || ceiling === 'own' || ceiling === 'group') {
+            next.attributeAccess = { ...next.attributeAccess, [attr]: ceiling }
+          }
+        }
+      }
+      return next
+    })
+  }
+  return { grants: apply(draft.grants), baseline: apply(baseline) }
 }
 
 // When two scopes are narrowed to the same level the persisted grant key
@@ -74,19 +143,16 @@ function combine(grants: Grant[], scope: string, item?: ObjectSummary): Grant {
   return result
 }
 
-export function changeOperation(policy: GrantPolicy, original: Grant[], role: string, action: string, scope: string, item?: ObjectSummary) {
+export function changeOperation(policy: GrantPolicy, baseline: Grant[], role: string, action: string, scope: string, item?: ObjectSummary) {
   const selected = (grant: Grant) => grant.roleId === role && grant.action === action
   const rest = policy.grants.filter(grant => !selected(grant))
   if (scope === 'none') return rest
-  // Returning to the loaded level restores the original grants verbatim,
-  // even if the operation was temporarily disabled in this draft.
-  const baseline = original.filter(selected)
-  const previous = policy.grants.filter(selected)
-  const grants = baseline.length ? baseline : previous
+  const stored = baseline.filter(selected)
+  const grants = stored.length ? stored : policy.grants.filter(selected)
   if (!grants.length) return [...rest, { roleId: role, action, scope }]
   const top = widest(grants)
   if (scope === effectiveScope(policy, top) || binary(action)) {
-    return JSON.stringify(rest) === JSON.stringify(original.filter(grant => !selected(grant))) ? original : [...rest, ...grants]
+    return JSON.stringify(rest) === JSON.stringify(baseline.filter(grant => !selected(grant))) ? baseline : [...rest, ...grants]
   }
   const threshold = Math.min(order.indexOf(top), order.indexOf(scope))
   const narrower = grants.filter(grant => order.indexOf(grant.scope) < threshold)

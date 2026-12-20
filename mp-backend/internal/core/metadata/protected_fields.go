@@ -63,8 +63,9 @@ func (v *ManagerView) RestrictAdminSettings() {
 		for _, r := range ownershipRelations {
 			restrict(obj.Properties, "/settings/"+r.setting)
 		}
-		for _, field := range obj.Fields {
-			restrict(field.Properties, "/settings/protected")
+		for j := range obj.Fields {
+			obj.Fields[j].GrantActions = nil
+			restrict(obj.Fields[j].Properties, "/settings/protected")
 		}
 	}
 	for _, typ := range v.FieldTypes {
