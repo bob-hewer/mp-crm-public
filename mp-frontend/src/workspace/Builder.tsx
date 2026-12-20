@@ -1,11 +1,10 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArrowLeft, IconArrowsExchange, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { useSettingRequest } from './setting-target'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
-import { RecordRequestError, request } from '../records'
+import { RecordRequestError } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
@@ -40,12 +39,11 @@ import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
-  applyFieldCaptions, multipleRelation, newField, policy, relationType, reservedFieldKey, setting,
+  applyFieldCaptions, multipleRelation, newField, relationType, reservedFieldKey, setting,
   captionTarget, primaryCardFields, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
   type CatalogEdits, type Publication,
 } from './builder-model'
-import { quiet, useSubject } from './runtime'
 import type { CatalogOption } from '../ui/catalog-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
@@ -65,8 +63,6 @@ type Props = {
   onCreated?: (object: string) => void
   onRestored?: () => void
 }
-
-const editing = { ...quiet, staleTime: Infinity }
 
 function Failure({ dark, error, reload, deleting, autosave, retry }: {
   dark: boolean; error: unknown; reload: () => void; deleting?: boolean; autosave?: boolean; retry?: () => void
@@ -276,17 +272,12 @@ function Existing(props: EditorProps & {
   const { b, t, i18n, action } = useBuilderLabels(dark)
   const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
   const access = admin && !props.localization && selectedTab === 'permissions'
-  const subject = useSubject()
   // A factory definition is not exportable. Only its explicit overrides from
   // the authorized manager response can serve as a complete editing source.
   const overrides = item.instance === false ? item.overrideSource : undefined
   const authored = admin && canManage && item.open && (item.instance !== false || !!overrides)
   const source = useObjectSource(item.key, data.revision, csrfToken, authored && !overrides)
   const definition = overrides ?? source.data
-  const acl = useQuery({
-    ...editing, enabled: access, queryKey: ['crm', 'builder', 'acl', subject, item.key, data.revision],
-    queryFn: async ({ signal }) => policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal)),
-  })
   const unavailable = !authored || source.error instanceof RecordRequestError && source.error.status === 403
   const sections = ['settings', 'fields', 'relations']
   for (const name of ['indexes', 'pipeline']) {
@@ -306,7 +297,9 @@ function Existing(props: EditorProps & {
   useLayoutEffect(() => {
     if (definition) setLoaded({ source: definition, item, data })
   }, [definition, item, data])
-  return <Tabs.Root value={tab} onValueChange={next => {
+  return <Tabs.Root value={tab} onValueChange={(next, { event }) => {
+    // The discard dialog restores focus to the proposed tab on Cancel.
+    if (access !== (next === 'permissions') && event instanceof FocusEvent) return
     // Permissions publish independently. Switching between object tabs
     // keeps the shared draft alive, crossing the boundary needs consent.
     if (access !== (next === 'permissions')) props.leave(() => {
@@ -330,6 +323,7 @@ function Existing(props: EditorProps & {
         <Alert dark={dark} tone="info" title={b(!canManage ? 'readOnly' : admin ? 'unavailable' : 'delegate')} />
         <BuilderOverview query={query} dark={dark} item={item} tab={tab} catalogs={data.optionCatalogs} />
         {fieldTab && <PublishedFields query={query} archived={archived} fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
+          access={admin ? { item, revision: data.revision, onPublished: props.onPublished } : undefined}
           dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} renderRelation={tab === 'relations' ? (field, close) =>
             <BuilderRelationDialog dark={dark} csrfToken={csrfToken} data={data} object={item.key} name={caption(item)}
               draft={{}} drafts={[]} targets={data.relationTargets} published={field} close={close} /> : undefined} />}
@@ -337,10 +331,8 @@ function Existing(props: EditorProps & {
         source.isError ? <Failure error={source.error} dark={dark} reload={reload} /> :
           <ShellLoading>{t('loading')}</ShellLoading>}
     </Tabs.Panel></PipelineToolbar>
-    {admin && <Tabs.Panel value="permissions">
-      {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :
-        acl.data ? <Permissions {...props} base={acl.data} onDirty={props.onPermissionsDirty} onSaving={props.onPermissionsSaving} /> :
-          access && <ShellLoading>{t('loading')}</ShellLoading>}
+    {access && <Tabs.Panel value="permissions">
+      <Permissions {...props} revision={data.revision} onDirty={props.onPermissionsDirty} onSaving={props.onPermissionsSaving} />
     </Tabs.Panel>}
   </Tabs.Root>
 }
@@ -748,6 +740,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
       {item && <PublishedFields query={query} archived={archived} backgroundControl={backgroundControl} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+        access={admin && current ? { item: current, revision: incoming.revision, onPublished } : undefined}
         paired={paired} renderRelation={relations ? (published, close) => <BuilderRelationDialog {...relationProps}
           published={published} close={close} apply={applyRelation} /> : undefined}
         objects={data.objects} draft={draft} drafts={fields} update={setDraft} editCatalog={editCatalog} />}

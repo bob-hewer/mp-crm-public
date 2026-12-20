@@ -14,6 +14,7 @@ import {
   bookingInstant, bookingWindows, editAllocations, eligible, isClosedTask, projectedRange, reservation, validQuantity, validRange,
   type Allocation, type TaskStatus,
 } from './booking-model'
+import { canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
 import type { Interval } from './calendar-model'
 import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
@@ -27,6 +28,7 @@ type Props = {
   dark: boolean
   csrfToken: string
   day: Date
+  proposed?: Interval
   resources: RecordRow[]
   choices?: RecordRow[]
   sections?: ReadonlyMap<string, RecordRow>
@@ -134,7 +136,8 @@ function parsed(value: Dates, zone: string, original?: Interval): Interval | und
 function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
   const [source, setSource] = useState('')
   const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: chooseTask, refetchOnMount: false })
-  const items = chooseTask ? catalog.data?.items.filter(item => item.actions.includes('read')) ?? [] : []
+  const enabled = chooseTask && catalog.isSuccess && canReadBookingBacklog(catalog.data.items)
+  const items = enabled ? catalog.data.items.filter(item => item.actions.includes('read')) : []
   const objects = items.filter(item => item.bookingEnabled)
   const lists = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'planning', 'lists'], enabled: items.some(item => item.object === 'TaskList'),
@@ -153,14 +156,7 @@ function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
     },
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  const filter = source.startsWith('list:') ? { listId: source.slice(5) } : source ? { sourceObject: source } : {}
-  const backlog = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'planning', 'backlog', filter], enabled: chooseTask, initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam }) => page.parse(await request('planning/backlog', {
-      method: 'POST', csrfToken, body: { limit: 200, cursor: pageParam, ...filter },
-    }, signal)),
-    getNextPageParam: page => page.nextCursor || undefined,
-  })
+  const backlog = useBookingBacklog(csrfToken, enabled, source)
   return { source, setSource, objects, lists, backlog, error: chooseTask && (catalog.error ?? lists.error ?? backlog.error) }
 }
 
@@ -170,13 +166,12 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const labels = useInputLabels()
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [name, setName] = useState(String(existing?.row.values.name ?? ''))
-  const [taskId, setTask] = useState(existing?.task?.id ?? '')
+  const [picked, setTask] = useState<RecordRow>()
+  const taskId = picked?.id ?? ''
   const [status, setStatus] = useState<TaskStatus>()
   const [performer, setPerformer] = useState(String(existing?.row.values.performerId ?? ''))
-  const [date, setDate] = useState<Dates>(() => {
-    if (existing) return dates(existing.range, timeZone)
-    const planned = props.task && projectedRange(props.task)
-    if (planned) return dates(planned, timeZone)
+  const [edited, setDate] = useState<Dates>()
+  const [defaultDate] = useState<Dates>(() => {
     const start = localDateTime(day.toISOString(), timeZone).slice(0, 10) + ' ' + taskDayStart
     const instant = bookingInstant(start, timeZone)
     return { start, end: instant ? localDateTime(new Date(+instant + 3600000).toISOString(), timeZone) : '' }
@@ -193,8 +188,12 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     ...(lists.data?.pages.flatMap(page => page.items.filter(row => row.ruleStates?.name?.visible !== false &&
       typeof row.values.name === 'string').map(row => ['list:' + row.id, t('sourceList') + ' · ' + row.values.name])) ?? []),
   ])
-  const tasks = chooseTask ? backlog.data?.pages.flatMap(page => page.items) ?? [] : []
-  const task = existing?.task ?? props.task ?? tasks.find(item => item.id === taskId)
+  const tasks = chooseTask && backlog.isEnabled && backlog.isSuccess ? backlog.data.pages.flatMap(page => page.items) : []
+  // Polling the queue must not silently accept a newer task version or
+  // replace a time entered by the user.
+  const task = existing?.task ?? props.task ?? (tasks.some(item => item.id === taskId) ? picked : undefined)
+  const planned = existing?.range ?? props.proposed ?? (task && projectedRange(task))
+  const date = edited ?? (planned ? dates(planned, timeZone) : defaultDate)
   const board = useBoardResources(bookingBoard(task), csrfToken)
   // A calendar selection is only a starting point. Never drop an existing
   // allocation silently if the board changed after the original booking.
@@ -206,7 +205,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     .filter(row => !row.bookingRestricted && (!task || board.ids.has(row.id))).map(row => [row.id, row]))
   const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
   const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
-  const range = parsed(date, timeZone, existing?.range)
+  const range = parsed(date, timeZone, planned)
   const rows = drafts.map(draft => {
     const resource = availableResources.get(draft.id)
     if (!resource) return
@@ -239,7 +238,10 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     write.reset()
     available.reset()
     props.refresh?.()
-    if (chooseTask) void backlog.refetch()
+    if (chooseTask && backlog.isEnabled) void backlog.refetch().then(result => {
+      if (result.isSuccess) setTask(previous => previous === picked
+        ? result.data.pages.flatMap(page => page.items).find(item => item.id === taskId) ?? previous : previous)
+    })
   }
   const shift = (offset: number) => {
     if (!range) return
@@ -267,7 +269,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         {control => <SelectControl {...control} items={['', ...Object.keys(sources)]} value={source} emptyLabel={t('sourceAll')}
           itemLabels={{ ...sources, '': t('sourceAll') }} onValueChange={key => {
             setSource(key ?? '')
-            setTask('')
+            setTask(undefined)
             setPerformer('')
             setStatus(undefined)
           }} />}
@@ -276,14 +278,15 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         onClick={() => void lists.fetchNextPage()} />}
       {!existing && !!tasks.length && <CrmField label={t('backlog')} fieldType="enum" dark={dark} widthUnits="full">
         {control => <SelectControl {...control} items={['', ...tasks.map(item => item.id)]} value={taskId} emptyLabel={t('all')}
-          itemLabels={Object.fromEntries([['', t('all')], ...tasks.map(item => [item.id, String(item.values.name ?? item.id)])])}
+          itemLabels={Object.fromEntries([['', t('all')], ...tasks.map(item => [item.id,
+            item.ruleStates?.name?.visible === false ? t('task') : String(item.values.name ?? item.id)])])}
           onValueChange={key => {
-            setTask(key ?? '')
+            setTask(tasks.find(item => item.id === key))
             setPerformer('')
             setStatus(undefined)
           }} />}
       </CrmField>}
-      {chooseTask && backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
+      {chooseTask && backlog.isEnabled && backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
         onClick={() => void backlog.fetchNextPage()} />}
       {!chooseTask && task && <p>{task.ruleStates?.name?.visible === false ? t('task') : String(task.values.name ?? t('task'))}</p>}
       <CrmField label={t('bookingName')} dark={dark} fieldType="short_text" widthUnits="full" required
@@ -333,7 +336,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : denied ? t('bookingDenied') : problem(error)} />}
       {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} onClick={refresh} />}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
-      {checked && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
+      {checked && !conflict && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
       {checked && !free && range && !!available.data.length && <div className="grid gap-2">
         <p>{t('alternatives')}</p>
         <div className="flex flex-wrap gap-2">
@@ -343,7 +346,8 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         </div>
       </div>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        <ButtonControl label={t(!existing && task && (conflict || checked && !free) ? 'keepInBacklog' : 'cancel')}
+          appearance={dialogSecondary(dark)} onClick={close} />
         {!existing && <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending}
           onClick={() => body && available.mutate(body)} />}
         <ButtonControl label={t(existing ? 'saveChanges' : 'reserve')} appearance={primary}

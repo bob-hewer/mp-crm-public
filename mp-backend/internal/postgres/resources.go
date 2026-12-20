@@ -95,20 +95,25 @@ func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string, a
 	return err
 }
 
+// Earlier catalogs and sections without a mode support both scheduling
+// and long-running work. The backlog and availability share this rule.
+func (t *recordTx) resourceSectionMode() (join, durationOnly string) {
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; !ok {
+		return "", "FALSE"
+	}
+	join = " LEFT JOIN " + objectTable("ResourceSection") + " s ON " +
+		activeKeyPredicate("ResourceSection", "s") + "s.id=r." + attr("sectionId")
+	return join, "r." + attr("kind") + "='person' AND s." + attr("requiresPresence") + " IS FALSE"
+}
+
 // The sorted row lock covers the union of the old and new allocations.
 // Capacity reads include hidden slots and run under the same serializable
 // snapshot as the graph write. A stale snapshot retries the whole command.
 func (t *recordTx) resourceStates(ids []string, lock bool) (map[string]*resourceState, error) {
-	// Earlier catalogs and sections without a mode support both scheduling
-	// and long-running work. A person in a WIP-only section cannot be booked.
-	durationOnly, category, limit := "FALSE", "", "r."+attr("wipLimit")
-	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; ok {
-		category = " LEFT JOIN " + objectTable("ResourceSection") + " s ON " +
-			activeKeyPredicate("ResourceSection", "s") + "s.id=r." + attr("sectionId")
-		durationOnly = "r." + attr("kind") + "='person' AND s." + attr("requiresPresence") + " IS FALSE"
-		if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok {
-			limit += ",s." + attr("wipLimit")
-		}
+	category, durationOnly := t.resourceSectionMode()
+	limit := "r." + attr("wipLimit")
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok && category != "" {
+		limit += ",s." + attr("wipLimit")
 	}
 	stmt := fmt.Sprintf(`SELECT r.id::text,l.version,r.%s,coalesce(%s,0),r.%s,r.%s,
      coalesce(r.%s::text,''),coalesce(u.%s,''),%s

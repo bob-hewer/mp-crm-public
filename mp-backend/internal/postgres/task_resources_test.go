@@ -447,7 +447,11 @@ func TestTaskResourceDurationOnlySection(t *testing.T) {
 		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": long.ID})
 	engineer := fCreate(t, r, p, "PlanningResource", obj{"name": "Engineer", "capacity": 1, "kind": "person",
 		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": live.ID})
-	fCreate(t, r, p, "Task", obj{"name": "Project", "status": "in_progress", "requestedPerformers": []any{obj{"id": arranger.ID}}})
+	board := fCreate(t, r, p, "TaskBoard", obj{"name": "Projects", "resources": []any{obj{"id": arranger.ID}}})
+	fCreate(t, r, p, "Task", obj{"name": "Project", "boardId": board.ID, "status": "in_progress", "requestedPerformers": []any{obj{"id": arranger.ID}}})
+	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 0 {
+		t.Fatal("a duration-only board has nothing to reserve", page, err)
+	}
 	unavailable := reservationFixture(arranger)
 	query := planning.Availability{Interval: unavailable.Interval, DurationSeconds: 300, Requirements: []planning.Requirement{{ResourceID: arranger.ID, Quantity: 1}}}
 	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 0 {

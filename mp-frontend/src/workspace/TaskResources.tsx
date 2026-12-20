@@ -8,6 +8,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingDialog } from './BookingDialog'
 import { isClosedTask, projectedRange, relatedRows } from './booking-model'
+import type { Interval } from './calendar-model'
 import { usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, useSubject } from './runtime'
@@ -31,13 +32,14 @@ function requested(task: Props['task']) {
   return ids
 }
 
-function Reservation({ dark, csrfToken, dialog, close, refresh, done }: Pick<Props, 'dark' | 'csrfToken'> & {
-  dialog: Dialog; close: () => void; refresh: () => void; done: (status: 'releaseDone' | 'saved') => void
+export function TaskReservation({ dark, csrfToken, dialog, day, proposed, resourceIds, close, refresh, done }: Pick<Props, 'dark' | 'csrfToken'> & {
+  dialog: Dialog; day?: Date; proposed?: Interval; resourceIds?: string[]
+  close: () => void; refresh: () => void; done: (status: 'releaseDone' | 'saved') => void
 }) {
   const { t, input, problem } = usePlanningLabels(dark)
   const { bookingId, task } = dialog
   const board = useBoardResources(bookingBoard(task), csrfToken)
-  const ids = bookingId ? [] : board.automatic ? [...board.ids] : requested(task).filter(id => board.ids.has(id))
+  const ids = bookingId ? [] : board.automatic ? [...board.ids] : (resourceIds ?? requested(task)).filter(id => board.ids.has(id))
   const { resources, additional, selected, byId, loading, inaccessible, sections, skippedWip } =
     usePlanningResources(csrfToken, ids.length <= 100 ? ids : [])
   const error = board.error ?? resources.error ?? additional.error
@@ -48,7 +50,7 @@ function Reservation({ dark, csrfToken, dialog, close, refresh, done }: Pick<Pro
   if (loading || board.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   return <BookingDialog dark={dark} csrfToken={csrfToken} resources={selected} choices={[...byId.values()]}
     sections={sections} skippedWip={skippedWip} missingResources={inaccessible || ids.length > 100}
-    task={task} day={new Date()} bookingId={bookingId}
+    task={task} day={day ?? new Date()} proposed={proposed} bookingId={bookingId}
     moreResources={resources.hasNextPage ? { busy: resources.isFetching, load: () => void resources.fetchNextPage() } : undefined}
     refresh={refresh} close={close} done={done} />
 }
@@ -140,7 +142,7 @@ export default function TaskResources({ dark, csrfToken, task, writable, pending
       {read('Occupancy') && <Slots booking={row} csrfToken={csrfToken} dark={dark} />}
     </div>)}
     {display?.nextCursor && <Alert dark={dark} tone="warning" title={t('unseen')} />}
-    {dialog && canBook && !pending && dialog.task.id === task.id && <Reservation dark={dark} csrfToken={csrfToken} dialog={dialog}
+    {dialog && canBook && !pending && dialog.task.id === task.id && <TaskReservation dark={dark} csrfToken={csrfToken} dialog={dialog}
       close={() => show(undefined)} refresh={refresh} done={result => {
         setNotice(result)
         refresh()
