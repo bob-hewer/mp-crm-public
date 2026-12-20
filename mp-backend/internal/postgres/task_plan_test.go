@@ -231,6 +231,9 @@ func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 	check(tasks.Query{Scope: "overdue"}, expired.ID)
 	check(tasks.Query{Scope: "today", TimeZone: "Europe/Berlin"}, active.ID)
 	check(tasks.Query{Scope: "week", WeekStart: "sunday"}, active.ID)
+	check(tasks.Query{Scope: "mine", DeadlineWeek: true, WeekStart: "today"}, active.ID)
+	check(tasks.Query{Scope: "today", DeadlineWeek: true, WeekStart: "sunday"}, active.ID)
+	check(tasks.Query{Scope: "week", DeadlineWeek: true, WeekStart: "monday"}, active.ID)
 	check(tasks.Query{Scope: "list", ID: list.ID, BoardID: board.ID}, active.ID)
 	check(tasks.Query{Scope: "all", BoardID: "none", From: "2018-01-02T09:00:00Z", To: "2018-01-02T10:00:00Z"}, expired.ID)
 	check(tasks.Query{Scope: "all", From: "2018-01-02T10:00:00Z", To: "2018-01-02T11:00:00Z"})
@@ -567,6 +570,49 @@ func TestTaskRecurrenceKeepsCRMTreeProtected(t *testing.T) {
 	}
 }
 
+func TestTaskDeadlinePlanPreservesScheduleAndBooking(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	room := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{
+		"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC",
+	})
+	board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", map[string]any{
+		"name": "Studio", "resources": []any{map[string]any{"id": room.ID}},
+	})
+	task := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Mix", "boardId": board.ID, "deadline": "2026-03-06T17:00:00Z",
+	})
+	cmd := reservationFixture(room)
+	cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+	cmd.End = cmd.End.AddDate(0, 0, 2)
+	booking, err := f.Reserve(ctx, f.admin, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := f.Get(ctx, f.admin, "Task", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, deadline := range []any{"2026-03-07T17:00:00Z", nil, "2026-03-06T23:59:00Z"} {
+		edit := []tasks.Edit{{ID: task.ID, Version: current.Version, Values: map[string]any{"deadline": deadline}}}
+		if _, err := f.TaskPlan(ctx, f.admin, edit, true); err != nil {
+			t.Fatal("preview", err)
+		}
+		if _, err := f.TaskPlan(ctx, f.admin, edit, false); err != nil {
+			t.Fatal("apply", err)
+		}
+		current, err = f.Get(ctx, f.admin, "Task", task.ID)
+		if err != nil || current.Values["deadline"] != deadline || current.Values["boardId"] != board.ID ||
+			current.Values["start"] != cmd.Start.Format(time.RFC3339) || current.Values["end"] != cmd.End.Format(time.RFC3339) {
+			t.Fatal("unexpected task after moving deadline", current, err)
+		}
+		links, err := f.TaskAssignments(ctx, f.admin, task.ID)
+		if err != nil || len(links.Items) != 1 || links.Items[0].ID != booking.ID || links.Items[0].Version != booking.Version {
+			t.Fatal("booking changed", links, err)
+		}
+	}
+}
+
 func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 	for _, scenario := range []string{"free", "occupied", "closed", "optional", "released"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -787,7 +833,9 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 		"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": reader.SubjectID}},
 	})
 	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
-		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"assignee": metadata.AccessOwn}},
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
+			"assignee": metadata.AccessOwn, "deadline": metadata.AccessOwn,
+		}},
 		{RoleID: role.ID, Action: "create", Scope: "all"},
 	}}); err != nil {
 		t.Fatal(err)
@@ -807,6 +855,51 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "unassigned", Fields: []string{"name"}, Limit: 1, IncludeTotal: true})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != own.ID || page.Total == nil || *page.Total != 1 || page.NextOffset != nil {
 		t.Fatal("the backlog must respect field access even without projecting the assignee", page, err)
+	}
+	due := fCreate(t, repo, reader, "Task", map[string]any{
+		"name": "Due tomorrow", "deadline": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339), "position": 3,
+	})
+	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{
+		Scope: "all", DeadlineWeek: true, WeekStart: "today", Fields: []string{"deadline"}, IncludeTotal: true,
+	})
+	if err != nil || len(page.Items) != 2 || page.Total == nil || *page.Total != 2 ||
+		page.Items[0].ID != own.ID || page.Items[1].ID != due.ID {
+		t.Fatal("a hidden deadline must not count toward the week or the backlog", page, err)
+	}
+	if value, visible := page.Items[0].Values["deadline"]; !visible || value != nil {
+		t.Fatal("missing explicit null for a readable empty deadline", page.Items[0])
+	}
+}
+
+func TestTaskPlanRechecksDeadlineOnDrop(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	actor := discussionMember(t, repo, admin, "editor@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Editor", "key": "editor", "users": []any{map[string]any{"id": actor.SubjectID}},
+	})
+	policy := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all"},
+	}}
+	if err := repo.publishACL(ctx, admin, "Task", policy); err != nil {
+		t.Fatal(err)
+	}
+	row := fCreate(t, repo, admin, "Task", map[string]any{"name": "Review", "deadline": "2026-03-06T17:00:00Z"})
+	edit := []tasks.Edit{{ID: row.ID, Version: row.Version, Values: map[string]any{"deadline": nil}}}
+	if _, err := repo.TaskPlan(ctx, actor, edit, true); err != nil {
+		t.Fatal("preview", err)
+	}
+	policy.Grants[1].FieldAccess = map[string]metadata.AccessLevel{"deadline": metadata.AccessNone}
+	if err := repo.publishACL(ctx, admin, "Task", policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.TaskPlan(ctx, actor, edit, false); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("unexpected result after losing deadline access", err)
+	}
+	current, err := repo.Get(ctx, admin, "Task", row.ID)
+	if err != nil || current.Version != row.Version || current.Values["deadline"] != row.Values["deadline"] {
+		t.Fatal("rejected drop changed the task", current, err)
 	}
 }
 

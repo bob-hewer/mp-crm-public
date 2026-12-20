@@ -124,6 +124,18 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			}
 			plan.from += " AND (" + match + ")"
 		}
+		if q.DeadlineWeek {
+			first, last, err := q.DeadlineWindow(t.evaluationTime)
+			if err != nil {
+				return err
+			}
+			// Intersect with the original list before counting and paging.
+			// The read guard applies to NULL too, including backlog entries.
+			required = append(required, "deadline")
+			due := "o." + attr("deadline")
+			plan.from += " AND (" + due + " IS NULL OR (" + due + ">=" + addArg(&plan.args, first) +
+				" AND " + due + "<" + addArg(&plan.args, last) + "))"
+		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {
 				guard, err := t.queryVisibility("Task", a, &plan.args)

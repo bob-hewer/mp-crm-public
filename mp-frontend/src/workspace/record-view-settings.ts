@@ -82,7 +82,7 @@ export const publishedViewSettings = baseSettings.omit({ order: true, names: tru
 const virtualList = z.string().regex(/^(?:inbox|crm-[A-Z][A-Za-z0-9]{0,127})$/)
 const taskList = z.union([z.guid(), virtualList, z.enum(taskScopes)])
 const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]),
-  z.templateLiteral(['task:', z.enum(['boards', 'assignee']), ':', taskList])])
+  z.templateLiteral(['task:', z.enum(['boards', 'assignee', 'week']), ':', taskList])])
 const settings = baseSettings.extend({ tabs: z.record(personalKey, tab).optional() })
 
 export function taskBoardViewKey(scope: string, boardId?: string) {

@@ -109,6 +109,28 @@ it('honours Sunday and rolling weeks and gives each weekly quick entry a local c
   expect(taskSummaryLanes({ ...week, scope: 'all' })[6].initial).toBeUndefined()
 })
 
+it('places only readable deadlines on seven local dates and reserves the backlog for explicit nulls', () => {
+  const plan = { start: '2026-03-02T18:00:00Z', end: '2026-03-05T01:00:00Z' }
+  const week = { ...base, group: 'deadline', order: ['undated'], rows: [
+    task('Friday', { ...plan, deadline: '2026-03-07T01:00:00Z' }),
+    task('Scheduled', { ...plan, deadline: null }),
+    task('Later', { ...plan, deadline: '2026-03-09T07:00:00Z' }),
+    task('Sunday', { deadline: '2026-03-09T06:59:59Z' }),
+    task('Previous', { deadline: '2026-03-02T07:59:59Z' }),
+    task('Withheld', plan),
+    { ...task('Hidden', { deadline: null }), ruleStates: { deadline: { visible: false } } },
+  ] }
+  const columns = taskSummaryLanes(week)
+  expect(columns.map(column => column.id)).toEqual([
+    '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07', '2026-03-08', 'undated',
+  ])
+  expect(columns.map(column => column.records.map(row => row.id))).toEqual([
+    [], [], [], [], ['Friday'], [], ['Sunday'], ['Scheduled'],
+  ])
+  expect(taskSummaryLanes({ ...week, weekStart: 'today' })[5].records[0].id).toBe('Later')
+  expect(taskSummaryLanes({ ...week, weekStart: 'sunday' })[0].records[0].id).toBe('Previous')
+})
+
 it('distinguishes namesakes, hidden assignees and unassigned tasks and restores personal lane order', () => {
   const rows = [
     task('first', { assigneeId: 'one', assigneeName: 'Alex' }),
@@ -129,6 +151,17 @@ it('distinguishes namesakes, hidden assignees and unassigned tasks and restores 
   expect(columns[0].initial).toEqual({ assigneeId: 'two' })
   expect(columns[2].initial).toBeUndefined()
   expect(columns[3].initial).toEqual({ assigneeId: null })
+})
+
+it('presets a deadline without creating a schedule only when the new task can match the scope', () => {
+  const week = { ...base, rows: [], group: 'deadline' }
+  expect(taskSummaryLanes(week)[6].initial).toEqual({ deadline: '2026-03-09T06:59:00Z' })
+  expect(taskSummaryLanes(week)[7].initial).toEqual({ deadline: null })
+  expect(taskSummaryLanes({ ...week, scope: 'today' }).filter(column => column.initial).map(column => column.id))
+    .toEqual(['2026-03-04'])
+  expect(taskSummaryLanes({ ...week, scope: 'week' })[7].initial).toBeUndefined()
+  const restricted = { ...schema, fields: { ...schema.fields, deadline: { ...schema.fields.deadline, create: false } } }
+  expect(taskSummaryLanes({ ...week, schema: restricted }).some(column => column.initial)).toBe(false)
 })
 
 it('reuses the enum labels and colors, without rendering stale keys or hidden values', () => {

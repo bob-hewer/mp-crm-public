@@ -404,7 +404,7 @@ test('the task board inherits manual order and can return to the saved automatic
   })
   await page.goto('/crm/tasks/all')
   const board = page.getByRole('tab', { name: 'Boards', exact: true })
-  await expect(page.getByRole('tab')).toHaveText(['List', 'By assignee', 'Boards'])
+  await expect(page.getByRole('tab')).toHaveText(['List', 'By assignee', 'Week', 'Boards'])
   const bar = page.locator('[data-shell=views]')
   await expect(bar).toHaveCSS('border-bottom-width', '0px')
   await expect(bar.locator('[data-tab-pill]')).toBeVisible()
@@ -656,6 +656,67 @@ test('the assignee tab moves only the visible assignment with fresh permissions 
   await byAssignee.click()
   await expect(column('Unassigned')).toContainText('Waiting')
   await expect(column('Anna')).toHaveCount(0)
+})
+
+test('the week tab moves just the deadline across local dates and the backlog and handles a denied drop', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 2680, height: 840 })
+  await page.clock.setFixedTime(new Date('2026-03-04T01:00:00Z'))
+  const schedule = { start: '2026-03-02T18:00:00Z', end: '2026-03-05T01:00:00Z' }
+  const work = { id: task, version: 1, values: { name: 'Proofread', status: 'open', ...schedule, deadline: '2026-03-07T01:00:00Z' } }
+  const items = [work, { id: previous, version: 1, values: { name: 'Waiting', ...schedule, deadline: null },
+    ruleStates: { deadline: { editable: false } } }]
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: { timeZone: 'America/Los_Angeles', firstDayOfWeek: 'sunday' } },
+    personal: { revision: 1, values: { taskNavigation: { weekStart: 'monday' } } }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'update'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: {
+    ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
+  } } }))
+  await page.route('**/api/web/tasks/query', route => {
+    const body = route.request().postDataJSON()
+    expect(body.scope).toBe('mine')
+    if (body.deadlineWeek) expect(body).toMatchObject({ fields: expect.arrayContaining(['deadline']),
+      timeZone: 'America/Los_Angeles', weekStart: 'monday' })
+    return route.fulfill({ json: { items } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: items.map(({ id, version }) => ({ id, version, actions: ['read', 'update'] })),
+  } }))
+  const deadlines = ['2026-03-09T00:00:00Z', null, '2026-03-07T07:59:00Z', null]
+  const writes: string[] = []
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    const apply = route.request().url().endsWith('/apply')
+    const deadline = deadlines[work.version - 1]
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: work.version, values: { deadline } }] })
+    writes.push(apply ? 'apply' : 'preview')
+    if (apply && work.version === 4) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+    const next = { ...work, version: work.version + 1, values: { ...work.values, deadline } }
+    if (apply) Object.assign(work, next)
+    return route.fulfill({ json: { items: [next] } })
+  })
+  await page.goto('/crm/tasks/mine')
+  await page.getByRole('tab', { name: 'Week' }).click()
+  const column = (name: string) => page.getByRole('region', { name, exact: true })
+  const card = page.getByRole('group', { name: /Move.*Proofread/ }).getByRole('button', { name: 'Proofread' })
+  const drop = (name: string) => card.dragTo(column(name).locator('[data-items]'), { steps: 20 })
+  await expect(column('Fri, Mar 6')).toContainText('Proofread')
+  await expect(page.getByRole('button', { name: 'Proofread' })).toHaveCount(1)
+  await expect(column('No deadline')).toContainText('Waiting')
+  await expect(page.getByRole('group', { name: /Move.*Waiting/ })).toHaveCount(0)
+  await drop('Sun, Mar 8')
+  await expect(column('Sun, Mar 8')).toContainText('Proofread')
+  await drop('No deadline')
+  await expect(column('No deadline')).toContainText('Proofread')
+  await drop('Fri, Mar 6')
+  await expect(column('Fri, Mar 6')).toContainText('Proofread')
+  await drop('No deadline')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(column('Fri, Mar 6')).toContainText('Proofread')
+  expect(writes).toEqual(Array(4).fill(['preview', 'apply']).flat())
 })
 
 test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
@@ -1092,7 +1153,8 @@ test('the task menu creates a private list, separates CRM actions and applies th
     { object: 'TaskList', navigation: false, serviceOnly: true, actions: [...actions, 'delete'] },
     { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
   ] } }))
-  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema,
+    fields: { ...schema.fields, deadline: field('deadline', 'datetime') } } }))
   await page.route('**/api/web/records/TaskList/schema', route => route.fulfill({ json: {
     ...shared, object: 'TaskList', fields: { name: field('name'), private: field('private', 'boolean'), icon: field('icon'), color: field('color') },
   } }))
@@ -1113,8 +1175,18 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await expect(group('CRM').getByRole('button', { name: /Create/ })).toHaveCount(0)
   await menu.getByRole('button', { name: 'Week settings' }).click()
   const week = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().weekStart === 'today')
-  await page.getByRole('menuitem', { name: 'Today and the next 6 days' }).click()
+  await page.getByRole('menuitem', { name: 'From today' }).click()
   expect((await week).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
+  await page.getByRole('tab', { name: 'Week' }).click()
+  await expect(page.getByRole('button', { name: 'From today', pressed: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'From today', pressed: true })).toBeVisible()
+  const calendar = page.waitForRequest(req => req.url().endsWith('/tasks/query') &&
+    req.postDataJSON().deadlineWeek && req.postDataJSON().weekStart === 'monday')
+  await page.getByRole('button', { name: 'From the start of the week' }).click()
+  expect((await calendar).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'From the start of the week', pressed: true })).toBeVisible()
   await group('Personal').getByRole('heading').hover()
   await group('Personal').getByRole('button', { name: 'Create personal list' }).click()
   const dialog = page.getByRole('dialog', { name: 'Create personal list' })
