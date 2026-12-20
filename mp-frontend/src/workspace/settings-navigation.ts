@@ -11,10 +11,10 @@ type Access = { admin: boolean; allowed: Grant; items: CatalogItem[] }
 export type SettingsTab = { id: string; label: string; path: string }
 export type SettingsItem = { id: string; label: string; icon: Icon; tabs: SettingsTab[] }
 
-export const workflowTab = z.enum(['actions', 'inbox', 'history'])
+export const workflowTab = z.enum(['actions', 'history'])
 export const identityObjects = new Set(['User', 'Group', 'Role'])
 
-export const nestedSettings = ['catalogs', 'transfer', 'localization']
+export const nestedSettings = ['catalogs', 'transfer', 'export', 'localization']
 
 export function settingId(object: string, section?: string) {
   if (object === 'settings' && section && nestedSettings.includes(section)) return section
@@ -29,7 +29,7 @@ export function automationNavigation(design: boolean, configureActions: boolean,
   const tabs: SettingsTab[] = []
   if (design) tabs.push(tab('workflows', text('workflows.title')))
   if (configureActions) tabs.push(tab('workflow-actions', text('settings.actions')))
-  // Personal tasks and manual launches stay available independently of design rights.
+  // Manual launches remain available independently of design rights.
   for (const id of workflowTab.options) {
     tabs.push(tab(id, text('workflows.' + id), '/workflows?tab=' + id))
   }
@@ -49,7 +49,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     Group: directory('Group') && allowed('roles', 'read'),
     Role: directory('Role') && allowed('roles', 'read'),
     integrations: allowed('apiKeys', 'read') || allowed('apiKeys', 'create'),
-    backup: admin, transfer: admin,
+    backup: admin, transfer: admin, export: admin,
     storage: allowed('storage', 'read') || allowed('storage', 'update'),
     audit: allowed('audit', 'read'),
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
@@ -83,7 +83,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('integrations', IconKey, text('integrations.title')),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
-        tab('transfer', label('transfer'), '/settings/transfer'), tab('backup', text('backup.title')),
+        tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),
       ]),
       entry('system', IconServer, label('systemSection'), [
         tab('storage', label('storage')), tab('audit', label('audit')), tab('jobs', label('jobs')),

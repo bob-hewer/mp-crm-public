@@ -388,6 +388,18 @@ func TestWorkflowInboxOpensOnlyTheCurrentAssigneesRequestWithoutTaskAccess(t *te
 	}
 	open(reader, second, false)
 	open(reader, first, true)
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, first, false)
+	stale := wf.Answer{Node: "ask", Values: map[string]any{"title": "Response"}}
+	if err := f.RespondWorkflow(ctx, reader, first, "answer", stale); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("accepted answer after revoking access to the workflow object", err)
+	}
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, first, true)
 	if err := f.RespondWorkflow(ctx, admin, first, "cancel", wf.Answer{}); err != nil {
 		t.Fatal(err)
 	}

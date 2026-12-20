@@ -1399,7 +1399,6 @@ it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on
     if (url.endsWith('/legacy/sections')) return Response.json(inventory)
     return Response.json({ ...inventory, revision, digest: candidate, objects: ['Invoice'], records: 0 })
   }, 'transfer')
-  await click('Import package')
   const file = (version: string) => new File(['PK\x03\x04', version], 'Previous CRM.ZIP', { type: 'application/octet-stream' })
   const first = file('first')
   const second = file('second')
@@ -1414,10 +1413,10 @@ it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on
     await screen.findByRole('button', { name: 'Import selection' })
   }
   await preview()
-  expect(calls).toHaveBeenCalledTimes(3)
+  expect(calls).toHaveBeenCalledTimes(2)
   await upload(second)
   await preview()
-  expect(calls).toHaveBeenCalledTimes(5)
+  expect(calls).toHaveBeenCalledTimes(4)
   metadataAvailable = false
   await click('Import selection')
   await screen.findByText('Could not read the current catalog revision')
@@ -1428,21 +1427,20 @@ it('imports a legacy ZIP in the transfer screen and drops the reviewed digest on
   await screen.findByText('Catalog revision matches the import receipt')
   const base = '/api/web/admin/imports/legacy/'
   const section = '?section=entity%3AInvoice'
-  expect(calls.mock.calls.slice(1, 6).map(([url]) => url)).toEqual([
+  expect(calls.mock.calls.slice(0, 5).map(([url]) => url)).toEqual([
     base + 'sections', base + 'preview' + section, base + 'sections', base + 'preview' + section,
     base + 'apply' + section + '&digest=' + candidate,
   ])
-  for (const [i, [, init]] of calls.mock.calls.slice(1, 6).entries()) {
+  for (const [i, [, init]] of calls.mock.calls.slice(0, 5).entries()) {
     expect(init.body).toBe(i < 2 ? first : second)
     expect(init.headers).toMatchObject({ 'Content-Type': 'application/zip', 'X-CSRF-Token': 'session' })
   }
   expect(calls.mock.calls.filter(([, init]) => init.method !== 'GET')).toHaveLength(5)
 })
 
-it('distinguishes unsupported files and JSON limits from the separate ZIP limit in the import dialog', async () => {
+it('distinguishes unsupported files and JSON limits from the separate ZIP limit on the import tab', async () => {
   const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }))
   await click('Transfer configuration')
-  await click('Import package')
   async function upload(name: string, mib: number) {
     const file = new File(['file'], name)
     Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 })
@@ -1468,9 +1466,7 @@ it('previews a schema-only JSON import, preserves numeric tokens and confirms th
     const review = { revision, objects: ['Invoice'], catalogs: [first], records: 0, dependencies: { Invoice: ['Order'] }, conflicts: [], matches: {}, external: {} }
     if (url.endsWith('/configuration/preview')) return Response.json({ ...review, digest: candidate })
     return Response.json(review)
-  })
-  await click('Transfer configuration')
-  await click('Import package')
+  }, 'transfer')
   const catalogs = { [first]: { name: 'Payment methods', options: ['cash'] } }
   const fields = { method: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: first } } } }
   const original = '{"format":"mpcrm.configuration","version":1,"objects":{"Invoice":{"settings":{"amount":123456789012345678.90},"fields":' +
@@ -1505,7 +1501,6 @@ it('reviews package peers, preserves integer tokens and rechecks the decisions b
     if (JSON.parse(String(init.body)).decisions[second] === first) return Response.json({ ...review, conflicts: [], digest: candidate })
     return Response.json({ ...review, records: 2, conflicts: [{ object: 'Order', code: 'duplicate', path: '/records/' + second }] })
   }, 'transfer')
-  await click('Import package')
   const source = '{"format":"mpcrm.configuration","version":1,"objects":{},"records":[' +
     '{"object":"Order","id":"' + first + '","values":{"name":"A","code":9223372036854775807}},' +
     '{"object":"Order","id":"' + second + '","values":{"name":"B","code":9223372036854775807}}]}'
@@ -1534,7 +1529,6 @@ it('reviews package peers, preserves integer tokens and rechecks the decisions b
 it('rejects malformed business records locally before sending an import', async () => {
   const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }))
   await click('Transfer configuration')
-  await click('Import package')
   const original = JSON.stringify({ format: 'mpcrm.configuration', version: 1, objects: { Invoice: {} }, records: [{}] })
   const file = new File([original], 'data.json')
   Object.defineProperty(file, 'text', { value: async () => original })
@@ -2156,10 +2150,24 @@ it('preserves the list draft on a concurrent update until the user confirms disc
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
 })
 
-it('opens the transfer tool directly from its settings route', async () => {
-  mount(() => Response.json({ ...metadata, objects: [custom] }), 'transfer')
-  await screen.findByRole('button', { name: 'Import package' })
-  expect(screen.getByRole('button', { name: 'Download JSON' })).toBeDisabled()
+it('opens a single import picker from the transfer route without requiring the catalog to read a ZIP', async () => {
+  const { calls } = mount(() => Response.json({ error: 'metadata_unavailable' }, { status: 503 }), 'transfer')
+  expect(await screen.findByLabelText('Configuration file')).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Download JSON' })).toBeNull()
+  expect(calls).not.toHaveBeenCalled()
+})
+
+it('offers a JSON export for selected definitions without requiring records', async () => {
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }), 'export')
+  const definitions = await screen.findByRole('combobox', { name: 'Object definitions' })
+  const download = screen.getByRole('button', { name: 'Download JSON' })
+  expect(download).toBeDisabled()
+  expect(screen.queryByLabelText('Configuration file')).toBeNull()
+  await userEvent.click(definitions)
+  await userEvent.click(await screen.findByRole('option', { name: /Order/ }))
+  await userEvent.keyboard('{Escape}')
+  expect(download).toBeEnabled()
+  expect(calls).toHaveBeenCalledTimes(1)
 })
 
 it('changes a validation message without losing the condition or another field rule', async () => {
@@ -2527,19 +2535,19 @@ it('shows published pipeline transitions using the shared catalog without reques
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
-it.each(['new', 'transfer'])('rejects direct read-only entry to %s even with an empty catalog', async object => {
+it.each(['new', 'transfer', 'export'])('rejects direct read-only entry to %s even with an empty catalog', async object => {
   const { calls } = mount(() => Response.json(metadata), object, { admin: false, canManage: false })
   await screen.findByRole('alert')
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-  expect(calls).toHaveBeenCalledTimes(1)
+  expect(calls).toHaveBeenCalledTimes(object === 'new' ? 1 : 0)
 })
 
 it.each([{ admin: false, canManage: true }, { admin: true, canManage: false }])(
   'requires both administration and metadata update for the transfer route ($admin, $canManage)', async rights => {
     const { calls } = mount(() => Response.json({ ...metadata, objects: [custom] }), 'transfer', rights)
     await screen.findByRole('alert')
-    expect(screen.queryByRole('button', { name: 'Import package' })).toBeNull()
-    expect(calls).toHaveBeenCalledTimes(1)
+    expect(screen.queryByLabelText('Configuration file')).toBeNull()
+    expect(calls).not.toHaveBeenCalled()
   })
 
 it('allows a delegated manager to save a new object without fetching an existing document', async () => {

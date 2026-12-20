@@ -1,8 +1,6 @@
-import { useLingui } from '@lingui/react'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
-import { Link } from 'react-router'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -11,7 +9,7 @@ import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog, workflowNodeTitle, workflowTaskTitle } from './Actions'
 import { PreferencesContext } from './preferences'
-import { useLinkedCard } from './card-navigation'
+import { WorkflowRecordLink } from './WorkflowRecordLink'
 import { quiet, useSubject, type Screen } from './runtime'
 import { useWorkflowLabels } from './WorkflowFields'
 
@@ -31,13 +29,6 @@ const page = z.object({
   items: runSchema.pick({ id: true, process: true, processLabel: true, node: true, nodeLabel: true, nodeKind: true, status: true })
     .extend({ version: z.int(), createdAt: z.string(), actorLabel: z.string().optional() }).array(),
 })
-
-export function WorkflowRecordLink({ run, close }: { run: z.infer<typeof runSchema>; close?: () => void }) {
-  const record = useLinkedCard('other')
-  const { i18n } = useLingui()
-  return run.recordId && <Link state={record} onClick={close} className="crm-link wrap-anywhere"
-    to={'/crm/' + run.object + '/record/' + run.recordId}>{run.recordLabel?.trim() || i18n._('workflows.historyRecord')}</Link>
-}
 
 export function WorkflowHistory({ process, processLabel, close, ...props }: Props & { process?: string; processLabel?: string; close?: () => void }) {
   const { dark } = props

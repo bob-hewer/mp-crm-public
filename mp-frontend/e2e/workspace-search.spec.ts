@@ -1,5 +1,5 @@
 import { expect, test } from './iam'
-import { id, workspaceRoutes } from './workspace-fixture'
+import { actions, fields, id, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -134,6 +134,75 @@ test('local search filters only the live list while sidebar search previews all 
   expect([...artistRequests]).toEqual(['/api/web/records/Artist/schema'])
   expect(queries).toBe(2)
   expect(searches).toEqual(['Spring'])
+})
+
+test('task title matches open over another object and a stale result cannot reopen a private task', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const task = { id: 'ede08886-c59e-434d-bf36-30bf12e06c07', version: 1, values: { name: 'Confirm delivery' } }
+  let member = true
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', actions, navigation: true },
+    { object: 'Task', actions, serviceOnly: true, navigation: false },
+  ] } }))
+  await page.route('**/api/web/search', route => {
+    expect(route.request().postDataJSON().search).toBe('eliv')
+    return route.fulfill({ json: { items: member ? [{ object: 'Task', row: task }] : [] } })
+  })
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    revision: 'r', object: 'Task', titleField: 'name', maxHops: 2, fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: member ? [{ id: task.id, version: task.version, actions }] : [],
+  } }))
+  await page.route('**/api/web/records/Task/layouts/*', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (request.field) return
+      const isTask = request.id === task.id
+      if (isTask && !member) return socket.send(JSON.stringify({ type: 'revoked' }))
+      const row = isTask ? task : { id, version: 1, values: { name: 'First', stage: 'new' } }
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const source = page.getByRole('row', { name: /First/ })
+  await expect(source).toBeVisible()
+  const start = page.getByRole('button', { name: 'Global search' })
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  const search = async () => {
+    await start.click()
+    await dialog.getByRole('combobox', { name: 'Search' }).fill('eliv')
+  }
+  await search()
+  await dialog.getByRole('option', { name: /Confirm delivery.*Task/ }).click()
+  const path = '/crm/Task/record/' + task.id
+  await expect(page).toHaveURL(path)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(task.values.name)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(source).toBeVisible()
+
+  await search()
+  await dialog.getByRole('option', { name: /All results.*1/ }).click()
+  const result = page.getByRole('table', { name: 'Task' }).getByRole('link', { name: task.values.name })
+  await expect(result).toHaveAttribute('href', path)
+  member = false
+  await result.click()
+  await expect(page).toHaveURL(path)
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(card.locator('[data-card-title]')).toHaveCount(0)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await search()
+  await expect(dialog).toContainText('No matches')
+  await expect(dialog).not.toContainText(task.values.name)
 })
 
 test('sidebar search in settings resolves a translated tag to its exact key and closes by keyboard', async ({ page, iam }) => {
