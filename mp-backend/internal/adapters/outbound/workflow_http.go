@@ -26,7 +26,7 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 	if !deliveryKey.MatchString(deliveryID) || !workflows.ValidRequestMethod(p.Method) ||
 		p.Origin == "" || integrations.EndpointOrigin(p.URL) != p.Origin ||
 		p.TimeoutSeconds < 0 || p.TimeoutSeconds > workflows.MaxRequestSeconds ||
-		len(p.Headers) > 20 || len(p.Body) > workflows.MaxRequestBytes || len(p.Body) > 0 && !json.Valid(p.Body) {
+		len(p.Headers) > 20 || len(p.Body) > workflows.MaxRequestBytes || !utf8.Valid(p.Body) {
 		return result, jobs.ErrPermanent
 	}
 	req, err := http.NewRequestWithContext(ctx, p.Method, p.URL, bytes.NewReader(p.Body))
@@ -39,9 +39,7 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 		}
 		req.Header.Set(key, value)
 	}
-	if len(p.Body) > 0 {
-		req.Header.Set("Content-Type", "application/json")
-	}
+	setBodyType(req, p.Body)
 	req.Header.Set("Idempotency-Key", deliveryID)
 	timeout := p.TimeoutSeconds
 	if timeout == 0 {
@@ -77,4 +75,15 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 	}
 	// A definite HTTP response, including a 4xx or 5xx, is workflow data.
 	return workflows.HTTPResponse{Status: res.StatusCode, ContentType: contentType, Body: body}, nil
+}
+
+func setBodyType(req *http.Request, body []byte) {
+	if len(body) == 0 {
+		return
+	}
+	if json.Valid(body) {
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	}
 }

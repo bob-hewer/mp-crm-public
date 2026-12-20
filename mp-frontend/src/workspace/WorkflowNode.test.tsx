@@ -336,18 +336,50 @@ it('uses the selected board’s columns instead of statuses and resets incompati
   expect(saved().delivery).toBeUndefined()
 })
 
+it('selects HTTP fields independently of the trigger and sends only the active mode', async () => {
+  const { saved, definition } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } },
+    undefined, first => ({ start: 'first', nodes: { first }, trigger: { events: ['update'], fields: ['status'] } }))
+  await click('combobox', 'Request body')
+  await click('option', 'Selected fields (JSON)')
+  await click('combobox', 'Fields to send')
+  await click('option', 'Budget')
+  await userEvent.keyboard('{Escape}')
+  expect(saved()).toEqual({ kind: 'http', destination: record, http: { bodyMode: 'fields', bodyFields: ['quantity'] } })
+  expect(definition().trigger).toEqual({ events: ['update'], fields: ['status'] })
+  await click('combobox', 'Request body')
+  await click('option', 'Changes only (JSON)')
+  expect(saved().http).toEqual({ bodyMode: 'changes' })
+  await click('combobox', 'Request body')
+  await click('option', 'Entire record (JSON)')
+  expect(saved().http).toEqual({ bodyMode: 'record' })
+  await click('combobox', 'Request body')
+  await click('option', 'Selected fields (JSON)')
+  expect(saved().http?.bodyFields).toEqual(['quantity'])
+})
+
+it('offers full or selected HTTP fields for a record button without a changes option', async () => {
+  const { saved } = mount({ kind: 'http', destination: record }, undefined, first =>
+    ({ start: 'first', nodes: { first }, placements: ['button'] }))
+  await click('combobox', 'Request body')
+  expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual([
+    'No body', 'Custom body', 'Entire record (JSON)', 'Selected fields (JSON)',
+  ])
+  await click('option', 'No body')
+  expect(saved()).toEqual({ kind: 'http', destination: record, http: { bodyMode: 'none' } })
+})
+
 it('keeps the HTTP body modes exclusive while reusing the destination and request headers', async () => {
   const { saved } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } })
   fill('Timeout in seconds (1–8)', '3')
   await click('combobox', 'Add HTTP header')
   await click('option', 'Content-Language')
   fill('Content-Language', 'en-US')
-  await click('combobox', 'Request body')
+  await click('combobox', 'Body format')
   await click('option', 'Entire JSON value')
   fill('JSON value', '["A","B"]')
   const http = { timeoutSeconds: 3, headers: { 'Content-Language': { literal: 'en-US' } } }
   expect(saved()).toEqual({ kind: 'http', destination: record, http: { ...http, body: { literal: ['A', 'B'] } } })
-  await click('combobox', 'Request body')
+  await click('combobox', 'Body format')
   await click('option', 'JSON properties')
   expect(saved()).toEqual({ kind: 'http', destination: record, http, with: { note: { ref: 'input.note' } } })
 })
@@ -371,6 +403,8 @@ it('keeps direct requests isolated from signed subscriptions and restores each m
   fill('HTTP header', 'X-Workflow-Trace')
   fill('Header value', 'review')
   await click('combobox', 'Request body')
+  await click('option', 'Custom body')
+  await click('combobox', 'Body format')
   await click('option', 'JSON properties')
   fill('JSON key', 'invoice-name')
   fill('Property value', 'Draft')
