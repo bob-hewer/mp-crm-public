@@ -23,6 +23,8 @@ import { CardHeader } from '../ui/card/CardHeader'
 import { useCardSize, type CardDefault } from '../ui/card/card-columns'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
+import { busyBookingTask } from './task-model'
+import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -236,7 +238,7 @@ function CardSession(props: Props & {
     }
   }
   const save = useMutation({
-    mutationFn: async (operation: 'create' | 'draft' | 'discard' | DraftPatch) => {
+    mutationFn: async (operation: 'create' | 'backlog' | 'draft' | 'discard' | DraftPatch) => {
       if (!server.data) throw new RecordRequestError(404)
       let { revision } = server.data
       if (operation === 'discard') {
@@ -262,8 +264,9 @@ function CardSession(props: Props & {
         setEdits(previous => patch ? Object.fromEntries(Object.entries(previous).filter(([key]) =>
           !Object.hasOwn(values, key) && !(hideMode && key === 'requiresPresence'))) : {})
       }
-      if (operation === 'create') {
-        return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken, body: { revision } }))
+      if (operation === 'create' || operation === 'backlog') {
+        return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken,
+          body: { revision, bookingBacklog: operation === 'backlog' || undefined } }))
       }
     },
     onSuccess(row, operation) {
@@ -433,7 +436,9 @@ function CardSession(props: Props & {
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
-      {!!error && <Alert dark={dark} tone="error" title={problem(error)}
+      {draft && object === 'Task' && busyBookingTask(save.error) === id
+        ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />
+        : !!error && <Alert dark={dark} tone="error" title={problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}
       {(failed || !!error) && <ButtonControl appearance={action} label={t('reload')} onClick={() => requestLeave(() => {

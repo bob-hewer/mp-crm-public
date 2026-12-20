@@ -20,7 +20,7 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 		return canTitleObject(f, c.definitions.FieldTypes)
 	}
 	if scheduleTypes[setting] != nil {
-		return scheduleCandidate(setting, f)
+		return scheduleCandidate(setting, f, false)
 	}
 	ft := c.definitions.FieldTypes[f.Type]
 	if setting == "priorityField" {

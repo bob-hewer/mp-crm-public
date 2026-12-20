@@ -49,7 +49,7 @@ func (c *Catalog) inverseKey(owner, target, qualifier string, staged map[string]
 		_, pending := staged[key]
 		_, ids := staged[strings.TrimSuffix(key, "Ids")]
 		_, names := staged[strings.TrimSuffix(key, "Names")]
-		return stored || attr || pending || ids || names || reservedOwnershipKey(key)
+		return stored || attr || pending || ids || names || c.reservedFieldKey(key)
 	}
 	word := 1
 	for word < len(owner) && owner[word] >= 'A' && owner[word] <= 'Z' {
@@ -130,7 +130,7 @@ func (c *Catalog) retainPolymorphicInverses(object string, doc document) (bool, 
 		if err != nil {
 			return false, err
 		}
-		if _, err = c.retainRelationField(object, key, doc, settings); err != nil {
+		if _, err = c.retainStandardField(object, key, doc, settings); err != nil {
 			return false, err
 		}
 		changed = true

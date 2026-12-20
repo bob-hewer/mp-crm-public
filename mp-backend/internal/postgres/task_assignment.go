@@ -42,12 +42,9 @@ func (t *recordTx) checkTaskAssignments(direct, branches []string) error {
 	if len(direct)+len(branches) == 0 {
 		return nil
 	}
-	rows, err := t.Query(t.ctx, `WITH RECURSIVE branch(id) AS (
-		SELECT unnest($2::text[])::uuid
-		UNION SELECT child.id FROM `+objectTable("Task")+` child JOIN branch b ON child.`+attr("parentTaskId")+`=b.id)
-		SELECT o.`+attr("assigneeId")+`::text, array_agg(o.id::text)
+	rows, err := t.Query(t.ctx, `SELECT o.`+attr("assigneeId")+`::text, array_agg(o.id::text)
 		FROM `+objectTable("Task")+` o WHERE `+activeKeyPredicate("Task", "o")+` o.`+attr("assigneeId")+` IS NOT NULL
-		AND o.id IN (SELECT id FROM branch UNION ALL SELECT unnest($1::text[])::uuid)
+		AND o.id IN (`+affectedTaskIDs()+`)
 		GROUP BY 1 ORDER BY 1`, direct, branches)
 	if err != nil {
 		return err

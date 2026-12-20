@@ -135,6 +135,7 @@
   "bookingBacklog": "Booking backlog",
   "queueHint": "Drag a task to a time slot or open it to choose a time.",
   "queueEmpty": "No tasks awaiting booking",
+  "backlogSaved": "Requested time saved in the backlog. No resources were booked.",
   "keepInBacklog": "Keep in backlog",
   "backlog": "Task awaiting booking",
   "sourceAll": "All tasks awaiting booking",

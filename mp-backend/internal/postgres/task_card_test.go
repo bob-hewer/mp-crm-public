@@ -2,10 +2,15 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/drafts"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
@@ -55,7 +60,7 @@ func TestDraftTaskContextKeepsParentPlacement(t *testing.T) {
 	}
 	for _, name := range []string{"Lyrics", "Artwork"} {
 		ref, rev := cardTaskDraft(t, svc, p, values{"name": name})
-		row, err := svc.SaveTask(ctx, p, ref, rev, source)
+		row, err := svc.SaveTask(ctx, p, ref, rev, records.TaskDraftSave{Context: source})
 		if err != nil || row.Values["parentTaskId"] != root.ID {
 			t.Fatal("wrong parent", row, err)
 		}
@@ -67,7 +72,7 @@ func TestDraftTaskContextKeepsParentPlacement(t *testing.T) {
 	}
 	other := create("TaskList", values{"name": "Album"})
 	ref, rev := cardTaskDraft(t, svc, p, values{"name": "Mix", "listId": other.ID})
-	if _, err := svc.SaveTask(ctx, p, ref, rev, source); !errors.Is(err, records.ErrInvalid) {
+	if _, err := svc.SaveTask(ctx, p, ref, rev, records.TaskDraftSave{Context: source}); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("different list accepted", err)
 	}
 	// Attaching an existing task is an ordinary context, not a move.
@@ -96,7 +101,7 @@ func TestDraftTaskContextCRMBoardColumn(t *testing.T) {
 	if _, err := svc.Save(ctx, p, ref, rev); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("CRM task created without a record", err)
 	}
-	row, err := svc.SaveTask(ctx, p, ref, rev, source)
+	row, err := svc.SaveTask(ctx, p, ref, rev, records.TaskDraftSave{Context: source})
 	if err != nil || row.Values["boardId"] != board.ID || row.Values["stageId"] != stage.ID || row.Values["status"] != "completed" {
 		t.Fatal("lost the requested CRM board column", row, err)
 	}
@@ -115,7 +120,7 @@ func TestDraftTaskContextCRMBoardColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref, rev = cardTaskDraft(t, svc, p, values{"name": "Later", "boardId": nil})
-	backlog, err := svc.SaveTask(ctx, p, ref, rev, source)
+	backlog, err := svc.SaveTask(ctx, p, ref, rev, records.TaskDraftSave{Context: source})
 	if err != nil || backlog.Values["boardId"] != nil || backlog.Values["stageId"] != nil || backlog.Values["parentTaskId"] != root.ID {
 		t.Fatal("lost the requested CRM backlog", backlog, err)
 	}
@@ -143,7 +148,7 @@ func TestDraftTaskContextFirstChildrenShareOneRoot(t *testing.T) {
 	store := redis.NewDraftStore(draftredis.Client(t))
 	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
 	ref, rev := cardTaskDraft(t, svc, p, values{"name": "Mistake", "parentTaskId": ordinary.ID})
-	if _, err = svc.SaveTask(ctx, p, ref, rev, target); !errors.Is(err, records.ErrInvalid) {
+	if _, err = svc.SaveTask(ctx, p, ref, rev, records.TaskDraftSave{Context: target}); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("ordinary link used as the owner", err)
 	}
 	current, err := repo.List(ctx, p, "Task", records.ListOptions{Limit: 10})
@@ -160,7 +165,7 @@ func TestDraftTaskContextFirstChildrenShareOneRoot(t *testing.T) {
 	second, secondRev := cardTaskDraft(t, svc, p, values{"name": "Artwork"})
 	for ref, revision := range map[records.Ref]int64{first: firstRev, second: secondRev} {
 		go func() {
-			row, err := svc.SaveTask(ctx, p, ref, revision, target)
+			row, err := svc.SaveTask(ctx, p, ref, revision, records.TaskDraftSave{Context: target})
 			results <- result{row, err}
 		}()
 	}
@@ -212,7 +217,7 @@ func TestDraftTaskContextRequiresAccessToParent(t *testing.T) {
 	store := redis.NewDraftStore(draftredis.Client(t))
 	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
 	ref, rev := cardTaskDraft(t, svc, actor, values{"name": "Cover"})
-	if _, err := svc.SaveTask(ctx, actor, ref, rev, source); !errors.Is(err, records.ErrNotFound) {
+	if _, err := svc.SaveTask(ctx, actor, ref, rev, records.TaskDraftSave{Context: source}); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("private parent", err)
 	}
 	if _, err := repo.Get(ctx, admin, "Task", ref.ID); !errors.Is(err, records.ErrNotFound) {
@@ -221,8 +226,43 @@ func TestDraftTaskContextRequiresAccessToParent(t *testing.T) {
 	if _, err := repo.Update(ctx, admin, "TaskList", list.ID, records.Change{Version: list.Version, Values: values{"members": member}}); err != nil {
 		t.Fatal(err)
 	}
-	row, err := svc.SaveTask(ctx, actor, ref, rev, source)
+	row, err := svc.SaveTask(ctx, actor, ref, rev, records.TaskDraftSave{Context: source})
 	if err != nil || row.Values["parentTaskId"] != root.ID || row.Values["listId"] != list.ID {
 		t.Fatal("retry with restored access", row, err)
+	}
+}
+
+func TestDraftTaskBookingBacklogReplay(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, nil)
+	store := redis.NewDraftStore(draftredis.Client(t))
+	svc := drafts.NewService(store, repo.WithDraftExpiry(store.DraftExpiry))
+	type data = map[string]any
+	room := fCreate(t, repo, p, "PlanningResource", data{"name": "Room", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, repo, p, "TaskBoard", data{"name": "Visits", "autoBooking": true, "resources": []any{data{"id": room.ID}}})
+	if _, err := repo.Reserve(ctx, p, reservationFixture(room)); err != nil {
+		t.Fatal(err)
+	}
+	ref, revision := cardTaskDraft(t, svc, p, data{"name": "Visit", "boardId": board.ID, "start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z"})
+	if _, err := svc.Save(ctx, p, ref, revision); len(records.ValidationIssues(err)) != 1 {
+		t.Fatal("expected a booking conflict", err)
+	}
+	h := recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot, Drafts: svc}
+	for range 2 {
+		body := fmt.Sprintf(`{"revision":%d,"bookingBacklog":true}`, revision)
+		req := httptest.NewRequestWithContext(ctx, "POST", "/records/Task/drafts/"+ref.ID+"/save", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		route, _ := recordhttp.Match(req.URL.Path)
+		res, err := h.Execute(httptest.NewRecorder(), req, p, route)
+		if err != nil || res.Status != 201 || res.Body.(records.Row).ID != ref.ID {
+			t.Fatal("save or replay", res, err)
+		}
+	}
+	if _, err := svc.Save(ctx, p, ref, revision); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("replayed with a different booking choice", err)
+	}
+	page, err := repo.ResourceBacklog(ctx, p, planning.Backlog{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != ref.ID || page.Items[0].Values["start"] != "2026-03-02T10:00:00Z" {
+		t.Fatal(page, err)
 	}
 }

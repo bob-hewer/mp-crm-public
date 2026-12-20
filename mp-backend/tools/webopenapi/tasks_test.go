@@ -16,6 +16,12 @@ func TestTaskQueryWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "SaveDraft"} {
+		option, _ := schemas[name]["properties"].(obj)["bookingBacklog"].(obj)
+		if option["type"] != "boolean" {
+			t.Error("missing backlog option", name)
+		}
+	}
 	source := schemas["QuerySource"]["properties"].(obj)
 	placement := schemas["TaskBoardPlacement"]
 	if source["taskPlacement"].(obj)["$ref"] != "#/components/schemas/TaskBoardPlacement" ||

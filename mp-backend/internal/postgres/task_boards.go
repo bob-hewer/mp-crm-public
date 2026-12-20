@@ -232,7 +232,7 @@ func (g *recordGraph) syncTaskBoards() error {
 	if !t.hasBoardOwners() {
 		return nil
 	}
-	var lists, placements, boards []string
+	var lists, placements, branches, boards []string
 	for _, n := range g.nodes {
 		switch n.ref.Object {
 		case "TaskList":
@@ -256,7 +256,9 @@ func (g *recordGraph) syncTaskBoards() error {
 			}
 		case "Task":
 			_, parentChanged := n.data.Relations["parentTask"]
-			if len(n.data.Relations["board"]) != 0 || parentChanged {
+			if parentChanged && !n.create {
+				branches = append(branches, n.ref.ID)
+			} else if len(n.data.Relations["board"]) != 0 {
 				placements = append(placements, n.ref.ID)
 			}
 		}
@@ -269,7 +271,7 @@ func (g *recordGraph) syncTaskBoards() error {
 			return err
 		}
 	}
-	return t.checkCRMBoardPlacement(placements)
+	return t.checkCRMBoardPlacement(placements, branches)
 }
 
 func (t *recordTx) startTaskBoard(board string) error {
@@ -387,13 +389,14 @@ func (t *recordTx) taskStructureGrants(object string, original metadata.RecordAc
 
 // A board never establishes a CRM link by itself. Use the same selection as
 // the workspace, including inherited links and explicit imported locations.
-func (t *recordTx) checkCRMBoardPlacement(ids []string) error {
-	if len(ids) == 0 {
+func (t *recordTx) checkCRMBoardPlacement(ids, branches []string) error {
+	if len(ids)+len(branches) == 0 {
 		return nil
 	}
 	rows, err := t.Query(t.ctx, `SELECT b.`+attr("crmObject")+`, array_agg(o.id::text)
 		FROM `+objectTable("Task")+` o JOIN `+objectTable("TaskBoard")+` b ON b.id=o.`+attr("boardId")+`
-		WHERE o.id=ANY($1::text[]::uuid[]) AND b.`+attr("crmObject")+` IS NOT NULL GROUP BY b.`+attr("crmObject"), ids)
+		WHERE `+activeKeyPredicate("Task", "o")+` o.id IN (`+affectedTaskIDs()+`)
+		AND b.`+attr("crmObject")+` IS NOT NULL GROUP BY b.`+attr("crmObject"), ids, branches)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
@@ -284,8 +285,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// The editor replaces complete definitions, including both card fields.
 	// A second tab must observe the new revision before editing other flags.
 	switches := func(card, flags bool) string {
-		return fmt.Sprintf(`{"settings":{"priorityField":"rank","priorityEnabled":%[1]t,"calendarEnabled":%[1]t,
-			"scheduleStartField":"start"},"fields":{"start":{"type":"datetime"},
+		return fmt.Sprintf(`{"settings":{"priorityField":"rank","priorityEnabled":%[1]t,"calendarEnabled":%[1]t},
+			"fields":{"start":{"type":"datetime"},
 			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":%[2]q}}},
 			"description":{"type":"rich_text","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}},
 			"checklist":{"type":"checklist","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}}}}`,
@@ -301,12 +302,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(false, false)), 200, &saved)
 	// The collection picker consumes the browser schema, including the
 	// schedule bindings on an instance object with custom scalar names.
-	const order = `{"settings":{"tasksEnabled":true,"scheduleStartField":"scheduleStart",
-		"scheduleEndField":"scheduleEnd","scheduleAllDayField":"scheduleAllDay",
-		"scheduleDurationField":"scheduleDuration","taskDeadlineField":"scheduleDeadline"},
-		"fields":{"scheduleStart":{"type":"datetime"},"scheduleEnd":{"type":"datetime"},
-		"scheduleAllDay":{"type":"boolean"},"scheduleDuration":{"type":"duration"},
-		"scheduleDeadline":{"type":"datetime"}}}`
+	const order = `{"settings":{"tasksEnabled":true},"fields":{}}`
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", order), 200, &saved)
 	checkOpening := func(object, open, create, related, add string) {
 		t.Helper()
@@ -885,6 +881,65 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		link := fmt.Sprintf("/api/web/records/Role/%s/relations/users/User/%s?version=%d", role.ID, who.SubjectID, role.Version)
 		admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
 		admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
+	})
+	t.Run("calendar retains records in trash and restores interval separately from deadline", func(t *testing.T) {
+		admin := *browser
+		admin.t = t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		token := operator.CSRFToken
+		const collection = "/api/web/records/Visit"
+		toggle := func(enabled bool) {
+			t.Helper()
+			var view metadata.ManagerView
+			admin.call("GET", manager, "", nil, 200, &view)
+			doc := fmt.Sprintf(`{"settings":{"calendarEnabled":%t}}`, enabled)
+			admin.call("POST", manager, token, save(view.Revision, "Visit", doc), 200, nil)
+			var schema records.RecordSchema
+			admin.call("GET", collection+"/schema", "", nil, 200, &schema)
+			if schema.Views == nil || schema.Views.CalendarEnabled == nil || *schema.Views.CalendarEnabled != enabled ||
+				enabled && len(schema.Schedule) != 5 || !enabled && (len(schema.Schedule) != 0 || schema.Views.ScheduleStartField != "") {
+				t.Fatalf("wrong calendar projection: %+v %v", schema.Views, schema.Schedule)
+			}
+		}
+		toggle(true)
+		const begin = "2026-11-02T00:00:00Z"
+		const end = "2026-11-03T00:00:00Z"
+		const due = "2026-11-07T11:00:00Z"
+		values := map[string]any{"name": "Conference", "scheduleStart": begin, "scheduleEnd": end, "scheduleDeadline": due, "scheduleDuration": 86400, "scheduleAllDay": true}
+		var row records.Row
+		admin.call("POST", collection, token, marshal(map[string]any{"values": values}), 201, &row)
+		admin.call("DELETE", fmt.Sprintf("%s/%s?version=%d", collection, row.ID, row.Version), token, nil, 204, nil)
+		toggle(false)
+		var source struct{ Objects map[string]metadata.Object }
+		admin.call("POST", "/api/web/admin/configuration/export", token, []byte(`{"objects":["Visit"],"sourceOnly":true}`), 200, &source)
+		for key := range values {
+			if key == "name" {
+				continue
+			}
+			field := source.Objects["Visit"].Fields[key]
+			if field.Inactive() || string(field.Settings["hidden"]) != "true" {
+				t.Fatal("filled calendar field was not hidden", key, field)
+			}
+		}
+		toggle(true)
+		admin.call("POST", collection+"/trash/"+row.ID+"/restore", token, marshal(map[string]any{"version": row.Version + 1}), 200, nil)
+		var result records.Row
+		admin.call("GET", collection+"/"+row.ID, "", nil, 200, &result)
+		for key, want := range values {
+			if fmt.Sprint(result.Values[key]) != fmt.Sprint(want) {
+				t.Fatalf("%s: %v, want %v", key, result.Values[key], want)
+			}
+		}
+		var page presentation.CalendarPage
+		request := presentation.Calendar{From: "2026-11-02", To: "2026-11-03", TimeZone: "UTC", Sources: []presentation.Source{{
+			Object: "Visit", Query: records.Query{Fields: []string{"name"}}, StartField: "scheduleStart", EndField: "scheduleEnd", AllDayField: "scheduleAllDay", DurationField: "scheduleDuration",
+		}}}
+		admin.call("POST", "/api/web/presentation/calendar", token, marshal(request), 200, &page)
+		if len(page.Items) != 1 || !page.Items[0].AllDay || page.Items[0].Row.ID != row.ID {
+			t.Fatal(page)
+		}
 	})
 	t.Run("group rights for a creator without groups", func(t *testing.T) {
 		admin, creator, peer := *browser, *browser, *browser

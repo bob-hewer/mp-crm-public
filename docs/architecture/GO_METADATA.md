@@ -374,7 +374,23 @@ The [directory tab strip](../../mp-frontend/src/workspace/BuilderCatalog.tsx) ho
 
 For multiple relations the Relations tab exposes [related table sections](LAYOUTS.md#related-tables) to administrators with layout access. The card layout owns each placement.
 
-Enabling Tasks also enables Calendar and locks that switch. Enabling a schedule without a bound start proposes ordinary date, duration and all-day fields in the same draft when the manager permits their creation. The builder chooses unused keys so existing fields retain their meaning. Disabling Tasks leaves Calendar available. The builder writes explicit calendar visibility for new objects. [Automatic views](RECORD_VIEWS.md#connected-workspace) derive a board per pipeline from the published schema. Additional boards are configured per view. The object editor preserves existing board defaults without synchronizing them to pipeline edits.
+New objects start with [Calendar](#calendar-switch) off. [Automatic views](RECORD_VIEWS.md#connected-workspace) derive a board per pipeline from the published schema. Additional boards are configured per view. The object editor preserves existing board defaults without synchronizing them to pipeline edits.
+
+#### Calendar switch
+
+The builder sets `calendarEnabled`. Enabling Tasks also enables Calendar and locks the switch. Disabling Tasks leaves Calendar enabled. The [catalog](../../mp-backend/internal/core/metadata/calendar.go) expands the switch during preview and publication. It rejects manual changes to bindings and reserves the following keys and their attributes in the same way as [ownership fields](#record-ownership-switches).
+
+| Role | Default key | Type | Stored binding |
+| --- | --- | --- | --- |
+| Start | `scheduleStart` | datetime | `scheduleStartField` |
+| End | `scheduleEnd` | datetime | `scheduleEndField` |
+| All day | `scheduleAllDay` | boolean | `scheduleAllDayField` |
+| Duration in seconds | `scheduleDuration` | duration | `scheduleDurationField` |
+| Deadline | `scheduleDeadline` | datetime | `taskDeadlineField` |
+
+On activation, accepted bindings take precedence over default keys. A legacy date-only interval uses a date for the end and already covers whole days. It needs no duration or all-day flag. An unrelated edit preserves partial [task synchronization](GO_TASKS.md) on an older object. The built-in Task retains its fixed schedule. A key collision with an unrelated field stops publication and leaves that field untouched.
+
+On disable, [PostgreSQL](../../mp-backend/internal/postgres/catalog_fields.go) checks each column including rows in the trash. An empty component enters the field archive after a second check under the publication lock. A populated component becomes hidden. The catalog keeps the bindings and suppresses the schedule in the record schema. Re-enabling restores the same fields and values, even when an autosave predates the refresh that supplied their definitions.
 
 ### Object priority
 

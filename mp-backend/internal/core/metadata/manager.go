@@ -225,7 +225,11 @@ func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
 	if !validProperty("object", FieldType{}, pointerParts(path)) {
 		return SettingAccess{}
 	}
-	return nodeSetting(c.definitions.Protection["objects/"+object], path)
+	access := nodeSetting(c.definitions.Protection["objects/"+object], path)
+	if scheduleTypes[strings.TrimPrefix(path, "/settings/")] != nil {
+		access.Editable = false
+	}
+	return access
 }
 func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 	if !c.FieldAccess(object, field).Open {
@@ -247,6 +251,14 @@ func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 	case "/settings/hidden", "/settings/archived", "/settings/deleted":
 		policy := c.policies[object]
 		if field == policy.AssigneeField() || field == policy.GroupField {
+			access.Editable = false
+		}
+	}
+	switch path {
+	case "/type", "/settings/hidden", "/settings/archived", "/settings/deleted":
+		s := c.TaskSchedule(object)
+		switch field {
+		case s.Start, s.End, s.AllDay, s.Duration, s.Deadline:
 			access.Editable = false
 		}
 	}
