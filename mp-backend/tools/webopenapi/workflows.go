@@ -215,10 +215,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"webhookKey": obj{"$ref": "#/components/schemas/RecordId", "description": "Dedicated integration key ID authorized to start this process. Never send its bearer secret in a definition."},
 	})
 	actionSettings := object(obj{
-		"label": obj{"type": "string", "minLength": 1, "maxLength": 256}, "object": text, "scope": enum("object", "record", "selection"),
+		"label": obj{"type": "string", "minLength": 1, "maxLength": 256}, "object": text, "scope": enum("object", "record", "selection", "global"),
 		"placements": obj{"type": "array", "minItems": 1, "items": enum("button", "api"), "uniqueItems": true},
 		"parameters": ref("WorkflowParameters"), "button": ref("WorkflowButton"),
-	}, "label", "object", "scope", "placements")
+	}, "label", "scope", "placements")
+	actionSettings["if"] = obj{"properties": obj{"scope": obj{"const": "global"}}}
+	actionSettings["then"] = obj{"properties": obj{"object": obj{"const": ""}}}
+	actionSettings["else"] = obj{"required": []string{"object"}}
 	definition := object(obj{
 		"label": text, "object": text, "scope": enum("", "object", "record", "selection"),
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},

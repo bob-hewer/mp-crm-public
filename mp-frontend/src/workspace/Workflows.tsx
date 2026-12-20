@@ -294,7 +294,7 @@ function List(props: Props & { tab: string }) {
   const inUse = change.error instanceof RecordRequestError && change.error.code === 'record_in_use'
   const busy = change.isPending || list.isFetching
   const title = (row: Row) => row.label || w('noLabel')
-  const object = (row: Row) => workflowObjectLabel(items, row.object, w)
+  const object = (row: Row) => row.scope === 'global' ? '' : workflowObjectLabel(items, row.object, w)
   const status = (row: Row) => {
     if (actionsOnly) return w(row.published ? 'published' : 'inactive')
     return row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
@@ -303,7 +303,7 @@ function List(props: Props & { tab: string }) {
   // A failed refetch can retain the previous page after a grant was revoked.
   const denied = list.error instanceof RecordRequestError && [401, 403].includes(list.error.status)
   const rows = denied ? [] : list.data?.pages.flatMap(page => page.items).filter(row => !term ||
-    [title(row), row.key, row.process ?? '', row.button?.label ?? '', object(row), status(row)]
+    [title(row), row.key, row.process ?? '', row.button?.label ?? '', object(row), actionsOnly && row.scope ? w(row.scope) : '', status(row)]
       .some(value => value.toLocaleLowerCase(locale).includes(term))) ?? []
   const columns: RecordColumns<Row>[number][] = [
     { id: 'name', header: w(actionsOnly ? 'actionName' : 'label'), cell: ({ row }) => title(row.original) },

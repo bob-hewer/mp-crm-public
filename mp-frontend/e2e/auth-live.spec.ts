@@ -150,11 +150,14 @@ async function checkSelectionButton(page: Page, process: string, key: string, ma
   await launch.click()
   const dialog = page.getByRole('dialog', { name: 'Review selected' })
   await expect(dialog).toContainText(/(Selected records|Выбранные записи) · 2/)
+  await checkActionLaunch(page, dialog, process, key, { ids: [href!.split('/').at(-1), created] })
+}
+
+async function checkActionLaunch(page: Page, dialog: Locator, process: string, key: string, input: object) {
   const checked = page.waitForResponse('**/api/web/actions/' + key + '/preview')
   await dialog.getByRole('button', { name: /^(Check inputs|Проверить данные)$/ }).click()
   const preview = await checked
   expect(preview.status()).toBe(200)
-  const input = { ids: [href!.split('/').at(-1), created] }
   expect(preview.request().postDataJSON()).toEqual(input)
   const accepted = page.waitForResponse('**/api/web/actions/' + key + '/run')
   await dialog.getByRole('button', { name: /^(Run process|Запустить процесс)$/ }).click()
@@ -166,7 +169,42 @@ async function checkSelectionButton(page: Page, process: string, key: string, ma
   const { id, version } = await receipt.json()
   const run = await page.request.get('/api/web/workflow-runs/' + id)
   expect(run.status()).toBe(200)
-  expect(await run.json()).toMatchObject({ id, process, version })
+  const state = await run.json()
+  expect(state).toMatchObject({ id, process, version })
+  return state
+}
+
+async function checkGlobalButton(page: Page, process: string, key: string, created: string) {
+  const label = 'Review globally'
+  const bolt = page.locator('[data-shell=rail]').getByRole('button', { name: /^(Global actions|Глобальные экшены)$/ })
+  await page.goto('/crm/workflow-actions?new=1')
+  const dialog = page.getByRole('dialog', { name: /^(Add action|Добавить экшен)$/ })
+  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill(label)
+  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(key)
+  await dialog.getByRole('switch', { name: /^(Global action|Глобальный экшен)$/ }).click()
+  await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
+  await page.getByRole('option', { name: 'Review order · ' + process, exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: /^(Object|Объект|Run for|Область запуска)$/ })).toHaveCount(0)
+  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const applied = await write
+  expect(applied.status()).toBe(200)
+  expect(await applied.json()).toMatchObject({ key, process, settings: { label, object: '', scope: 'global', placements: ['button'] } })
+  await expect(dialog).toHaveCount(0)
+  await expect(bolt).toBeVisible()
+
+  const path = '/crm/ContainerSave/record/' + created
+  await page.goto(path)
+  const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+  await expect(card).toBeVisible()
+  await bolt.click()
+  await page.getByRole('button', { name: label, exact: true }).click()
+  const launch = page.getByRole('dialog', { name: label, exact: true })
+  const state = await checkActionLaunch(page, launch, process, key, {})
+  expect(state).not.toHaveProperty('recordId')
+  await launch.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
+  await expect(page).toHaveURL(path)
+  await expect(card).toBeVisible()
 }
 
 async function checkWorkflowPublication(page: Page, marker: string, created: string) {
@@ -236,12 +274,14 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await page.reload()
   await expect(page.getByRole('link', { name: 'Second review', exact: true })).toBeVisible()
   await test.step('Run action for selected records', () => checkSelectionButton(page, key, alias, marker, created))
+  const globalKey = 'global' + key
+  await test.step('Run a global action over a saved card', () => checkGlobalButton(page, key, globalKey, created))
   await page.goto('/crm/workflows/' + key)
   await expect(seconds).toHaveValue('65')
   await expect(launch).toBeEnabled()
   await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
   const beforeEdit = await actions()
-  for (const name of [key, alias]) {
+  for (const name of [key, alias, globalKey]) {
     expect(beforeEdit).toContainEqual(expect.objectContaining({ key: name, version: applied.published }))
   }
   const withdrawal = page.waitForResponse('**/api/web/admin/workflows/' + key + '/publish')
@@ -249,7 +289,7 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   expect(await (await withdrawal).json()).toMatchObject({ published: 0 })
   await expect(launch).toBeHidden()
   const afterEdit = await actions()
-  for (const name of [key, alias]) expect(afterEdit).not.toContainEqual(expect.objectContaining({ key: name }))
+  for (const name of [key, alias, globalKey]) expect(afterEdit).not.toContainEqual(expect.objectContaining({ key: name }))
 
   // A template clears the example HTTP body. Saving that empty binding
   // must work through the same browser API as a partially typed value.
