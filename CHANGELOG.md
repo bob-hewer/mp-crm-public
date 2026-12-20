@@ -15,6 +15,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- [List views](docs/architecture/NAVIGATION.md#workspace-spacing) in CRM and Tasks now align with the left edge of settings pages. Rows and quick task entry fit the available space up to 960 px, including beside an open card.
 - New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
 - The [settings menu](docs/architecture/NAVIGATION.md#settings-menu) groups personal preferences, CRM settings and administration. Each section opens its first permitted tab. **Profile**, **Interface and region** and **Notifications** each have their own page.
 - Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs and background jobs.

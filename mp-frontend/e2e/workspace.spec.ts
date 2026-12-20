@@ -52,6 +52,51 @@ async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
   await expect(actions).toHaveCount(0)
 }
 
+test('settings and administration keep a single workspace inset when switching pages and tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }], objects: [],
+  } }))
+  await page.route('**/api/web/admin/api-keys**', route => route.fulfill({ json: { items: [], more: false } }))
+  await page.route('**/api/web/admin/storage/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/jobs/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/configuration/history?*', route => route.fulfill({ json: [] }))
+  const area = page.getByTestId('work-area')
+  const navigate = (name: string) => page.locator('[data-shell=menu]').getByRole('button', { name, exact: true }).click()
+  async function expectStart(content: Locator, tab?: string) {
+    await expect(content).toBeVisible()
+    const host = tab ? area.getByRole('tabpanel', { name: tab, exact: true }) : area
+    const origin = (await host.boundingBox())!
+    expect.soft(await content.boundingBox(), tab).toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
+  }
+
+  await page.goto('/crm/profile')
+  await expectStart(area.getByRole('group', { name: 'Avatar' }))
+  await navigate('Interface and region')
+  await expectStart(area.getByText(/^These settings apply/))
+  await navigate('Objects')
+  await expectStart(area.locator('header').filter({ hasText: 'New object' }))
+  await navigate('Integrations')
+  await expectStart(area.locator('header').filter({ has: page.getByRole('button', { name: 'New integration' }) }), 'API')
+  await navigate('Data transfer')
+  await expectStart(area.getByText(/^Choose a configuration JSON/), 'Import')
+  await area.getByRole('tab', { name: 'Export', exact: true }).click()
+  await expectStart(area.getByText(/^Choose definitions/), 'Export')
+  await area.getByRole('tab', { name: 'Operation history' }).click()
+  await expectStart(area.getByRole('table', { name: 'Operation history' }), 'Operation history')
+  await navigate('System')
+  await expectStart(area.getByRole('button', { name: 'New connection' }), 'Storage')
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expectStart(area.locator('form'), 'Audit log')
+  await area.getByRole('tab', { name: 'Background jobs' }).click()
+  await expectStart(area.getByRole('tablist', { name: 'Background jobs' }), 'Background jobs')
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expect(area.getByRole('button', { name: 'Update one record' })).toBeInViewport({ ratio: 1 })
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expect(area.getByRole('button', { name: 'Apply', exact: true })).toBeInViewport({ ratio: 1 })
+})
+
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {

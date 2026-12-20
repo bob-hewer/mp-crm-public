@@ -29,6 +29,8 @@ type ListProps<T> = {
   /** Reserve a gutter for a grip and show a drag cursor over free space in flat rows. */
   dragSurface?: boolean
   compactTree?: boolean
+  /** A workspace panel already provides the outer insets for the tree. */
+  flushTree?: boolean
   grouping?: RecordGrouping<T>
   onRowOpen?: (row: T) => void
   onVisibleOrder?: (ids: string[]) => void
@@ -204,7 +206,7 @@ export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseA
   return { collapsed, toggle, controls }
 }
 
-export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface, compactTree }: ListProps<T>) {
+export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface, compactTree, flushTree }: ListProps<T>) {
   const groups = useBranchDisclosure(grouping)
   const branches = useBranchDisclosure(hierarchy)
   const columns = grouping
@@ -226,7 +228,7 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   function renderColumn({ id, records }: RecordColumn<T>, rows: ReactNode, active: boolean) {
     if (!grouping) return (
       <div key={id} data-column={id} className="min-w-min">
-        <ol data-items aria-label={label} className={`relative flex flex-col gap-1 ${hierarchy ? 'mx-0.5 py-1' : ''}`}>{rows}</ol>
+        <ol data-items aria-label={label} className={`relative flex flex-col gap-1 ${hierarchy && !flushTree ? 'mx-0.5 py-1' : ''}`}>{rows}</ol>
       </div>
     )
     const folded = groups.collapsed.has(id)

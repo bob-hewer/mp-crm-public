@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { expectListFit } from './workspace-fixture'
 import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
@@ -245,6 +246,9 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(row.values.name)
   const panel = await card.elementHandle()
   await expect(line).toBeInViewport()
+  const bar = page.locator('[data-shell=views]')
+  await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
+  await expectListFit(bar, page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Add task' }) }), item)
   expect(await original.evaluate(node => node.isConnected)).toBe(true)
   const tag = card.locator('[data-card-block=main] [data-placement="@crm"] .tag-frame')
   const contact = tag.getByRole('link', { name: 'Prototype', exact: true })
@@ -319,6 +323,33 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await expect(line).toBeInViewport()
   expect(await original.evaluate(node => node.isConnected)).toBe(true)
   expect(views).toBe(0)
+})
+
+test('task quick entry and rows share the same width and keep their actions on a narrow screen', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: true, actions: ['read', 'create'] }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task') },
+  } }))
+  const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [row], total: 1 } }))
+  await page.goto('/crm/tasks/all')
+  const bar = page.locator('[data-shell=views]')
+  const prompt = page.getByRole('textbox', { name: 'Add task' })
+  const entry = page.locator('form').filter({ has: prompt })
+  const item = page.getByRole('listitem').filter({ hasText: row.values.name })
+  await expectListFit(bar, entry, item)
+  await page.setViewportSize({ width: 360, height: 760 })
+  await prompt.click()
+  await expectListFit(bar, entry, item)
+  await expect(entry.getByRole('button', { name: 'Add', exact: true })).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await item.getByRole('button', { name: 'Task actions · Send designs' }).click()
+  await page.getByRole('menuitem', { name: 'Add subtask' }).click()
+  await expect(page.getByRole('textbox', { name: 'Add subtask' })).toBeFocused()
 })
 
 test('the task list adds a related display field to a free slot and restores it on reload', async ({ page, iam }) => {
@@ -604,6 +635,8 @@ test('task board pagination stays reachable and releases its space after the fin
   await expect(more).toHaveCount(0)
   expect((await board.boundingBox())!.height).toBeGreaterThan(height)
   await expectBoardFit(panel)
+  await page.setViewportSize({ width: 1650, height: 900 })
+  expect((await board.boundingBox())!.width).toBeGreaterThan(960)
 })
 
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {
@@ -2145,6 +2178,8 @@ test('An assignee without Task access reaches a form beyond an empty inbox page 
   await page.getByRole('button', { name: 'More automation tasks' }).click()
   const assignment = page.getByRole('listitem').filter({ hasText: 'Provide delivery details' })
   await expect(assignment.getByText('Order confirmation · Request input', { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await expect(assignment).toHaveCSS('width', '960px')
   await assignment.click()
   await expect(page).toHaveURL('/crm/tasks/inbox/' + task)
   await page.reload()

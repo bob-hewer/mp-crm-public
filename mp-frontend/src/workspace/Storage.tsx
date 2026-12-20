@@ -229,8 +229,8 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
   }
   const { assignments, connections } = canRead && read.data || { connections: [], assignments: [] }
   const error = read.error || check.error
-  return <div className="min-h-0 flex-1 overflow-auto p-4">
-    <div className="grid max-w-3xl gap-5">
+  return <div className="shell-page">
+    <div className="grid max-w-3xl grid-cols-1 gap-5">
       <div className="flex flex-wrap gap-2">
         {canManage && <ButtonControl label={s('add')} appearance={primary} leading={<IconPlus />} onClick={() => edit('new')} />}
         {canRead && <>

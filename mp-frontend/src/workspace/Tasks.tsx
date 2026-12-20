@@ -310,11 +310,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
           void client.invalidateQueries({ queryKey: ['crm', key] })
         }
       }} />}
-    {selected === 'list' && canCreate && <div className="shell-inset mt-1.25 min-w-0">
-      {parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
-        initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
-        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />}
-    </div>}
     {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
@@ -334,14 +329,17 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         </Suspense>
       </CalendarToolbarContext>
     </Tabs.Panel>}
-    <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+    <Tabs.Panel value="list" className="shell-list flex min-h-0 flex-1 flex-col gap-2">
+      {canCreate && (parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
+        initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
+        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />)}
       {assignments}
       {plan.feedback}
       {completion.error && <Alert dark={dark} tone="error" title={completion.error instanceof RecordRequestError && completion.error.issues.length
         ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {loadState ?? <>
-        {(!assignments || !!rows.length) && <RecordList {...listProps} compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
+        {(!assignments || !!rows.length) && <RecordList {...listProps} flushTree compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
           data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)

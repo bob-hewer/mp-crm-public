@@ -658,6 +658,10 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   const diagram = page.getByRole('application', { name: 'Схема процесса' })
   const trigger = diagram.locator('.react-flow__node').filter({ hasText: 'Триггер' })
   await expect(trigger).toBeVisible()
+  const area = page.getByTestId('work-area')
+  const origin = (await area.boundingBox())!
+  expect(await area.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) }).boundingBox())
+    .toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
   await expect(diagram.locator('.react-flow__node')).toHaveCount(1)
   await expect(diagram.locator('[data-id="end"]')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Тип триггера' })).toContainText('Действие')
