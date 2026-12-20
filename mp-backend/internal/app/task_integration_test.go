@@ -66,3 +66,59 @@ func testTaskTitleSearch(t *testing.T, web, public recordHTTPFixture) {
 		t.Fatal("unexpected v1 title results", integration)
 	}
 }
+
+func testTaskCompletion(t *testing.T, web, other recordHTTPFixture) {
+	web.T, other.T = t, t
+	web.idempotencyKey, other.idempotencyKey = "", ""
+	type body = map[string]any
+	const endpoint = "/api/web/tasks/"
+	create := func(fields body) records.Row {
+		t.Helper()
+		var task records.Row
+		web.call("POST", web.recordsPath("Task"), body{"values": fields}, 201, &task)
+		return task
+	}
+	parent := create(body{"name": "Publish report"})
+	child := create(body{"name": "Proofread", "parentTaskId": parent.ID})
+	parent = web.get("Task", parent.ID)
+	var page tasks.Page
+	web.call("POST", endpoint+"query", body{"scope": "openChildren", "id": parent.ID, "fields": []string{"name"}}, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != child.ID || page.Items[0].Values["name"] != "Proofread" {
+		t.Fatal("navigation targets", page)
+	}
+	edit := func(status string) body {
+		return body{"changes": []body{{"id": parent.ID, "version": parent.Version, "values": body{"status": status}}}}
+	}
+	blocked := func(api recordHTTPFixture, op, status string) {
+		t.Helper()
+		var result struct{ Issues []records.FieldError }
+		api.call("POST", endpoint+op, edit(status), 400, &result)
+		if len(result.Issues) != 1 || result.Issues[0].Code != "task_parent" {
+			t.Fatal(op, status, result)
+		}
+	}
+	for _, status := range []string{"completed", "cancelled"} {
+		blocked(web, "preview", status)
+	}
+	setChild := func(status string) {
+		t.Helper()
+		other.call("PATCH", other.recordsPath("Task")+"/"+child.ID, body{"version": child.Version, "values": body{"status": status}}, 200, &child)
+	}
+	setChild("completed")
+	web.call("POST", endpoint+"preview", edit("completed"), 200, nil)
+	// Another edit can invalidate this proposal without changing the parent version.
+	setChild("open")
+	writer := web
+	writer.idempotencyKey = records.NewID()
+	blocked(writer, "apply", "completed")
+	if current := web.get("Task", parent.ID); current.Version != parent.Version || current.Values["status"] != "open" {
+		t.Fatal("failed proposal changed parent", current)
+	}
+	setChild("cancelled")
+	web.call("POST", endpoint+"preview", edit("completed"), 200, nil)
+	writer.idempotencyKey = records.NewID()
+	writer.call("POST", endpoint+"apply", edit("completed"), 200, nil)
+	if current := web.get("Task", parent.ID); current.Values["status"] != "completed" {
+		t.Fatal(current)
+	}
+}

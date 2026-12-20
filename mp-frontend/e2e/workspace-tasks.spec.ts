@@ -145,12 +145,13 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   iam.state = 'authenticated'
   await page.setViewportSize({ width: 1650, height: 900 })
   const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
-  const taskSchema = { ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task') } }
+  const taskSchema = { ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task'),
+    status: { ...schema.fields.status, settings: { options: ['open', 'completed', 'cancelled'] } } } }
   const child = { id: member, version: 1, values: { name: 'Confirm delivery', parentTaskId: task } }
   const leaf = { id: previous, version: 1, values: { name: 'Verify colors', parentTaskId: folder, status: 'completed' } }
   const descendants = [
-    { id: list, version: 1, values: { name: 'Prepare files', parentTaskId: task } },
-    { id: folder, version: 1, values: { name: 'Export artwork', parentTaskId: list } },
+    { id: list, version: 1, values: { name: 'Prepare files', parentTaskId: task, status: 'open' } },
+    { id: folder, version: 1, values: { name: 'Export artwork', parentTaskId: list, status: 'open' } },
     leaf,
   ]
   let created = false
@@ -180,6 +181,10 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   })
   await page.route('**/api/web/tasks/query', route => {
     const query = route.request().postDataJSON()
+    if (query.scope === 'openChildren') {
+      expect(query.id).toBe(list)
+      return route.fulfill({ json: { items: [descendants[1]] } })
+    }
     if (query.scope === 'subtree') {
       expect(query).toEqual({ scope: 'subtree', id: task, offset: 0, includeTotal: true })
       const items = created ? [...descendants, { ...child, values: { ...child.values, status: 'open' } }] : descendants
@@ -194,11 +199,18 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
       .map(({ id, version }) => ({ id, version, actions: id === child.id ? ['read'] : actions }))
     return route.fulfill({ json: { revision: 'r', items } })
   })
+  const changes: string[] = []
   const mutations: string[] = []
   let reject!: () => void
   const firstWrite = new Promise<void>(resolve => { reject = resolve })
   await page.route('**/api/web/tasks/{preview,apply}', async route => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1)!
+    if (action === 'preview') {
+      const status = changes.length ? 'cancelled' : 'completed'
+      expect(route.request().postDataJSON()).toEqual({ changes: [{ id: list, version: 1, values: { status } }] })
+      changes.push(status)
+      return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ code: 'task_parent' }] } })
+    }
     mutations.push(action)
     expect(action).toBe('apply')
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: previous, version: 1, values: { status: 'open' } }] })
@@ -290,17 +302,30 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await tree.getByRole('button', { name: 'Collapse subtasks Prepare files · 0/1' }).click()
   await expect(rows).toHaveCount(1)
   await expect(subtasks).toHaveText('Subtasks3')
+  const parentCheck = tree.getByRole('checkbox', { name: 'Complete task · Prepare files' })
+  await parentCheck.click()
+  const childLink = page.getByRole('alert').getByRole('link', { name: 'Export artwork' })
+  await expect(childLink).toHaveAttribute('href', '/crm/Task/record/' + folder)
+  await expect(parentCheck).not.toBeChecked()
+  await expect(tree.getByRole('button', { name: 'Task actions · Prepare files' })).toBeVisible()
+  await tree.getByRole('button', { name: 'Task actions · Prepare files' }).click()
+  await page.getByRole('menuitem', { name: 'Cancel task' }).click()
+  await expect.poll(() => changes).toEqual(['completed', 'cancelled'])
+  await expect(childLink).toBeVisible()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'none')
+  expect(mutations).toEqual([])
   await tree.getByRole('button', { name: 'Expand subtasks Prepare files · 0/1' }).click()
   await expect(tree.getByRole('button', { name: 'Verify colors' })).toBeVisible()
   const reopen = tree.getByRole('checkbox', { name: 'Reopen task · Verify colors' })
   await expect(reopen).toBeChecked()
   await reopen.click()
   const complete = tree.getByRole('checkbox', { name: 'Complete task · Verify colors' })
-  await expect(complete).toBeDisabled()
-  await expect(complete).not.toBeChecked()
-  await expect(tree.getByRole('button', { name: 'Collapse subtasks Export artwork · 0/1' })).toBeVisible()
-  await expect(rows.nth(2).getByText('Open', { exact: true })).toBeVisible()
-  await expect(rows.nth(2).locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'none')
+  await expect(reopen).toBeDisabled()
+  await expect(reopen).toBeChecked()
+  await expect(reopen).toHaveAttribute('aria-busy', 'true')
+  await expect(tree.getByRole('button', { name: 'Collapse subtasks Export artwork · 1/1' })).toBeVisible()
+  await expect(rows.nth(2).locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'line-through')
   reject()
   await expect(page.getByRole('alert')).toContainText('Check predecessor dates and completion.')
   await expect(reopen).toBeChecked()
@@ -309,6 +334,9 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await reopen.click()
   await expect(complete).toBeEnabled()
   await expect(complete).not.toBeChecked()
+  await expect(tree.getByRole('button', { name: 'Collapse subtasks Export artwork · 0/1' })).toBeVisible()
+  await expect(rows.nth(2).getByText('Open', { exact: true })).toBeVisible()
+  await expect(rows.nth(2).locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'none')
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(mutations).toEqual(['apply', 'apply'])
   await expect(page).toHaveURL('/crm/Task/record/' + task)
@@ -1589,7 +1617,7 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   let version = 0
   let discarded = 0
   let proposal: object | undefined
-  const projected = () => ({ id: task, version, values, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
+  const projected = () => ({ id: task, version, values, ruleStates: { status: { requiresOutcome: version === 2 } }, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
   await page.route(/\/api\/web\/(records|tasks)(\/|$)/, async route => {
     const req = route.request()
     const endpoint = new URL(req.url()).pathname
@@ -1885,6 +1913,67 @@ async function liveTaskCard(page: Page, row: { id: string; version: number; valu
   return () => send.forEach(emit => emit())
 }
 
+test('a filtered task keeps its status through a private refusal and opens an accessible blocker after a competing edit', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const parent = { id: previous, version: 3, values: { name: 'Print', status: 'open' } }
+  const blocker = { id: task, version: 4, values: { name: 'Review proofs', status: 'open' } }
+  await liveTaskCard(page, blocker, schema.fields)
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    return route.fulfill({ json: { revision: 'r', items: [parent, blocker].filter(row => ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions })) } })
+  })
+  const reads: string[] = []
+  await page.route('**/api/web/tasks/query', route => {
+    const { scope, id } = route.request().postDataJSON()
+    reads.push(scope)
+    if (scope === 'mine') return route.fulfill({ json: { items: [parent] } })
+    if (scope === 'subtree') return route.fulfill({ json: { items: [], total: 0 } })
+    expect(id).toBe(parent.id)
+    expect(['openChildren', 'openPredecessors']).toContain(scope)
+    return route.fulfill({ json: { items: scope === 'openChildren' ? [] : [blocker] } })
+  })
+  let resume!: () => void
+  const slow = new Promise<void>(resolve => { resume = resolve })
+  const commands: string[] = []
+  await page.route('**/api/web/tasks/{preview,apply}', async route => {
+    const op = route.request().url().endsWith('/preview') ? 'preview' : 'apply'
+    commands.push(op)
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: parent.id, version: 3, values: { status: 'completed' } }] })
+    if (commands.length === 1) {
+      await slow
+      return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ code: 'task_parent' }] } })
+    }
+    if (op === 'apply') return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ code: 'task_dependency' }] } })
+    return route.fulfill({ json: { items: [{ ...parent, version: 4, values: { status: 'completed' } }] } })
+  })
+  await page.goto('/crm/tasks/mine')
+  const check = page.getByRole('checkbox', { name: 'Complete task · Print' })
+  const title = page.getByRole('button', { name: 'Print', exact: true })
+  await check.click()
+  await expect(check).toHaveAttribute('aria-busy', 'true')
+  await expect(check).not.toBeChecked()
+  await expect(title).toHaveCSS('text-decoration-line', 'none')
+  expect(reads).toEqual(['mine'])
+  resume()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('Complete or cancel the open subtasks first.')
+  await expect.poll(() => [...new Set(reads)]).toEqual(['mine', 'openChildren'])
+  await expect(alert.getByRole('status')).toHaveCount(0)
+  await expect(alert.getByRole('link')).toHaveCount(0)
+  expect(commands).toEqual(['preview'])
+  await check.click()
+  const link = alert.getByRole('link', { name: 'Review proofs' })
+  await expect(link).toHaveAttribute('href', '/crm/Task/record/' + task)
+  expect(commands).toEqual(['preview', 'preview', 'apply'])
+  await expect(check).toBeEnabled()
+  await expect(check).not.toBeChecked()
+  await expect(title).toHaveCSS('text-decoration-line', 'none')
+  await link.click()
+  await expect(page).toHaveURL('/crm/Task/record/' + task)
+  await expect(page.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Review proofs')
+})
+
 test('completed tasks show their state above the title and the list only deletes authorized rows', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const done = { id: task, version: 3, values: { name: 'Delivered', status: 'completed' } }
@@ -1914,7 +2003,7 @@ test('completed tasks show their state above the title and the list only deletes
   const secondWrite = new Promise<void>(resolve => { saveHeader = resolve })
   await page.route('**/api/web/tasks/{preview,apply}', async route => {
     const operation = route.request().url().endsWith('/apply') ? 'apply' : 'preview'
-    const current = mutations.length === 0 ? root : done
+    const current = mutations.length < 2 ? root : done
     const status = current === root ? 'completed' : 'open'
     mutations.push(operation)
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: current.id, version: current.version, values: { status } }] })
@@ -1945,14 +2034,19 @@ test('completed tasks show their state above the title and the list only deletes
   await expect(page.getByRole('menuitem', { name: 'Complete task' })).toBeVisible()
   await expect(remove).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.getByRole('checkbox', { name: 'Complete task · Commission' }).click()
-  const commission = page.getByRole('checkbox', { name: 'Reopen task · Commission' })
-  await expect(commission).toBeChecked()
-  await expect(commission).toBeDisabled()
+  const pending = page.getByRole('checkbox', { name: 'Complete task · Commission' })
+  await pending.click()
+  await expect.poll(() => mutations).toEqual(['preview', 'apply'])
+  await expect(pending).not.toBeChecked()
+  await expect(pending).toBeDisabled()
+  await expect(pending).toHaveAttribute('aria-busy', 'true')
   await expect(page.getByRole('checkbox', { name: 'Reopen task · Delivered' })).toBeEnabled()
-  await expect(button('Commission')).toHaveCSS('text-decoration-line', 'line-through')
+  await expect(button('Commission')).toHaveCSS('text-decoration-line', 'none')
   save()
+  const commission = page.getByRole('checkbox', { name: 'Reopen task · Commission' })
   await expect(commission).toBeEnabled()
+  await expect(commission).toBeChecked()
+  await expect(button('Commission')).toHaveCSS('text-decoration-line', 'line-through')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL('/crm/tasks/all')
   await button(done.values.name).click()
@@ -1976,17 +2070,17 @@ test('completed tasks show their state above the title and the list only deletes
   expect(offset).toBeLessThan(32)
   await status.click()
   const complete = card.locator('[data-card-timing]').getByRole('checkbox', { name: 'Complete task' })
-  const listed = page.getByRole('checkbox', { name: 'Complete task · Delivered' })
-  for (const control of [complete, listed]) {
+  const listed = page.getByRole('checkbox', { name: 'Reopen task · Delivered' })
+  for (const control of [status, listed]) {
     await expect(control).toBeDisabled()
-    await expect(control).not.toBeChecked()
+    await expect(control).toBeChecked()
   }
   await expect(commission).toBeEnabled()
   saveHeader()
   await expect(complete).toBeEnabled()
   await expect(complete).not.toBeChecked()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect(mutations).toEqual(['apply', 'apply'])
+  expect(mutations).toEqual(['preview', 'apply', 'apply'])
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(card).toBeHidden()
   await expect(page.getByRole('checkbox', { name: 'Complete task · Delivered' })).not.toBeChecked()
@@ -2110,7 +2204,7 @@ test('task card writes only the selected real priority and the changed schedule 
   await duration.pressSequentially('00020010')
   await duration.press('Enter')
   await expect.poll(() => row.version).toBe(5)
-  await page.route('**/api/web/tasks/apply', route => {
+  await page.route('**/api/web/tasks/preview', route => {
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 5, values: { status: 'completed' } }] })
     return route.fulfill({ status: 422, json: { error: 'validation', issues: [{ code: 'task_outcome', field: 'outcome' }] } })
   })

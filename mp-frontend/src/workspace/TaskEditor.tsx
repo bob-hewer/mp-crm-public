@@ -16,6 +16,7 @@ import { useTaskStages } from './task-stages'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import type { RelationRecord } from '../ui/RelationControl'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskContextField } from './TaskContextField'
 import { QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
@@ -191,7 +192,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   if (detach && !('parentTaskId' in edits)) edits.parentTaskId = null
   if (transfer && moving.values.boardId && !('boardId' in edits)) edits.boardId = null
   const statusChange = edit.mode === 'complete' || edit.mode === 'reopen'
+  const requireOutcome = edit.mode === 'complete' && (edit.requireOutcome || source?.ruleStates?.status?.requiresOutcome)
   const authorized = inline || !!draft || !!grants?.includes('update') && (!statusChange || editableTaskField(schema, 'status', false)) &&
+    (!requireOutcome || !!edit.row && canPlanTaskField(schema, edit.row, grant, 'outcome')) &&
     (edit.mode !== 'changeDeadline' || !!edit.row && canPlanTaskField(schema, edit.row, grant, 'deadline')) &&
     (edit.mode !== 'changeAssignee' || !!edit.row && canReassignTask(schema, edit.row, grant)) &&
     (!moving || !!grants.includes('relate') && Object.keys(edits).every(key => canPlanTaskField(schema, moving, grant, key)))
@@ -343,10 +346,16 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       return true
     },
     onError(error, operation) {
-      if (!moving || operation === 'discard' || !(error instanceof RecordRequestError) ||
-        ![403, 404, 409].includes(error.status)) return
-      // Never resubmit a rejected snapshot. Keep the local destination and
-      // require a fresh review of the authorized tasks and their versions.
+      if (operation === 'discard' || !(error instanceof RecordRequestError)) return
+      if (statusChange && error.status === 400) {
+        // A blocker can appear after preview without changing this row.
+        // Retain the entered result and review the command again on retry.
+        review(undefined)
+        return
+      }
+      if ((!moving && !statusChange) || ![403, 404, 409].includes(error.status)) return
+      // Never resubmit a rejected snapshot. Require a fresh review of
+      // the authorized tasks and their versions.
       review(undefined)
       for (const key of ['task-workspace', 'task-editor', 'taskStages', 'rights']) {
         void client.invalidateQueries({ queryKey: ['crm', key] })
@@ -374,7 +383,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const problems = error instanceof RecordRequestError ? error.issues : draft?.issues ?? []
   const issueText = taskIssueText(problems, i18n)
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = busy || missingOwner || !authorized || invalidInput || list.isFetching || type.isFetching || !!list.error || !!type.error ||
+  const disabled = busy || !!requireOutcome && !String(values.outcome ?? '').trim() || missingOwner || !authorized || invalidInput || list.isFetching || type.isFetching || !!list.error || !!type.error ||
     stages.isLoading || stages.isError || needsStage || board.isFetching || !!board.error || !!invalidDestination ||
     !!transfer && (!branch.isSuccess || branch.isFetching || plan?.choices.some(child =>
       !columns.some(column => column.id === childStages[child.id]))) ||
@@ -466,7 +475,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             {inputs.map(name => <div key={name} className={name === schema.tagField ||
               ['name', 'description', 'outcome', 'members', 'predecessors'].includes(name) ? 'sm:col-span-2' : undefined}>
-              {name === 'stage' ? columnChoice : <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
+              {name === 'stage' ? columnChoice : <RecordInput dark={dark} csrfToken={csrfToken} name={name}
+                mode={requireOutcome && name === 'outcome' ? 'transition' : 'admin'}
                 cardTags={name === schema.tagField} hideLabel={name === schema.tagField} publishing={setCreatingTag}
                 field={localize(name, schema.fields[name])} row={visible} revision={draft?.revision} taskPlacement={taskPlacement}
                 candidateIds={name === 'assignee' ? eligible : undefined}
@@ -476,8 +486,10 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
             {plan?.choices.map(child => <div key={child.id}>{columnPicker(child)}</div>)}
           </div>}
         {invalidDestination && <Alert dark={dark} tone="error" title={text(invalidDestination)} />}
-        {bookingConflict || !!error && <Alert dark={dark} tone="error"
-          title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />}
+        {bookingConflict || !!error && (edit.row && edit.object === 'Task' &&
+          (commands.status === 'completed' || commands.status === 'cancelled') ?
+          <TaskTransitionAlert inline id={edit.row.id} status={commands.status} error={error} dark={dark} csrfToken={csrfToken} /> :
+          <Alert dark={dark} tone="error" title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />)}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={cancel} />
           {preview && <ButtonControl appearance={dialogSecondary(dark)} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}

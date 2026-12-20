@@ -428,7 +428,7 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
     if (path === 'GET records/Task/schema') return Response.json(schema)
     if (path === 'GET records/TaskList/schema') return Response.json(listSchema)
     if (path === 'POST records/Task/query' && body.id === record.id) return Response.json({ items: [details] })
-    if (path === 'POST tasks/query') return Response.json({ items: [record], unseen: [first] })
+    if (path === 'POST tasks/query' && !['openChildren', 'openPredecessors'].includes(body.scope)) return Response.json({ items: [record], unseen: [first] })
     if (path === 'POST records/Task/capabilities') return Response.json({
       revision: 'r', items: [{ id: first, version: 3, actions: ['read', 'update', 'relate'] }],
     })
@@ -874,11 +874,43 @@ it.each([
     expect(checkbox.querySelector(status === 'cancelled' ? '.tabler-icon-x' : '.tabler-icon-check')).not.toBeNull()
   } else expect(checkbox).not.toBeChecked()
   await userEvent.click(checkbox)
-  await waitFor(() => expect(commands).toEqual(['POST tasks/apply']))
+  await waitFor(() => expect(commands).toEqual(next === 'completed' ? ['POST tasks/preview', 'POST tasks/apply'] : ['POST tasks/apply']))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('projects concurrent toggles by task and version, rolling back a refused change independently', async () => {
+it('keeps the saved status while checking and applying, and allows a retry after a conflict', async () => {
+  const commands: string[] = []
+  const replies: ((value: Response) => void)[] = []
+  loadTasks(path => {
+    commands.push(path)
+    return new Promise(resolve => replies.push(resolve))
+  })
+  const control = await screen.findByRole('checkbox', { name: 'Complete task · Prepare notes' })
+  await waitFor(() => expect(control).toBeEnabled())
+  const check = () => {
+    expect(control).toBeDisabled()
+    expect(control).not.toBeChecked()
+    expect(control).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByRole('button', { name: 'Prepare notes' })).not.toHaveClass('line-through')
+  }
+  await userEvent.click(control)
+  await waitFor(() => expect(commands).toEqual(['POST tasks/preview']))
+  check()
+  replies[0](Response.json({ items: [{ ...task, version: 4, values: { status: 'completed' } }] }))
+  await waitFor(() => expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply']))
+  check()
+  replies[1](Response.json({ error: 'record_version_conflict' }, { status: 409 }))
+  await screen.findByRole('alert')
+  await waitFor(() => expect(control).toBeEnabled())
+  expect(control).not.toBeChecked()
+  await userEvent.click(control)
+  await waitFor(() => expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply', 'POST tasks/preview']))
+  replies[2](Response.json({ error: 'invalid_record', issues: [{ code: 'task_outcome' }] }, { status: 400 }))
+  expect(await screen.findByRole('textbox', { name: 'Result' })).toBeVisible()
+  expect(control).not.toBeChecked()
+})
+
+it('checks concurrent toggles independently and stops before applying a stale version', async () => {
   const { wrapper, fetch, calls } = setup()
   const rows = [task, { ...task, id: second }]
   const replies: ((value: Response) => void)[] = []
@@ -890,19 +922,39 @@ it('projects concurrent toggles by task and version, rolling back a refused chan
   const toggle = (id: string, version = task.version) => result.current.toggle({ id, version, status: 'completed' })
   act(() => { toggle(first, 1); toggle(first); toggle(first); toggle(second) })
   await waitFor(() => expect(result.current.pending.size).toBe(2))
-  expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/apply', '/api/web/tasks/apply'])
-  const statuses = () => rows.map(row => result.current.project(row).values.status)
-  expect(statuses()).toEqual(['completed', 'completed'])
-  const newer = { ...task, version: 4 }
-  expect(result.current.project(newer)).toBe(newer)
-  replies[0](Response.json({ error: 'conflict' }, { status: 409 }))
-  await waitFor(() => expect(result.current.error).toMatchObject({ status: 409 }))
-  await waitFor(() => expect(statuses()).toEqual(['in_progress', 'completed']))
+  expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview', '/api/web/tasks/preview'])
+  const proposed = (id: string) => Response.json({ items: [{ id, version: 4, values: { ...task.values, status: 'completed' } }] })
+  rows[0] = { ...task, version: 4 }
+  replies[0](proposed(first))
+  await waitFor(() => expect(result.current.failure?.error).toMatchObject({ status: 409 }))
+  await waitFor(() => expect(result.current.pending.size).toBe(1))
   expect(release).toHaveBeenCalledOnce()
-  replies[1](Response.json({ items: [{ ...rows[1], version: 4, values: { ...task.values, status: 'completed' } }] }))
+  replies[1](proposed(second))
+  await waitFor(() => expect(calls()[2]).toMatchObject({ url: '/api/web/tasks/apply', body: { changes: [{ id: second }] } }))
+  replies[2](proposed(second))
   await waitFor(() => expect(result.current.pending.size).toBe(0))
   expect(release).toHaveBeenCalledTimes(2)
   expect(show).not.toHaveBeenCalled()
+})
+
+it('checks cancellation before writing and links to open children outside the list', async () => {
+  const commands: string[] = []
+  loadTasks((path, body) => {
+    commands.push(path)
+    if (path === 'POST tasks/preview') {
+      expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: 'cancelled' } }] })
+      return Response.json({ error: 'invalid_record', issues: [{ code: 'task_parent' }] }, { status: 400 })
+    }
+    expect(path).toBe('POST tasks/query')
+    expect(body).toMatchObject({ scope: 'openChildren', id: first })
+    return Response.json({ items: [{ id: second, version: 1, values: { name: 'Proofread', status: 'open' } }] })
+  })
+  await click('Task actions · Prepare notes')
+  await click('Cancel task', 'menuitem')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Complete or cancel the open subtasks first.')
+  expect(await screen.findByRole('link', { name: 'Proofread' })).toHaveAttribute('href', '/crm/Task/record/' + second)
+  expect(screen.getByRole('checkbox', { name: 'Complete task · Prepare notes' })).not.toBeChecked()
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/query'])
 })
 
 it('opens the result editor without attempting a write for a known outcome requirement', async () => {
@@ -912,7 +964,7 @@ it('opens the result editor without attempting a write for a known outcome requi
   const { result } = renderHook(() => useTaskToggle({ schema: descriptor, csrfToken: props.csrfToken, show,
     current: () => ({ row, grant: { version: task.version, actions: ['update'] } }) }), { wrapper })
   act(() => result.current.toggle({ id: task.id, version: task.version, status: 'completed' }))
-  expect(show).toHaveBeenCalledWith({ object: 'Task', mode: 'complete', row })
+  expect(show).toHaveBeenCalledWith({ object: 'Task', mode: 'complete', row, requireOutcome: true })
   expect(result.current.pending.size).toBe(0)
   expect(fetch).not.toHaveBeenCalled()
 })
@@ -989,6 +1041,57 @@ it('refuses a stale task projection before allowing edits', async () => {
   ])
 })
 
+it('checks an off-page predecessor before offering an optional result from the menu', async () => {
+  const commands: string[] = []
+  loadTasks((path, body) => {
+    commands.push(path)
+    if (path === 'POST tasks/preview') {
+      expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: 'completed' } }] })
+      return Response.json({ error: 'invalid_record', issues: [{ code: 'task_dependency' }] }, { status: 400 })
+    }
+    expect(body).toMatchObject({ scope: 'openPredecessors', id: first })
+    return Response.json({ items: [{ id: second, version: 3, values: { name: 'Review', status: 'open' } }] })
+  }, 'all', descriptor, { ...task, values: { ...task.values, status: 'open' } })
+  await click('Task actions · Prepare notes')
+  await click('Complete task', 'menuitem')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Complete or cancel the blocking tasks first.')
+  expect(await screen.findByRole('link', { name: 'Review' })).toHaveAttribute('href', '/crm/Task/record/' + second)
+  expect(commands).toEqual(['POST tasks/preview', 'POST tasks/query'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each(['preview', 'apply'])('keeps a required result when a new child blocks %s and allows fresh review', async operation => {
+  const commands: string[] = []
+  loadTasks((path, body) => {
+    commands.push(path)
+    if (path === 'POST tasks/preview' || path === 'POST tasks/apply') {
+      expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: 'completed', outcome: 'Printed' } }] })
+      if (path === 'POST tasks/preview' && operation === 'apply') {
+        return Response.json({ items: [{ ...task, version: 4, values: { status: 'completed', outcome: 'Printed' } }] })
+      }
+      return Response.json({ error: 'invalid_record', issues: [{ code: 'task_parent' }] }, { status: 400 })
+    }
+    expect(body).toMatchObject({ scope: 'openChildren', id: first })
+    return Response.json({ items: [{ id: second, version: 1, values: { name: 'Proofs', status: 'open' } }] })
+  }, 'all', descriptor, { ...task, ruleStates: { status: { requiresOutcome: true } } })
+  const control = await screen.findByRole('checkbox', { name: 'Complete task · Prepare notes' })
+  await waitFor(() => expect(control).toBeEnabled())
+  await userEvent.click(control)
+  const result = await screen.findByRole('textbox', { name: 'Result' })
+  const preview = screen.getByRole('button', { name: 'Preview changes' })
+  expect(preview).toBeDisabled()
+  fireEvent.change(result, { target: { value: '  ' } })
+  expect(preview).toBeDisabled()
+  fireEvent.change(result, { target: { value: 'Printed' } })
+  await userEvent.click(preview)
+  if (operation === 'apply') await click('Apply changes')
+  expect(await screen.findByRole('link', { name: 'Proofs' })).toHaveAttribute('href', '/crm/Task/record/' + second)
+  expect(screen.getByRole('textbox', { name: 'Result' })).toHaveValue('Printed')
+  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeEnabled()
+  expect(control).not.toBeChecked()
+  expect(commands).toEqual(['POST tasks/preview', ...operation === 'apply' ? ['POST tasks/apply'] : [], 'POST tasks/query'])
+})
+
 it('previews completion with the outcome and retries only the approved versions with a stable key', async () => {
   const keys: (string | null)[] = []
   const bodies: unknown[] = []
@@ -996,7 +1099,12 @@ it('previews completion with the outcome and retries only the approved versions 
     expect(['POST tasks/preview', 'POST tasks/apply']).toContain(path)
     bodies.push(body)
     keys.push(new Headers(init.headers).get('Idempotency-Key'))
-    if (keys.length === 2) return failures()
+    if (bodies.length === 1) {
+      expect(path).toBe('POST tasks/preview')
+      expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: 'completed' } }] })
+      return Response.json({ items: [{ ...task, version: 4, values: { status: 'completed' } }] })
+    }
+    if (keys.length === 3) return failures()
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, outcome: 'Done', status: 'completed' } }] })
   })
   await click('Task actions · Prepare notes')
@@ -1009,10 +1117,10 @@ it('previews completion with the outcome and retries only the approved versions 
   await click('Apply changes')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const expected = { changes: [{ id: first, version: 3, values: { status: 'completed', outcome: 'Done' } }] }
-  expect(bodies).toEqual([expected, expected, expected])
-  expect(keys[0]).toBeNull()
-  expect(keys[1]).toBeTruthy()
-  expect(keys[1]).toBe(keys[2])
+  expect(bodies.slice(1)).toEqual([expected, expected, expected])
+  expect(keys.slice(0, 2)).toEqual([null, null])
+  expect(keys[2]).toBeTruthy()
+  expect(keys[2]).toBe(keys[3])
 })
 
 it('marks only a versioned unseen task as viewed and opens settings for a non-navigation object', async () => {

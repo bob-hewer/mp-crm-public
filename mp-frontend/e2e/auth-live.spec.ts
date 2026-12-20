@@ -216,6 +216,30 @@ async function checkTaskList(page: Page, name: string) {
   await expect(badges).toHaveCount(2)
 }
 
+async function checkTaskCompletion(page: Page, marker: string) {
+  const name = 'list-' + marker
+  const child = 'proof-' + marker
+  const row = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: title, exact: true }) })
+  const toggle = (title: string) => row(title).getByRole('checkbox')
+  await row(name).getByRole('button', { name: /^(Task actions|Действия с задачей) · / }).click()
+  const label = /^(Add subtask|Добавить подзадачу)$/
+  await page.getByRole('menuitem', { name: label }).click()
+  const entry = page.getByRole('textbox', { name: label })
+  await entry.fill(child)
+  await entry.press('Enter')
+  await expect(toggle(child)).toBeEnabled()
+  await toggle(name).click()
+  await expect(page.getByRole('alert').getByRole('link', { name: child })).toHaveAttribute('href', /^\/crm\/Task\/record\/[0-9a-f-]+$/)
+  await expect(toggle(name)).not.toBeChecked()
+  await toggle(child).click()
+  await expect(toggle(child)).toBeChecked()
+  await toggle(name).click()
+  await expect(toggle(name)).toBeChecked()
+  await page.reload()
+  await expect(toggle(name)).toBeChecked()
+  await expect(toggle(child)).toBeChecked()
+}
+
 async function checkSelectionButton(page: Page, process: string, key: string, marker: string, created: string) {
   await page.goto('/crm/ContainerSave')
   const table = page.getByRole('table')
@@ -598,6 +622,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await expect(name).toHaveValue(value)
           await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
+          await test.step('Task completion', () => checkTaskCompletion(page, marker))
           await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
         }, async () => {
           await page.goto('/')
