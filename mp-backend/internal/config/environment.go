@@ -17,6 +17,7 @@ type Variable struct {
 	Name       string         `json:"name"`
 	Source     string         `json:"source"`
 	Apply      string         `json:"apply"`
+	Editable   bool           `json:"editable"`
 	Unit       string         `json:"unit,omitempty"`
 	Default    *string        `json:"default,omitempty"`
 	Value      *string        `json:"value,omitempty"`
@@ -68,7 +69,6 @@ func (s *startup) oauthClients() (map[string]oauthClient, error) {
 		clients[provider.name] = client
 		ready := client.id != "" && client.secret != ""
 		for i := start; i < len(s.rows); i++ {
-			s.rows[i].Apply = "live"
 			s.rows[i].OAuthReady = &ready
 		}
 	}
@@ -152,12 +152,17 @@ func (s *startup) secret(name string) string {
 // Environment describes the running process, even if its inputs change later.
 func (c Config) Environment(stateDir string) []Variable {
 	rows := slices.Clone(c.environment)
+	editable := EditableSettings()
 	// A supplied origin wins even when its value equals the computed one.
 	derivedOrigin := slices.ContainsFunc(rows, func(row Variable) bool {
 		return row.Name == "HTTP_TRUSTED_ORIGIN" && row.Source == "default"
 	})
 	for i := range rows {
 		r := &rows[i]
+		r.Editable = slices.Contains(editable, r.Name)
+		if r.Editable && !slices.Contains(restartInputs, r.Name) {
+			r.Apply = "live"
+		}
 		if r.Configured != nil {
 			continue
 		}

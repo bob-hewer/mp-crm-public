@@ -485,7 +485,7 @@ test('OAuth replacements survive a conflict and reset independently without a pa
     } else reads++
     const n = writes.length
     const configured = n === 2 || n === 3
-    const status = { apply: 'live', pending: null, oauthReady: configured }
+    const status = { editable: true, apply: 'live', pending: null, oauthReady: configured }
     return route.fulfill({ headers: { ETag: '"v' + n + '"' }, json: [
       { ...status, name: id, source: n ? 'override' : 'default', default: '', value: n === 0 ? '' : n === 1 ? 'concurrent' : 'mine' },
       { ...status, name: secret, source: configured ? 'override' : 'default', configured },
@@ -544,9 +544,9 @@ test('only an administrator can open and search the installation variables in Sy
     expect(route.request().method()).toBe('GET')
     reads++
     return route.fulfill({ json: [
-      { name: 'DB_PASSWORD', configured: true, source: 'file', pending: null, apply: 'restart' },
-      { name: 'DB_USER', value: 'crm-user', default: '', source: 'process', pending: null, apply: 'restart' },
-      { name: 'WORKFLOW_HTTP_ORIGINS', value: '', default: '', source: 'default', pending: null, apply: 'restart' },
+      { name: 'DB_PASSWORD', configured: true, source: 'file', pending: null, editable: true, apply: 'restart' },
+      { name: 'DB_USER', value: 'crm-user', default: '', source: 'process', pending: null, editable: true, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', value: '', default: '', source: 'default', pending: null, editable: true, apply: 'restart' },
     ] })
   })
   await page.goto('/crm/audit')
@@ -940,7 +940,7 @@ test('workflow origins wait through a restart and reload System once without rep
     return route.fulfill({
       headers: ready ? { ETag: '"trial"', 'X-Settings-Restart': 'trial' } : { ETag: '"current"' },
       json: [{ name: field, value: ready ? proposed : original, source: ready ? 'override' : 'process',
-        original: ready ? { source: 'process', value: original } : undefined, default: '', pending: null, apply: 'restart' }],
+        original: ready ? { source: 'process', value: original } : undefined, default: '', pending: null, editable: true, apply: 'restart' }],
     })
   })
   await page.goto('/crm/environment')
@@ -982,7 +982,7 @@ test('System keeps the Redis password edit across a lost save response until the
     if (writes && !ready) return route.fulfill({ status: 502 })
     return route.fulfill({
       headers: ready ? { ETag: '"second"', 'X-Settings-Restart': 'second' } : { ETag: '"first"' },
-      json: [{ name: field, configured: true, apply: 'restart', pending: null, source: ready ? 'override' : 'process',
+      json: [{ name: field, configured: true, editable: true, apply: 'restart', pending: null, source: ready ? 'override' : 'process',
         original: ready ? { source: 'process', configured: true } : undefined }],
     })
   })
@@ -1017,7 +1017,7 @@ test('System reads the rollback reason after losing the save response at the pro
     }
     return route.fulfill({
       headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Failure': 'interrupted' } : { ETag: '"current"' },
-      json: [{ name: field, value: 'https://previous.example.org', source: 'process', default: '', pending: null, apply: 'restart' }],
+      json: [{ name: field, value: 'https://previous.example.org', source: 'process', default: '', pending: null, editable: true, apply: 'restart' }],
     })
   })
   await page.goto('/crm/environment')
@@ -1060,7 +1060,7 @@ for (const status of [401, 403, 'revoked'] as const) {
       }
       return route.fulfill({
         headers: { ETag: '"current"' },
-        json: [{ name: field, value: '', source: 'default', default: '', pending: null, apply: 'restart' }],
+        json: [{ name: field, value: '', source: 'default', default: '', pending: null, editable: true, apply: 'restart' }],
       })
     })
     await page.goto('/crm/environment')
@@ -1095,7 +1095,7 @@ test('System recovers the prepared address after a lost save response and waits 
     return route.fulfill({
       headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' },
       json: [{ name: field, value: 'https://previous.example.org', source: 'override',
-        original: { source: 'process', value: 'https://PREPARED.example.org:443' }, default: '', pending: null, apply: 'address' }],
+        original: { source: 'process', value: 'https://PREPARED.example.org:443' }, default: '', pending: null, editable: true, apply: 'address' }],
     })
   })
   await page.goto('/crm/environment')
@@ -1110,4 +1110,71 @@ test('System recovers the prepared address after a lost save response and waits 
   await expect(area.getByText('Changes applied', { exact: true })).toHaveCount(0)
   await expect(page).toHaveURL('/crm/environment')
   expect(writes).toBe(1)
+})
+
+test('System keeps a mixed limit edit after rejection and resets it after a checked restart', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const size = 'MAX_UPLOAD_SIZE_MIB'
+  const lifetime = 'SESSION_TTL_MINUTES'
+  const client = 'GOOGLE_OAUTH_CLIENT_ID'
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/environment', route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) return route.fulfill({ status: 400, json: {
+        error: 'invalid_environment', issues: [{ field: size, code: 'invalid_upload_limit' }],
+      } })
+      return route.fulfill({ status: 202, json: { revision: 'v' + writes.length } })
+    }
+    const selected = writes.length === 2
+    const revision = writes.length >= 2 ? 'v' + writes.length : 'v0'
+    const row = (name: string, value: string, updated: string, fallback: string, unit?: string) => ({
+      name, unit, default: fallback, editable: true, pending: null, apply: 'restart',
+      source: selected ? 'override' : 'process', value: selected ? updated : value,
+      original: selected ? { source: 'process', value } : undefined,
+    })
+    return route.fulfill({
+      headers: { ETag: '"' + revision + '"', ...writes.length >= 2 ? { 'X-Settings-Restart': revision } : {} },
+      json: [
+        row(size, '2', '1', '200', 'MiB'),
+        row(lifetime, '37', '13', '1440', 'minutes'),
+        { ...row(client, 'original', 'changed', ''), apply: 'live', oauthReady: false },
+        { ...row('METADATA_DIR', '/metadata', '', '/metadata'), source: 'process', editable: false, original: undefined },
+      ],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const save = area.getByRole('button', { name: 'Save', exact: true })
+  const field = (name: string) => area.getByLabel(name, { exact: true })
+  const row = (name: string) => area.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+  await expect(row('METADATA_DIR')).toContainText('Installation operator')
+  await expect(field('METADATA_DIR')).toHaveCount(0)
+  await field(client).fill('changed')
+  await field(lifetime).fill('13')
+  await field(size).fill('0')
+  await save.click()
+  await expect(area.getByRole('alert')).toContainText(size + ' · Enter a whole number')
+  await expect(field(size)).toHaveAttribute('aria-invalid', 'true')
+  await expect(field(lifetime)).toHaveValue('13')
+  await expect(field(client)).toHaveValue('changed')
+  await field(size).fill('1')
+  await save.click()
+  await expect(row(size)).toContainText('1 MiB')
+  await expect(row(lifetime)).toContainText('13 min')
+  await expect(row(lifetime)).toContainText('37 min')
+  await expect(row(client)).toContainText('changed')
+  for (const name of [client, lifetime, size]) await row(name).getByRole('button', { name: 'Use original source' }).click()
+  await save.click()
+  await expect(row(size).getByRole('cell', { name: '2 MiB', exact: true })).toBeVisible()
+  await expect(row(lifetime).getByRole('cell', { name: '37 min', exact: true })).toBeVisible()
+  await expect(row(client)).not.toContainText('changed')
+  expect(writes).toEqual([
+    ...['0', '1'].map(value => ({ revision: 'v0', changes: [{ name: client, value: 'changed' }, { name: lifetime, value: '13' }, { name: size, value }] })),
+    { revision: 'v2', changes: [client, lifetime, size].map(name => ({ name, reset: true })) },
+  ])
 })

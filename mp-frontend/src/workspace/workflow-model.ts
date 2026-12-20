@@ -34,6 +34,7 @@ export type Block = typeof palette[number] | 'command'
 export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'parallel', 'end', 'call', 'http'] as const
 export const operations = ['create', 'update', 'delete', 'restore', 'transition', 'link', 'unlink'] as const
 export const scopes = ['record', 'selection', 'object'] as const
+export const actionScopes = [...scopes, 'global'] as const
 export const parameterComponents: Record<string, string[]> = {
   text: ['short_text', 'long_text', 'email', 'phone', 'url'],
   'text[]': ['multi_email', 'multi_phone', 'multi_url', 'string_array'],
@@ -157,7 +158,8 @@ export const draftSchema = z.object({
 })
 export const managedAction = z.strictObject({
   key: workflowKey, process: workflowKey, revision: z.int().positive(), published: z.int().nonnegative(),
-  settings: definition.pick({ label: true, object: true, scope: true, placements: true, parameters: true, button: true }),
+  settings: definition.pick({ label: true, object: true, placements: true, parameters: true, button: true })
+    .extend({ scope: z.enum([...actionScopes, '']) }),
 })
 export const actionCatalog = z.object({
   items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
@@ -168,7 +170,7 @@ export const catalog = z.object({
     process: workflowKey.optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
-    scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
+    scope: z.enum(actionScopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
     publishedScope: z.enum(scopes).optional(), webhook: z.boolean().optional(), combined: z.boolean().optional(),
   }).array(),
   nextCursor: workflowKey.optional(),

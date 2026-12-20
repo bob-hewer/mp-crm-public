@@ -455,8 +455,75 @@ func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
 	if graph.Revision != 1 || graph.Published != 1 || graph.Definition.Label != "Dispatch" || graph.Definition.Nodes["finish"].Kind != "end" {
 		t.Fatal("editing an action changed its process", graph)
 	}
+	checkGlobalAction(t, web, public)
 	web.call("POST", process+"/publish", object{"revision": 1, "active": false}, 200, nil)
 	web.call("POST", button+"/preview", object{}, 404, nil)
 	public.idempotencyKey = "after-withdrawal"
 	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 404, nil)
+}
+
+func checkGlobalAction(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	type object = map[string]any
+	const settings = "/api/web/admin/workflow-actions/refresh"
+	edit := object{"revision": 0, "process": "dispatch", "settings": object{
+		"label": "Refresh", "scope": "global", "placements": []string{"button", "api"},
+	}}
+	var saved workflows.ManagedAction
+	web.call("PUT", settings, edit, 200, &saved)
+	if saved.Settings.Scope != "global" || saved.Settings.Object != "" {
+		t.Fatal(saved)
+	}
+	edit["revision"] = saved.Revision
+	edit["settings"].(object)["object"] = "Ticket"
+	web.call("PUT", settings, edit, 400, nil)
+	// A key needs grants on the target graph's object even when no row is supplied.
+	var key struct{ Token string }
+	web.call("POST", "/api/web/admin/api-keys", object{"name": "No grants", "scopes": []string{"records:read", "records:write"}}, 201, &key)
+	restricted := public
+	restricted.key = key.Token
+	for _, caller := range []recordHTTPFixture{public, restricted} {
+		var spec struct{ Paths map[string]json.RawMessage }
+		caller.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+		if (spec.Paths["/api/v1/actions/refresh/run"] != nil) != (caller.key == public.key) {
+			t.Fatal("global action discovery ignored target access")
+		}
+	}
+	var hidden struct{ Items []workflows.Action }
+	restricted.call("GET", "/api/v1/actions", nil, 200, &hidden)
+	if len(hidden.Items) != 0 {
+		t.Fatal("actions exposed without target access", hidden)
+	}
+	restricted.idempotencyKey = "denied"
+	restricted.call("POST", "/api/v1/actions/refresh/run", object{}, 403, nil)
+	for _, client := range []recordHTTPFixture{web, public} {
+		prefix := "/api/web"
+		if client.key != "" {
+			prefix = "/api/v1"
+		}
+		var page struct{ Items []workflows.Action }
+		client.call("GET", prefix+"/actions", nil, 200, &page)
+		found := false
+		for _, action := range page.Items {
+			if action.Key == "refresh" && action.Scope == "global" && action.Object == "" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("global action missing", prefix, page)
+		}
+		path := prefix + "/actions/refresh"
+		client.call("POST", path+"/preview", object{"id": records.NewID()}, 400, nil)
+		client.call("POST", path+"/preview", object{"ids": []string{records.NewID()}}, 400, nil)
+		client.call("POST", path+"/preview", object{}, 200, nil)
+		client.idempotencyKey = "refresh"
+		var receipt, replay workflows.Receipt
+		client.call("POST", path+"/run", object{}, 202, &receipt)
+		client.call("POST", path+"/run", object{}, 202, &replay)
+		var run workflows.Run
+		web.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if receipt != replay || run.Process != "dispatch" || run.RecordID != "" {
+			t.Fatal("unexpected global run", receipt, replay, run)
+		}
+	}
 }

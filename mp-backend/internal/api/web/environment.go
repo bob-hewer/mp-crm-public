@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"mpcrm/internal/clientip"
 	"mpcrm/internal/config"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/utils/jsonutil"
@@ -13,8 +14,10 @@ import (
 // EnvironmentAdmin identifies the requesting browser for a read-only login
 // check on the proposed database. Never persist it with installation settings.
 type EnvironmentAdmin struct {
-	Principal     iam.Principal
-	SessionDigest string
+	Principal      iam.Principal
+	SessionDigest  string
+	Source         clientip.Source
+	ReplacingProxy bool
 }
 
 // The router can publish and edit the projection, but cannot read credentials.
@@ -95,9 +98,15 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 		if !decodeLimitedBody(w, r, &body, "invalid_environment", 32<<10) {
 			return
 		}
-		revision, rows, err = rt.environment.Save(body.revision, body.changes, EnvironmentAdmin{
-			Principal: p, SessionDigest: iam.SessionDigest(rt.credential(r, sessionCookie)),
-		})
+		admin := EnvironmentAdmin{
+			Principal: p, SessionDigest: iam.SessionDigest(rt.credential(r, sessionCookie)), Source: clientip.RequestSource(r),
+		}
+		for _, change := range body.changes {
+			if change.Name == "HTTP_TRUSTED_PROXY" && change.Value != nil && *change.Value != "" {
+				admin.ReplacingProxy = true
+			}
+		}
+		revision, rows, err = rt.environment.Save(body.revision, body.changes, admin)
 		if err != nil {
 			var invalid *config.InvalidSetting
 			switch {

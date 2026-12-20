@@ -104,6 +104,8 @@
   "workflows.empty": "Создайте первую автоматизацию, чтобы настроить её шаги и условия запуска.",
   "workflows.key": "Ключ процесса",
   "workflows.label": "Название процесса",
+  "workflows.global": "Глобальный экшен",
+  "workflows.globalScope": "Выберите автоматизацию, которой не нужна запись или выбор строк.",
   "workflows.object": "Объект",
   "workflows.revision": "Редакция черновика",
   "workflows.status": "Статус",

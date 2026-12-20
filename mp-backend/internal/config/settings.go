@@ -3,6 +3,7 @@ package config
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -40,6 +41,16 @@ func (e *InvalidSetting) Error() string {
 		return e.Name + " must be a hostname or an IP address"
 	case "invalid_port":
 		return e.Name + " must be an integer between 1 and 65535"
+	case "invalid_upload_limit":
+		return fmt.Sprintf("%s must be a whole number between 1 and %d", e.Name, maxUploadMiB)
+	case "invalid_session_ttl":
+		return fmt.Sprintf("%s must be a whole number of minutes between 1 and %d", e.Name, maxSessionMinutes)
+	case "invalid_session_idle":
+		return fmt.Sprintf("%s must be a whole number of minutes between 0 and %d", e.Name, maxSessionMinutes)
+	case "invalid_session_sliding":
+		return e.Name + " must be true or false"
+	case "invalid_attempts":
+		return e.Name + " must be an integer from 1 to 2147483647"
 	case "invalid_workflow_origins":
 		return e.Name + " requires comma-separated public HTTPS origins without a port, path or credentials"
 	case "invalid_oauth_credential":
@@ -49,14 +60,18 @@ func (e *InvalidSetting) Error() string {
 }
 
 var restartInputs = []string{
-	"WORKFLOW_HTTP_ORIGINS", "HTTP_TRUSTED_ORIGIN",
+	"WORKFLOW_HTTP_ORIGINS", "HTTP_TRUSTED_ORIGIN", "HTTP_TRUSTED_PROXY",
 	"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
 	"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
+	"MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_SLIDING_EXPIRATION",
+	"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS",
 }
 
 // EditableSettings is the complete list accepted by the browser API.
 func EditableSettings() []string {
-	names := slices.Clone(restartInputs)
+	// The idle threshold is reserved. Updating the stored value does not
+	// change any live session or require rebuilding the session manager.
+	names := append(slices.Clone(restartInputs), "SESSION_IDLE_MINUTES")
 	for _, provider := range oauthProviders {
 		names = append(names, provider.id, provider.secret)
 	}

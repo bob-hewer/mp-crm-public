@@ -9,7 +9,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { usePageAutosave } from './AutosaveNavigation'
 import { Choice } from './BuilderFields'
-import { Entry, Multiple, ObjectChoice, ParameterFields, PendingParameter, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { Entry, Multiple, ObjectChoice, ParameterFields, PendingParameter, Toggle, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { ButtonSettings } from './WorkflowTriggerSettings'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
@@ -50,6 +50,9 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     scope: 'object', placements: ['button'],
   })
   const [settings, set] = useState(original)
+  // Keep the object and scope in the draft when toggling global mode.
+  const [global, setGlobal] = useState(original.scope === 'global')
+  const objectScope = settings.scope === 'global' ? 'object' : settings.scope
   const [unfinished, count] = useState(0)
   const registerParameter = useCallback(() => {
     count(previous => previous + 1)
@@ -69,11 +72,16 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + workflowKey.parse(process), { method: 'GET' }, signal)),
   })
   const defaults = needDefaults && inputs.data ? (inputs.data.publishedInputs ?? inputs.data.definition).parameters : undefined
-  const values = { ...settings, button: button ? settings.button : undefined, parameters: api ? settings.parameters ?? defaults : undefined }
+  const targetScope = row?.publishedScope || row?.scope
+  const incompatible = global && !!targetScope && targetScope !== 'object'
+  const values: Settings = {
+    ...settings, scope: global ? 'global' : objectScope, object: global ? '' : settings.object,
+    button: button ? settings.button : undefined, parameters: api ? settings.parameters ?? defaults : undefined,
+  }
   const inputError = needDefaults && inputs.error
   const validKey = workflowKey.safeParse(key).success
   const validProcess = workflowKey.safeParse(process).success
-  const dirty = settings !== original || !source && (!!key || !!process)
+  const dirty = global !== (original.scope === 'global') || settings !== original || !source && (!!key || !!process)
   const save = useMutation({
     ...quiet,
     mutationFn: async () => managedAction.parse(await request(endpoint + key, {
@@ -86,7 +94,8 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     },
   })
   const edit = (patch: Partial<Settings>) => { save.reset(); set(previous => ({ ...previous, ...patch })) }
-  const ready = validKey && validProcess && (!pick || !!row) && !!settings.label.trim() && !!settings.object && !!settings.scope &&
+  const ready = validKey && validProcess && (!pick || !!row) && !!settings.label.trim() &&
+    !incompatible && (global || !!settings.object && !!objectScope) &&
     !!settings.placements?.length && !unfinished && (!needDefaults || !inputs.isFetching && !inputError)
   const issue = save.error instanceof RecordRequestError && save.error.workflowIssue
   const changed = dirty || unfinished > 0
@@ -122,13 +131,15 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
           onClick={() => inputError ? void inputs.refetch() : list.error ? void list.refetch() : void list.fetchNextPage()} />}
       </> : <Entry dark={dark} required label={w('key')} value={process} disabled={!!source}
         change={value => { save.reset(); select(value) }} issue={process && !validProcess ? w('keyRules') : undefined} />}
-      <div className="grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2">
+      <Toggle dark={dark} label={w('global')} value={global} change={value => { save.reset(); setGlobal(value) }} />
+      {incompatible && <Alert inline tone="warning" dark={dark} title={w('globalScope')} />}
+      {!global && <div className="grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2">
         <fieldset className="contents" disabled={pick}>
           <ObjectChoice dark={dark} items={items} value={settings.object} change={object => edit({ object })} />
         </fieldset>
-        <Choice dark={dark} label={w('scope')} items={scopes} value={settings.scope} display={w}
+        <Choice dark={dark} label={w('scope')} items={scopes} value={objectScope} display={w}
           change={scope => edit({ scope: scopes.find(item => item === scope) })} />
-      </div>
+      </div>}
       <Multiple dark={dark} label={w('actionPlacement')} items={['button', 'api']} value={settings.placements ?? []}
         change={placements => edit({ placements })} display={w} />
       {button && <ButtonSettings dark={dark} value={settings.button ?? {}} expanded

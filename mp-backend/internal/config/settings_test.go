@@ -250,14 +250,14 @@ func TestBundledDataServicesMatchAcceptedEndpoints(t *testing.T) {
 
 func TestBrowserOriginReplacementKeepsDeploymentInputs(t *testing.T) {
 	cleanEnvironment(t)
-	writeFile(t, "settings", credentials+"HTTP_ENABLED=true\nMP_CRM_HOST=localhost\nHTTP_PORT=3444\nHTTP_TRUSTED_ORIGIN=\n")
+	writeFile(t, "settings", credentials+"HTTP_ENABLED=true\nMP_CRM_HOST=localhost\nHTTP_PORT=3444\nHTTP_TRUSTED_PROXY=proxy\nHTTP_TRUSTED_ORIGIN=\n")
 	s, err := OpenSettings("settings", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	revision, _ := s.Environment()
 	next, restart, err := s.Prepare(revision, []Change{{Name: "HTTP_TRUSTED_ORIGIN", Value: new("https://CRM.example:443")}})
-	if err != nil || !restart || next.Current().HTTPTrustedOrigin != "https://crm.example" || next.Current().HTTPAddress != s.Current().HTTPAddress {
+	if err != nil || !restart || next.Current().HTTPTrustedOrigin != "https://crm.example" || next.Current().HTTPAddress != s.Current().HTTPAddress || next.Current().HTTPTrustedProxy != "proxy" {
 		t.Fatal("expected only the public browser origin to change on restart", err)
 	}
 	id, rows := next.Environment()
@@ -270,7 +270,7 @@ func TestBrowserOriginReplacementKeepsDeploymentInputs(t *testing.T) {
 	if err != nil || !restart || reset.Current().HTTPTrustedOrigin != "http://localhost:3444" {
 		t.Fatal("expected the source address after reset", err)
 	}
-	for _, name := range []string{"HTTP_PORT", "MP_CRM_HOST", "HTTP_HOST", "HTTP_TRUSTED_PROXY"} {
+	for _, name := range []string{"HTTP_PORT", "MP_CRM_HOST", "HTTP_HOST", "HTTP_ENABLED", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "MPCRM_ENV_FILE", "SSL_CERT_FILE", "SSL_CERT_DIR", "STORAGE_DIR", "METADATA_DIR"} {
 		if _, _, err := s.Prepare(revision, []Change{{Name: name, Value: new("1234")}}); !errors.Is(err, ErrInvalidChange) {
 			t.Fatalf("unexpected deployment control %s", name)
 		}
@@ -297,4 +297,72 @@ func TestBrowserOriginRequiresUsableAddress(t *testing.T) {
 			t.Error("expected a field issue without credentials", err)
 		}
 	}
+}
+
+func TestApplicationLimitsRejectInvalidBatchBeforeRestart(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=original\nGOOGLE_OAUTH_CLIENT_SECRET=private\n")
+	s, err := OpenSettings("settings", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	for _, bad := range []struct{ name, value, code string }{
+		{"MAX_UPLOAD_SIZE_MIB", "0", "invalid_upload_limit"},
+		{"MAX_UPLOAD_SIZE_MIB", "8589934592", "invalid_upload_limit"},
+		{"SESSION_TTL_MINUTES", "0", "invalid_session_ttl"},
+		{"SESSION_TTL_MINUTES", "153722868", "invalid_session_ttl"},
+		{"SESSION_IDLE_MINUTES", "-1", "invalid_session_idle"},
+		{"SESSION_IDLE_MINUTES", "153722868", "invalid_session_idle"},
+		{"SESSION_SLIDING_EXPIRATION", "1", "invalid_session_sliding"},
+		{"LOGIN_ACCOUNT_ATTEMPTS", "0", "invalid_attempts"},
+		{"LOGIN_IP_INITIAL_ATTEMPTS", "2147483648", "invalid_attempts"},
+		{"LOGIN_IP_AFTER_HOUR_ATTEMPTS", "private", "invalid_attempts"},
+		{"LOGIN_IP_AFTER_DAY_ATTEMPTS", "1.5", "invalid_attempts"},
+	} {
+		next, restart, err := s.Prepare(revision, []Change{
+			{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("changed")}, {Name: bad.name, Value: &bad.value},
+		})
+		var issue *InvalidSetting
+		if !errors.As(err, &issue) || issue.Name != bad.name || issue.Code != bad.code || bytes.Contains([]byte(err.Error()), []byte("private")) {
+			t.Errorf("missing safe field diagnostic for %s", bad.name)
+		}
+		if id, _, _ := s.OAuth("google"); next != nil || restart || id != "original" {
+			t.Fatal("invalid mixed batch changed the working configuration")
+		}
+	}
+}
+
+func TestReservedIdleThresholdCanBeSavedWithoutRestartingServices(t *testing.T) {
+	cleanEnvironment(t)
+	const key = "SESSION_IDLE_MINUTES"
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials+"SESSION_IDLE_MINUTES=23\n")
+	s, err := OpenSettings("settings", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	accepted, rows, err := s.Save(revision, []Change{{Name: key, Value: new("0")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Name != key {
+			continue
+		}
+		if row.Apply != "live" || !row.Editable || row.Unit != "minutes" || row.Source != "override" ||
+			*row.Value != "0" || *row.Default != "60" || row.Original == nil || row.Original.Source != "file" || *row.Original.Value != "23" {
+			t.Fatal("missing reserved threshold and original source")
+		}
+		s, err = OpenSettings("settings", dir)
+		if err != nil || s.Current().SessionIdleTimeout != 0 {
+			t.Fatal("zero idle threshold was not retained", err)
+		}
+		if _, _, err := s.Save(accepted, []Change{{Name: key, Reset: true}}); err != nil || s.Current().SessionIdleTimeout.Minutes() != 23 {
+			t.Fatal("reset did not restore file threshold", err)
+		}
+		return
+	}
+	t.Fatal("missing idle threshold")
 }

@@ -10,9 +10,11 @@ import { FieldSet } from '../ui/field-presentation'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
+import { ShellAction } from '../ui/shell/ShellChrome'
+import type { ShellLabels } from '../ui/shell/shell-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
-import { buttonSchema, kinds, parameters, scopes, taskSchema, workflowKey as name } from './workflow-model'
+import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle } from './workflow-labels'
 import { ActionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
@@ -21,7 +23,7 @@ import { WorkflowTargets } from './WorkflowTargets'
 
 const receipt = z.object({ version: z.int().positive() })
 export const actionSchema = receipt.extend({
-  key: name, object: z.string(), label: z.string(), scope: z.enum(scopes), inline: z.boolean().optional(),
+  key: name, object: z.string(), label: z.string(), scope: z.enum(actionScopes), inline: z.boolean().optional(),
   parameters: parameters.optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
 })
 export const runSchema = z.object({
@@ -66,6 +68,22 @@ export function usePublishedActions(enabled: boolean) {
     ...quiet, enabled, queryKey: ['crm', 'actions', subject],
     queryFn: ({ signal }) => publishedActions(signal),
   })
+}
+
+export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' | 'csrfToken'> & { labels: ShellLabels }) {
+  const actions = usePublishedActions(true)
+  const [picked, pick] = useState<Action>()
+  const buttons = actions.isError ? [] : actions.data?.filter(item => item.scope === 'global') ?? []
+  return <>
+    {!!buttons.length && <ShellAction action="globalActions" t={labels}>{close =>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {buttons.map(item => <LaunchButton key={item.key} dark={dark} label={item.label} button={item.button}
+          onClick={() => { close(); pick(item) }} />)}
+      </div>}
+    </ShellAction>}
+    {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} close={() => pick(undefined)}
+      picked={{ action: picked, title: picked.button?.label || picked.label }} />}
+  </>
 }
 
 async function previewAction(action: Action, csrfToken: string, body: object) {
@@ -240,7 +258,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const [confirm, ask] = useState(false)
   const [leaving, discard] = useState(false)
   const [targets, select] = useState<string[]>(ids ?? (id ? [id] : []))
-  const needsTargets = !!action && action.scope !== 'object' && !id && !ids
+  const needsTargets = (action?.scope === 'record' || action?.scope === 'selection') && !id && !ids
   const invalidTargets = action?.scope === 'record' ? targets.length !== 1 :
     action?.scope === 'selection' && (!targets.length || targets.length > 200)
   const key = useRef<string | undefined>(undefined)
