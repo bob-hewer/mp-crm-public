@@ -10,6 +10,7 @@ test.beforeEach(async ({ page }) => {
 test('a delegated storage reader sees assignments without administration commands', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const id = '2e057f4e-27d2-4c1b-a741-65f997c0673c'
+  await page.route('**/api/web/admin/storage/oauth', route => route.fulfill({ json: ['yandex_disk'] }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { storage: ['read'] },
@@ -17,7 +18,7 @@ test('a delegated storage reader sees assignments without administration command
   await page.route('**/api/web/admin/storage/connections', route =>
     route.fulfill({ json: [
       { id: 'local', name: 'Local', type: 'local' },
-      { id, name: 'Office', type: 'yandex_disk' },
+      { id, name: 'Office', type: 'yandex_disk', oauth: true },
     ] }))
   await page.route('**/api/web/admin/storage/assignments', route =>
     route.fulfill({ json: [{ purpose: 'backups', primaryId: 'local', replicaId: null }] }))
@@ -45,6 +46,7 @@ test('a delegated storage reader sees assignments without administration command
   await expect(list).toContainText('Local disk')
   await expect(list).toContainText('Office')
   await expect(list).toContainText('Yandex Disk')
+  await expect(page.getByRole('region', { name: 'Catalog' })).toContainText('Yandex Disk')
   expect(probes).toBe(0)
   const office = list.getByRole('listitem').filter({ hasText: 'Office' })
   const local = list.getByRole('listitem').filter({ hasText: 'Local' })
@@ -623,6 +625,105 @@ test('the empty storage catalog creates independent S3 connections without assig
   })))
   await page.reload()
   await expect(page.getByRole('list', { name: 'Connections' }).getByRole('listitem')).toHaveCount(2)
+})
+
+test('Yandex Disk signs in, creates a nested folder and restores the original account after revocation', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const disk = { id: crypto.randomUUID(), name: 'Studio', type: 'yandex_disk', oauth: true }
+  const callback = baseURL + '/api/web/admin/storage/oauth/yandex_disk/callback'
+  let attempt = 0
+  let saved = false
+  let reachable = false
+  let configured = true
+  await page.route('https://oauth.yandex.ru/**', route => route.fulfill({ contentType: 'text/html',
+    body: '<a href="' + callback + '?state=fixture&code=temporary">Return</a>' }))
+  await page.route('**/api/web/admin/storage/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (path === 'oauth') return route.fulfill({ json: configured ? ['yandex_disk'] : [] })
+    if (path === 'assignments') return route.fulfill({ json: [] })
+    if (path === 'connections') {
+      expect(req.method()).toBe('GET')
+      return route.fulfill({ json: saved ? [disk] : [] })
+    }
+    if (path === 'connections/' + disk.id + '/status') return route.fulfill({ json: { id: disk.id, reachable } })
+    if (path === 'oauth/yandex_disk/callback') return route.fulfill({ status: 303,
+      headers: { Location: '/crm/storage-connections#oauth=return-' + attempt } })
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    const setup = { type: 'yandex_disk', name: 'Studio', ...(saved ? { connectionId: disk.id } : {}) }
+    if (path === 'oauth/start') {
+      expect(body).toEqual(setup)
+      attempt++
+      return route.fulfill({ json: { url: 'https://oauth.yandex.ru/authorize?state=fixture' } })
+    }
+    const draftId = 'draft-' + attempt
+    if (path === 'oauth/resume') {
+      expect(body).toEqual({ returnId: 'return-' + attempt })
+      return route.fulfill({ json: { ...setup, result: 'ready', draftId } })
+    }
+    if (path === 'folders/list') {
+      expect(body).toEqual(body.parent ? { draftId, parent: body.parent } : { draftId })
+      return route.fulfill({ json: { folders: body.parent ? [] : [{ id: 'Office', name: 'Office' }] } })
+    }
+    if (path === 'folders/create') {
+      expect(body).toEqual({ draftId, parent: 'Office', name: 'Archive' })
+      return route.fulfill({ status: 201, json: { id: 'Office/Archive', name: 'Archive' } })
+    }
+    expect(path).toBe('oauth/save')
+    if (saved) {
+      expect(body).toEqual({ draftId })
+      if (attempt === 2) return route.fulfill({ status: 409, json: { error: 'storage_conflict' } })
+      reachable = true
+    } else {
+      expect(body).toEqual({ draftId, name: 'Studio', folder: 'Office/Archive' })
+      saved = true
+    }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/storage-connections')
+  await page.getByRole('button', { name: 'Connect Yandex Disk' }).click()
+  const dialog = page.getByRole('dialog', { name: /Yandex Disk/ })
+  const signIn = async () => {
+    await expect(dialog.getByLabel('Access token')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Sign in with Yandex' }).click()
+    await page.getByRole('link', { name: 'Return' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
+    await expect(page).toHaveURL('/crm/storage-connections')
+  }
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
+  await signIn()
+  await dialog.getByRole('button', { name: 'Office' }).click()
+  await dialog.getByRole('textbox', { name: 'New folder name' }).fill('Archive')
+  await dialog.getByRole('button', { name: 'Create folder' }).click()
+  await dialog.getByRole('button', { name: 'Archive' }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await expect(dialog).toContainText('Office/Archive')
+  expect(saved).toBe(false)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
+  await expect(row).toHaveCount(1)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Add another account Yandex Disk' })).toBeVisible()
+  await row.getByRole('button', { name: 'Check' }).click()
+  await expect(row).toContainText('expired or was revoked')
+  await row.getByRole('button', { name: 'Replace credentials' }).click()
+  await signIn()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toContainText('Use the original account')
+  await signIn()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  await row.getByRole('button', { name: 'Check' }).click()
+  await expect(row).toContainText('Check passed')
+  configured = false
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(row).toContainText('configure Yandex OAuth')
+  await expect(row.getByRole('button', { name: 'Replace credentials' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /account Yandex Disk/ })).toHaveCount(0)
+  expect(attempt).toBe(3)
 })
 
 test('Google Drive returns to the same setup and needs a folder and explicit save', async ({ page, iam, baseURL }) => {

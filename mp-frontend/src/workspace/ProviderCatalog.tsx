@@ -28,7 +28,7 @@ export function ProviderIcon({ type }: { type: Adapter }) {
   }
 }
 
-const providers = ['google_drive', 's3', 'webdav'] as const
+const providers = ['google_drive', 'yandex_disk', 's3', 'webdav'] as const
 
 export function ProviderCatalog({ dark, labels: s, connections, add, oauthReady }: {
   oauthReady: (type: Adapter) => boolean
@@ -42,6 +42,7 @@ export function ProviderCatalog({ dark, labels: s, connections, add, oauthReady 
     <h2 className="font-semibold">{s('catalog')}</h2>
     <div className="grid grid-cols-1 gap-2.5 @min-[34rem]:grid-cols-2 @min-[49rem]:grid-cols-3">
       {providers.map(type => {
+        if (type === 'yandex_disk' && !oauthReady(type)) return null
         const count = connections.filter(item => item.type === type).length
         const label = s(count ? 'another' : 'connect')
         return <article key={type} className="relative flex gap-3 rounded-lg border-card border-record-divider bg-record-row p-4 text-record-ink">

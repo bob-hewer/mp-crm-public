@@ -428,6 +428,22 @@ it('blocks a removed replica until a different connection is selected', async ()
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
+it('keeps checking a saved Yandex Disk when new sign-in is unavailable', async () => {
+  mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])
+    if (target === 'GET admin/storage/connections/' + id + '/status') return Response.json({ id, reachable: true })
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Reports', type: 'yandex_disk', oauth: true }])
+  })
+  expect(await screen.findByText('Reports')).toBeVisible()
+  expect(await screen.findByText(/configure Yandex OAuth/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Replace credentials' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /account Yandex Disk/ })).toBeNull()
+  await click('Check')
+  expect(await screen.findByText('Check passed')).toBeVisible()
+  expect(screen.getByText(/configure Yandex OAuth/)).toBeVisible()
+})
+
 it('keeps Google Drive and the existing connection visible when the installation client is removed', async () => {
   mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
     if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])

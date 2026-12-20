@@ -25,17 +25,18 @@ func (s *oauthSessions) AuthenticateSession(ctx context.Context, token string) (
 
 type oauthDrive struct {
 	storage.Adapter
+	kind      string
 	ready     bool
 	exchanges int
 }
 
-func (*oauthDrive) Type() string       { return "google_drive" }
+func (p *oauthDrive) Type() string     { return p.kind }
 func (p *oauthDrive) OAuthReady() bool { return p.ready }
-func (*oauthDrive) OAuthURL(callback, state, verifier string) (string, error) {
-	if len(verifier) < 43 || callback != origin+"/api/web/admin/storage/oauth/google_drive/callback" {
+func (p *oauthDrive) OAuthURL(callback, state, verifier string) (string, error) {
+	if len(verifier) < 43 || callback != origin+"/api/web/admin/storage/oauth/"+p.kind+"/callback" {
 		return "", errors.New("wrong redirect")
 	}
-	return "https://accounts.google.com/?state=" + state, nil
+	return "https://provider.example/?state=" + state, nil
 }
 func (p *oauthDrive) ExchangeOAuth(_ context.Context, callback, code, verifier string) (storage.Config, error) {
 	p.exchanges++
@@ -53,7 +54,13 @@ func (p *oauthDrive) PrepareOAuth(_ context.Context, c storage.Config, folder st
 }
 
 func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
-	drive := &oauthDrive{ready: true}
+	for _, kind := range []string{"google_drive", "yandex_disk"} {
+		t.Run(kind, func(t *testing.T) { checkStorageOAuthReturn(t, kind) })
+	}
+}
+
+func checkStorageOAuthReturn(t *testing.T, kind string) {
+	drive := &oauthDrive{kind: kind, ready: true}
 	spy := new(folderSpy)
 	allowed := true
 	h := NewRouter(origin, Providers{Sessions: new(oauthSessions), Storage: spy, StorageFolders: spy,
@@ -72,7 +79,7 @@ func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
 		return w
 	}
 	start := func() string {
-		w := post("oauth/start", `{"type":"google_drive","name":"Studio"}`, 200)
+		w := post("oauth/start", `{"type":"`+kind+`","name":"Studio"}`, 200)
 		var resp struct{ URL string }
 		if json.Unmarshal(w.Body.Bytes(), &resp) != nil {
 			t.Fatal("authorization URL")
@@ -81,7 +88,7 @@ func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
 		if err != nil || u.Query().Get("state") == "" {
 			t.Fatal("state missing")
 		}
-		return "oauth/google_drive/callback?state=" + u.Query().Get("state")
+		return "oauth/" + kind + "/callback?state=" + u.Query().Get("state")
 	}
 	callback := func(path, session string) string {
 		t.Helper()
@@ -98,9 +105,9 @@ func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
 	if w := call(h, "GET", base+"oauth", "", "Cookie", cookie("signed-in")); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
 		t.Fatal("offered a provider with no credentials")
 	}
-	post("oauth/start", `{"type":"google_drive"}`, 503)
+	post("oauth/start", `{"type":"`+kind+`"}`, 503)
 	drive.ready = true
-	if w := call(h, "GET", base+"oauth", "", "Cookie", cookie("signed-in")); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `["google_drive"]` {
+	if w := call(h, "GET", base+"oauth", "", "Cookie", cookie("signed-in")); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `["`+kind+`"]` {
 		t.Fatal("provider missing after setup")
 	}
 	cancelled := callback(start()+"&error=access_denied&error_description=provider-secret", "signed-in")
@@ -132,7 +139,7 @@ func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
 	}
 	w := post("oauth/resume", resume(key), 200)
 	var draft struct{ DraftID, Type, Name, Result string }
-	if json.Unmarshal(w.Body.Bytes(), &draft) != nil || draft.DraftID == "" || draft.Name != "Studio" || draft.Result != "ready" || draft.Type != "google_drive" || drive.exchanges != 1 || spy.storageAdminSpy.config.Type != "" {
+	if json.Unmarshal(w.Body.Bytes(), &draft) != nil || draft.DraftID == "" || draft.Name != "Studio" || draft.Result != "ready" || draft.Type != kind || drive.exchanges != 1 || spy.storageAdminSpy.config.Type != "" {
 		t.Fatal("provider return did not restore an unsaved editor")
 	}
 	post("oauth/resume", resume(key), 400)
@@ -141,7 +148,11 @@ func TestStorageOAuthSessionReturnAndExplicitSave(t *testing.T) {
 	if !spy.config.OAuth || spy.config.Options["refresh_token"] != "provider-secret" {
 		t.Fatal("folder browser missing draft")
 	}
-	post("folders/list", draftBody+`,"type":"google_drive","options":{}}`, 400)
+	post("folders/list", draftBody+`,"type":"`+kind+`","options":{}}`, 400)
+	// Yandex supports an explicitly selected empty root. Omitting the
+	// selection altogether must not implicitly choose the entire disk.
+	post("oauth/save", draftBody+`,"name":"Studio"}`, 400)
+	post("oauth/save", draftBody+`,"name":""}`, 400)
 	save := draftBody + `,"folder":"chosen","name":"Studio"}`
 	allowed = false
 	post("folders/list", draftBody+"}", 403)

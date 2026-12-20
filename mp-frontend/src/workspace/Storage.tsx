@@ -162,7 +162,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
   const [failure, setFailure] = useState<unknown>()
   const drive = type === 'google_drive'
   const browse = drive || type === 'yandex_disk'
-  const manual = !current?.oauth && !draftId
+  // Only earlier Yandex connections support manual token replacement.
+  const manual = !current?.oauth && !draftId && (type !== 'yandex_disk' || !!current)
   const ready = draftId ? !!current || !!selected : manual && optionKeys[type].every(key => optional.has(key) || options[key]?.trim())
   const title = s(current ? 'rotate' : 'add') + ' · ' + s(type)
   // Draft credentials stay in this dialog, outside the query and mutation caches.
@@ -231,6 +232,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
       browseFolders([])
     }
   }, [draftId, current])
+  const folderLabel = (item: Folder) => drive ? item.name + ' · ' + item.id : item.name
+  const selectionLabel = selected && (drive ? folderLabel(selected) : selected.id || selected.name)
   const select = (value: string) => {
     if (draftId) setSelected(stack.at(-1) ?? { id: value, name: s(type) })
     else if (drive) setOptions({ ...options, root_folder_id: value })
@@ -278,8 +281,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
         disabled={!!files.length || !!directory || Object.values(options).some(Boolean)} />
       {drive && manual && <p className="mt-2 font-semibold">{s('serviceAccount')}</p>}
     </div>}
-    {draftId && <p className="text-sm wrap-anywhere">{selected ? selected.name + ' · ' + selected.id :
-      s(current ? 'oauthReplace' : 'chooseFolder')}</p>}
+    {draftId && <p className="text-sm wrap-anywhere">{selectionLabel ?? s(current ? 'oauthReplace' : 'chooseFolder')}</p>}
     {manual && optionKeys[type].map(key => {
       if (key === 'service_account_credentials') return <CrmField key={key} standalone required disabled={busy}
         fieldType="files" widthUnits="full" dark={dark} label={s(key)}>
@@ -306,7 +308,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
           onClick={() => select(stack.at(-1)?.id ?? '')} />
       </div>
       <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto">
-        {page.folders.map(item => <ButtonControl key={item.id} label={drive ? item.name + ' · ' + item.id : item.name}
+        {page.folders.map(item => <ButtonControl key={item.id} label={folderLabel(item)}
           appearance={action} leading={<IconFolder />} className="h-auto! justify-start! whitespace-normal! text-start wrap-anywhere" onClick={() => browseFolders([...stack, item])} />)}
         {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
       </div>
@@ -341,14 +343,17 @@ function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remov
   })
   const uses = assignments.filter(value => value.primaryId === item.id || value.replicaId === item.id)
   function result() {
-    if (missingOAuth) return { label: s('unavailable'), tone: buttonTone(dark, 'red'), detail: s('missingOAuth') }
+    if (missingOAuth && item.type !== 'yandex_disk') return { label: s('unavailable'), tone: buttonTone(dark, 'red'), detail: s('missingOAuth') }
     if (check.isFetching) return { label: s('checking') }
     if (check.error) {
       const denied = check.error instanceof RecordRequestError && check.error.status === 403
       return { label: s('checkFailed'), tone: buttonTone(dark, 'red'), detail: s(denied ? 'checkDenied' : 'checkRetry') }
     }
     if (!check.data) return { label: s('unchecked') }
-    if (!check.data.reachable) return { label: s('unavailable'), tone: buttonTone(dark, 'red'), detail: s('readFailed') }
+    if (!check.data.reachable) return {
+      label: s('unavailable'), tone: buttonTone(dark, 'red'),
+      detail: s(item.oauth && item.type === 'yandex_disk' ? 'yandexReadFailed' : 'readFailed'),
+    }
     return { label: s('readable'), tone: buttonTone(dark, 'green'), detail: s('probe.' + item.type) }
   }
   const { label, tone, detail } = result()
@@ -367,6 +372,7 @@ function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remov
     <div role="status" className="min-w-0 flex-[1_1_9rem]">
       <Tag shape="badge" label={label} appearance={{ dark, border: action.border, variant: 'soft', tone: tone ?? 'content' }} />
       {detail && <p className="text-sm">{detail}</p>}
+      {missingOAuth && item.type === 'yandex_disk' && <p className="text-sm">{s('yandexMissingOAuth')}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-1 @max-[32rem]:basis-full">
       <ButtonControl label={s('check')} appearance={action} disabled={check.isFetching} onClick={() => void check.refetch()} />
