@@ -1,6 +1,6 @@
 import { Button } from '@base-ui/react/button'
 import { Checkbox } from '@base-ui/react/checkbox'
-import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, IconPlus, type Icon } from '@tabler/icons-react'
+import { IconCheck, IconChevronDown, IconLayoutSidebarLeftCollapse, IconMenu2, IconPlus, IconSearch, type Icon } from '@tabler/icons-react'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import { Resizable } from 'react-resizable'
 import { IconPickerButton } from '../ColorIconField'
@@ -50,6 +50,7 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
+  search: { label: string; open: () => void }
   account: {
     name: string
     avatar?: AvatarValue
@@ -63,7 +64,7 @@ type Props = {
 }
 
 export function ShellSidebar({
-  t, dark, current, groups, account, sizes, collapsed, setCollapsed, setWidth
+  t, dark, current, groups, search, account, sizes, collapsed, setCollapsed, setWidth
 }: Props) {
   const menuId = useId()
   const [drag, setDrag] = useState<number>()
@@ -127,9 +128,18 @@ export function ShellSidebar({
             </Button>
           } />
         </div>
+        <div className={`mt-2 flex shrink-0 justify-center ${compact ? 'px-1' : 'px-3'}`}>
+          <Hint content={search.label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
+            <Button aria-label={search.label} aria-haspopup="dialog" onClick={search.open}
+              className={`flex cursor-pointer items-center rounded-md text-base hover:bg-(--shell-menu-hover) ${itemSize} ${colorTransition}`}>
+              <IconSearch aria-hidden className={menuIcon} stroke={1.75} />
+              {!compact && <span className="truncate">{search.label}</span>}
+            </Button>
+          } />
+        </div>
         {/* Let the last menu item scroll clear of the floating actions. */}
         <MenuDrag groups={groups} compact={compact} label={t('sidebar')}
-          className={`mt-5 min-h-0 flex-1 overflow-y-auto pb-5 ${compact
+          className={`mt-3 min-h-0 flex-1 overflow-y-auto pb-5 ${compact
             ? 'px-1 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-20 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-20'
             : 'px-3 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:pb-12 group-has-[[data-shell=toolbar]:not(:empty)]/sidebar:scroll-pb-12'}`}>
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
@@ -267,7 +277,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
   dark: boolean
   menu: ReturnType<typeof useShellMenu>
   rail: ReactNode
-  sidebar: Pick<Props, 't' | 'groups' | 'account' | 'current' | 'setWidth'>
+  sidebar: Pick<Props, 't' | 'groups' | 'search' | 'account' | 'current' | 'setWidth'>
   tools?: ReactNode
   children: ReactNode
 }) {

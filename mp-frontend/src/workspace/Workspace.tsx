@@ -53,7 +53,8 @@ import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
 import { SettingsTabs } from './SettingsTabs'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
-import { SearchProvider } from './WorkspaceSearch'
+import { LocalSearchProvider } from './local-search'
+import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
 
@@ -412,6 +413,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
   const screen = { dark, csrfToken }
+  const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard })
   const assigned = inInbox && (hasAssignments || assignments.query.isError)
     ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
@@ -440,12 +442,13 @@ function WorkspaceContent({ session, appearance }: Props) {
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
-    <SearchProvider dark={dark} csrfToken={csrfToken} items={items} requestLeave={leaveCard}>
+    <LocalSearchProvider>
+    <TagSearchContext value={global.searchTag}>
     <TagCatalogAdmin value={admin}>
-    <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
+    <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail} tools={global.dialog}
       sidebar={{
         t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : activeSetting?.id ?? currentPage, groups,
-        setWidth,
+        setWidth, search: global.search,
         account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
           toolbar: <LayoutToolbar dark={dark} />,
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
@@ -576,7 +579,8 @@ function WorkspaceContent({ session, appearance }: Props) {
       </div>
     </ShellLayout>
     </TagCatalogAdmin>
-    </SearchProvider>
+    </TagSearchContext>
+    </LocalSearchProvider>
     </CardSectionsProvider>
     </WorkspaceLayouts>
   </FieldSet></PreferencesContext.Provider>

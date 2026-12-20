@@ -4,7 +4,6 @@
   "query": "Search records",
   "tagged": "Records tagged",
   "start": "Enter part of a record title.",
-  "limit": "Enter up to 256 characters.",
   "narrow": "Showing the first 200 results. Enter a longer query to narrow the search.",
   "noResults": "No matching records.",
   "favorites": "Favorites",
