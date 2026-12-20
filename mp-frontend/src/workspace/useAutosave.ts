@@ -16,7 +16,12 @@ export function useAutosave<T extends object>(snapshot: T, enabled: boolean, sen
     setSending(true)
     // The mutation owns its error and retry UI. Always release the queue.
     const finish = () => setSending(false)
-    void request.then(finish, finish)
+    void request.then(finish, () => {
+      // Pause the entire batch on failure, including edits queued since the
+      // request started. A correction or an explicit retry can send them.
+      attempted.current = latest.current
+      finish()
+    })
   }, [enabled, sending, snapshot])
   return { sending, attempted, isCurrent: () => latest.current === attempted.current }
 }

@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
+import { createBrowserRouter, RouterProvider } from 'react-router'
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
@@ -16,6 +16,7 @@ if (import.meta.env.DEV) {
 const i18n = createI18n(navigator.languages)
 document.title = i18n._('app.name')
 const queryClient = new QueryClient()
+const router = createBrowserRouter([{ path: '*', element: <App /> }])
 const container = document.getElementById('root')
 if (!container) throw new Error('Missing React root element')
 
@@ -23,9 +24,7 @@ createRoot(container).render(
   <StrictMode>
     <I18nProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </I18nProvider>
   </StrictMode>,
