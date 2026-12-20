@@ -839,13 +839,15 @@ it('searches active and archived objects separately and opens factory details wi
   const { calls } = mount(() => Response.json({ ...metadata, objects: [custom, factory, archived] }))
   await screen.findByRole('row', { name: /Orders/ })
   expect(screen.queryByRole('row', { name: /Old/ })).toBeNull()
-  await input('Find object', 'USE')
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'USE' } })
   expect(screen.queryByRole('row', { name: /Orders/ })).toBeNull()
-  await input('Find object', '')
   fireEvent.click(screen.getByRole('tab', { name: 'Archived' }))
   await screen.findByRole('row', { name: /Old/ })
   expect(screen.queryByRole('row', { name: /Orders/ })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Active' }))
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveValue('USE')
+  expect(screen.queryByRole('row', { name: /Orders/ })).toBeNull()
   fireEvent.click(screen.getByRole('row', { name: /User/ }))
   await screen.findByRole('tab', { name: 'Permissions' })
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
@@ -901,7 +903,8 @@ it('uses the active installation captions in the manager and edits only the curr
     return Response.json({ revision: candidate })
   }, undefined, {}, 'ru')
   const user = userEvent.setup()
-  await input('Найти объект', 'заказы')
+  await user.click(await screen.findByRole('button', { name: 'Поиск' }))
+  await user.type(screen.getByRole('textbox', { name: 'Поиск' }), 'заказы')
   await user.click(await screen.findByRole('row', { name: /Заказы/ }))
   expect(await screen.findByRole('textbox', { name: 'Название в единственном числе' })).toHaveValue('Заказ')
   expect(screen.getByRole('textbox', { name: 'Название во множественном числе' })).toHaveValue('Заказы')
@@ -2040,7 +2043,7 @@ it('shows system tags read-only to a delegated metadata manager', async () => {
 it('opens a shared catalog by a visible field and preserves published identities when editing options', async () => {
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
   const started = { key: 'started', label: 'Started', id: revision.slice(0, 16), order: 0, color: '#808080', icon: 'sun' }
-  const optionCatalogs = { [id]: { name: 'Statuses', options: [started, 'done'] } }
+  const optionCatalogs = { [id]: { name: 'Statuses', names: { ru: 'Состояния' }, options: [started, 'done'] } }
   const properties = [{ path: '/settings/optionSource', editable: false, value: { kind: 'catalog', catalogId: id } }]
   const consumer = { ...entry, key: 'Shipment', fields: [{ key: 'state', open: true, properties }, { key: 'secret', open: false, properties }] }
   const { calls, published } = mount((url, init) => {
@@ -2048,14 +2051,20 @@ it('opens a shared catalog by a visible field and preserves published identities
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [consumer], optionCatalogs })
     return Response.json({ revision: candidate })
   }, 'catalogs', { admin: false, canManage: true })
-  await input('Search lists', 'shipment.secret')
+  fireEvent.click(await screen.findByRole('button', { name: 'Search' }))
+  await screen.findByRole('row', { name: /All objects/ })
+  const search = screen.getByRole('textbox', { name: 'Search' })
+  fireEvent.change(search, { target: { value: 'состояния' } })
+  expect(screen.getByRole('row', { name: /Started/ })).toBeVisible()
+  expect(screen.queryByRole('row', { name: /All objects/ })).toBeNull()
+  fireEvent.change(search, { target: { value: 'shipment.secret' } })
   expect(screen.queryByRole('row', { name: /Started/ })).toBeNull()
-  await input('Search lists', 'Shipment.state')
+  fireEvent.change(search, { target: { value: 'Shipment.state' } })
   const usage = await screen.findByText('1', { selector: 'span[tabindex="0"]' })
   await userEvent.hover(usage)
   expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Shipment\.state$/)
   await userEvent.unhover(usage)
-  await input('Search lists', 'done')
+  fireEvent.change(search, { target: { value: 'done' } })
   fireEvent.click(await screen.findByRole('row', { name: /Started.*2 \/ 2/ }))
   await input('List name', 'Order statuses')
   const label = await screen.findByDisplayValue('Started')
@@ -2206,6 +2215,29 @@ it('changes a validation message without losing the condition or another field r
   })
 })
 
+it('finds field translations by key or caption in either language without changing the object', async () => {
+  const translations = { ru: { label: 'Заказ', fields: { code: 'Номер' } } }
+  const item = { ...custom, fields: [codeField, { ...codeField, key: 'customer', properties: [
+    { path: '/settings/label', editable: true, value: 'Client' },
+  ] }], properties: [...custom.properties, { path: '/settings/translations', editable: true, value: translations }] }
+  const { calls } = mount(url => url === path ? Response.json({ ...metadata, objects: [item] }) : Response.json({
+    format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
+      settings: { ...authored.settings, translations }, fields: { ...authored.fields, customer: { type: 'short_text', settings: { label: 'Client' } } },
+    } },
+  }), 'localization')
+  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
+  await screen.findByRole('textbox', { name: 'Client · customer' })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const search = screen.getByRole('textbox', { name: 'Search' })
+  fireEvent.change(search, { target: { value: 'НОМЕР' } })
+  expect(screen.getByRole('textbox', { name: 'Code · code' })).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Client · customer' })).toBeNull()
+  fireEvent.change(search, { target: { value: 'customer' } })
+  expect(screen.getByRole('textbox', { name: 'Client · customer' })).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Code · code' })).toBeNull()
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/admin/configuration/export'])
+})
+
 it('publishes a locale-specific object and field caption without replacing the other language', async () => {
   const field = { ...custom.fields[1], properties: [
     { path: '/type', editable: false, value: 'short_text' }, { path: '/settings/label', editable: true, value: 'Code' },
@@ -2245,16 +2277,17 @@ it('projects translated labels for the current locale without changing the query
   expect(translateSchema(schema, 'en').fields.code.settings?.label).toBe('Code')
 })
 
-it('refreshes the published metadata and opens an archived field through its owner', async () => {
+it('opens archived fields from their owner without a separate revision screen', async () => {
   const item = { ...custom, fields: [{ key: 'code', open: true, properties: [{ ...archiveFlag, value: true }] }] }
   const { calls } = mount(url => url === path ? Response.json({ ...metadata, objects: [item] }) : Response.json({
     format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
-  }), 'metadata')
-  await screen.findByRole('row', { name: /Order\.code/ })
-  await click('Reload published metadata')
-  fireEvent.click(await screen.findByRole('row', { name: /Order\.code/ }))
-  await screen.findByRole('tab', { name: 'Permissions' })
-  expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'GET')).toHaveLength(2)
+  }))
+  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
+  await openFields()
+  fireEvent.click(await screen.findByRole('switch', { name: 'Show archived fields' }))
+  await screen.findByRole('row', { name: /code/ })
+  expect(screen.queryByText(revision)).toBeNull()
+  expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'GET')).toHaveLength(1)
   expect(calls.mock.calls.some(([url, init]) => url === path && init.method === 'POST')).toBe(false)
 })
 

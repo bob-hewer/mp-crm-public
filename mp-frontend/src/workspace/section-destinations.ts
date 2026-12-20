@@ -33,7 +33,7 @@ export function sectionPath(area: Area, target: Destination, access: {
   }
   if (area === 'settings' && access.setting(settingId(object, section))) {
     if (object === 'settings' && section && (objectKey.safeParse(section).success ||
-      section === 'metadata' || nestedSettings.includes(section))) return '/settings/' + section
+      nestedSettings.includes(section))) return '/settings/' + section
     if (object === 'workflows' && section && workflowKey.safeParse(section).success) {
       return '/workflows/' + section + (target.pipelineObject ? '?pipelineObject=' + target.pipelineObject : '')
     }

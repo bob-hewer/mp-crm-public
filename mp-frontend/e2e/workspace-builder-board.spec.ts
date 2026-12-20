@@ -558,6 +558,28 @@ test('saving translations keeps the selected object in the localization editor',
   await expect(label).toHaveValue('New deals')
 })
 
+test('replacing a matched translation keeps the field focused through autosave', async ({ page }) => {
+  const destination = '/crm/settings/localization'
+  const definition = { settings: { label: 'Deal', translations: { en: { fields: { code: 'Reference' } } } },
+    fields: { code: { type: 'short_text', settings: { label: 'Code' } } } }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition)],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.goto(destination)
+  await page.getByRole('row', { name: /Deal/ }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('reference')
+  const field = page.getByRole('textbox', { name: / · code$/ })
+  await saveDeal(page, { destination, change: () => field.fill('Invoice') })
+  await expect(field).toHaveValue('Invoice')
+  await expect(field).toBeFocused()
+  await field.press('Tab')
+  await expect(field).toHaveCount(0)
+})
+
 test('archiving and restoring an object keeps the current directory tab', async ({ page }) => {
   let version = revision
   let archived = false
@@ -578,7 +600,10 @@ test('archiving and restoring an object keeps the current directory tab', async 
     version = archived ? candidate : 'c'.repeat(64)
     return route.fulfill({ json: { revision: version } })
   })
-  await page.goto('/crm/settings')
+  await page.goto('/crm/settings/metadata')
+  await expect(page).toHaveURL('/crm/settings')
+  await expect(page.getByRole('button', { name: 'Reload published metadata' })).toHaveCount(0)
+  await expect(page.getByText(revision)).toHaveCount(0)
   for (const [tab, command] of [['Active', 'Archive object'], ['Archived', 'Restore object']]) {
     await page.getByRole('tab', { name: tab }).click()
     const name = command + ' · Deals'
@@ -701,8 +726,18 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
     await dialog.getByRole('textbox', { name: 'Подпись кнопки «Отмена»' }).fill('Отклонить')
     await dialog.getByRole('button', { name: 'Применить' }).click()
     await page.getByRole('button', { name: 'Пайплайны', exact: true }).click()
-    await expect(page.getByRole('row', { name: /Сервис.*service/ })).toBeVisible()
-    await page.getByRole('row', { name: /Продажи.*main/ }).press('Enter')
+    const service = page.getByRole('row', { name: /Сервис.*service/ })
+    const main = page.getByRole('row', { name: /Продажи.*main/ })
+    await expect(service).toBeVisible()
+    await page.getByRole('button', { name: 'Поиск', exact: true }).click()
+    const search = page.getByRole('textbox', { name: 'Поиск', exact: true })
+    await search.fill('сервис')
+    await expect(service).toBeVisible()
+    await expect(main).toHaveCount(0)
+    await search.fill('MAIN')
+    await expect(service).toHaveCount(0)
+    await main.press('Enter')
+    await expect(search).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Продажи' })).toBeVisible()
   } })
   expect(doc.settings.pipeline).toMatchObject({ ...graph, key: 'main', selector: 'pipeline',

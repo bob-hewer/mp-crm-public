@@ -533,10 +533,14 @@ function WorkspaceContent({ session, appearance }: Props) {
                 <Navigate replace to={'/crm/preferences' + search + hash} /> :
             object === 'general' || object === 'preferences' || object === 'notifications' ?
               <Settings key={object} csrfToken={csrfToken} page={object} appearance={appearance} preferences={preferences} /> :
-            object === 'settings' && canVisit(currentPage ?? 'settings') ? <div className="flex-1 overflow-auto p-3">
-              <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
-                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
-                onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /></div> :
+            object === 'settings' && section === 'metadata' && canVisit('settings') ?
+              <Navigate replace to={'/crm/settings' + search + hash} /> :
+            object === 'settings' && canVisit(currentPage ?? 'settings') ?
+              <div className={sectionTabs ? 'flex-1 overflow-auto p-3' : 'flex min-h-0 flex-1 flex-col'}>
+                <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                  onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                  onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
+              </div> :
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
