@@ -28,6 +28,7 @@ function mount({ create = false, rejectFirst = false } = {}) {
   const dirty = vi.fn()
   const versions: Record<string, number> = { compact: 2 }
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.includes('/comments')) return Response.json({ canComment: false, canAttach: false, items: [] })
     if (!url.includes('/layouts/')) return Response.json({ items: [] })
     const size = url.split('/').at(-1)!
     if (init.method === 'GET') {
@@ -181,6 +182,19 @@ function workspace() {
   return { client, changed, configure, show: (model?: Schema, editing?: boolean, admin?: boolean) =>
     rerender(view(model, editing, admin)) }
 }
+
+it('does not replace a newer layout with a delayed publication receipt', async () => {
+  const { client } = workspace()
+  const query = ['layout', 'Album']
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    client.setQueryData(query, { version: 5, layout: [] })
+    return Response.json({ ...JSON.parse(String(init.body)), version: 4 })
+  })
+  await click('Edit')
+  await click('Publish')
+  await waitFor(() => expect(screen.queryByText('Pending Album')).toBeNull())
+  expect(client.getQueryData(query)).toMatchObject({ version: 5 })
+})
 
 it('keeps workspace drafts after closing cards and retries only unpublished documents using their own schemas', async () => {
   const writes: string[] = []

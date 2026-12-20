@@ -44,6 +44,9 @@ func checkResource(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, p iam.Pr
 	if err != nil {
 		return false, err
 	}
+	if namespace == "admin" {
+		return c.AllowsSetting(resource, action, *m), nil
+	}
 	return c.AllowsResource(namespace, resource, action, *m), nil
 }
 

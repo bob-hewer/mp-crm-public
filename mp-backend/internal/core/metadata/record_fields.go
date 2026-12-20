@@ -29,6 +29,7 @@ type recordFieldIndex struct {
 	tagField              string
 	keys, required        []string
 	input                 map[string]string
+	schedule              RecordSchedule
 	scheduleRoles         map[string]string
 	protected             map[string]bool
 	imageField, imageMode string
@@ -55,7 +56,8 @@ func (c *Catalog) indexRecordFields() error {
 	c.recordFields = make(map[string]recordFieldIndex, len(defs.Objects))
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		o := defs.Objects[object]
-		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}, scheduleRoles: c.scheduleRoles(object)}
+		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}, schedule: o.schedule()}
+		index.scheduleRoles = c.scheduleRoles(object, index.schedule)
 		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]

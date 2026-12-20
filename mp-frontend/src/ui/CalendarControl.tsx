@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import { enUS, ru } from 'date-fns/locale'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import DatePicker, { type ReactDatePickerCustomHeaderProps } from 'react-datepicker'
+import { Temporal } from 'temporal-polyfill'
 import { useIMask } from 'react-imask'
 import { ButtonControl, clearAction, InputControl } from './ActionControls'
 import { FieldGroup } from './ControlGroup'
@@ -14,7 +15,7 @@ import { FieldHelp } from './FieldActions'
 import { SelectControl } from './ChoiceControls'
 import { defaultAppearance, smallerSize, type ControlAppearance } from './control-appearance'
 import { ControlPortalContext, popupSurface } from './control-portal'
-import { calendarDay, calendarFormats, dayString, rangeSeparator, temporalIssue, type CalendarKind, type TemporalKind } from './calendar-values'
+import { calendarDay, calendarFormats, dayString, rangeSeparator, temporalIssue, useCalendarLocale, type CalendarKind, type TemporalKind } from './calendar-values'
 
 type Labels = (key: 'calendarPick' | 'calendarPickTime' | 'calendarPrevious' | 'calendarNext' | 'calendarMonth'
   | 'calendarHours' | 'calendarMinutes' | 'calendarUnavailable' | 'calendarFrom' | 'calendarTo' | 'calendarRangeOrder' | 'time' | 'empty' | 'apply') => string
@@ -57,6 +58,7 @@ function Clock({ label, value, change, dark, t }: Pick<PickerProps, 'dark' | 'va
 // Only Apply promotes a range or time selection to the field draft. Dismissing
 // the popup must not replace the input with a partial range.
 function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
+  const { firstDay, timeZone } = useCalendarLocale()
   const range = kind === 'dateRange' || kind === 'datetimeRange'
   const timed = kind === 'datetime' || kind === 'datetimeRange'
   const [first, last = ''] = value.split(rangeSeparator)
@@ -93,6 +95,8 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   }
   const calendar = {
     inline: true, locale: language, selected: start, renderCustomHeader: header,
+    calendarStartDay: firstDay,
+    openToDate: !start && timeZone ? calendarDay(Temporal.Now.plainDateISO(timeZone).toString()) ?? undefined : undefined,
     monthAriaLabelPrefix: t('calendarMonth'), chooseDayAriaLabelPrefix: t('calendarPick'),
     disabledDayAriaLabelPrefix: t('calendarUnavailable'),
     minDate: calendarDay('0001-01-01')!, maxDate: calendarDay('9999-12-31')!,

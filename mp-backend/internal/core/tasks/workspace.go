@@ -21,6 +21,7 @@ type Query struct {
 	BoardID       string   `json:"boardId,omitempty"`
 	TimeZone      string   `json:"timeZone,omitempty"`
 	WeekStart     string   `json:"weekStart,omitempty"`
+	DeadlineWeek  bool     `json:"deadlineWeek,omitempty"`
 	From          string   `json:"from,omitempty"`
 	To            string   `json:"to,omitempty"`
 	Limit         int      `json:"limit,omitempty"`
@@ -39,8 +40,13 @@ func (q Query) Valid() bool {
 	if _, _, err := q.Window(time.Time{}); err != nil {
 		return false
 	}
+	if q.DeadlineWeek {
+		if _, _, err := q.DeadlineWindow(time.Time{}); err != nil {
+			return false
+		}
+	}
 	switch q.Scope {
-	case "inbox", "all", "digest", "mine", "today", "week", "overdue":
+	case "inbox", "all", "digest", "mine", "unassigned", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
 	case "list", "children", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
@@ -52,12 +58,18 @@ func (q Query) Valid() bool {
 	return false
 }
 
+// DeadlineWindow uses the same local week as the built-in week scope.
+// The original scope (including today's one-day window) still applies.
+func (q Query) DeadlineWindow(now time.Time) (time.Time, time.Time, error) {
+	return Query{Scope: "week", WeekStart: q.WeekStart, TimeZone: q.TimeZone}.Window(now)
+}
+
 // Window returns the half-open schedule range. Civil days follow the caller's
 // time zone, including weeks with a daylight-saving transition.
 func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 	var zero time.Time
 	if q.Scope != "today" && q.Scope != "week" {
-		if q.TimeZone != "" || q.WeekStart != "" {
+		if !q.DeadlineWeek && (q.TimeZone != "" || q.WeekStart != "") {
 			return zero, zero, records.ErrInvalid
 		}
 		if q.From == "" && q.To == "" {
@@ -70,7 +82,7 @@ func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 		}
 		return from, to, nil
 	}
-	if q.From != "" || q.To != "" || q.TimeZone == "Local" || len(q.TimeZone) > 128 || q.Scope == "today" && q.WeekStart != "" {
+	if q.From != "" || q.To != "" || q.TimeZone == "Local" || len(q.TimeZone) > 128 || q.Scope == "today" && !q.DeadlineWeek && q.WeekStart != "" {
 		return zero, zero, records.ErrInvalid
 	}
 	zone, err := time.LoadLocation(q.TimeZone)
@@ -97,9 +109,11 @@ func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 }
 
 type Edit struct {
-	ID      string         `json:"id"`
-	Version int64          `json:"version"`
-	Values  map[string]any `json:"values"`
+	Rebook         *records.Rebooking `json:"rebook,omitempty"`
+	BookingBacklog bool               `json:"bookingBacklog,omitempty"`
+	ID             string             `json:"id"`
+	Version        int64              `json:"version"`
+	Values         map[string]any     `json:"values"`
 }
 
 func ValidEdits(edits []Edit) bool {

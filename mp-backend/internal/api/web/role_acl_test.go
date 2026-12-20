@@ -37,7 +37,7 @@ func TestDelegatedRoleInspectionCannotUseEditablePolicies(t *testing.T) {
 		"X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
 	const path = "/admin/acl/roles/general"
 	for _, request := range []struct{ method, path string }{
-		{"GET", "/admin/acl/Task"}, {"PUT", "/admin/acl/Task"}, {"PUT", path},
+		{"GET", "/admin/acl/Task"}, {"PUT", "/admin/acl/Task"}, {"PUT", path}, {"POST", path + "/copy"},
 	} {
 		if w := call(h, request.method, request.path, "{}", headers...); w.Code != 403 {
 			t.Errorf("%s %s: %d", request.method, request.path, w.Code)
@@ -62,12 +62,18 @@ func TestDelegatedRoleInspectionCannotUseEditablePolicies(t *testing.T) {
 
 func TestRoleEditorAcceptsOnlyCurrentDefinition(t *testing.T) {
 	for _, raw := range []string{
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"deniedBookingResources":null}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"deniedBookingResources":{"room":true}}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"FormatVersion":1}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"RevisionVersion":1}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"$factoryBase":{}}}`,
 		`{"revision":"r","$factoryBase":{},"definition":{"objects":{},"admin":{},"files":{}}}`,
 		`{"revision":"r","revision":"r","definition":{"objects":{},"admin":{},"files":{}}}`,
 		`{"definition":{"objects":{},"admin":{},"files":{}}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{"crm":{"read":null}},"files":{}}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":null}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":{"Task":null}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{}},"policies":{"Task":[{"action":"read","scope":"all","roleId":"id","Fields":[]}]}}`,
 	} {
 		var r roleDefinitionRequest
 		if json.Unmarshal([]byte(raw), &r) == nil {

@@ -4,6 +4,7 @@ test.use({ locale: 'en-US' })
 
 test('a delegated storage reader sees assignments without administration commands', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  const id = '2e057f4e-27d2-4c1b-a741-65f997c0673c'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { storage: ['read'] },
@@ -11,10 +12,18 @@ test('a delegated storage reader sees assignments without administration command
   await page.route('**/api/web/admin/storage/connections', route =>
     route.fulfill({ json: [
       { id: 'local', name: 'Local', type: 'local' },
-      { id: '2e057f4e-27d2-4c1b-a741-65f997c0673c', name: 'Office', type: 'yandex_disk' },
+      { id, name: 'Office', type: 'yandex_disk' },
     ] }))
   await page.route('**/api/web/admin/storage/assignments', route =>
     route.fulfill({ json: [{ purpose: 'backups', primaryId: 'local', replicaId: null }] }))
+  let probes = 0
+  await page.route('**/api/web/admin/storage/connections/*/status', route => {
+    expect(route.request().method()).toBe('GET')
+    expect(route.request().url()).toContain('/connections/' + id + '/status')
+    probes++
+    return probes === 1 ? route.fulfill({ json: { id, reachable: true } })
+      : route.fulfill({ status: 403, json: { error: 'storage_forbidden' } })
+  })
   await page.goto('/crm/general')
   const menu = page.locator('[data-shell=menu]')
   await menu.getByRole('button', { name: 'System', exact: true }).click()
@@ -31,7 +40,90 @@ test('a delegated storage reader sees assignments without administration command
   await expect(list).toContainText('Local disk')
   await expect(list).toContainText('Office')
   await expect(list).toContainText('Yandex Disk')
+  expect(probes).toBe(0)
+  const office = list.getByRole('listitem').filter({ hasText: 'Office' })
+  const local = list.getByRole('listitem').filter({ hasText: 'Local' })
+  await expect(local).toContainText('Backup archives · Primary')
+  await expect(office).toContainText('Not assigned')
+  await expect(office).toContainText('Not checked')
+  await office.getByRole('button', { name: 'Check' }).click()
+  await expect(office).toContainText('Folder or parent metadata is readable')
+  await expect(page.getByText('Write access and free space are not checked.')).toBeVisible()
+  await expect(local).toContainText('Not checked')
+  await office.getByRole('button', { name: 'Check' }).click()
+  await expect(office).toContainText('You do not have permission to check this connection.')
+  await expect(office).not.toContainText('readable')
+  expect(probes).toBe(2)
   await expect(page.getByRole('button', { name: /Connect |Add another|Replace credentials|Remove|Add local/ })).toHaveCount(0)
+})
+
+test('a failed probe and credential recovery affect only the selected account with the same name', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const first = crypto.randomUUID()
+  const second = crypto.randomUUID()
+  const probes: string[] = []
+  const writes: unknown[] = []
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/admin/storage/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (req.method() === 'PUT') {
+      expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      writes.push({ path, data: req.postDataJSON() })
+      return route.fulfill({ status: 204 })
+    }
+    expect(req.method()).toBe('GET')
+    if (path === 'connections') return route.fulfill({ json: [first, second].map(id => ({ id, name: 'Office', type: 'webdav' })) })
+    if (path === 'assignments') return route.fulfill({ json: [
+      { purpose: 'files', primaryId: first, replicaId: second },
+      { purpose: 'logs', primaryId: second, replicaId: null },
+    ] })
+    const id = path.split('/')[1]
+    expect(path).toBe('connections/' + id + '/status')
+    probes.push(id)
+    if (id === second) await response
+    return route.fulfill({ json: { id, reachable: id === first || !!writes.length } })
+  })
+  await page.goto('/crm/storage-connections')
+  const rows = page.getByRole('list', { name: 'Connections' }).getByRole('listitem')
+  const primary = rows.filter({ hasText: first })
+  const replica = rows.filter({ hasText: second })
+  const button = replica.getByRole('button', { name: 'Check' })
+  await expect(replica).toContainText('Files · Replica')
+  await expect(replica).toContainText('Logs · Primary')
+  await button.click()
+  await expect(button).toBeDisabled()
+  await expect(replica.getByRole('status')).toContainText('Checking…')
+  await primary.getByRole('button', { name: 'Check' }).click()
+  await expect(primary.getByRole('status')).toContainText('Collection can be listed')
+  release()
+  await expect(replica.getByRole('status')).toContainText('Read access failed')
+  await expect(primary.getByRole('status')).toContainText('Collection can be listed')
+  await replica.getByRole('button', { name: 'Replace credentials' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(second)
+  await expect(dialog.getByLabel('Password')).toHaveValue('')
+  await dialog.getByLabel('Collection URL').fill('https://dav.example.test/collection')
+  await dialog.getByLabel('Username').fill('team')
+  await dialog.getByLabel('Password').fill('replacement')
+  await dialog.getByLabel('Folder path').fill('archive')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([{ path: 'connections/' + second + '/credentials', data: {
+    type: 'webdav', root: 'archive',
+    options: { url: 'https://dav.example.test/collection', user: 'team', password: 'replacement' },
+  } }])
+  await expect(replica.getByRole('status')).toHaveText('Not checked')
+  await expect(primary.getByRole('status')).toContainText('Collection can be listed')
+  await button.click()
+  await expect(replica.getByRole('status')).toContainText('Collection can be listed')
+  await expect(replica).not.toContainText('replacement')
+  await expect(replica).toContainText('Files · Replica')
+  await page.reload()
+  await expect(replica.getByRole('status')).toHaveText('Not checked')
+  expect(probes).toEqual([second, first, second])
 })
 
 test('storage assignment changes only the chosen purpose and probes on request', async ({ page, iam }) => {
@@ -63,7 +155,9 @@ test('storage assignment changes only the chosen purpose and probes on request',
   })
   await page.goto('/crm/storage-connections')
   const list = page.getByRole('list', { name: 'Connections' })
-  await expect(list.getByRole('listitem').filter({ hasText: 'Local' }).getByRole('button')).toHaveCount(0)
+  const disk = list.getByRole('listitem').filter({ hasText: 'Local' })
+  await expect(disk.getByRole('button')).toHaveCount(1)
+  await expect(disk.getByRole('button', { name: 'Check', exact: true })).toBeVisible()
   const remove = list.getByRole('button', { name: 'Remove', exact: true })
   await remove.click()
   const confirmation = page.getByRole('dialog', { name: /Remove connection/ })

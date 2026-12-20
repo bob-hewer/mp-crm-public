@@ -437,3 +437,24 @@ it('projects only matching draft preview and rule states and does not submit tho
     .toEqual({ values: { customerId: child.id, customerType: child.object }, related: [child] })
   expect(recordDraft.safeParse({ ...draft, related: [{ ...child, version: 1 }] }).success).toBe(false)
 })
+
+it('retries a confirmed task reassignment within the same version queue', async () => {
+  const values = { assigneeId: '160305a4-7c2f-4858-a90e-1615afca8b6b' }
+  const rebook = { booking: { id: 'e8fabc04-75ac-4168-9273-4483cbce7eee', version: 6 },
+    performer: { id: 'c758b98a-8e0c-442d-8c6f-37e0bb859772', version: 4 } }
+  const requests: RequestInit[] = []
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    requests.push(init)
+    if (requests.length === 1) return Response.json({ error: 'INVALID_RECORD',
+      issues: [{ object: 'Task', id: record.id, field: 'assignee', code: 'task_rebook' }] }, { status: 400 })
+    return saved(requests.length + 2)
+  })
+  const choose = vi.fn(async () => rebook)
+  const patch = createRecordPatcher({ ...record, object: 'Task' }, undefined, choose)
+  await Promise.all([patch(values), patch({ name: 'Rehearsal' })])
+  expect(choose).toHaveBeenCalledTimes(1)
+  expect(requests.map(item => JSON.parse(String(item.body)))).toEqual([
+    { version: 3, values }, { version: 3, values, rebook }, { version: 4, values: { name: 'Rehearsal' } },
+  ])
+  expect(new Set(requests.map(item => new Headers(item.headers).get('Idempotency-Key'))).size).toBe(3)
+})

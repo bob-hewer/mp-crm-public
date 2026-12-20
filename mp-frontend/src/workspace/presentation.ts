@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent } from 'react'
 import { z } from 'zod'
 import { objectKey } from './schema'
+import { refreshQueries } from './workspace-updates'
 
 export type Membership = { object: string; field: string; id: string; version: number }
 
@@ -56,7 +57,13 @@ export function usePresentationUpdates(current: z.infer<typeof scope> | undefine
             if (disposed || socket !== stream) return
             try {
               const data = frame.parse(JSON.parse(event.data))
-              if (data.type === 'revoked' || data.type === 'resync') return reset()
+              if (data.type === 'revoked') return reset()
+              // Unlike a projected table, a journal stream remains active
+              // after resync. Refresh in place to preserve open editors.
+              if (data.type === 'resync') {
+                void refreshQueries(client, ['web', 'iam', 'auth'], ['web', 'workspace'], ['crm'])
+                return
+              }
               if (data.type === 'unavailable') return reconnect()
               const catchUp = data.type === 'ready' && (failures > 0 || data.cursor !== after)
               failures = 0

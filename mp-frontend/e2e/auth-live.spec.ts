@@ -81,11 +81,37 @@ async function checkWorkflowPublication(page: Page) {
     return (await response.json()).items
   })
   expect(await actions()).toContainEqual(expect.objectContaining({ key }))
+  const alias = 'review' + key
+  await page.goto('/crm/workflow-actions?new=1')
+  const dialog = page.getByRole('dialog', { name: /^(Add action|Добавить экшен)$/ })
+  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill('Second review')
+  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(alias)
+  await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
+  await page.getByRole('option', { name: 'Review order · ' + key, exact: true }).click()
+  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + alias))
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const action = await write
+  expect(action.status()).toBe(200)
+  const applied = await action.json()
+  expect(applied).toMatchObject({ process: key, key: alias, revision: 1 })
+  expect(applied.published).toBeGreaterThan(0)
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Second review', exact: true })).toBeVisible()
+  await page.goto('/crm/workflows/' + key)
+  await expect(seconds).toHaveValue('65')
+  await expect(launch).toBeEnabled()
+  await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
+  const beforeEdit = await actions()
+  for (const name of [key, alias]) {
+    expect(beforeEdit).toContainEqual(expect.objectContaining({ key: name, version: applied.published }))
+  }
   const withdrawal = page.waitForResponse('**/api/web/admin/workflows/' + key + '/publish')
   await seconds.fill('70')
   expect(await (await withdrawal).json()).toMatchObject({ published: 0 })
   await expect(launch).toBeHidden()
-  expect(await actions()).not.toContainEqual(expect.objectContaining({ key }))
+  const afterEdit = await actions()
+  for (const name of [key, alias]) expect(afterEdit).not.toContainEqual(expect.objectContaining({ key: name }))
 
   // A template clears the example HTTP body. Saving that empty binding
   // must work through the same browser API as a partially typed value.
@@ -232,13 +258,15 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await page.goto('/crm/ContainerSave')
           await page.getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
           const value = 'browser-' + marker
-          await name.fill(value)
-          await card.getByRole('button', { name: /^(Save draft|Сохранить черновик)$/ }).click()
-          await expect(card.getByText(/^(Draft saved|Черновик сохранён)$/)).toBeVisible()
+          const draft = page.getByRole('dialog', { name: /^(Record|Карточка)$/ })
+          const draftName = draft.locator('[data-placement=name]').getByRole('textbox')
+          await draftName.fill(value)
+          await draft.getByRole('button', { name: /^(Save draft|Сохранить черновик)$/ }).click()
+          await expect(draft.getByText(/^(Draft saved|Черновик сохранён)$/)).toBeVisible()
           await page.reload()
-          await expect(name).toHaveValue(value)
+          await expect(draftName).toHaveValue(value)
           const save = page.waitForResponse('**/api/web/records/ContainerSave/drafts/*/save')
-          await card.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
+          await draft.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
           const created = await save
           expect(created.status()).toBe(201)
           const row = await created.json()

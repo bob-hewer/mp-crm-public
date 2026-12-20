@@ -125,6 +125,27 @@ func TestTaskQueryPeriods(t *testing.T) {
 	}
 }
 
+func TestDeadlineWeekKeepsTheTaskScope(t *testing.T) {
+	for _, scope := range []string{"mine", "today", "week"} {
+		q, err := decodeTaskQuery(map[string]any{
+			"scope": scope, "deadlineWeek": true, "weekStart": "sunday", "timeZone": "America/Los_Angeles",
+		})
+		if err != nil || q.Scope != scope {
+			t.Fatalf("deadline week in %s: %v, %v", scope, q, err)
+		}
+	}
+	for _, body := range []map[string]any{
+		{"scope": "mine", "deadlineWeek": true, "weekStart": "friday"},
+		{"scope": "today", "deadlineWeek": true, "timeZone": "Local"},
+		{"scope": "mine", "deadlineWeek": "true"},
+		{"scope": "mine", "deadlineWeek": false, "weekStart": "today"},
+	} {
+		if _, err := decodeTaskQuery(body); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("accepted invalid deadline query", body, err)
+		}
+	}
+}
+
 func TestTaskQueryOptionalTotal(t *testing.T) {
 	h := Handler{Repository: taskWebRepo{}}
 	route, _ := Match("/tasks/query")

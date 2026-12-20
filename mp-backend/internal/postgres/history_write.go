@@ -22,14 +22,18 @@ type historyValues struct {
 }
 
 type pendingChange struct {
-	pipelineStarts []string
-	projecting     bool
-	Object         string        `json:"object_key"`
-	ID             string        `json:"record_id"`
-	Action         string        `json:"action"`
-	PurgeVersion   int64         `json:"purge_version,omitempty"`
-	Before         historyValues `json:"values_before"`
-	After          historyValues `json:"values_after"`
+	pipelineStarts    []string
+	bookingBacklog    bool
+	releasedPerformer bool
+	revokedAssignee   bool
+	rebook            *records.Rebooking
+	projecting        bool
+	Object            string        `json:"object_key"`
+	ID                string        `json:"record_id"`
+	Action            string        `json:"action"`
+	PurgeVersion      int64         `json:"purge_version,omitempty"`
+	Before            historyValues `json:"values_before"`
+	After             historyValues `json:"values_after"`
 }
 
 // Savepoints may extend the baseline of a record already changed by the
@@ -274,9 +278,26 @@ func (t *recordTx) purgeHistory(object string, ids []string) error {
 
 const changeCommitLock = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mpcrm_record_changes.commit',0))"
 
+// Finish assignment effects before capturing the replay ACL revision.
+// A released occupancy advances that revision like any visibility change.
+func (t *recordTx) finalizeAssignments() error {
+	if err := t.reconcileAssignmentMemberships(); err != nil {
+		return err
+	}
+	return t.syncBookingAssignees()
+}
+
 func (t *recordTx) flushHistory() error {
 	if len(t.history) == 0 {
 		return nil
+	}
+	if t.replayKey == "" {
+		if err := t.finalizeAssignments(); err != nil {
+			return err
+		}
+	}
+	if err := t.autoBookTasks(); err != nil {
+		return err
 	}
 	if err := t.historyColumns(t.history, false); err != nil {
 		return err
@@ -290,7 +311,7 @@ func (t *recordTx) flushHistory() error {
 	if err := t.validateTaskChanges(); err != nil {
 		return err
 	}
-	if err := t.validateResourceTasks(); err != nil {
+	if err := t.validateResourceTasks(false); err != nil {
 		return err
 	}
 	if err := t.scheduleTasks(false); err != nil {

@@ -14,6 +14,11 @@ import (
 	"mpcrm/internal/iam"
 )
 
+type AdministratorService interface {
+	AdministratorGrant(context.Context, iam.Principal, string) (iam.AdministratorGrant, error)
+	SetAdministrator(context.Context, iam.Principal, string, iam.AdministratorGrant) error
+}
+
 type CredentialService interface {
 	ChangePassword(context.Context, iam.Principal, netip.Addr, string, string) error
 	RevokeSessions(context.Context, iam.Principal) error
@@ -43,7 +48,13 @@ func credentialError(w http.ResponseWriter, err error) {
 func (rt *Router) credentialRoute(path string) (string, http.HandlerFunc, bool) {
 	rest, ok := strings.CutPrefix(path, "/admin/iam/accounts/")
 	id, action, found := strings.Cut(rest, "/")
-	if !ok || !found || !records.ValidID(id) || (action != "block" && action != "password-reset") {
+	if !ok || !found || !records.ValidID(id) {
+		return "", nil, false
+	}
+	if action == "administrator" {
+		return "GET, PUT", rt.sessionAction(rt.administratorGrant(id)), true
+	}
+	if action != "block" && action != "password-reset" {
 		return "", nil, false
 	}
 	return "POST", rt.sessionAction(func(w http.ResponseWriter, r *http.Request, p iam.Principal) {
@@ -186,4 +197,48 @@ func (rt *Router) ownCredentials(w http.ResponseWriter, r *http.Request, p iam.P
 	}
 	rt.expire(w, sessionCookie)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (rt *Router) administratorGrant(id string) func(http.ResponseWriter, *http.Request, iam.Principal) {
+	return func(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+		if !credentialRequest(w, r) {
+			return
+		}
+		if rt.administrators == nil {
+			reject(w, 503, "iam_unavailable")
+			return
+		}
+		if r.Method == http.MethodGet {
+			grant, err := rt.administrators.AdministratorGrant(r.Context(), p, id)
+			if err != nil {
+				credentialError(w, err)
+				return
+			}
+			reply(w, 200, grant)
+			return
+		}
+		var in struct {
+			Administrator *bool `json:"administrator"`
+			ACLRevision   int64 `json:"aclRevision"`
+		}
+		if !decodeBody(w, r, &in, "invalid_administrator_request") {
+			return
+		}
+		if in.Administrator == nil || in.ACLRevision < 1 {
+			reject(w, 400, "invalid_administrator_request")
+			return
+		}
+		change := iam.AdministratorGrant{Administrator: *in.Administrator, ACLRevision: in.ACLRevision}
+		err := rt.administrators.SetAdministrator(r.Context(), p, id, change)
+		switch {
+		case errors.Is(err, records.ErrConflict):
+			reject(w, 409, "acl_conflict")
+		case errors.Is(err, iam.ErrLastAdministrator):
+			reject(w, 409, "last_administrator")
+		case err != nil:
+			credentialError(w, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
 }

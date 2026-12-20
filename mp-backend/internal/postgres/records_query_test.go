@@ -82,16 +82,20 @@ func TestTagSearch(t *testing.T) {
 	role := fCreate(t, repo, admin, "Role", map[string]any{
 		"key": "read_tags", "name": "Tag reader", "users": []any{map[string]any{"id": reader.SubjectID}},
 	})
-	if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{
-		OwnerField: "createdBy", Grants: []records.RoleGrant{
-			{RoleID: role.ID, Action: "create", Scope: "all"},
-			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
-				"tags": metadata.AccessOwn, "name": metadata.AccessNone,
-			}},
-		},
-	}); err != nil {
-		t.Fatal(err)
+	allowRead := func(name metadata.AccessLevel) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{
+			OwnerField: "createdBy", Grants: []records.RoleGrant{
+				{RoleID: role.ID, Action: "create", Scope: "all"},
+				{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
+					"tags": metadata.AccessOwn, "name": name,
+				}},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	allowRead(metadata.AccessAll)
 	if _, err := repo.SaveTagCatalog(ctx, admin, records.TagCatalog{Items: []records.TagOption{
 		{Key: "client", Label: "Customer", Active: true}, {Key: "client_new", Label: "New", Active: true},
 	}}); err != nil {
@@ -102,6 +106,7 @@ func TestTagSearch(t *testing.T) {
 		return fCreate(t, repo, actor, object, map[string]any{"name": name, "tags": tags})
 	}
 	own := add(reader, "Proposal", "Own", "client_new", "client")
+	allowRead(metadata.AccessNone)
 	add(admin, "Proposal", "Other", "client")
 	add(admin, "Proposal", "client", "client_new")
 	add(admin, "Request", "Another object", "client")

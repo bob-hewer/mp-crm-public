@@ -45,6 +45,7 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
   const linked = !scope && rows.some(sectionIdOf)
   const request = useResourceSections(csrfToken, linked)
   const sections = scope ? new Map([[scope.category.id, scope.category]]) : request.data
+  for (const row of rows) if (row.bookingRestricted) byId.delete(row.id)
   const inaccessible = selection?.some(id => !byId.has(id))
   for (const row of rows) if (isWipOnly(row, sections)) byId.delete(row.id)
   const defaults = listed.filter(row => byId.has(row.id) &&
@@ -54,7 +55,7 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
   const ids = picked.filter(id => byId.has(id))
   const selected = ids.map(id => byId.get(id)!)
   const pendingReview = !loading && ids.length !== picked.length
-  const skippedWip = rows.some(row => !byId.has(row.id) && picked.includes(row.id))
+  const skippedWip = rows.some(row => !row.bookingRestricted && !byId.has(row.id) && picked.includes(row.id))
   function reload() {
     if (scope) return scope.refresh?.()
     void resources.refetch()

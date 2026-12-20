@@ -14,18 +14,25 @@ import {
   bookingInstant, bookingWindows, editAllocations, eligible, isClosedTask, projectedRange, reservation, validQuantity, validRange,
   type Allocation, type TaskStatus,
 } from './booking-model'
+import { canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
 import type { Interval } from './calendar-model'
 import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
 import { useInputLabels } from './input-labels'
+import { bookingBoard, useBoardResources } from './useBoardResources'
 import { usePlanningLabels } from './planning-labels'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
+import { taskPlan, type TaskChange } from './task-model'
 import { catalogQuery, quiet, useSubject } from './runtime'
+
+export type BookingNotice = 'releaseDone' | 'saved' | 'backlogSaved'
+type BookingWrite = { operation: 'create' | 'change' | 'release'; body: object } | { operation: 'backlog'; body: TaskChange }
 
 type Props = {
   dark: boolean
   csrfToken: string
   day: Date
+  proposed?: Interval
   resources: RecordRow[]
   choices?: RecordRow[]
   sections?: ReadonlyMap<string, RecordRow>
@@ -36,22 +43,26 @@ type Props = {
   refresh?: () => void
   bookingId?: string
   close: () => void
-  done: (status: 'releaseDone' | 'saved') => void
+  done: (status: BookingNotice) => void
 }
 // Explicit retries of the same command reuse its key even after a lost response.
 function useBookingWrite({ csrfToken, done }: Props) {
   const prior = useRef<{ key: string; fingerprint: string }>(undefined)
   return useMutation({
-    mutationFn: async ({ operation, body }: { operation: 'create' | 'change' | 'release'; body: object }) => {
+    mutationFn: async ({ operation, body }: BookingWrite) => {
       const fingerprint = hashKey([operation, body])
       if (prior.current?.fingerprint !== fingerprint) prior.current = { fingerprint, key: crypto.randomUUID() }
+      if (operation === 'backlog') {
+        await taskPlan([body], csrfToken, prior.current.key)
+        return operation
+      }
       const result = await request('planning/reservations/' + operation, {
         method: 'POST', csrfToken, body, idempotencyKey: prior.current.key,
       })
       if (operation !== 'release') recordRow.parse(result)
       return operation
     },
-    onSuccess: operation => done(operation === 'release' ? 'releaseDone' : 'saved'),
+    onSuccess: operation => done(operation === 'release' ? 'releaseDone' : operation === 'backlog' ? 'backlogSaved' : 'saved'),
   })
 }
 
@@ -81,9 +92,10 @@ function Existing(props: Props & { bookingId: string }) {
     [...props.resources, ...props.choices ?? []].find(row => row.id === data.row.values.performerId)
   const range = data && projectedRange(data.row)
   const closed = isClosedTask(data?.task)
+  const board = useBoardResources(bookingBoard(data?.task), props.csrfToken)
   const canEdit = data && range && !closed && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
-    (data.row.values.taskId === null || !!data.task) &&
+    (data.row.values.taskId === null || !!data.task && board.ids.size > 0) &&
     (data.row.values.performerId === null || data.row.relationAccess?.performer?.canOpen)
   const allocations = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'allocations', bookingId, data?.row.version],
@@ -132,7 +144,8 @@ function parsed(value: Dates, zone: string, original?: Interval): Interval | und
 function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
   const [source, setSource] = useState('')
   const catalog = useQuery({ ...catalogQuery(useSubject(), locale), enabled: chooseTask, refetchOnMount: false })
-  const items = chooseTask ? catalog.data?.items.filter(item => item.actions.includes('read')) ?? [] : []
+  const enabled = chooseTask && catalog.isSuccess && canReadBookingBacklog(catalog.data.items)
+  const items = enabled ? catalog.data.items.filter(item => item.actions.includes('read')) : []
   const objects = items.filter(item => item.bookingEnabled)
   const lists = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'planning', 'lists'], enabled: items.some(item => item.object === 'TaskList'),
@@ -151,14 +164,7 @@ function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
     },
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  const filter = source.startsWith('list:') ? { listId: source.slice(5) } : source ? { sourceObject: source } : {}
-  const backlog = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'planning', 'backlog', filter], enabled: chooseTask, initialPageParam: undefined as string | undefined,
-    queryFn: async ({ signal, pageParam }) => page.parse(await request('planning/backlog', {
-      method: 'POST', csrfToken, body: { limit: 200, cursor: pageParam, ...filter },
-    }, signal)),
-    getNextPageParam: page => page.nextCursor || undefined,
-  })
+  const backlog = useBookingBacklog(csrfToken, enabled, source)
   return { source, setSource, objects, lists, backlog, error: chooseTask && (catalog.error ?? lists.error ?? backlog.error) }
 }
 
@@ -168,26 +174,21 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const labels = useInputLabels()
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [name, setName] = useState(String(existing?.row.values.name ?? ''))
-  const [taskId, setTask] = useState(existing?.task?.id ?? '')
+  const [picked, setTask] = useState<RecordRow>()
+  const taskId = picked?.id ?? ''
   const [status, setStatus] = useState<TaskStatus>()
-  const [performer, setPerformer] = useState(String(existing?.row.values.performerId ?? ''))
-  const [date, setDate] = useState<Dates>(() => {
-    if (existing) return dates(existing.range, timeZone)
-    const planned = props.task && projectedRange(props.task)
-    if (planned) return dates(planned, timeZone)
+  const [chosenRole, setPerformer] = useState<string | undefined>(String(existing?.row.values.performerId ?? ''))
+  const [edited, setDate] = useState<Dates>()
+  const [defaultDate] = useState<Dates>(() => {
     const start = localDateTime(day.toISOString(), timeZone).slice(0, 10) + ' ' + taskDayStart
     const instant = bookingInstant(start, timeZone)
     return { start, end: instant ? localDateTime(new Date(+instant + 3600000).toISOString(), timeZone) : '' }
   })
-  const [drafts, setDrafts] = useState<Draft[]>(() => existing ? existing.rows.map(({ resource, quantity, window }) => ({
+  const [selection, setDrafts] = useState<Draft[]>(() => existing ? existing.rows.map(({ resource, quantity, window }) => ({
     id: resource.id, quantity, dates: window && (+window.start !== +existing.range.start || +window.end !== +existing.range.end)
       ? dates(window, timeZone) : undefined,
   })) : resources.map(row => ({ id: row.id, quantity: '1' })))
   const [overLimit, warn] = useState(false)
-  const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
-    .map(row => [row.id, row]))
-  const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
-  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
   const chooseTask = !existing && !props.task
   const { source, setSource, objects, lists, backlog, error: backlogError } = useBacklog(chooseTask, csrfToken, labels.locale)
   const sources = Object.fromEntries([
@@ -195,9 +196,24 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     ...(lists.data?.pages.flatMap(page => page.items.filter(row => row.ruleStates?.name?.visible !== false &&
       typeof row.values.name === 'string').map(row => ['list:' + row.id, t('sourceList') + ' · ' + row.values.name])) ?? []),
   ])
-  const tasks = chooseTask ? backlog.data?.pages.flatMap(page => page.items) ?? [] : []
-  const task = existing?.task ?? props.task ?? tasks.find(item => item.id === taskId)
-  const range = parsed(date, timeZone, existing?.range)
+  const tasks = chooseTask && backlog.isEnabled && backlog.isSuccess ? backlog.data.pages.flatMap(page => page.items) : []
+  // Polling the queue must not silently accept a newer task version or
+  // replace a time entered by the user.
+  const task = existing?.task ?? props.task ?? (tasks.some(item => item.id === taskId) ? picked : undefined)
+  const planned = existing?.range ?? props.proposed ?? (task && projectedRange(task))
+  const date = edited ?? (planned ? dates(planned, timeZone) : defaultDate)
+  const board = useBoardResources(bookingBoard(task), csrfToken)
+  // A calendar selection is only a starting point. Never drop an existing
+  // allocation silently if the board changed after the original booking.
+  const incompatible = !!task && existing?.rows.some(row => !board.ids.has(row.resource.id))
+  const drafts: Draft[] = board.automatic
+    ? [...board.ids].map(id => ({ id, quantity: selection.find(item => item.id === id)?.quantity ?? '1' }))
+    : selection.filter(item => !task || board.ids.has(item.id))
+  const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
+    .filter(row => !row.bookingRestricted && (!task || board.ids.has(row.id))).map(row => [row.id, row]))
+  const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
+  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
+  const range = parsed(date, timeZone, planned)
   const rows = drafts.map(draft => {
     const resource = availableResources.get(draft.id)
     if (!resource) return
@@ -208,8 +224,13 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   })
   const selected: Allocation[] = rows.filter(row => row !== undefined)
   const candidates = range ? selected.filter(row => eligible(row, range)).map(row => row.resource.id) : []
-  const invalidPerformer = !!performer && !candidates.includes(performer)
-  const body = range && !overLimit && selected.length === rows.length && (!taskId || task)
+  // An empty string is an explicit opt-out. While linked, infer only a
+  // unique full-time role and ask the user to disambiguate the rest.
+  const sync = chosenRole !== ''
+  const performer = !sync ? '' : chosenRole && candidates.includes(chosenRole) ? chosenRole :
+    candidates.length === 1 ? candidates[0] : ''
+  const invalidPerformer = sync && !performer
+  const body = range && !invalidPerformer && !overLimit && !incompatible && !board.incomplete && selected.length === rows.length && (!taskId || task)
     ? reservation(name, range, selected, task, performer, existing?.row, status) : undefined
   const available = useMutation({
     ...quiet, mutationFn: (command: NonNullable<typeof body>) => bookingWindows(command, csrfToken),
@@ -217,11 +238,22 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const checked = !!body && available.isSuccess && hashKey([available.variables]) === hashKey([body])
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
-  const error = write.error ?? available.error ?? backlogError
+  const error = write.error ?? available.error ?? board.error ?? backlogError
   // A concurrent claim of Booking.task is a field error on the new booking.
   const conflict = write.error instanceof RecordRequestError && (write.error.status === 409 ||
     write.error.issues.some(issue => issue.object === 'Booking' && issue.field === 'task' && issue.code === 'relation_occupied'))
   const denied = write.error instanceof RecordRequestError && write.error.status === 403
+  const requested = task && projectedRange(task)
+  const keep = !existing && task && range && body && (conflict || checked && !free) && (() => {
+    if (requested && +range.start === +requested.start && +range.end === +requested.end) {
+      close()
+      return
+    }
+    write.mutate({ operation: 'backlog', body: {
+      id: task.id, version: task.version, bookingBacklog: true,
+      values: { start: body.start, end: body.end, duration: (+range.end - +range.start) / 1000 },
+    } })
+  })
   const refresh = () => {
     if (existing) {
       props.refresh?.()
@@ -230,7 +262,10 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     write.reset()
     available.reset()
     props.refresh?.()
-    if (chooseTask) void backlog.refetch()
+    if (chooseTask && backlog.isEnabled) void backlog.refetch().then(result => {
+      if (result.isSuccess) setTask(previous => previous === picked
+        ? result.data.pages.flatMap(page => page.items).find(item => item.id === taskId) ?? previous : previous)
+    })
   }
   const shift = (offset: number) => {
     if (!range) return
@@ -258,7 +293,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         {control => <SelectControl {...control} items={['', ...Object.keys(sources)]} value={source} emptyLabel={t('sourceAll')}
           itemLabels={{ ...sources, '': t('sourceAll') }} onValueChange={key => {
             setSource(key ?? '')
-            setTask('')
+            setTask(undefined)
             setPerformer('')
             setStatus(undefined)
           }} />}
@@ -267,14 +302,15 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         onClick={() => void lists.fetchNextPage()} />}
       {!existing && !!tasks.length && <CrmField label={t('backlog')} fieldType="enum" dark={dark} widthUnits="full">
         {control => <SelectControl {...control} items={['', ...tasks.map(item => item.id)]} value={taskId} emptyLabel={t('all')}
-          itemLabels={Object.fromEntries([['', t('all')], ...tasks.map(item => [item.id, String(item.values.name ?? item.id)])])}
+          itemLabels={Object.fromEntries([['', t('all')], ...tasks.map(item => [item.id,
+            item.ruleStates?.name?.visible === false ? t('task') : String(item.values.name ?? item.id)])])}
           onValueChange={key => {
-            setTask(key ?? '')
+            setTask(tasks.find(item => item.id === key))
             setPerformer('')
             setStatus(undefined)
           }} />}
       </CrmField>}
-      {chooseTask && backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
+      {chooseTask && backlog.isEnabled && backlog.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={dialogSecondary(dark)} disabled={backlog.isFetching}
         onClick={() => void backlog.fetchNextPage()} />}
       {!chooseTask && task && <p>{task.ruleStates?.name?.visible === false ? t('task') : String(task.values.name ?? t('task'))}</p>}
       <CrmField label={t('bookingName')} dark={dark} fieldType="short_text" widthUnits="full" required
@@ -283,14 +319,14 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       </CrmField>
       <div className="grid gap-2 sm:grid-cols-2">{interval(date, setDate, !!range)}</div>
       <CrmField label={t('resources')} fieldType="multi_enum" dark={dark} widthUnits="full"
-        required issue={overLimit ? t('limit') : !drafts.length ? t('choose') : undefined}>
+        disabled={board.loading || board.automatic} required issue={overLimit ? t('limit') : !drafts.length ? t('choose') : undefined}>
         {control => <MultiChoiceControl {...control} items={[...availableResources.keys()]} emptyLabel={t('none')}
           itemLabels={titles} removeLabel={t('remove')} value={drafts.map(row => row.id)} onValueChange={ids => {
             warn(ids.length > 100)
             if (ids.length <= 100) setDrafts(ids.map(id => drafts.find(draft => draft.id === id) ?? { id, quantity: '1' }))
           }} />}
       </CrmField>
-      {props.missingResources && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
+      {(props.missingResources || !board.loading && (board.incomplete || incompatible)) && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
       {props.skippedWip && <p className="text-sm text-muted">{t('skippedWip')}</p>}
       {props.moreResources && <ButtonControl label={t('loadResources')} appearance={dialogSecondary(dark)}
         disabled={props.moreResources.busy} onClick={props.moreResources.load} />}
@@ -302,7 +338,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             widthUnits="full" issue={validQuantity(quantity) ? undefined : t('quantityRange')}>
             {control => <InputControl {...control} inputMode="numeric" value={quantity} onValueChange={value => update(id, { quantity: value })} />}
           </CrmField>
-          <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel>
+          <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel disabled={board.automatic}>
             {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={!!dates}
               onCheckedChange={enabled => update(id, { dates: enabled ? date : undefined })} />}
           </CrmField>
@@ -310,6 +346,10 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         </fieldset>
       })}
       {!!task && <div className="grid gap-2 sm:grid-cols-2">
+        <CrmField label={t('syncAssignee')} fieldType="boolean" dark={dark} widthUnits="full" hideLabel>
+          {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={sync}
+            onCheckedChange={enabled => setPerformer(enabled ? undefined : '')} />}
+        </CrmField>
         <CrmField label={t('performer')} fieldType="enum" dark={dark} widthUnits="full"
           issue={invalidPerformer ? t('performerError') : undefined}>
           {control => <SelectControl {...control} items={['', ...candidates]} value={performer} emptyLabel={t('none')}
@@ -324,7 +364,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : denied ? t('bookingDenied') : problem(error)} />}
       {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} onClick={refresh} />}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
-      {checked && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
+      {checked && !conflict && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
       {checked && !free && range && !!available.data.length && <div className="grid gap-2">
         <p>{t('alternatives')}</p>
         <div className="flex flex-wrap gap-2">
@@ -335,6 +375,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       </div>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        {keep && <ButtonControl label={t('keepInBacklog')} appearance={dialogSecondary(dark)} onClick={keep} />}
         {!existing && <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending}
           onClick={() => body && available.mutate(body)} />}
         <ButtonControl label={t(existing ? 'saveChanges' : 'reserve')} appearance={primary}

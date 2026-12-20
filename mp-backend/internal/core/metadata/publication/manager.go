@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"reflect"
+	"slices"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -93,7 +95,16 @@ func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
 	if c == nil {
 		return metadata.ManagerView{}, errors.New("CRM metadata unavailable")
 	}
-	return c.ManagerEditView(), nil
+	view := c.ManagerEditView()
+	for i := range view.Objects {
+		object := &view.Objects[i]
+		policy, _ := c.RecordACL(object.Key, nil)
+		for j := range object.Fields {
+			field := &object.Fields[j]
+			field.GrantActions = records.FieldGrantActions(c, policy, object.Key, field.Key)
+		}
+	}
+	return view, nil
 }
 func (s *Service) recoverPending(ctx context.Context) error {
 	pending, err := s.instance.Pending()
@@ -148,8 +159,7 @@ func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected str
 	})
 }
 
-// SubmitCatalogAs uses the same live metadata.update check as object
-// authoring. A shared catalog has its own source even before its first use.
+// SubmitCatalogAs publishes a standalone list under the live catalogs.update grant.
 func (s *Service) SubmitCatalogAs(ctx context.Context, p access.Principal, expected, id string, raw json.RawMessage) (string, error) {
 	if s.db.PublishObjectDefinitions == nil {
 		return "", records.ErrUnavailable
@@ -222,6 +232,14 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	}
 	if authoring {
 		objects, err = s.Snapshot().PreserveWorkflowFields(objects)
+		if err == nil {
+			err = s.Snapshot().ApplyGeneratedFields(objects, func(object, field string) (bool, error) {
+				if s.db.FieldHasValues == nil {
+					return false, records.ErrUnavailable
+				}
+				return s.db.FieldHasValues(ctx, s.Snapshot(), object, field)
+			})
+		}
 		if err != nil {
 			return sources{}, Changes{}, invalidChange(err)
 		}
@@ -247,8 +265,16 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	if err != nil {
 		return sources{}, Changes{}, invalidChange(err)
 	}
-	newObjects := map[string]bool{}
 	active := s.Snapshot()
+	var previous *metadata.Catalog
+	if authoring {
+		previous = active
+	}
+	candidate, err = src.completeInverses(candidate, previous, &changes)
+	if err != nil {
+		return sources{}, Changes{}, invalidChange(err)
+	}
+	newObjects := map[string]bool{}
 	for name := range objects {
 		if authoring {
 			_, _, existed := active.RecordField(name, "description")
@@ -286,8 +312,12 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	if expected == "" || expected != c.Digest() {
 		return metadata.ErrRevisionConflict
 	}
-	if _, found := c.ObjectACL(object); !found {
+	current, found := c.ObjectACL(object)
+	if !found {
 		return records.ErrNotFound
+	}
+	if err := c.PreserveOwnership(object, &policy); err != nil {
+		return errors.Join(records.ErrInvalid, err)
 	}
 	src, err := s.sources(ctx)
 	if err != nil {
@@ -296,6 +326,16 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	minimal, err := c.ACLOverrideWithRoleKeys(object, policy, src.roles)
 	if err != nil {
 		return errors.Join(records.ErrInvalid, err)
+	}
+	// A full replacement must echo General unchanged, including the
+	// exceptions in legacy installations. Never infer a removal from omission.
+	general := func(policy metadata.ObjectACL) []metadata.RoleGrant {
+		return slices.DeleteFunc(metadata.CanonicalACL(policy).Grants, func(g metadata.RoleGrant) bool {
+			return g.RoleID != metadata.GeneralRoleID
+		})
+	}
+	if !reflect.DeepEqual(general(current), general(policy)) {
+		return records.ErrForbidden
 	}
 	_, err = s.save(ctx, src, expected, Changes{ACL: map[string]json.RawMessage{object: minimal}}, func(next *metadata.Catalog, expected string) error {
 		return s.db.PublishObjectACL(ctx, next, expected, p, object)

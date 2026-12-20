@@ -114,6 +114,24 @@ func TestCreateCannotOmitInaccessibleRequiredOrdinaryField(t *testing.T) {
 	}
 }
 
+func TestWriteRequiresFieldReadOnSameTransport(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"internal":{"type":"short_text","settings":{"api":{"read":false,"write":true}}}}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := access.Principal{SubjectID: firstID, KeyID: secondID}
+	browser := access.Principal{SubjectID: firstID}
+	for _, create := range []bool{true, false} {
+		values := map[string]any{"name": "Batch", "internal": "ok"}
+		if _, err := DecodeValues(c, api, "Batch", values, create); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("API wrote an unreadable field: %v", err)
+		}
+		if _, err := DecodeValues(c, browser, "Batch", values, create); err != nil {
+			t.Fatal("authorized browser write", err)
+		}
+	}
+}
+
 func TestPreparedCommandChecksCurrentActorAndCatalog(t *testing.T) {
 	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"internal":{"type":"short_text","settings":{"api":{"write":false}}}}}`)}})
 	if err != nil {

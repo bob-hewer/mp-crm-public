@@ -46,14 +46,15 @@ type Backlog struct {
 
 type Reservation struct {
 	Interval
-	ID          string       `json:"id,omitempty"`
-	Version     int64        `json:"version,omitempty"`
-	Name        string       `json:"name"`
-	TaskID      string       `json:"taskId,omitempty"`
-	TaskVersion int64        `json:"taskVersion,omitempty"`
-	PerformerID string       `json:"performerId,omitempty"`
-	TaskStatus  string       `json:"taskStatus,omitempty"`
-	Allocations []Allocation `json:"allocations"`
+	ID           string       `json:"id,omitempty"`
+	Version      int64        `json:"version,omitempty"`
+	Name         string       `json:"name"`
+	TaskID       string       `json:"taskId,omitempty"`
+	TaskVersion  int64        `json:"taskVersion,omitempty"`
+	PerformerID  string       `json:"performerId,omitempty"`
+	KeepAssignee bool         `json:"keepAssignee,omitempty"`
+	TaskStatus   string       `json:"taskStatus,omitempty"`
+	Allocations  []Allocation `json:"allocations"`
 }
 
 type Release struct {
@@ -90,6 +91,9 @@ func (c Reservation) Valid() bool {
 		return false
 	}
 	if c.ID == "" && c.Version != 0 || c.ID != "" && (!records.ValidID(c.ID) || c.Version < 1) {
+		return false
+	}
+	if c.KeepAssignee && (c.ID == "" || c.TaskID == "" || c.PerformerID != "") {
 		return false
 	}
 	if c.TaskID == "" {

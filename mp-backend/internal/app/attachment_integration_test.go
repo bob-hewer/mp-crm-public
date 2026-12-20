@@ -16,7 +16,7 @@ import (
 	"mpcrm/internal/core/storage"
 )
 
-func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacyGet func(string, string, []byte, int) []byte, forms bool, pool *pgxpool.Pool) {
+func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string, legacyGet func(string, string, []byte, int) []byte, forms bool, pool *pgxpool.Pool) {
 	type obj = map[string]any
 	const base = "/api/web/attachments"
 	const manager = "/api/web/admin/metadata"
@@ -29,6 +29,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 			"rules": obj{"visible": []obj{{"field": "name", "op": "eq", "value": "Hidden"}}}}}}},
 		"Order": obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
 	}}, 200, nil)
+	web.grantRole("imageReader", nil, map[string][]string{"Asset": {"read"}, "Poster": {"read"}, "Order": {"read"}})
 	transfer := func(method, path string, data []byte, want int) []byte {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), method, web.addr+path, bytes.NewReader(data))
@@ -107,7 +108,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	transfer("GET", base+"/"+file.ID, nil, 404)
 	transfer("GET", base+"/"+photo.Value.Image.Preview.ID, nil, 404)
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
-	checkRecordImages(t, web, row.ID, next.Value, buf.Bytes(), transfer, legacyGet)
+	checkRecordImages(t, web, row.ID, roleID, next.Value, buf.Bytes(), transfer, legacyGet)
 	checkTaskCover(t, web, transfer("POST", base+"?object=Task&name=art.png&field=banner", buf.Bytes(), 201))
 	comment := upload("$comment&recordId="+row.ID, plain)
 	tree := path + "/" + row.ID + "/attachment-tree"
@@ -208,7 +209,7 @@ func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, s
 	transfer("POST", path+"?object=Asset&field=files&name=sample&draftId="+records.NewID(), body, 400)
 }
 
-func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
+func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
 	t.Helper()
 	type obj = map[string]any
 	const base = "/api/web/attachments"
@@ -309,8 +310,8 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	const acl = "/api/web/admin/acl/Asset"
 	var policy metadata.ACLView
 	web.call("GET", acl, nil, 200, &policy)
-	limited := obj{"roleId": policy.DefaultRoleID, "action": "read", "scope": "all", "fieldAccess": obj{"picture": "own"}}
-	web.call("PUT", acl, obj{"revision": policy.Revision, "grants": []obj{limited}}, 204, nil)
+	limited := records.RoleGrant{RoleID: roleID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"picture": metadata.AccessOwn}}
+	web.call("PUT", acl, obj{"revision": policy.Revision, "grants": append(grantsForRole(policy.ObjectACL, metadata.GeneralRoleID), limited)}, 204, nil)
 	const endpoint = "/api/v1/attachments/"
 	via := "?sourceObject=Order&sourceId=" + order.ID + "&sourceField="
 	for _, path := range []string{"Asset/" + asset, "Order/" + order.ID} {
@@ -328,7 +329,7 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	// still permits display of the label and the small avatar alongside it.
 	var now metadata.ACLView
 	web.call("GET", acl, nil, 200, &now)
-	web.call("PUT", acl, obj{"revision": now.Revision, "grants": []obj{}}, 204, nil)
+	web.call("PUT", acl, obj{"revision": now.Revision, "grants": grantsForRole(now.ObjectACL, metadata.GeneralRoleID)}, 204, nil)
 	var closed records.Row
 	raw := apiTransfer("GET", "/api/v1/records/Order/"+order.ID, nil, 200)
 	if err := json.Unmarshal(raw, &closed); err != nil {
@@ -356,8 +357,8 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	const orderACL = "/api/web/admin/acl/Order"
 	var orderPolicy metadata.ACLView
 	web.call("GET", orderACL, nil, 200, &orderPolicy)
-	noName := obj{"roleId": orderPolicy.DefaultRoleID, "action": "read", "scope": "all", "attributeAccess": obj{"assetName": "none"}}
-	web.call("PUT", orderACL, obj{"revision": orderPolicy.Revision, "grants": []obj{noName}}, 204, nil)
+	noName := records.RoleGrant{RoleID: roleID, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{"assetName": metadata.AccessNone}}
+	web.call("PUT", orderACL, obj{"revision": orderPolicy.Revision, "grants": append(grantsForRole(orderPolicy.ObjectACL, metadata.GeneralRoleID), noName)}, 204, nil)
 	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
 	apiTransfer("GET", endpoint+small.ID+via+"assets", nil, 200)
 	web.call("GET", orderACL, nil, 200, &now)

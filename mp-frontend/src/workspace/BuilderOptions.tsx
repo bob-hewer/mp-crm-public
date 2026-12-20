@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { useSettingTarget } from './setting-target'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
 import { legacyPriority, optionLabel, tagLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
@@ -142,6 +143,7 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
   const client = useQueryClient()
   const subject = useSubject()
   const [source] = useState(data)
+  const target = useSettingTarget()
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('tags'),
     mutationFn: async (value: CatalogValue) => {
@@ -155,7 +157,7 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
     },
   })
   const status = useCatalogStatus(dark, !save.isPending && source.version !== data.version, save.error, reload)
-  return <CatalogDialog {...status} dark={dark} system="tags" readOnly={!editable} usages={[b('allObjects')]}
+  return <CatalogDialog {...status} dark={dark} system="tags" identityRef={target('tags')} readOnly={!editable} usages={[b('allObjects')]}
     source={{ name: b('tagCatalog'), key: 'tags', options: source.items }} onClose={cancel} onDirty={onDirty}
     saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
 }

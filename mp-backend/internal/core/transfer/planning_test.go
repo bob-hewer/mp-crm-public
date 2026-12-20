@@ -32,6 +32,26 @@ func TestPreparePlanningListSources(t *testing.T) {
 	}
 }
 
+func TestPreparePlanningBoardResources(t *testing.T) {
+	type data = map[string]any
+	board, room := records.NewID(), records.NewID()
+	plan := &RestorePlan{Sections: map[string][]byte{
+		"settings": entityJSON(data{"mp_task_board/1": data{"id": board, "list_id": "Deal",
+			"definition": data{"id": board, "name": "Visits", "autoResourceIds": []string{room}}}}),
+	}}
+	if err := PrepareTaskSettings(plan); err != nil {
+		t.Fatal(err)
+	}
+	boards, err := sectionRows(plan.Sections, "records:TaskBoard")
+	if err != nil || property(boards[board], "values")["autoBooking"] != true {
+		t.Fatal(boards, err)
+	}
+	links, _ := property(boards[board], "relations")["resources"].([]any)
+	if len(links) != 1 || links[0].(data)["target_id"] != room {
+		t.Fatal(links)
+	}
+}
+
 func TestPreparePlanningSourceSettings(t *testing.T) {
 	plan := &RestorePlan{Sections: map[string][]byte{
 		"entity:Order": []byte(`{"key":"Order","formatVersion":2,"ui":{"tasksEnabled":true}}`),

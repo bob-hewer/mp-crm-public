@@ -56,9 +56,9 @@ func (r *RecordRepository) TrashSummary(ctx context.Context, p access.Principal)
 		if _, err := t.readWithWriteScope(""); err != nil {
 			return err
 		}
-		// Discover only nonempty objects in this snapshot. Administrator
-		// counts need no row predicate. Other readers use the exact same
-		// scope and private-list checks as readTrash, in a single batch.
+		// Reuse the count only for unrestricted administrators. Batch the
+		// remaining counts with the same row restrictions as readTrash,
+		// including list privacy for every caller.
 		rows, err := t.Query(ctx, `SELECT i.object_key, count(*) FROM `+lifecycle+` l
  JOIN `+accountIdentities+` i USING (id)
  WHERE l.deleted_at IS NOT NULL AND i.object_key <> 'User'
@@ -85,7 +85,7 @@ func (r *RecordRepository) TrashSummary(ctx context.Context, p access.Principal)
 				item.Total = 0
 				continue
 			}
-			if !d.Admin {
+			if !d.Admin || taskPrivateObject(item.Object) {
 				plan := t.trashSelection(item.Object)
 				batch.Queue("SELECT count(*)"+plan.tables+plan.from, plan.args...).QueryRow(func(row pgx.Row) error {
 					return row.Scan(&item.Total)

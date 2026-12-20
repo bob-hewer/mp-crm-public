@@ -113,20 +113,23 @@ func TestDeferredUpdateRequiresIndependentJobGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo.publishAdminPolicy(t, "jobs", `{"scheduler":{"create":{}}}`)
+	if _, err := repo.ApplyBatch(ctx, human, "Note", cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an incomplete policy allowed scheduling without view", err)
+	}
+	repo.publishAdminPolicy(t, "jobs", `{"scheduler":{"read":{},"create":{},"update":{}}}`)
 	due := cmd
 	due.RunAt = time.Now().UTC().Add(-time.Minute)
 	result, err := repo.ApplyBatch(ctx, human, "Note", due)
 	if err != nil || !records.ValidID(result.JobID) {
 		t.Fatal("delegated deferred update", result, err)
 	}
-	for _, action := range []string{"read", "update", "create"} {
-		err := q.WithSettingsAccess(ctx, human, action, func(jobs.Administration) error {
-			t.Fatal("job creation gave access to queue settings", action)
-			return nil
-		})
-		if !errors.Is(err, access.ErrForbidden) {
-			t.Fatal(action, err)
+	for _, action := range []string{"read", "update"} {
+		if err := q.WithSettingsAccess(ctx, human, action, func(jobs.Administration) error { return nil }); err != nil {
+			t.Fatal("job editor lost queue access", action, err)
 		}
+	}
+	if err := q.WithSettingsAccess(ctx, human, "create", func(jobs.Administration) error { return nil }); !errors.Is(err, access.ErrForbidden) {
+		t.Fatal("unsupported queue action", err)
 	}
 	other, err := repo.ApplyBatch(ctx, admin, "Note", cmd)
 	if err != nil {

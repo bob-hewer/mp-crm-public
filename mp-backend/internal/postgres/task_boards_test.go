@@ -248,7 +248,16 @@ func TestTaskListBoardCreationPermissions(t *testing.T) {
 		if err := r.publishACL(ctx, admin, object, policy); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.Create(ctx, user, "TaskList", records.Change{Values: data{"name": "My list"}})
+		// Explicit structure still needs separate grants even though an empty
+		// list can receive its initial board and columns automatically.
+		list, board := records.NewID(), records.NewID()
+		_, err := r.Create(ctx, user, "TaskList", records.Change{
+			ID: list, Values: data{"name": "My list", "boardId": board},
+			Related: []records.Node{
+				{Object: "TaskBoard", ID: board, Values: data{"name": "Board", "listId": list}},
+				{Object: "TaskStage", ID: records.NewID(), Values: data{"name": "Column", "boardId": board, "outcome": "open"}},
+			},
+		})
 		if object == "TaskStage" {
 			if err != nil {
 				t.Fatal("failed with all required grants", err)
@@ -300,7 +309,17 @@ func TestTaskBoardPlacementPermissions(t *testing.T) {
 	}
 	publish("Task")
 	publish("TaskBoard")
-	check(0) // The proposed list is unreadable.
+	check(1) // With no list grants, task readers can use an unrestricted shared list.
+
+	// An explicit scope takes precedence over navigation access. The
+	// administrator created the destination list.
+	own := records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "own"},
+	}}
+	if err := r.publishACL(ctx, admin, "TaskList", own); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
 	publish("TaskList")
 	check(1)
 	for i := range policy.Grants {

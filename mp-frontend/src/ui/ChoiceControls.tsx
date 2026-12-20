@@ -79,7 +79,7 @@ function SelectPositioner({ children }: { children: ReactNode }) {
 
 export function SelectControl({
   appearance, label, items, itemLabels, width, renderItem, arrow = appearance.size, emptyLabel, placeholder,
-  triggerClassName = '', renderValue = renderItem, showValueHint = true, finalFocus, ref, endContent, onOpenChange, ...root
+  triggerClassName = '', renderValue = renderItem, showValueHint = true, valueHint, finalFocus, ref, endContent, onOpenChange, ...root
 }: ChoiceProps & {
   ref?: Ref<HTMLButtonElement>
   onValueChange?: Select.Root.Props<string>['onValueChange']
@@ -87,6 +87,7 @@ export function SelectControl({
   itemLabels?: Readonly<Record<string, string>>
   triggerClassName?: string
   showValueHint?: boolean
+  valueHint?: string
   renderValue?: (value: string) => ReactNode
   finalFocus?: Select.Popup.Props['finalFocus']
 }) {
@@ -101,9 +102,9 @@ export function SelectControl({
   const arrowButton = useRef<HTMLButtonElement>(null)
   const valueLabel = root.value == null ? undefined : itemLabels?.[root.value]
   // A compact trigger (e.g. FR) needs the full option label even when it fits.
-  const description = renderValue !== renderItem ? valueLabel : undefined
+  const description = valueHint ?? (renderValue !== renderItem ? valueLabel : undefined)
   const frame = action ? 'flex h-full flex-1 items-center bg-transparent text-start focus-visible:outline-1 focus-visible:-outline-offset-1' : `${className} ${sizing.className}`
-  const trigger = <Hint content={showValueHint ? valueLabel : undefined} onlyOverflow={!description} trigger={
+  const trigger = <Hint content={showValueHint ? description ?? valueLabel : undefined} onlyOverflow={!description} trigger={
     <Select.Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : style}
       className={`${frame} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
       <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>

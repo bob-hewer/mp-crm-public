@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 5,
+  "RevisionVersion": 6,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -30,6 +30,10 @@
       "open": false
     },
     "private": {
+      "visible": true,
+      "open": false
+    },
+    "sharingEnabled": {
       "visible": true,
       "open": false
     },

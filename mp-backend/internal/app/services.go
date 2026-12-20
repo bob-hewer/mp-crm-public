@@ -140,6 +140,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status
+		providers.StorageProbe = files.ProbeConnection
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)
@@ -213,7 +214,9 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		LegacyACL:                db.LegacyRecordACL,
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,
+		PublishRoleCopy:          db.PublishRoleCopy,
 		PublishObjectDefinitions: db.PublishObjectDefinitions,
+		FieldHasValues:           db.FieldHasValues,
 		PublishFieldOption:       db.PublishFieldOption,
 		PublishRestore:           db.PublishRestore,
 		PublishImport:            db.PublishImport,

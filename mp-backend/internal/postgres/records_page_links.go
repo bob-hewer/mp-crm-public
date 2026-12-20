@@ -54,7 +54,7 @@ func (t *recordTx) pageLinks(object string, plan *selection, scanned []recordPag
 	grouped := map[string]map[string]bool{}
 	for _, link := range links {
 		for _, id := range link.anchors {
-			if c := t.history[id]; c != nil && c.projecting {
+			if c := t.history[id]; c != nil && c.projecting && !taskFolderInverse(link.binding) {
 				if _, tracked := c.After.Links[link.field]; tracked {
 					// A non-nil empty slice records removal of the final member.
 					c.After.Links[link.field] = append([]records.Ref{}, link.members[id]...)
@@ -93,7 +93,7 @@ func (t *recordTx) pageLinks(object string, plan *selection, scanned []recordPag
 // uses its own authorized IDs. Resolve target type and lifecycle only once
 // and preserve the ordinary per-anchor ordering for every field.
 func (t *recordTx) loadPageMembers(links []pageLink) error {
-	if len(links) == 1 {
+	if len(links) == 1 && !taskFolderInverse(links[0].binding) {
 		var err error
 		links[0].members, err = t.membersByAnchor(links[0].anchors, links[0].binding)
 		return err
@@ -101,7 +101,7 @@ func (t *recordTx) loadPageMembers(links []pageLink) error {
 	var args []any
 	parts := make([]string, len(links))
 	for i, link := range links {
-		table, key, value := relationStorage(link.binding)
+		table, key, value := t.projectedRelationStorage(link.binding, &args)
 		ids := addArg(&args, link.anchors)
 		parts[i] = fmt.Sprintf("SELECT %d AS slot,e.%s AS anchor,e.%s AS member FROM %s e WHERE e.%s = ANY(%s::text[]::uuid[])", i, key, value, table, key, ids)
 		links[i].members = make(map[string][]records.Ref, len(link.anchors))

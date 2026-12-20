@@ -2,7 +2,7 @@ package metadata
 
 import "maps"
 
-// HasSameAdminSettings compares effective deletion, protection and service
+// HasSameAdminSettings compares ownership, deletion, protection and service
 // field policies, including new and removed members. A private service field
 // still requires administrator approval when publishExternal is false.
 func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
@@ -16,6 +16,11 @@ func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 		return false
 	}
 	for key, object := range c.definitions.Objects {
+		for _, r := range ownershipRelations {
+			if string(object.Settings[r.setting]) != string(prior.definitions.Objects[key].Settings[r.setting]) {
+				return false
+			}
+		}
 		if object.Deleted() != prior.ObjectDeleted(key) {
 			return false
 		}
@@ -55,8 +60,12 @@ func (v *ManagerView) RestrictAdminSettings() {
 			}
 		}
 		restrict(obj.Properties, "/settings/deleted")
-		for _, field := range obj.Fields {
-			restrict(field.Properties, "/settings/protected")
+		for _, r := range ownershipRelations {
+			restrict(obj.Properties, "/settings/"+r.setting)
+		}
+		for j := range obj.Fields {
+			obj.Fields[j].GrantActions = nil
+			restrict(obj.Fields[j].Properties, "/settings/protected")
 		}
 	}
 	for _, typ := range v.FieldTypes {

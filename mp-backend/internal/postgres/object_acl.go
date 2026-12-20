@@ -47,12 +47,16 @@ func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
 
 // The workspace projects delegated actions in its existing SQL snapshot.
 // Both readers must include group grants and exclude roles awaiting publication.
-var membershipCTE = `WITH groups AS (
- SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=$1
+var membershipCTE = membershipFor("$1")
+
+func membershipFor(subject string) string {
+	return `WITH groups AS (
+ SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=` + subject + `
  ), roles AS (
- SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=$1
+ SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=` + subject + `
  UNION SELECT e.target_id FROM groups m JOIN ` + edgeTable("Group", "roles") + ` e ON e.source_id=m.id
  )`
+}
 
 var membershipRoles = `ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
 
@@ -123,24 +127,11 @@ func (r *RecordRepository) InspectRole(ctx context.Context, p iam.Principal, key
 		if !records.ReadableField(t.cat, p, "Role", "key") || !t.decisions["Role"].PermitsValue("read", mask, "key", "key") {
 			return records.ErrNotFound
 		}
-		def, ok := t.cat.RoleDefinition(key)
-		if !ok {
+		view, ok := t.cat.InspectRole(key)
+		if !ok || view.RoleID != id {
 			return records.ErrNotFound
 		}
-		out = metadata.RoleInspection{
-			RoleView: metadata.RoleView{Revision: t.cat.Digest(), Definition: def},
-			RoleID:   id, Policies: map[string]metadata.ObjectACL{},
-		}
-		selected := map[string]bool{id: true}
-		for object := range t.cat.RecordObjects() {
-			if !t.cat.ObjectUse(object).Visible {
-				continue
-			}
-			policy, ok := t.cat.RecordACL(object, selected)
-			if ok {
-				out.Policies[object] = metadata.CanonicalACL(policy)
-			}
-		}
+		out = view
 		return nil
 	})
 	if err != nil {

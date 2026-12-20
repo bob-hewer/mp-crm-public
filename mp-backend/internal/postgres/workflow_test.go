@@ -292,3 +292,48 @@ func TestWorkflowRollbackFormTimersAndCancellation(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowNamedActionInputsAcrossRestart(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("note", noteChild)
+	action := wf.ActionEdit{Process: "note", Settings: wf.ActionSettings{
+		Label: "Add", Object: "Note", Scope: "object", Placements: []string{"button", "api"},
+		Parameters: wf.Parameters{"label": {Kind: "text"}},
+	}}
+	if _, err := f.SaveAction(ctx, f.admin, "add", action); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted weaker input contract", err)
+	}
+	action.Settings.Parameters["label"] = wf.Parameter{Kind: "text", Required: true, Label: "Name"}
+	created, err := f.SaveAction(ctx, f.admin, "add", action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := wf.Input{Values: map[string]any{"label": "First"}}
+	receipt, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.RecordRepository = (&Service{sessionPool: f.pool}).Records(f.snapshot)
+	reopened, err := f.ManagedAction(ctx, f.admin, "add")
+	if err != nil || reopened.Revision != created.Revision || reopened.Settings.Parameters["label"].Label != "Name" {
+		t.Fatal(reopened, err)
+	}
+	f.publish("note", `{"label":"New","object":"Note","scope":"object","parameters":{"label":{"kind":"integer","required":true}},
+		"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	if visible, err := f.WorkflowActions(ctx, f.admin); err != nil || len(visible) != 0 {
+		t.Fatal("advertised an incompatible action", visible, err)
+	}
+	if _, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "another"); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	replayed, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "create")
+	if err != nil || replayed != receipt {
+		t.Fatal(replayed, err)
+	}
+	f.drain()
+	if rows := f.rows(); len(rows) != 1 || rows[0].Values["name"] != "First" {
+		t.Fatal("expected one write through the original version", rows)
+	}
+}

@@ -26,6 +26,7 @@ type Acceptance struct {
 	PublishImport         func(context.Context, *metadata.Catalog, string, access.Principal, [][]records.Node, *records.ImportCheck, transfer.Totals) error
 	Purge                 func(context.Context, *metadata.Catalog, string, metadata.PurgeTarget) error
 	SchemaPlans           SchemaPlans
+	PublishRoleCopy       func(context.Context, *metadata.Catalog, access.Principal, string, string, metadata.RoleCopy) error
 	PublishRoleDefinition func(context.Context, *metadata.Catalog, string, access.Principal, string) error
 	PendingRoleKeys       func(context.Context) (map[string]string, error)
 	SourceFiles           func(context.Context) (string, map[string][]byte, error)
@@ -36,6 +37,7 @@ type Acceptance struct {
 	Current                  func(context.Context) (string, error)
 	LegacyACL                func(context.Context) (map[string]metadata.ObjectACL, error)
 	PublishFieldOption       func(context.Context, *metadata.Catalog, string, access.Principal, records.OptionRequest) error
+	FieldHasValues           func(context.Context, *metadata.Catalog, string, string) (bool, error)
 	PublishObjectDefinitions func(context.Context, *metadata.Catalog, string, access.Principal, ...metadata.RetypeConfirmation) error
 	PublishObjectACL         func(context.Context, *metadata.Catalog, string, access.Principal, string) error
 }

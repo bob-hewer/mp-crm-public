@@ -284,7 +284,7 @@ function Columns(props: Props & {
     query: { ...criteria, sort: manual ? undefined : props.order, ...(fits ? projection : displayProjection([...new Set(included)], props.displaySchema)),
       includeAvatar: false, limit: Math.max(1, Math.min(20, Math.floor(200 / groups.length))) },
   }
-  const queryKey = ['crm', 'kanban', schema.revision, base, groups.map(group => group.value)]
+  const queryKey = ['crm', 'kanban', schema.object, schema.revision, base, groups.map(group => group.value)]
   const result = useQuery({
     ...quiet, queryKey,
     queryFn: ({ signal }) => readBoard(props, base, groups.map(({ value }) => ({ value })), signal),

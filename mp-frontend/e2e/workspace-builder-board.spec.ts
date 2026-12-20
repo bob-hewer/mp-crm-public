@@ -166,7 +166,7 @@ test('personal lists keep comment and record links alongside their own keyboard 
   const favorite = { object: 'Deal', recordId: id, createdAt: '2026-03-16T08:30:00Z' }
   const comment = { ...favorite, id: notice, category: 'mention', commentId: notice }
   let read = false
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'dialog' }] } }))
   const row = { id, version: 1, values: { name: 'Acme' } }
   await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: row }))
   await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
@@ -200,6 +200,13 @@ test('personal lists keep comment and record links alongside their own keyboard 
   await expect(inbox.getByRole('link', { name: /Acme/ })).toHaveAttribute('href', '/crm/Deal/record/' + id + '?comment=' + notice)
   await inbox.getByRole('button', { name: 'Mark as read' }).press('Enter')
   await expect(inbox.getByText('Read', { exact: true })).toBeVisible()
+  await inbox.getByRole('link').press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Record', exact: true })
+  await expect(page).toHaveURL('/crm/Deal/record/' + id + '?comment=' + notice)
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Deal')
+  await page.getByRole('button', { name: 'Notifications' }).click()
   await page.getByRole('tab', { name: 'Favorites' }).click()
   const favorites = page.getByRole('list', { name: 'Favorites' })
   await expect(favorites.getByRole('link', { name: /Acme/ })).toHaveAttribute('href', '/crm/Deal/record/' + id)
@@ -207,7 +214,7 @@ test('personal lists keep comment and record links alongside their own keyboard 
   await favorites.getByRole('link').press('Enter')
   await expect(page).toHaveURL('/crm/Deal/record/' + id)
   await expect(favorites).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
 })
 
 test('transfer package keeps exact values, matches existing records and maps external references before confirmation', async ({ page }) => {
@@ -820,6 +827,32 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
   await page.goto('/crm/Deal')
   await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
+})
+
+test('Kanban uses the direct opening mode of its object', async ({ page }) => {
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'dialog' }] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) =>
+      value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/records/Deal/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: candidate, items: [{ id, version: 1, actions: object.actions }],
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+    type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [id], total: 1, nextCursor: '' },
+  }))))
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  await page.getByRole('button', { name: 'Acme' }).click()
+  await expect(page.getByRole('dialog', { name: 'Record', exact: true }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
 })
 
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
@@ -2014,8 +2047,8 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   expect(state.personal.revision).toBe(4)
 })
 
-test('object settings expose schedule roles and tie booking sources to enabled tasks', async ({ page }) => {
-  const settings = { label: 'Deals', tasksEnabled: true, bookingEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due' }
+test('object settings preserve calendar bindings and tie booking sources to enabled tasks', async ({ page }) => {
+  const settings = { label: 'Deals', tasksEnabled: true, bookingEnabled: true, calendarEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due' }
   const properties = Object.entries(settings).map(([key, value]) => ({
     path: '/settings/' + key, value, editable: true,
     ...(key.endsWith('Field') && { declaration: { kind: 'text', choices: ['from', 'due'] } }),
@@ -2031,20 +2064,28 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   } }))
   await page.goto('/crm/settings/Deal')
   const section = page.getByRole('tabpanel', { name: 'Settings' })
-  await expect(section.getByRole('combobox', { name: 'Start', exact: true })).toContainText('from')
-  await expect(section.getByRole('combobox', { name: 'Deadline', exact: true })).toContainText('due')
+  const calendar = section.getByRole('switch', { name: 'Calendar', exact: true })
+  await expect(calendar).toBeChecked()
+  await expect(calendar).toBeDisabled()
+  for (const name of ['Start', 'End', 'Duration', 'All day', 'Deadline']) {
+    await expect(section.getByRole('combobox', { name, exact: true })).toHaveCount(0)
+  }
   const booking = section.getByRole('switch', { name: 'Use as a booking source' })
   const tasks = section.getByRole('switch', { name: 'Tasks', exact: true })
   await expect(booking).toBeChecked()
   const { settings: saved } = await saveDeal(page, { tab: 'Settings', change: async () => {
     await tasks.click()
     await expect(booking).toHaveCount(0)
+    await expect(calendar).toBeEnabled()
+    await calendar.click()
+    await expect(calendar).not.toBeChecked()
     await tasks.click()
+    await expect(calendar).toBeChecked()
     await expect(booking).toBeChecked()
     await tasks.click()
   } })
   expect(saved).toMatchObject({
-    tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
+    tasksEnabled: false, bookingEnabled: false, calendarEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due',
   })
 })
 

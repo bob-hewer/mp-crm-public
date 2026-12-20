@@ -54,11 +54,11 @@ Deletion hides the draft and stops new direct starts, including pending date tri
 
 The Automations list at `/crm/workflows` shows drafts, inactive processes and active publications together. The draft revision is separate from the published version. A row opens the graph editor. Returning restores the local search for that tab. Searching also fetches subsequent catalog pages, with a retry if a page fails. The old `?tab=actions` value falls back to the first available tab. Use the buttons on record lists and cards to start a process in context.
 
-Administrators can delegate graph access through [resource permissions](ACL.md#file-and-administration-permissions). The Automations tab supports creating a new draft with `automations.create`. The list and `/crm/workflows/{key}` require `automations.read`. A reader can inspect the complete graph. Saving an existing graph requires `automations.update`. The Workflow actions tab edits the same versioned definition and preserves its graph. An action belongs to one process. Its key is the process key. Configure its steps in the graph editor before publishing.
+Administrators can delegate graph access through [resource permissions](ACL.md#file-and-administration-permissions). Editing Automations combines graph creation, updates, activation and incoming webhook configuration. The Automations tab supports creating a new draft with `automations.create`. The list and `/crm/workflows/{key}` require `automations.read`. A reader can inspect the complete graph. Saving an existing graph requires `automations.update`.
 
-The Workflow actions tab keeps its address `/crm/workflow-actions`. The links `?new=1` and `?edit={key}` open a [settings dialog](UI_COMPONENTS.md#settings-dialogs) over the same list. A creator without read access sees the creation command without a catalog request. Saving or publishing refreshes the list and closes the dialog. A failed request leaves the draft available for correction or retry. Back and Forward preserve edits. Unfinished [parameter and option names](../../mp-frontend/src/workspace/WorkflowFields.tsx) count as edits and block saving and publishing until added or cleared.
+The Workflow actions tab at `/crm/workflow-actions` manages [named actions](#named-actions). The links `?new=1` and `?edit={key}` open a [settings dialog](UI_COMPONENTS.md#settings-dialogs) over the filtered list. An action editor can read and change manual launch settings independently of graph editing. Saving refreshes the list and closes the dialog. A failed request leaves the input available for correction or retry. Back and Forward preserve edits. Unfinished [parameter or option names](../../mp-frontend/src/workspace/WorkflowFields.tsx) count as edits and block saving until added or cleared.
 
-For [delegated action management](ACL.md#file-and-administration-permissions), the same administration endpoints check `admin/actions` for `read` on list and detail requests, `create` on revision zero and `update` on subsequent saves. The repository restricts these operations to manual actions with at least one placement, no automatic trigger and a visible object the caller can read. A change of object requires access to both objects. The listing applies this restriction before pagination. A delegate receives launch settings with an empty graph. On save the repository locks the old revision, rejects supplied steps and preserves the stored graph and compensation. A graph reader with only action editing rights may also return the unchanged graph. Adding a manual placement while editing a graph requires `actions.create`. Changing or removing one, including changes to its button, parameters, scope or target, requires `actions.update`. The list marks mixed manual and automatic sources with `combined` so the delegated manual editor omits those drafts.
+The earlier draft endpoints still support the delegated manual projection of an embedded action. They return an empty graph to an action-only reader and preserve the original steps, compensation and incomplete trigger on save. A graph reader with only action editing rights may also return the unchanged graph. Adding a manual placement while editing a graph requires `actions.create`. Changing or removing one, including changes to its button, parameters, scope or target, requires `actions.update`. The workflow list marks mixed manual and automatic sources with `combined`.
 
 Delegated publication and deactivation require `automations.read`, `automations.update` and `triggers.update`. The repository checks the publisher’s access to the process commands before activating a version. Binding a webhook or replacing or stopping a version bound to one also requires `webhooks.update`. The draft list reports `webhook` for the edited definition and `publishedWebhook` for the active version. The detail response also identifies the active binding. This prevents a draft that removed a webhook from hiding the permission needed to retire it. Scheduling a workflow uses its published trigger and requires no queue management grant.
 
@@ -98,6 +98,34 @@ The editor derives missing settings from the draft on every opening. Select an e
 
 Both [pipeline](GO_PIPELINES.md) and workflow editors use the [same router](../../mp-frontend/src/workspace/diagram-edge.ts). React Flow supplies live positions in diagram coordinates. Unobstructed forward connections keep its Bézier curves. Other connections use free corridors along the sides of padded node boxes. The router tries a shared lane first, then searches for a path around staggered obstacles. It rounds turns within the margin and reduces clearance for narrow gaps. The workflow edge menu follows the longest internal segment. While dragging a step, other workflow edges ignore that step until release so it can land on an arrow. If overlapping blocks enclose a port, a direct curve may remain occluded until the blocks are separated. Routes are derived locally and never stored.
 
+## Named actions
+
+A workflow can have several independently named commands. The [browser settings API](../../mp-backend/internal/api/recordhttp/workflows.go) accepts a human session and enforces CSRF on writes. `GET /api/web/admin/workflow-actions` lists settings in key order with the same `limit` and `cursor` rules as workflow drafts. Append `/{key}` for one action. A response contains the action `key`, its own edit `revision`, the bound `process` key, its active version in `published` (zero if inactive) and the `settings` below.
+
+For example, send this body to `PUT /api/web/admin/workflow-actions/addNote` to add an API command for the [example workflow](#publish-a-process).
+
+```json
+{
+  "revision": 0,
+  "process": "createNote",
+  "settings": {
+    "label": "Add a note",
+    "object": "Note",
+    "scope": "object",
+    "placements": ["api"],
+    "parameters": {"title": {"kind": "text", "required": true}}
+  }
+}
+```
+
+Use revision zero to create a new key and the returned revision to update it. A stale revision or a key already reserved by a process or command gives HTTP 409. Each key identifies a fixed target. One or both of `button` and `api` are required. An optional `button` uses the [same presentation](#editing-and-running-in-the-browser) as an embedded command. [Action permissions](ACL.md#file-and-administration-permissions) require read access to the action settings before creating or updating a command. A delegate can configure manual starts on a readable, visible object without reading the graph. Automatic sources are excluded before pagination. An editor without graph access supplies a known process key directly.
+
+The [repository](../../mp-backend/internal/postgres/workflow_actions.go) stores actions separately from draft and published graphs. A save takes effect immediately without changing the workflow revision, triggers, sibling actions or any running process. Existing embedded actions retain their process key and follow its publication until first saved separately. The independent settings then take precedence for that key. A workflow template copies its graph and embedded placement only. Standalone commands stay attached to the original workflow.
+
+The [installation migration](../OPERATIONS.md#updating-and-rolling-back) registers the PostgreSQL table identity with the installation and adds a nullable settings snapshot to each run. Receipts created before the upgrade resolve against the immutable workflow version. A missing or replaced action table on a registered installation fails verification. Reconstructing an empty table could restore displaced embedded buttons or API commands. Recover the matching [physical backup](../OPERATIONS.md#backup-and-recovery).
+
+Launches always use the active graph. An object-scoped process accepts a narrower record or selection context on the same object. Record and selection processes require their original scope. The [input contract](../../mp-backend/internal/core/workflows/action.go) allows additional action inputs, different captions and omitted optional parameters while preserving types, constraints and required workflow inputs. Saving against an active process checks compatibility. A later incompatible publication hides the command from discovery and rejects new starts until corrected. Deactivation and deletion also stop new starts. The browser and v1 retain their own input projections and launch permissions.
+
 ## Discover and invoke actions
 
 Use the following routes relative to `/api/web` or `/api/v1`. Integration calls require a live key with `records:read` and `records:write` for execution. The caller needs current permissions on the object, selected records and operations in the definition.
@@ -115,7 +143,7 @@ For the example, submit `{"values":{"title":"Follow up"}}` to `/actions/createNo
 
 An incoming webhook uses `POST /api/v1/webhooks/{key}` with the same body and replay contract as a run. Configure `trigger.webhookKey` with the UUID of its dedicated API key. Authenticate using that key's Bearer secret. A webhook needs no button or API placement. Only the bound integration can invoke this route. See [integration discovery](GO_OPENAPI.md) for the available paths.
 
-Use a unique replay key per initiating user and reuse it after losing the response. A matching request returns the original receipt even after publication has changed the action or its inputs. Changing the process key, mode or input under the same key causes a conflict. The caller must still have access. Send the header only for starts and incoming webhooks on these routes.
+Use a unique replay key per initiating user and reuse it after losing the response. A run pins the process version and any independent launch settings. A matching request returns the original receipt even after a publication or action edit changes the inputs. Changing the action key, mode or input under the same key causes a conflict. The caller must still have access. Send the header only for starts and incoming webhooks on these routes.
 
 ## Graph and values
 
@@ -148,7 +176,7 @@ Record steps can read and write [workflow service fields](GO_METADATA.md#workflo
 
 Dedicated read, create and update blocks use the [Task](GO_TASKS.md) record operations. A task move updates the destination list, board, type, named stage (`stageId`) or status. Optional `taskSource` checks the current `listId`, `boardId` or `crmObject` before applying changes. A null board means the backlog. A missing precondition allows any source within current grants.
 
-When a single move needs human input, the worker rolls back the incomplete change before asking for one correction. Inbox delivery uses `moveResponsible`, defaulting to the task assignee or creator. Inline delivery excludes that override. The browser uses `taskMove.field` and the target board to offer compatible lists and types (shared or on the board), a stage belonging to this board, or the required task outcome. The selected stage determines the new status even if the original command supplied a conflicting status. For `resourceId` the form offers planning resources of kind `person` and requests a missing start or end. The [booking rules](GO_TASKS.md) also reserve mandatory board resources in the task transaction.
+When a single move needs human input, the worker rolls back the incomplete change before asking for one correction. Inbox delivery uses `moveResponsible`, defaulting to the task assignee or creator. Inline delivery excludes that override. The browser uses `taskMove.field` and the target board to offer compatible lists and types (shared or on the board), a stage belonging to this board, or the required task outcome. The selected stage determines the new status even if the original command supplied a conflicting status. For `resourceId` the form offers person resources allowed on the destination board and requests a missing start or end. The server checks board membership again when applying the answer. The [booking rules](GO_TASKS.md) reserve all resources of an automatic board in the task transaction.
 
 The [move handler](../../mp-backend/internal/postgres/workflow_task_move.go) validates the answer under both users' current permissions. The original executor then repeats the command with accumulated answers and the original version. Further corrections use the same pending step. A stale record version, changed source, access failure or capacity limit still blocks the move. Compound commands never pause for this interaction.
 

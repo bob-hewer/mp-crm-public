@@ -203,6 +203,12 @@ test('native discovery includes new and nested tests; unsupported test entry poi
 
 test('documentation changes skip runtime unless expanded; unmapped changes and absent ranges widen', () => {
   assert.deepEqual(plan(docs, { target: 'main' }).suites, ['docs']);
+  assert.deepEqual(
+    plan(['GLOSSARY.md', 'docs/agents/domain.md', 'docs/adr/0001-example.md'], {
+      target: 'main',
+    }).suites,
+    ['docs'],
+  );
   const full = plan(docs, { expand: true });
   for (const paths of [
     undefined,

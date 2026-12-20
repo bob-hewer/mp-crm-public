@@ -32,15 +32,16 @@ type RelationAccess struct {
 }
 
 type Row struct {
-	RelatedValues  map[string]any            `json:"relatedValues,omitempty"`
-	Avatar         *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
-	Cover          *fieldtypes.ImageVariant  `json:"cover,omitempty"`
-	RelationAccess map[string]RelationAccess `json:"relationAccess,omitempty"`
-	RuleStates     map[string]RuleState      `json:"ruleStates,omitempty"`
-	Warnings       []FieldError              `json:"warnings,omitempty"`
-	ID             string                    `json:"id"`
-	Version        int64                     `json:"version"`
-	Values         map[string]any            `json:"values"`
+	BookingRestricted bool                      `json:"bookingRestricted,omitempty"`
+	RelatedValues     map[string]any            `json:"relatedValues,omitempty"`
+	Avatar            *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
+	Cover             *fieldtypes.ImageVariant  `json:"cover,omitempty"`
+	RelationAccess    map[string]RelationAccess `json:"relationAccess,omitempty"`
+	RuleStates        map[string]RuleState      `json:"ruleStates,omitempty"`
+	Warnings          []FieldError              `json:"warnings,omitempty"`
+	ID                string                    `json:"id"`
+	Version           int64                     `json:"version"`
+	Values            map[string]any            `json:"values"`
 }
 type Node struct {
 	Version int64          `json:"version,omitempty"`
@@ -48,11 +49,29 @@ type Node struct {
 	ID      string         `json:"id"`
 	Values  map[string]any `json:"values"`
 }
+
+// AssignmentResolution confirms the exact tasks affected by a list access
+// change. An empty AssigneeID represents an explicit request to unassign.
+type AssignmentResolution struct {
+	Revision   string
+	AssigneeID string
+	Rebookings map[string]Rebooking `json:",omitempty"`
+}
+
+// Rebooking confirms replacing only the synchronized allocation of a task.
+type Rebooking struct {
+	Booking   VersionedID `json:"booking"`
+	Performer VersionedID `json:"performer"`
+}
+
 type Change struct {
-	ID      string
-	Version int64
-	Values  map[string]any
-	Related []Node
+	Rebook               *Rebooking            `json:",omitempty"`
+	BookingBacklog       bool                  `json:",omitempty"`
+	AssignmentResolution *AssignmentResolution `json:",omitempty"`
+	ID                   string
+	Version              int64
+	Values               map[string]any
+	Related              []Node
 }
 type Repository interface {
 	ChangeLink(context.Context, access.Principal, string, string, string, Ref, bool, int64) (Row, error)

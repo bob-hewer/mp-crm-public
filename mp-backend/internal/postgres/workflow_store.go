@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,6 +87,9 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 		if err := migrateWorkflowLoops(ctx, tx); err != nil {
 			return err
 		}
+	}
+	if err := checkActionStorage(ctx, tx, migrate); err != nil {
+		return err
 	}
 	if migrate {
 		if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS workflow_actor_history ON `+workflowRuns+` (actor,created_at DESC,id DESC) INCLUDE (key,version) WHERE credential=''`); err != nil {
@@ -421,6 +425,9 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		}
 		var row pgx.Row
 		if expected == 0 {
+			if err := t.reserveWorkflowKey(key); err != nil {
+				return err
+			}
 			row = t.QueryRow(ctx, "INSERT INTO "+workflowDrafts+"(key,revision,draft) VALUES($1,1,$2) ON CONFLICT DO NOTHING RETURNING revision,active", key, raw)
 		} else {
 			row = t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET revision=revision+1,draft=$2 WHERE key=$1 AND revision=$3 RETURNING revision,active", key, raw, expected)
@@ -700,7 +707,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 	return out, err
 }
 
-func (t *recordTx) accessibleProcesses(hook bool) ([]process, error) {
+func (t *recordTx) accessibleProcesses(visible func(process) bool) ([]process, error) {
 	write, err := t.readWithWriteScope("")
 	if err != nil || !write {
 		return nil, err
@@ -715,7 +722,7 @@ func (t *recordTx) accessibleProcesses(hook bool) ([]process, error) {
 	}
 	var out []process
 	for _, d := range defs {
-		if !d.visible(t.actor, hook) {
+		if !visible(d) {
 			continue
 		}
 		if err := t.canStart(d); err != nil {
@@ -733,10 +740,7 @@ func (d process) visible(p access.Principal, hook bool) bool {
 	if hook {
 		return p.KeyID != "" && d.Trigger.WebhookKey == p.KeyID
 	}
-	if p.KeyID != "" {
-		return slices.Contains(d.Placements, "api")
-	}
-	return slices.Contains(d.Placements, "button")
+	return actionVisible(p, d.Placements)
 }
 
 // Compile without retrieving any records. Recheck predicates and ordering
@@ -781,7 +785,7 @@ func (t *recordTx) canStart(d process) error {
 				}
 			}
 			for _, field := range n.Fields {
-				if !records.ReadableField(t.cat, t.actor, n.Object, field) || !t.decisions[n.Object].Permits("read", metadata.AnyScope, field) {
+				if !records.ReadableField(t.cat, t.actor, n.Object, field) || !t.decisions[n.Object].Permits("read", metadata.PotentialScopes, field) {
 					return records.ErrForbidden
 				}
 			}
@@ -804,7 +808,7 @@ func (t *recordTx) canStart(d process) error {
 					}
 				}
 				for key := range src.Checks() {
-					if !records.ReadableField(t.cat, t.actor, "Task", key) || !t.decisions["Task"].PermitsValue("read", metadata.AnyScope, key, key+"Id") {
+					if !records.ReadableField(t.cat, t.actor, "Task", key) || !t.decisions["Task"].PermitsValue("read", metadata.PotentialScopes, key, key+"Id") {
 						return records.ErrForbidden
 					}
 				}
@@ -827,7 +831,7 @@ func (t *recordTx) canStart(d process) error {
 					return records.ErrForbidden
 				}
 			}
-			if err := t.checkFields(cmd.Object, t.decisions[cmd.Object], op, metadata.AnyScope, fields); err != nil {
+			if err := t.checkFields(cmd.Object, t.decisions[cmd.Object], op, metadata.PotentialScopes, fields); err != nil {
 				return err
 			}
 		}
@@ -836,22 +840,58 @@ func (t *recordTx) canStart(d process) error {
 }
 
 func (t *recordTx) workflowActions(projectInputs func(workflows.Parameters) workflows.Parameters) ([]workflows.Action, error) {
-	defs, err := t.accessibleProcesses(false)
+	rows, err := t.Query(t.ctx, "SELECT a.key,a.process,a.settings FROM "+workflowActions+" a JOIN "+workflowDrafts+" d ON d.key=a.process WHERE d.active<>0")
+	if err != nil {
+		return nil, err
+	}
+	named, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.ManagedAction, error) {
+		var a workflows.ManagedAction
+		err := row.Scan(&a.Key, &a.Process, &a.Settings)
+		return a, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	byProcess := map[string][]workflows.ManagedAction{}
+	replaced := map[string]bool{}
+	for _, a := range named {
+		if a.Key == a.Process {
+			replaced[a.Key] = true
+		}
+		if actionVisible(t.actor, a.Settings.Placements) {
+			byProcess[a.Process] = append(byProcess[a.Process], a)
+		}
+	}
+	defs, err := t.accessibleProcesses(func(d process) bool {
+		return !replaced[d.Key] && d.visible(t.actor, false) || len(byProcess[d.Key]) != 0
+	})
 	if err != nil {
 		return nil, err
 	}
 	out := []workflows.Action{}
-	for _, d := range defs {
-		action := workflows.Action{Key: d.Key, Object: d.Object, Version: d.Version, Label: d.Label, Scope: d.Scope, Parameters: d.Parameters, Placements: d.Placements}
+	add := func(key string, d process, settings workflows.ActionSettings) {
+		action := workflows.Action{Key: key, Object: settings.Object, Version: d.Version, Label: settings.Label, Scope: settings.Scope, Parameters: settings.Parameters, Placements: settings.Placements}
 		if t.actor.KeyID == "" {
-			action.Button = d.Button
+			action.Button = settings.Button
 			action.Inline = d.Inline
 		} else {
 			action.Parameters = projectInputs(action.Parameters)
 		}
 		out = append(out, action)
 	}
-	slices.SortStableFunc(out, func(a, b workflows.Action) int { return a.Button.Position - b.Button.Position })
+	for _, d := range defs {
+		if !replaced[d.Key] && d.visible(t.actor, false) {
+			add(d.Key, d, workflows.ActionSettings{Label: d.Label, Object: d.Object, Scope: d.Scope, Placements: d.Placements, Button: d.Button, Parameters: d.Parameters})
+		}
+		for _, a := range byProcess[d.Key] {
+			if a.Settings.CheckTarget(d.Definition) == nil {
+				add(a.Key, d, a.Settings)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b workflows.Action) int {
+		return cmp.Or(a.Button.Position-b.Button.Position, cmp.Compare(a.Key, b.Key))
+	})
 	return out, nil
 }
 
@@ -866,7 +906,7 @@ func integrationParameters(in workflows.Parameters) workflows.Parameters {
 }
 
 func (t *recordTx) workflowHooks() ([]string, error) {
-	defs, err := t.accessibleProcesses(true)
+	defs, err := t.accessibleProcesses(func(d process) bool { return d.visible(t.actor, true) })
 	if err != nil {
 		return nil, err
 	}

@@ -64,7 +64,9 @@ func refresh(root string, check bool) error {
 				format = 2
 				seed := spec.ObjectPolicy(metadata.GeneralRoleKey)
 				grants = seed["general"]
-				if doc["$ownerField"] != seed["$ownerField"] {
+				// An existing object's owner (for example Task.assignee)
+				// is independent from the generated General grants.
+				if _, bound := doc["$ownerField"]; !bound {
 					doc["$ownerField"] = seed["$ownerField"]
 					changed = true
 				}

@@ -11,7 +11,7 @@ func planningEndpoints() []endpoint {
 	return []endpoint{
 		{"POST", "/planning/availability", "Find shared free intervals without holding capacity", "200", "ResourceAvailability"},
 		{"POST", "/planning/calendar", "Page authorized occupancies overlapping a time range", "200", "ResourceCalendar"},
-		{"POST", "/planning/backlog", "Page open or in-progress tasks without a complete schedule", "200", "ResourceBacklog"},
+		{"POST", "/planning/backlog", "Page open or in-progress tasks awaiting a booking, including those with requested dates", "200", "ResourceBacklog"},
 		{"POST", "/planning/assignments", "Read the accessible reservation linked to a task", "200", "ResourceAssignments"},
 		{"POST", "/planning/reservations/create", "Book resources and schedule an optional task atomically", "201", "ReservationCreate"},
 		{"POST", "/planning/reservations/change", "Replace all allocations of a versioned booking", "200", "ReservationChange"},
@@ -70,10 +70,16 @@ func planningSchemas() map[string]obj {
 		required := []string{"name", "start", "end", "allocations"}
 		if edit {
 			props["id"], props["version"] = id, version
+			props["keepAssignee"] = obj{"const": true, "description": "Disable synchronization without clearing the current assignee."}
 			required = append(required, "id", "version")
 		}
 		schema := object(props, required...)
-		schema["dependentRequired"] = obj{"taskId": []string{"taskVersion"}, "taskVersion": []string{"taskId"}, "performerId": []string{"taskId"}, "taskStatus": []string{"taskId"}}
+		dependencies := obj{"taskId": []string{"taskVersion"}, "taskVersion": []string{"taskId"}, "performerId": []string{"taskId"}, "taskStatus": []string{"taskId"}}
+		if edit {
+			dependencies["keepAssignee"] = []string{"taskId"}
+			schema["not"] = obj{"required": []string{"keepAssignee", "performerId"}}
+		}
+		schema["dependentRequired"] = dependencies
 		schema["description"] = "Task links are fixed on creation. A performer is a person resource allocated for the entire interval with a linked user."
 		return schema
 	}

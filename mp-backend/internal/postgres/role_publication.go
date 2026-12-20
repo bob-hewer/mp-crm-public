@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
 )
 
 const pendingRoleACL = recordNamespace + ".pending_role_acl"
@@ -95,3 +96,28 @@ func (e *rolePublicationError) Error() string {
 	return fmt.Sprintf("role record committed, publishing permissions: %v", e.cause)
 }
 func (e *rolePublicationError) Unwrap() error { return records.ErrUnavailable }
+
+// PublishRoleCopy uses the same record graph as ordinary role creation.
+// Its pending marker is consumed by the surrounding publication before commit.
+func (s *Service) PublishRoleCopy(ctx context.Context, c *metadata.Catalog, p iam.Principal, sourceID, id string, cmd metadata.RoleCopy) error {
+	next := c.WithInitializedRoles(metadata.RoleKeys{cmd.Key: id}, false)
+	return s.publishCatalog(ctx, next, false, cmd.Revision, catalogOperation{}, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
+			return err
+		}
+		prior := s.recordModel.Load()
+		if prior == nil || prior.cat.Digest() != cmd.Revision {
+			return metadata.ErrRevisionConflict
+		}
+		t := newRecordTx(ctx, tx, prior, p, records.GraphRules{})
+		if err := t.requireActive(records.Ref{Object: "Role", ID: sourceID}); err != nil {
+			return err
+		}
+		t.rolePublisher = true
+		g := t.newGraph(records.Ref{Object: "Role", ID: id})
+		if _, err := g.saveChange(records.Change{Values: map[string]any{"name": cmd.Name, "key": cmd.Key}}); err != nil {
+			return recordError(err)
+		}
+		return t.flushHistory()
+	})
+}

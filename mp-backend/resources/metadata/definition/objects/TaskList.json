@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "settings": {
     "titleField": "name"
   },
@@ -27,6 +27,9 @@
       "type": "boolean"
     },
     "private": {
+      "type": "boolean"
+    },
+    "sharingEnabled": {
       "type": "boolean"
     },
     "position": {

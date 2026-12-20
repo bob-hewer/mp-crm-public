@@ -27,6 +27,8 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/admin/workflow-assignments", "GET", true, false},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
+		{"/admin/workflow-actions", "GET", true, false},
+		{"/admin/workflow-actions/review", "GET, PUT", true, false},
 		{"/admin/workflows", "GET", true, false},
 		{"/admin/workflows/http-origins", "GET", true, false},
 		{run, "GET", false, false},
@@ -41,7 +43,7 @@ func TestWorkflowRoutes(t *testing.T) {
 			t.Errorf("%s matched %+v", tc.path, route)
 		}
 	}
-	for _, path := range []string{"/actions/", "/actions/Review/preview", "/actions/a/run/", "/webhooks/a/", "/workflow-runs/", "/workflow-runs/invalid", run + "/", run + "/publish", "/admin/workflows/", "/admin/workflows/a/", "/admin/workflows/a/publish/"} {
+	for _, path := range []string{"/actions/", "/actions/Review/preview", "/actions/a/run/", "/webhooks/a/", "/workflow-runs/", "/workflow-runs/invalid", run + "/", run + "/publish", "/admin/workflow-actions/", "/admin/workflow-actions/a/publish", "/admin/workflows/", "/admin/workflows/a/", "/admin/workflows/a/publish/"} {
 		if _, ok := Match(path); ok {
 			t.Errorf("accepted %s", path)
 		}

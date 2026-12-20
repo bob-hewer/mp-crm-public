@@ -285,6 +285,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	}
 	web.call("DELETE", graph, object{"revision": nested.Revision, "published": nested.Published}, 204, nil)
 	web.call("GET", graph, nil, 404, nil)
+	checkNamedActions(t, web, public)
 }
 
 func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberID string) {
@@ -359,4 +360,94 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	type object = map[string]any
+	const process = "/api/web/admin/workflows/dispatch"
+	const settings = "/api/web/admin/workflow-actions"
+	const command = "/api/v1/actions/sendTicket"
+	const button = "/api/web/actions/submitTicket"
+	web.call("PUT", process, object{"revision": 0, "definition": workflows.Definition{
+		Label: "Dispatch", Object: "Ticket", Scope: "object", Placements: []string{"button"},
+		Start: "finish", Nodes: map[string]workflows.Node{"finish": {Kind: "end"}},
+	}}, 200, nil)
+	web.call("POST", process+"/publish", object{"revision": 1, "active": true}, 200, nil)
+	public.idempotencyKey = ""
+	public.call("GET", "/api/v1/admin/workflow-actions", nil, 404, nil)
+	public.call("GET", "/api/v1/admin/workflow-actions/sendTicket", nil, 404, nil)
+	write := func(label string, placements ...string) object {
+		return object{"revision": 0, "process": "dispatch", "settings": object{
+			"label": label, "object": "Ticket", "scope": "object", "placements": placements,
+		}}
+	}
+	invalid := write("Hidden graph", "button")
+	invalid["settings"].(object)["nodes"] = object{}
+	web.call("PUT", settings+"/sendTicket", invalid, 400, nil)
+	api := write("Send", "api")
+	api["settings"].(object)["parameters"] = object{"code": object{"kind": "text", "label": "Internal", "required": true}}
+	web.call("PUT", settings+"/sendTicket", api, 200, nil)
+	web.call("PUT", settings+"/sendTicket", api, 409, nil)
+	both := write("Submit", "button", "api")
+	web.call("PUT", settings+"/submitTicket", both, 200, nil)
+	var saved workflows.ManagedAction
+	web.call("GET", settings+"/sendTicket", nil, 200, &saved)
+	if saved.Process != "dispatch" || saved.Revision != 1 || saved.Published != 1 || saved.Settings.Parameters["code"].Label != "Internal" {
+		t.Fatal(saved)
+	}
+	var spec struct{ Paths map[string]json.RawMessage }
+	public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+	for _, key := range []string{"sendTicket", "submitTicket"} {
+		if spec.Paths["/api/v1/actions/"+key+"/run"] == nil || spec.Paths["/api/v1/actions/"+key+"/preview"] == nil {
+			t.Fatal("missing action from discovery", key)
+		}
+	}
+	var commands struct{ Items []workflows.Action }
+	public.call("GET", "/api/v1/actions", nil, 200, &commands)
+	if len(commands.Items) != 2 || commands.Items[0].Key != "sendTicket" || commands.Items[0].Label != "Send" ||
+		commands.Items[0].Scope != "object" || commands.Items[0].Object != "Ticket" || !commands.Items[0].Parameters["code"].Required ||
+		commands.Items[0].Parameters["code"].Label != "" || commands.Items[1].Key != "submitTicket" {
+		t.Fatal(commands)
+	}
+	web.call("POST", "/api/web/actions/sendTicket/preview", object{}, 404, nil)
+	public.call("POST", command+"/preview", object{}, 400, nil)
+	input := object{"values": object{"code": "test"}}
+	public.call("POST", command+"/preview", input, 200, nil)
+	var first, second, replay workflows.Receipt
+	public.idempotencyKey = "dispatch-ticket"
+	public.call("POST", command+"/run", input, 202, &first)
+	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 409, nil)
+	web.idempotencyKey = "dispatch-ticket-ui"
+	web.call("POST", button+"/run", object{}, 202, &second)
+	web.idempotencyKey = ""
+	for _, receipt := range []workflows.Receipt{first, second} {
+		var run workflows.Run
+		web.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if run.Process != "dispatch" || run.Version != 1 || run.Node != "finish" || first == second {
+			t.Fatal(run)
+		}
+	}
+	updated := write("Resend", "button")
+	updated["revision"] = 1
+	web.call("PUT", settings+"/sendTicket", updated, 200, nil)
+	public.call("POST", command+"/run", input, 202, &replay)
+	if replay != first {
+		t.Fatal("lost receipt after edit", replay)
+	}
+	public.idempotencyKey = ""
+	public.call("POST", command+"/preview", input, 404, nil)
+	web.call("GET", "/api/web/actions", nil, 200, &commands)
+	if len(commands.Items) != 3 || commands.Items[0].Key != "dispatch" || commands.Items[1].Label != "Resend" || commands.Items[2].Label != "Submit" {
+		t.Fatal(commands)
+	}
+	var graph workflows.Draft
+	web.call("GET", process, nil, 200, &graph)
+	if graph.Revision != 1 || graph.Published != 1 || graph.Definition.Label != "Dispatch" || graph.Definition.Nodes["finish"].Kind != "end" {
+		t.Fatal("editing an action changed its process", graph)
+	}
+	web.call("POST", process+"/publish", object{"revision": 1, "active": false}, 200, nil)
+	web.call("POST", button+"/preview", object{}, 404, nil)
+	public.idempotencyKey = "after-withdrawal"
+	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 404, nil)
 }

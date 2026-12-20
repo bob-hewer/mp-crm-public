@@ -10,6 +10,23 @@
   --color-syntax: --value(--color-*);
 }
 
+/* Keep the overlay independent of local accents, focus rings and errors. */
+@layer base {
+  :where([data-crm-highlight]) {
+    position: relative;
+  }
+}
+
+[data-crm-highlight]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0.75rem 0.125rem color-mix(in oklab, var(--color-role-primary) 48%, transparent);
+}
+
 /* Field and tag accents can be local. Links always follow the shell's primary palette. */
 @utility crm-link {
   @apply font-medium text-role-primary no-underline;
@@ -285,6 +302,7 @@
 /* The selection boundary also covers popups portaled outside the app root. */
 @layer base {
   body { @apply cursor-default select-none; }
+  [data-task-destination] { @apply outline-2 -outline-offset-2 outline-record-selection; }
   /* dnd-kit injects a document-wide grabbing cursor during a drag. */
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;

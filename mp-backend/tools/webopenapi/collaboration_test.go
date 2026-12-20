@@ -28,6 +28,18 @@ func TestCollaborationWebContract(t *testing.T) {
 			t.Fatal(op, string(security), err)
 		}
 	}
+	post := paths["/api/web"+commentPath].(obj)["post"].(obj)
+	success, err := json.Marshal(post["responses"].(obj)["201"])
+	if err != nil || !strings.Contains(string(success), `"#/components/schemas/Comment"`) {
+		t.Fatal("missing posted browser comment", string(success), err)
+	}
+	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	input := schemas["CommentInput"]
+	required, err := json.Marshal(input["required"])
+	if err != nil || string(required) != `["id"]` || input["properties"].(obj)["attachments"] == nil ||
+		schemas["Comment"]["properties"].(obj)["attachments"] == nil {
+		t.Fatal("browser discussions support attachment-only comments")
+	}
 	get := paths["/api/web/notifications"].(obj)["get"].(obj)
 	info, err := json.Marshal(get)
 	if err != nil || !strings.Contains(string(info), "category") || !strings.Contains(string(info), "Inbox") {

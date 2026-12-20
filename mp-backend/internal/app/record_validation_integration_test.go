@@ -31,6 +31,7 @@ func checkConditionalValidation(t *testing.T, web, public recordHTTPFixture) {
 		web.call("POST", manager, body{"revision": catalog.Revision, "objects": body{object: body{"fields": fields}}}, 200, nil)
 	}
 	publish()
+	web.grantRole("graphOperator", nil, map[string][]string{object: {"read", "create", "update"}})
 	var queued, working records.Row
 	create := func(client recordHTTPFixture, stage string, row *records.Row) {
 		t.Helper()
@@ -217,5 +218,32 @@ func checkPhoneValidation(t *testing.T, web, public recordHTTPFixture) {
 	}
 	if got := public.get(object, saved.ID); got.Version != saved.Version || got.Values["phone"] != phone {
 		t.Fatal("invalid phone changed the record", got)
+	}
+
+	// Narrowing the manual picker must leave saved numbers and v1 writes independent of the menu.
+	var snapshot struct {
+		Workspace struct {
+			Revision int64
+			Values   body
+		}
+	}
+	web.call("GET", "/api/web/workspace", nil, 200, &snapshot)
+	values := snapshot.Workspace.Values
+	values["availableCountries"] = []string{"RU", "KZ"}
+	values["defaultCountry"] = "KZ"
+	web.call("PUT", "/api/web/admin/workspace", body{"formatVersion": 1, "revision": snapshot.Workspace.Revision, "values": values}, 200, nil)
+	snapshot.Workspace.Values = nil
+	web.call("GET", "/api/web/workspace", nil, 200, &snapshot)
+	if got := snapshot.Workspace.Values; got["defaultCountry"] != "KZ" || !reflect.DeepEqual(got["availableCountries"], []any{"RU", "KZ"}) {
+		t.Fatal("saved phone regions", got)
+	}
+	web.call("PATCH", web.recordsPath(object)+"/"+saved.ID, body{"version": saved.Version, "values": body{"memo": "Follow up"}}, 200, nil)
+	updated := public.get(object, saved.ID)
+	if updated.Values["phone"] != phone || !reflect.DeepEqual(updated.Values["contacts"], saved.Values["contacts"]) {
+		t.Fatal("unrelated edit changed phone values", updated)
+	}
+	public.call("PATCH", public.recordsPath(object)+"/"+saved.ID, body{"version": updated.Version, "values": body{"phone": "+33123456789"}}, 200, nil)
+	if got := web.get(object, saved.ID); got.Values["phone"] != "+33123456789" {
+		t.Fatal("valid v1 phone outside the manual selection", got)
 	}
 }

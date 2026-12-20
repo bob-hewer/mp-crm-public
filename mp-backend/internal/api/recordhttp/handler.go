@@ -35,7 +35,7 @@ type Route struct {
 	returnRepresentation             bool
 	workflow                         bool
 	presentation                     bool
-	operation                        string
+	operation, commentID             string
 	Object, ID, Field, Methods       string
 	Target                           records.Ref
 	draft, saveDraft                 bool
@@ -56,7 +56,7 @@ func (r Route) BrowserOnly() bool {
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "workflow_monitor", "answer", "observe_record":
+		case "managed_actions", "managed_action", "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "workflow_monitor", "answer", "observe_record":
 			return true
 		}
 	}
@@ -357,7 +357,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	var cmd records.Change
 	if r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "" {
-		cmd, err = readChange(w, r, r.Method == "POST")
+		cmd, err = readChange(w, r, route)
 		if err != nil {
 			return Result{}, err
 		}

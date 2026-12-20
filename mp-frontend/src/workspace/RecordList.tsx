@@ -27,7 +27,8 @@ import { useShellLabels } from '../ui/shell/shell-labels'
 import { type Screen, useLabels } from './runtime'
 import { defaultPipelineLabel } from './pipeline'
 import { useWorkspaceState } from './workspace-state'
-import { canEditMetadata, type ViewSource, type WorkspaceSnapshot } from './preferences'
+import type { ViewSource } from './card-navigation'
+import { canEditMetadata, type WorkspaceSnapshot } from './preferences'
 import { FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
@@ -35,8 +36,10 @@ import { useListActions } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
 import { Board, BoardVisibleFields, Analytics } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
+import { useBookingAccess } from './useBookingAccess'
 import { calendarFields } from './calendar-model'
 import { useExchange } from './Exchange'
+import { useIdentityActions } from './Identity'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection, listSlots } from './list-model'
@@ -114,11 +117,19 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   const { item, dark, schema } = props
   const { t, action, problem } = useLabels(dark)
   const result = useSavedViews(item.object)
+  // Rebinding the table must not discard an open role or membership editor.
+  const directory = useContext(DirectoryToolbar)
+  const identity = useIdentityActions(props, directory ? {
+    admin: !!props.admin, canReadRoles: props.preferences?.read.data?.adminActions?.roles?.includes('read'),
+  } : undefined)
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
-  return <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema}
-    createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+  return <>
+    <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema} directoryCommands={identity.commands}
+      createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+    {identity.dialog}
+  </>
 }
 
 // Hidden columns remain part of a preset. Changing visibility or moving a
@@ -146,6 +157,7 @@ function savedColumns(selected: Saved | undefined, fields: string[], available: 
 }
 
 function RecordViews(props: Props & {
+  directoryCommands: ReturnType<typeof useIdentityActions>['commands']
   list: Views; loading: boolean; reload: () => Promise<unknown>
   createdBoard?: BoardRequest; consume: () => boolean; published: (board: BoardRequest) => Promise<void>
 }) {
@@ -188,10 +200,14 @@ function RecordViews(props: Props & {
   // Named tabs can also contain just a filter. Keep every unflagged tab.
   const saved = new Map(list.items.filter(view => !view.smartFilter).map(view => [view.id, view]))
   const ordered = [...favorites.filter(key => saved.has(key)), ...Array.from(saved.keys()).filter(key => !favorites.includes(key))]
+  const canBook = useBookingAccess()
   const { boardGroups, automatic, hasDates } = useMemo(() => {
     const boardGroups = boardFields(schema)
-    return { boardGroups, automatic: automaticTabs(schema, boardGroups, personal.tabs.board), hasDates: calendarFields(schema).length > 0 }
-  }, [schema, personal.tabs.board])
+    const automatic = automaticTabs(schema, boardGroups, personal.tabs.board)
+    const hasDates = calendarFields(schema).length > 0
+    if (!hasDates && !canBook) automatic.delete('calendar')
+    return { boardGroups, automatic, hasDates }
+  }, [schema, personal.tabs.board, canBook])
   const modes: ViewKind[] = [...rowModes]
   if (boardGroups.length) modes.push('board')
   if (automatic.has('calendar') && hasDates) modes.push('calendar')
@@ -710,7 +726,7 @@ function RecordViews(props: Props & {
       <Calendar key={active} calendarKey={'view.' + schema.object + '.' + active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
-    presentation === 'board' ? <Board {...input} {...settings} editCatalog={editModel} fixedPipeline={!!pipeline} order={order}
+    presentation === 'board' ? <Board {...input} {...settings} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')} fixedPipeline={!!pipeline} order={order}
       openLimit={openLimit} decoration={decoration} updateSettings={patch => updateSettings(
         active === 'board' && patch.groupBy && patch.groupBy !== group ? { ...patch, standaloneBoard: true } : patch
       )} /> :
@@ -724,14 +740,14 @@ function RecordViews(props: Props & {
       </div>}
       {related.loading && !pageFields.length ? <ShellLoading>{t('loading')}</ShellLoading> :
         !pageFields.length || pageFields.some(name => !Object.hasOwn(displaySchema.fields, name))
-        ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
+        ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation + ':' + workspace?.aclRevision}
           listPane={props.listPane} listGroupBy={options.listGroupBy} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} scroll={scroll} pageKey={!search && !quick.length && !global.filter ? key : undefined}
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
-          directory={directory ? { admin: !!props.admin, canReadRoles: workspace?.adminActions?.roles?.includes('read') } : undefined}
+          directory={directory ? props.directoryCommands : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}

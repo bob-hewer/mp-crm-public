@@ -1,5 +1,5 @@
 import { IconArrowUpRight, IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -81,6 +81,8 @@ function Purpose({ dark, csrfToken, value, connections, status, changed, canMana
   </fieldset>
 }
 
+const probeKey = (subject: string | undefined, id: string) => ['crm', 'storage-probe', subject, id]
+
 const optionKeys: Record<Adapter, string[]> = {
   local: [],
   s3: ['bucket', 'region', 'endpoint', 'access_key_id', 'secret_access_key'],
@@ -95,6 +97,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
   type: Adapter; current?: Connection; close: () => void; changed: () => Promise<void>
 }) {
   const { primary, action, s, t, problem } = useStorageLabels(dark)
+  const client = useQueryClient()
+  const subject = useSubject()
   const [name, setName] = useState(current?.name ?? '')
   const [directory, setDirectory] = useState('')
   const [options, setOptions] = useState<Record<string, string>>({})
@@ -164,8 +168,11 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
     if (!name.trim() || !ready || busy || page) return
     void run(async () => {
       const body = { type, root: directory, options: Object.fromEntries(Object.entries(options).filter(([, value]) => value)) }
-      if (current) await request(root + 'connections/' + current.id + '/credentials', { method: 'PUT', csrfToken, body })
-      else connection.parse(await request(root + 'connections', { method: 'POST', csrfToken, body: { ...body, name: name.trim() } }))
+      if (current) {
+        await request(root + 'connections/' + current.id + '/credentials', { method: 'PUT', csrfToken, body })
+        // Invalidate only this account, including a check still using the old credentials.
+        await client.resetQueries({ queryKey: probeKey(subject, current.id), exact: true })
+      } else connection.parse(await request(root + 'connections', { method: 'POST', csrfToken, body: { ...body, name: name.trim() } }))
       await changed()
       close()
     })
@@ -177,6 +184,10 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
       <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || !!page} />
     }>
     <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
+    {current && <div className="text-sm text-muted wrap-anywhere">
+      <p>{s('connectionId')} · {current.id}</p>
+      <p>{s('sameDestination')}</p>
+    </div>}
     {optionKeys[type].map(key => {
       if (key === 'service_account_credentials') return <CrmField key={key} standalone required disabled={busy}
         fieldType="files" widthUnits="full" dark={dark} label={s(key)}>
@@ -216,8 +227,59 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
         <p className="text-sm text-muted">{s('immediate')}</p>
       </>}
     </section>}
-    {!!failure && <Alert tone="error" dark={dark} title={problem(failure)} />}
+    {!!failure && <Alert tone="error" dark={dark} title={current && failure instanceof RecordRequestError &&
+      failure.code === 'storage_conflict' ? s('wrongDestination') : problem(failure)} />}
   </SettingsDialog>
+}
+
+function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remove }: {
+  dark: boolean; item: Connection; assignments: Assignment[]; duplicate: boolean; busy: boolean
+  rotate?: () => void; remove?: () => void
+}) {
+  const { s, action } = useStorageLabels(dark)
+  const subject = useSubject()
+  const check = useQuery({
+    ...quiet, queryKey: probeKey(subject, item.id), enabled: false,
+    queryFn: async ({ signal }) => {
+      const result = await request(root + 'connections/' + item.id + '/status', { method: 'GET' }, signal)
+      return z.object({ id: z.literal(item.id), reachable: z.boolean() }).parse(result)
+    },
+  })
+  const uses = assignments.filter(value => value.primaryId === item.id || value.replicaId === item.id)
+  function result() {
+    if (check.isFetching) return { label: s('checking') }
+    if (check.error) {
+      const denied = check.error instanceof RecordRequestError && check.error.status === 403
+      return { label: s('checkFailed'), tone: buttonTone(dark, 'red'), detail: s(denied ? 'checkDenied' : 'checkRetry') }
+    }
+    if (!check.data) return { label: s('unchecked') }
+    if (!check.data.reachable) return { label: s('unavailable'), tone: buttonTone(dark, 'red'), detail: s('readFailed') }
+    return { label: s('readable'), tone: buttonTone(dark, 'green'), detail: s('probe.' + item.type) }
+  }
+  const { label, tone, detail } = result()
+  return <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 py-1.5 whitespace-normal wrap-anywhere">
+    <ProviderIcon type={item.type} />
+    <div className="min-w-0 flex-[1_1_9rem]">
+      <h3 className="font-semibold">{item.name}</h3>
+      <p className="text-sm">{s(item.type)}</p>
+      {duplicate && <p className="text-sm text-muted">{item.id}</p>}
+    </div>
+    <div className="min-w-0 flex-[1_1_11rem] text-sm">
+      {uses.length ? uses.map(value => <p key={value.purpose}>
+        {s(value.purpose)} · {s(value.primaryId === item.id ? 'primary' : 'replica')}
+      </p>) : <p className="text-muted">{s('unassigned')}</p>}
+    </div>
+    <div role="status" className="min-w-0 flex-[1_1_9rem]">
+      <Tag shape="badge" label={label} appearance={{ dark, border: action.border, variant: 'soft', tone: tone ?? 'content' }} />
+      {detail && <p className="text-sm">{detail}</p>}
+    </div>
+    <div className="flex flex-wrap items-center gap-1 @max-[32rem]:basis-full">
+      <ButtonControl label={s('check')} appearance={action} disabled={check.isFetching} onClick={() => void check.refetch()} />
+      {rotate && item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={rotate} />}
+      {remove && item.id !== 'local' && <ButtonControl label={s('remove')} appearance={{ ...action, tone: buttonTone(dark, 'red') }}
+        disabled={busy || uses.length > 0} onClick={remove} />}
+    </div>
+  </div>
 }
 
 export function Storage(props: Props & { catalog: boolean; canManage: boolean; canRead: boolean; go: (path: string) => void }) {
@@ -253,7 +315,11 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     finally { setBusy(false) }
   }
   const { assignments, connections } = canRead && read.data || { connections: [], assignments: [] }
+  const nameCounts = new Map<string, number>()
+  for (const item of connections) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1)
+  const duplicate = (item: Connection) => (nameCounts.get(item.name) ?? 0) > 1
   const error = read.error || check.error
+  const removalName = remove && duplicate(remove) ? remove.name + ' · ' + remove.id : remove?.name
   const removalError = failure instanceof RecordRequestError && failure.status === 409
     ? s('inUse') : failure ? problem(failure) : undefined
   const reload = canRead && <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />}
@@ -293,26 +359,16 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
           {reload}
         </header>
         {feedback}
+        {canRead && read.data && <p className="text-sm text-muted">{s('checkLimits')}</p>}
         {canRead && read.data && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
           data={connections} rowId={item => item.id}>
-          {item => <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 py-1.5">
-            <ProviderIcon type={item.type} />
-            <div className="min-w-0 flex-[1_1_9rem] whitespace-normal wrap-anywhere">
-              <h3 className="font-semibold">{item.name}</h3>
-              <p className="text-sm">{s(item.type)}</p>
-            </div>
-            {canManage && item.id !== 'local' && <div className="flex flex-wrap items-center gap-1 @max-[32rem]:basis-full">
-              {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action}
-                onClick={() => edit({ type: item.type, current: item })} />}
-              <ButtonControl label={s('remove')} appearance={{ ...action, tone: buttonTone(dark, 'red') }}
-                disabled={busy || assignments.some(value => value.primaryId === item.id || value.replicaId === item.id)}
-                onClick={() => { setFailure(undefined); confirm(item) }} />
-            </div>}
-          </div>}
+          {item => <ConnectionRow dark={dark} item={item} assignments={assignments} duplicate={duplicate(item)} busy={busy}
+            rotate={canManage ? () => edit({ type: item.type, current: item }) : undefined}
+            remove={canManage ? () => { setFailure(undefined); confirm(item) } : undefined} />}
         </RecordList>}
       </section>
       {canManage && editor && <ConnectionEditor {...props} {...editor} close={() => edit(undefined)} changed={changed} />}
-      <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="error" title={s('delete') + ' ' + (remove?.name ?? '')}
+      <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="error" title={s('delete') + ' ' + (removalName ?? '')}
         busy={busy} error={removalError}
         onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
         confirm={{ label: s('remove'), onClick: () => { if (remove) void removeConnection(remove) } }} />

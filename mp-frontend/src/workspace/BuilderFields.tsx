@@ -66,12 +66,12 @@ export function Description({ value, change, ...props }: Entry) {
   </CrmField>
 }
 
-export function FieldDialogFrame({ dark, title, children, close, save, blocked, wide, dirty }: {
-  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean; wide?: boolean; dirty: boolean
+export function FieldDialogFrame({ dark, title, children, close, save, blocked, wide, dirty, busy }: {
+  dark: boolean; title: string; children: ReactNode; close: () => void; save?: () => void; blocked?: boolean; wide?: boolean; dirty: boolean; busy?: boolean
 }) {
   const { primary, t, b } = useBuilderLabels(dark)
-  return <SettingsDialog dark={dark} title={title} onClose={close} wide={wide} dirty={dirty}
-    cancelLabel={t(save ? 'cancel' : 'back')}
+  return <SettingsDialog dark={dark} title={title} onClose={close} wide={wide} dirty={dirty} busy={busy}
+    cancelLabel={t(save || dirty ? 'cancel' : 'back')}
     actions={save && <ButtonControl label={b('applyField')} appearance={primary} disabled={blocked} onClick={save} />}>
     {children}
   </SettingsDialog>

@@ -19,6 +19,16 @@ type PurposeStatus struct {
 	Replica *ConnectionStatus `json:"replica"`
 }
 
+// ProbeConnection checks only the selected provider, including an unassigned
+// one. A failed read-only probe is a result, not a provider error to expose.
+func (s *Service) ProbeConnection(ctx context.Context, id string) (bool, error) {
+	c, err := s.repo.GetConnection(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return s.driver.Probe(ctx, c.Config) == nil, nil
+}
+
 // Probe a given connection once per invocation, even if several purposes use it.
 // Independent connections are checked in parallel to bound the command's latency.
 func (s *Service) Status(ctx context.Context, purpose string) ([]PurposeStatus, error) {
