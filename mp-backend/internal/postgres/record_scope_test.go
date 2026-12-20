@@ -16,7 +16,7 @@ import (
 
 func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"memo":{"type":"short_text"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	invite, err := accounts.IssueInvitation(ctx, admin, "sarah@example.com", time.Now().Add(time.Hour))
 	if err != nil {
@@ -57,8 +57,8 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "teams", Grants: []records.RoleGrant{
 		{RoleID: own.ID, Action: "read", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone, "peersIds": metadata.AccessNone}},
 		{RoleID: own.ID, Action: "update", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone}},
-		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount"}, AttributeAccess: map[string]metadata.AccessLevel{"amountValue": metadata.AccessNone, "peersIds": metadata.AccessNone}},
-		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name"}},
+		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount", "memo"}, AttributeAccess: map[string]metadata.AccessLevel{"amountValue": metadata.AccessNone, "peersIds": metadata.AccessNone}},
+		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name", "memo"}},
 	}}
 	put("Deal", policy)
 	// Fixed IDs put the denied row before the first accessible row.
@@ -132,9 +132,12 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	if _, err := repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Values: map[string]any{"peers": []any{}}}); err == nil {
 		t.Fatal("silently removed invisible target")
 	}
+	if _, err := repo.Update(ctx, actor, "Deal", shared.ID, records.Change{Version: shared.Version, Values: map[string]any{"name": "denied"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("update grant permitted a write to an unreadable title", err)
+	}
 	// A stored relationship whose identity is masked must not authorize implicit
 	// connectivity between two otherwise readable, editable rows.
-	_, err = repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Related: []records.Node{{Object: "Deal", ID: shared.ID, Version: shared.Version, Values: map[string]any{"name": "implicit hidden link"}}}})
+	_, err = repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Related: []records.Node{{Object: "Deal", ID: shared.ID, Version: shared.Version, Values: map[string]any{"memo": "implicit hidden link"}}}})
 	if !errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) > 0 {
 		t.Fatal("hidden relationship exposed by graph save", err)
 	}

@@ -46,6 +46,11 @@ func matchingScopes(scope string) RowScopes {
 func (d RecordAccess) Permits(action string, matched RowScopes, field string) bool {
 	return d.PermitsValue(action, matched, field, "")
 }
+
+func writesField(action string) bool {
+	return action == "create" || action == "update" || action == "assign" || action == "relate"
+}
+
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
 	if matched&ScopeListGuest != 0 {
 		// An invitation covers tasks, not the owner's list settings.
@@ -59,6 +64,11 @@ func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attr
 		return matched != 0
 	}
 	if d.restricted != nil && d.restricted[field] {
+		return false
+	}
+	// A read grant from any membership can supply the prerequisite, but it
+	// must cover this same row, field and stored attribute.
+	if field != "" && writesField(action) && !d.PermitsValue("read", matched, field, attribute) {
 		return false
 	}
 	action = grantAction(action)
@@ -108,6 +118,10 @@ func (d RecordAccess) RequiredScopes(action string) RowScopes {
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= grant.requiredScopes()
+		} else if grant.Action == "read" && writesField(action) {
+			// ScopeAll is always present on admitted rows. Scoped read
+			// exceptions still need the corresponding ownership predicates.
+			scopes |= grant.requiredScopes() & (ScopeOwn | ScopeGroup)
 		}
 	}
 	return scopes

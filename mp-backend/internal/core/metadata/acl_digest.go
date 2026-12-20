@@ -47,9 +47,9 @@ func (c *Catalog) aclReceiptBytes() ([]byte, error) {
 		for i, g := range p.Grants {
 			grants[i] = grant{g, receiptLevels(g.FieldAccess), receiptLevels(g.AttributeAccess)}
 			if g.Action != "read" {
-				// The same ACL now requires read for every operation and
+				// The same ACL now requires row and value reads for writes and
 				// authorizes both directions of a trash move via delete.
-				actionPolicy = "read-required/unified-delete"
+				actionPolicy = "read-required/field-read-required/unified-delete"
 			}
 			// Old binaries used only the selected owner for own, and only
 			// common groups for group. Fence replay when either differs.

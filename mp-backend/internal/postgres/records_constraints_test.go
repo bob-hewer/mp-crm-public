@@ -349,8 +349,9 @@ func TestInverseReplacementAddressesRequiredFieldOnlyWhenVisible(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The hidden physical endpoint now blocks the write before required-field validation.
 	_, err = f.Update(ctx, actor, "Container", parent.ID, clear)
-	if !errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) != 0 {
+	if !errors.Is(err, records.ErrForbidden) || len(records.ValidationIssues(err)) != 0 {
 		t.Fatal("hidden field disclosed through incident record", err)
 	}
 	r, err := f.Get(ctx, p, "Item", old)
