@@ -49,6 +49,11 @@ func TestWorkflowDirectTransport(t *testing.T) {
 			_, _ = io.WriteString(w, "redirected")
 		case "/too-big":
 			_, _ = io.WriteString(w, strings.Repeat("x", workflows.MaxRequestBytes+1))
+		case "/quota":
+			w.Header().Set("Retry-After", "75")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(429)
+			_, _ = io.WriteString(w, "!")
 		case "/bad":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, "!")
@@ -90,6 +95,11 @@ func TestWorkflowDirectTransport(t *testing.T) {
 	if err != nil || got.Status != 302 || got.Body != "redirected" {
 		t.Fatal(got, err)
 	}
+	p.URL = origin + "/quota"
+	got, err = client.Request(t.Context(), "request:1", p)
+	if err != nil || got.Status != 429 || got.RetryAfter != "75" || got.Body != nil {
+		t.Fatal("lost quota pause", got, err)
+	}
 	for _, bad := range []string{origin + "/too-big", origin + "/bad", "https://wrong.example.org/go", origin + "/go?x=1"} {
 		p.URL = bad
 		if _, err := client.Request(t.Context(), "request:1", p); !errors.Is(err, jobs.ErrPermanent) {
@@ -122,7 +132,7 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 			want, media = []byte("a=5&b=6"), "text/plain; charset=utf-8"
 		case "empty":
 			want, media = nil, ""
-		case "delivery-1":
+		case "delivery-1", "quota":
 		default:
 			t.Error("unexpected delivery")
 		}
@@ -138,6 +148,11 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 		mac.Write(raw)
 		if err != nil || time.Since(time.Unix(ts, 0)) > time.Minute || r.Header.Get("X-MP-Signature") != "sha256="+hex.EncodeToString(mac.Sum(nil)) {
 			t.Error("invalid webhook signature")
+		}
+		if r.Header.Get("Idempotency-Key") == "quota" {
+			w.Header().Set("Retry-After", "89")
+			w.WriteHeader(429)
+			return
 		}
 		w.Header().Set("Location", "/moved")
 		w.WriteHeader(http.StatusTemporaryRedirect)
@@ -185,6 +200,11 @@ func TestWebhookTransportSignsAndDoesNotRedirect(t *testing.T) {
 		if err != nil || status != 307 {
 			t.Fatal(id, status, err)
 		}
+	}
+	status, err = client.Post(t.Context(), "https://receiver.example.test/entry", "quota", body, secret[:], headers)
+	var pause *workflows.HTTPThrottle
+	if status != 429 || !errors.As(err, &pause) || pause.RetryAfter != "89" {
+		t.Fatal("missing signed retry delay", status, err)
 	}
 	tr.CloseIdleConnections()
 	tr.DialContext = func(context.Context, string, string) (net.Conn, error) {

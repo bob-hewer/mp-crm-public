@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -143,6 +144,7 @@ func (s *continuation) authorize(t *recordTx) error {
 // separate fenced transaction. A lost reply leaves the same delivery ID.
 type workflowDelivery struct {
 	id, destination string
+	digest          []byte
 	payload         workflows.HTTPPayload
 	response        workflows.HTTPResponse
 }
@@ -154,8 +156,10 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 	}
 	p := workflowActor(j.SubjectID, ticket.KeyID)
 	var send *workflowDelivery
+	var step jobs.Step
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
 		send = nil
+		step = jobs.Step{Done: true, Processed: 1}
 		if err := LockJobTx(ctx, t.Tx, j); err != nil {
 			return err
 		}
@@ -183,8 +187,25 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 				if n.DirectHTTP() && !r.workflowRequests.Origins.Allows(payload.Origin, payload.URL) {
 					return records.ErrForbidden
 				}
-				send = &workflowDelivery{id: fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), destination: n.Destination, payload: payload}
-				s.Status = "running"
+				digest, err := t.workflowAddress(n.Destination, payload)
+				if err != nil {
+					return err
+				}
+				if digest != nil {
+					until, err := r.reserveHTTP(t, digest, payload.Interval)
+					if err != nil {
+						return err
+					}
+					if !until.IsZero() {
+						if err := s.waitForHTTP(t, until, ""); err != nil {
+							return err
+						}
+						step = jobs.Step{NotBefore: until}
+						return FinishJobTx(ctx, t.Tx, j, step)
+					}
+				}
+				send = &workflowDelivery{id: fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), destination: n.Destination, digest: digest, payload: payload}
+				s.Status, s.WakeAt = "running", nil
 				if err := s.remember(t, "sending", "", send.id); err != nil {
 					return err
 				}
@@ -194,10 +215,11 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 				return err
 			}
 		}
-		return FinishJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+		return FinishJobTx(ctx, t.Tx, j, step)
 	})
 	if err == nil && send == nil {
-		return jobs.Step{Committed: true, Done: true}, nil
+		step.Committed = true
+		return step, nil
 	}
 	if err != nil && !workflowRejection(err) {
 		return jobs.Step{}, err
@@ -210,6 +232,10 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			outcome = jobs.ErrPermanent
 		} else {
 			outcome = r.workflowHTTP.SendWorkflow(ctx, p, send.destination, send.id, send.payload)
+			var pause *workflows.HTTPThrottle
+			if errors.As(outcome, &pause) && send.digest != nil {
+				send.response = workflows.HTTPResponse{Status: http.StatusTooManyRequests, RetryAfter: pause.RetryAfter}
+			}
 		}
 	} else {
 		send = nil
@@ -219,12 +245,26 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 		return jobs.Step{}, err
 	}
 	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
+		step = jobs.Step{Done: true, Processed: 1}
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
 		}
 		s, err := t.loadRun(ticket.ID, true)
 		if err != nil {
 			return err
+		}
+		if send != nil && send.response.Status == http.StatusTooManyRequests {
+			until, err := r.pauseHTTP(t, send.digest, send.response)
+			if err != nil {
+				return err
+			}
+			if s.eligible(ticket) {
+				if err := s.waitForHTTP(t, until, send.id); err != nil {
+					return err
+				}
+				step = jobs.Step{NotBefore: until}
+				return finishReservedJobTx(ctx, t.Tx, j, step)
+			}
 		}
 		if s.eligible(ticket) {
 			if err := s.outcome(t, send, outcome); err != nil {
@@ -234,21 +274,22 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			// Cancellation cannot recall a request already in flight. Preserve
 			// the result without waking the cancelled continuation.
 			status := "unknown"
-			if outcome == nil {
-				status = "delivered"
-			} else if errors.Is(outcome, jobs.ErrPermanent) {
+			if send.response.Status == http.StatusTooManyRequests || errors.Is(outcome, jobs.ErrPermanent) {
 				status = "failed"
+			} else if outcome == nil {
+				status = "delivered"
 			}
 			if err := s.remember(t, status, "", send.id); err != nil {
 				return err
 			}
 		}
-		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+		return finishReservedJobTx(ctx, t.Tx, j, step)
 	})
 	if err != nil {
 		return jobs.Step{}, err
 	}
-	return jobs.Step{Committed: true, Done: true}, nil
+	step.Committed = true
+	return step, nil
 }
 
 func (s *continuation) eligible(a stepTicket) bool {

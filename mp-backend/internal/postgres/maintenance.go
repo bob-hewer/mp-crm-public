@@ -101,7 +101,17 @@ func (r *RecordRepository) RunReservationCleanup(ctx context.Context, job jobs.J
 	}
 	const page = 250
 	n, err := r.PruneExpiredReservations(ctx, page)
-	return jobs.Step{Processed: n, Done: n < page}, err
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	// Dynamic paths may create one reservation per record. Reclaim expired
+	// slots only, without competing with a delivery extending its deadline.
+	tag, err := r.pool.Exec(ctx, `WITH expired AS (
+ SELECT endpoint_digest FROM `+httpQuotas+` WHERE next_at<=statement_timestamp()
+ ORDER BY next_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+ DELETE FROM `+httpQuotas+` AS q USING expired e WHERE q.endpoint_digest=e.endpoint_digest`, page)
+	slots := tag.RowsAffected()
+	return jobs.Step{Processed: n + slots, Done: n < page && slots < page}, err
 }
 
 // A newer ACL revision permanently invalidates the response. Retain the

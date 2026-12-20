@@ -291,9 +291,10 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	db := &Service{sessionPool: pool}
-	// A preceding installation has no standalone rule store. Reconciliation
-	// creates it once, and detects any subsequent loss of the registered table.
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+`; ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store`); err != nil {
+	// A preceding installation has neither standalone rules nor HTTP quotas.
+	// Reconciliation creates both once, without replacing lost tables.
+	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+`,`+httpQuotas+`;
+ ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.VerifyCatalog(ctx, repo.snapshot()); !errors.Is(err, publication.ErrMigrationRequired) {

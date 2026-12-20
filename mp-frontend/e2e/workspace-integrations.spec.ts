@@ -358,10 +358,11 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   let label = 'Notify'
   const id = subscription.id
   const row = () => ({ id, revision, label, active, object: 'Order' })
-  const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] }
+  const rateLimit = { requests: 12, period: 'minute' }
+  const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'], rateLimit }
   const trigger = { events: ['create'] }
   const detail = () => ({ ...row(), scope: 'record', trigger, keepURL: true,
-    ...revision === 2 ? { http: { origin, method: 'POST' }, keepHeaders: true, keepBody: true } : { http } })
+    ...revision === 2 ? { http: { origin, method: 'POST', rateLimit }, keepHeaders: true, keepBody: true } : { http } })
   await outgoingCatalog(page)
   await page.route('**/api/web/admin/outgoing**', route => {
     const req = route.request()
@@ -400,6 +401,16 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await name.fill(label)
   await expect(dialog.getByRole('combobox', { name: 'Trigger type' })).toContainText('Create record')
   await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/orders')
+  const sending = dialog.getByRole('region', { name: 'Sending' })
+  const limit = sending.getByRole('switch', { name: 'Rate limit' })
+  const count = sending.getByRole('textbox', { name: 'Requests' })
+  const period = sending.getByRole('combobox', { name: 'Period' })
+  await expect(limit).not.toBeChecked()
+  await expect(count).toHaveCount(0)
+  await limit.click()
+  await count.fill('12')
+  await period.click()
+  await page.getByRole('option', { name: 'Minute', exact: true }).click()
   const body = dialog.getByRole('combobox', { name: 'Request body' })
   await body.click()
   await page.getByRole('option', { name: 'Selected fields (JSON)' }).click()
@@ -414,6 +425,8 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await expect(dialog.getByRole('button', { name: 'Replace URL' })).toBeVisible()
   await expect(body).toContainText('Selected fields (JSON)')
   await expect(dialog.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
+  await expect(count).toHaveValue('12')
+  await expect(period).toContainText('Minute')
   await name.fill('Dispatch')
   await save.click()
   await expect(page.getByRole('heading', { name: 'Dispatch' })).toBeVisible()
@@ -425,6 +438,9 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await dialog.getByRole('button', { name: 'Replace URL' }).click()
   await expect(save).toBeDisabled()
   await expect(body).toContainText('No body')
+  await expect(count).toHaveValue('12')
+  await limit.click()
+  await expect(period).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/replacement')
   await save.click()
   await expect(dialog).toHaveCount(0)

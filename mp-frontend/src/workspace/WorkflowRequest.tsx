@@ -4,14 +4,16 @@ import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CrmField } from '../ui/CrmField'
+import { NumberControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
 import { quiet, useSubject } from './runtime'
 import { TypedBinding } from './WorkflowComparison'
-import { BindingField, Bindings, Entry, Multiple, TemplateField, useObjectFields, useWorkflowLabels } from './WorkflowFields'
+import { BindingField, Bindings, Entry, Multiple, TemplateField, Toggle, useObjectFields, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { label } from './schema'
-import { httpMethods, splitTrigger, type Definition, type Step } from './workflow-model'
+import { httpMethods, httpPeriods, maxHTTPRequests, splitTrigger, type Definition, type Step } from './workflow-model'
 
 type Props = {
   dark: boolean; node: Step; edit: (patch: Partial<Step>) => void
@@ -23,6 +25,29 @@ type Entries = NonNullable<Options['bodyEntries']>
 const policy = z.strictObject({ origins: z.string().array() })
 
 const requestHeaders = ['Accept-Language', 'Content-Language', 'X-Correlation-ID', 'X-Request-ID']
+
+function RequestDelivery({ dark, node, edit }: Props) {
+  const { w } = useWorkflowLabels(dark)
+  const rate = node.http?.rateLimit
+  const update = (rateLimit: Options['rateLimit']) => edit({ http: { ...node.http, rateLimit } })
+  return <section className="col-span-full! grid min-w-0 gap-2" aria-label={w('httpDelivery')}>
+    <h3 className="font-semibold">{w('httpDelivery')}</h3>
+    <Toggle dark={dark} label={w('httpRateLimit')} value={!!rate}
+      change={active => update(active ? { requests: 1, period: 'second' } : undefined)} />
+    {rate && <>
+      <div className="grid min-w-0 gap-2 @min-[360px]/inspector:grid-cols-2">
+        <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpRequests')}>
+          {control => <NumberControl {...control} min={1} max={maxHTTPRequests} step={1} value={rate.requests}
+            decrease={w('decrease')} increase={w('increase')}
+            onValueChange={requests => update({ ...rate, requests: requests ?? 1 })} />}
+        </CrmField>
+        <Choice dark={dark} label={w('httpPeriod')} items={httpPeriods.options} value={rate.period}
+          display={key => w('httpPeriod.' + key)} change={key => update({ ...rate, period: httpPeriods.parse(key) })} />
+      </div>
+      <p className="text-sm text-muted">{w('httpRateHelp')}</p>
+    </>}
+  </section>
+}
 
 function SignedRequest(props: Props) {
   const { dark, node, edit } = props
@@ -50,6 +75,7 @@ function SignedRequest(props: Props) {
     </div>)}
     {!!available.length && <Choice dark={dark} label={w('addHttpHeader')} items={available} value=""
       change={key => update({ headers: { ...headers, [key]: { literal: '' } } })} />}
+    <RequestDelivery {...props} />
   </>
 }
 
@@ -199,6 +225,7 @@ export function DirectRequestFields({ allowed, issue, fixed, ...props }: Props &
     <div className="col-span-full! text-sm text-muted">{w('httpHeaderPolicy')}</div>
     {fixed?.headers ?? <RequestEntries dark={dark} headers entries={http.headerEntries ?? []}
       change={rows => update({ headerEntries: rows.length ? rows : undefined })} />}
+    <RequestDelivery {...props} />
   </>
 }
 
