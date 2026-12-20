@@ -242,6 +242,19 @@ type DraftSummary struct {
 	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
 }
 
+// AssignmentSummary exposes the pending step without the assignee's task,
+// form, source record or answer values.
+type AssignmentSummary struct {
+	ID            string `json:"id"`
+	Process       string `json:"process"`
+	Version       int64  `json:"version"`
+	Node          string `json:"node"`
+	ProcessLabel  string `json:"processLabel"`
+	NodeLabel     string `json:"nodeLabel,omitempty"`
+	NodeKind      string `json:"nodeKind"`
+	AssigneeLabel string `json:"assigneeLabel,omitempty"`
+}
+
 type RunSummary struct {
 	ID           string    `json:"id"`
 	Process      string    `json:"process"`
@@ -354,6 +367,7 @@ type Repository interface {
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)
 	RespondWorkflow(context.Context, access.Principal, string, string, Answer) error
+	WorkflowMonitor(context.Context, access.Principal, string, int) (Page[AssignmentSummary], error)
 	WorkflowAssignments(context.Context, access.Principal, InboxQuery) (Page[Run], error)
 }
 

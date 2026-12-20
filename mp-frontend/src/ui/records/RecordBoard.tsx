@@ -74,7 +74,7 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
     <section ref={move ? drag.ref : undefined} data-column={column.id} aria-label={column.label}
       style={{ ...width && { width, minWidth: width, flex: 'none' },
         ...column.color && { borderTop: '3px solid ' + column.color } }}
-      className={`flex min-h-56 w-72 min-w-72 flex-1 flex-col rounded-lg p-2 ${colorTransition}
+      className={`flex min-h-0 w-72 min-w-72 flex-1 flex-col overflow-y-auto rounded-lg p-2 ${colorTransition}
         data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
         ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
       <header role="group" aria-label={column.label}
@@ -98,13 +98,17 @@ function Lane<T>({ column, emptyLabel, isDropTarget, children, empty, width, ind
         <span className={`relative ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
       </header>
       {column.quickEntry}
-      <div ref={drop.ref} data-items className="relative grid grow content-start gap-2">
-        {children}
-        {empty && (
-          <div className="rounded-lg border border-dashed border-control-border px-3 py-8 text-center text-sm text-muted">
-            {emptyLabel}
-          </div>
-        )}
+      {/* Keep the drop surface in the scrolling content. Its viewport position
+          must move with the cards for pointer insertion after scrolling. */}
+      <div className="-mx-2 min-h-12 flex-1 overflow-y-auto px-2">
+        <div ref={drop.ref} data-items className="relative grid min-h-full content-start gap-2">
+          {children}
+          {empty && (
+            <div className="rounded-lg border border-dashed border-control-border px-3 py-8 text-center text-sm text-muted">
+              {emptyLabel}
+            </div>
+          )}
+        </div>
       </div>
       {column.footer}
     </section>
@@ -119,7 +123,7 @@ export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, empty
       } : undefined
   return (
     <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} onMove={onMove} onMoveColumn={move} rowId={rowId} automaticIndex={automaticIndex}
-      className="flex w-full min-w-0 gap-3 overflow-x-auto"
+      className="record-board flex h-full min-h-0 w-full min-w-0 gap-3 overflow-x-auto"
       preview={record => <div className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active) => (
         <Lane key={column.id} column={column} index={columns.indexOf(column)} move={column.fixed ? undefined : move}

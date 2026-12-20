@@ -24,6 +24,7 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/actions/review/preview", "POST", false, false},
 		{"/actions/review/run", "POST", false, false},
 		{"/webhooks/review", "POST", false, true},
+		{"/admin/workflow-assignments", "GET", true, false},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
 		{"/admin/workflows", "GET", true, false},

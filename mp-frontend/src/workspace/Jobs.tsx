@@ -38,11 +38,8 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('jobs')}>
       <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-7xl gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-xl font-semibold">{op('jobs')}</h1>
-          {canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}
-        </div>
-        <ViewTabList label={op('jobs')} variant="pill" dark={dark}>
+        <ViewTabList label={op('jobs')} variant="pill" dark={dark}
+          endActions={canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}>
           {allowed.map(([key, icon]) =>
             <ViewTab key={key} value={key} icon={icon} name={op(key)} active={tab === key} />)}
         </ViewTabList>

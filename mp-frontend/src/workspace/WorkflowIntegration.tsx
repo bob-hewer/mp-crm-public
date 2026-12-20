@@ -46,7 +46,8 @@ function Directory({ dark, outgoing, change }: Props) {
   const { action, text, t, i18n, problem } = useIntegrationLabels(dark)
   const { items, remember } = useContext(IntegrationNames)
   const [key, choose] = useState<string>()
-  const { result, term, type, search, offset, select, invalid } = useIntegrationDirectory()
+  const [term, type] = useState('')
+  const { result, search, offset, select, invalid } = useIntegrationDirectory(term)
   const subscriptions = useSubscriptions(key)
   const current = key ? subscriptions : result
   const keys = result.data?.items.filter(item => !item.revokedAt && item.scopes.includes('records:read') &&

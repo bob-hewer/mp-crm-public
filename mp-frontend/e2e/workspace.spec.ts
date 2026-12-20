@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
@@ -4044,6 +4045,33 @@ test('related table menus save personal columns independently and preview shared
   expect(workspace.workspace.revision).toBe(3)
 })
 
+test('pipeline columns stay inside the workspace while a record card changes width', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
+  await columnWorkspace(page)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, pipelines: [{ key: '', label: 'Sales', field: 'stage', start: 'new', stages: steps }],
+    fields: { ...fields, stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] } },
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const first = { id, version: 1, values: { name: 'First', stage: 'new' } }
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+      value === 'new' ? { items: [first], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope: { objects: ['Order'], revision: 'r', acl: 1, cursor: 1 }, columns } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'Sales', exact: true }).click()
+  const panel = page.getByRole('tabpanel').filter({ has: page.getByRole('region', { name: 'Kanban' }) })
+  await expectBoardFit(panel)
+  await panel.getByRole('button', { name: 'First', exact: true }).click()
+  const card = page.getByRole('region', { name: 'Record', exact: true })
+  await expectColumns(card, 1)
+  await expect(card).toHaveCSS('transform', 'none')
+  await expectBoardFit(panel)
+  await card.getByRole('button', { name: 'Expand', exact: true }).click()
+  await expectColumns(card, 2)
+  await expectBoardFit(panel)
+})
+
 test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
@@ -4115,6 +4143,12 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
   await expect(table).toHaveCount(0)
+  await expectBoardFit(modal)
+  await page.setViewportSize({ width: 400, height: 310 })
+  await expectBoardFit(modal)
+  await expect(modal.getByText('Anna', { exact: true })).toBeInViewport()
+  await expect(modal.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
+  await page.setViewportSize({ width: 1280, height: 720 })
   await modal.getByRole('button', { name: 'Calendar', exact: true }).click()
   await expect(modal.getByText('Anna · new')).toBeVisible()
   await modal.getByRole('button', { name: 'Table', exact: true }).click()

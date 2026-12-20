@@ -65,12 +65,10 @@ const WorkspaceCalendar = lazy(async () => ({ default: (await import('./Calendar
 const ResourceCategoryView = lazy(() => import('./ResourceCategoryView'))
 const RecordList = lazy(async () => ({ default: (await import('./RecordList')).RecordList }))
 const Builder = lazy(async () => ({ default: (await import('./Builder')).Builder }))
-const adminScreens = {
-  storage: lazy(async () => ({ default: (await import('./Storage')).Storage })),
-  integrations: lazy(async () => ({ default: (await import('./Integrations')).Integrations })),
-  jobs: lazy(async () => ({ default: (await import('./Jobs')).Jobs })),
-  audit: lazy(async () => ({ default: (await import('./Audit')).Audit })),
-}
+const Integrations = lazy(async () => ({ default: (await import('./Integrations')).Integrations }))
+const Storage = lazy(async () => ({ default: (await import('./Storage')).Storage }))
+const Jobs = lazy(async () => ({ default: (await import('./Jobs')).Jobs }))
+const Audit = lazy(async () => ({ default: (await import('./Audit')).Audit }))
 const Settings = lazy(async () => ({ default: (await import('./Settings')).Settings }))
 const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows')).WorkflowActions }))
 const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Workflows }))
@@ -225,7 +223,6 @@ function WorkspaceContent({ session, appearance }: Props) {
   if (taskHome) available.push('tasks')
   if (crmEnabled || tasks || taskDirectory) available.push('calendar')
   const calendar = object === 'calendar' && available.includes('calendar')
-  const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
   const { groups: settingsGroups, automation, canVisit, isSetting } = settingsNavigation({ admin, allowed, items }, key => i18n._(key))
   const settings = isSetting(object ?? '')
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
@@ -281,6 +278,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       },
       setting: id => isSetting(target.object) && canVisit(id) &&
         (id !== 'workflows' || !target.section || allowed('automations', 'read')) &&
+        (id !== 'workflows' || !target.tab || automation.tabs.some(tab => tab.id === target.tab)) &&
         (id !== 'workflow-actions' || !target.edit || allowed('actions', 'read')),
       trash: id => items.some(item => item.object === id && canBrowseTrash(item)),
       tasks: !!tasks, taskSource: id => standalone.some(item => item.object === id && item.tasksEnabled),
@@ -410,7 +408,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const showList = !current?.serviceOnly && (!directory || canVisit(current.object))
   const activeSetting = settings ? settingsGroups.flatMap(group => group.items)
     .find(entry => object === 'workflows' ? entry === automation : entry.tabs.some(tab => tab.id === currentPage)) : undefined
-  const sectionTabs = activeSetting && ['system', 'dataTransfer', 'access'].includes(activeSetting.id) ? activeSetting : undefined
+  const sectionTabs = activeSetting && ['integrations', 'system', 'dataTransfer', 'access'].includes(activeSetting.id) ? activeSetting : undefined
   const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
@@ -485,8 +483,9 @@ function WorkspaceContent({ session, appearance }: Props) {
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
-          endActions={currentPage === 'transfer-history' && sectionTabs
-            ? <SettingsSearch scope={currentPage} dark={dark} locale={locale} />
+          endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' ||
+            sectionTabs.id === 'integrations' && allowed('apiKeys', 'read'))
+            ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
@@ -515,13 +514,16 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canEditAction={allowed('actions', 'update')} /> :
             object === 'navigation' ? <Navigate replace to="/crm" /> :
             object === 'backup' && canVisit('transfer') ? <Navigate replace to={'/crm/settings/transfer' + search + hash} /> :
-            AdminScreen && object && canVisit(object) ?
-              <AdminScreen {...screen} admin={admin}
-                canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}
-                canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
-                  object === 'integrations' ? allowed('apiKeys', 'read') : admin}
-                canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
-                  object === 'integrations' ? allowed('apiKeys', 'update') : admin} /> :
+            (object === 'integrations' || object === 'webhooks') && canVisit(object) ?
+              <Integrations {...screen} key={object} outgoing={object === 'webhooks'} admin={admin}
+                canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
+                canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
+            object === 'storage' && canVisit(object) ?
+              <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
+            object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
+            object === 'jobs' && canVisit(object) ?
+              <Jobs {...screen} canCreate={allowed('jobs', 'create')}
+                canRead={allowed('jobs', 'read')} canManage={allowed('jobs', 'update')} /> :
             object === 'workflow-actions' && canVisit(object) ?
               <WorkflowActions {...screen} navigation={automation} admin={admin} items={standalone} canRead={allowed('actions', 'read')}
                 canReadGraph={allowed('automations', 'read')}
