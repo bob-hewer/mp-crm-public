@@ -822,6 +822,50 @@ test('the week tab moves just the deadline across local dates and the backlog an
   expect(writes).toEqual(Array(4).fill(['preview', 'apply']).flat())
 })
 
+test('task List continues through short pages, keeps rows on failure and retries only the failed offset', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  const model = { ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task') } }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: model }))
+  const tasks = Array.from({ length: 218 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + task.slice(8), version: 1, values: { name: 'Task ' + index, status: 'open' },
+  }))
+  // The first retry reveals a child of the preceding page's final task.
+  Object.assign(tasks[52].values, { parentTaskId: tasks[51].id })
+  const offsets: number[] = []
+  await page.route('**/api/web/tasks/query', route => {
+    const { scope, offset, limit } = route.request().postDataJSON()
+    expect(scope).toBe('mine')
+    offsets.push(offset)
+    if (offset === 52 && offsets.length === 3) return route.fulfill({ status: 503 })
+    const end = offset + (offset === 0 ? 2 : limit)
+    return route.fulfill({ json: { items: tasks.slice(offset, end), ...end < tasks.length && { nextOffset: end } } })
+  })
+  await page.goto('/crm/tasks/mine')
+  const panel = page.getByRole('tabpanel', { name: 'List' })
+  const rows = panel.locator('[data-record]')
+  await expect(rows).toHaveCount(52)
+  await expect(panel.getByRole('button', { name: 'More', exact: true })).toHaveCount(0)
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(panel.getByRole('button', { name: 'Retry' })).toBeVisible()
+  await expect(rows).toHaveCount(52)
+  await expect(rows.last()).toBeInViewport()
+  await panel.getByRole('button', { name: 'Retry' }).click()
+  for (const count of [102, 152, 202, 218]) {
+    await expect(rows).toHaveCount(count)
+    await rows.last().scrollIntoViewIfNeeded()
+  }
+  expect(await rows.evaluateAll(items => items.map(row => row.getAttribute('data-record')))).toEqual(tasks.map(row => row.id))
+  await expect(rows.nth(52)).toHaveAttribute('aria-level', '2')
+  await rows.nth(51).getByRole('button', { expanded: true }).click()
+  await expect(rows).toHaveCount(217)
+  await rows.nth(51).getByRole('button', { expanded: false }).click()
+  await expect(rows).toHaveCount(218)
+  expect(offsets).toEqual([0, 2, 52, 52, 102, 152, 202])
+})
+
 test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {

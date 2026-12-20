@@ -170,6 +170,8 @@ Pass `boardId` to any scope other than `board` to restrict the result to one rea
 
 Use the optional `relatedFields` array for [related display fields](QUERY_API_GO.md#related-display-fields). For example, `["list.name"]` requests the list title in each row’s `relatedValues`. The [repository](../../mp-backend/internal/postgres/task_workspace.go) applies task scope, board and date restrictions before counting and paging. It then uses the record page reader to check permissions on each link and target and enforce the page byte limit. Tasks retain their position order when the caller can read that field across the selection, with ID as the tie-breaker. Follow `nextOffset` even if the server returned fewer tasks than requested.
 
+The [workspace List viewport](RECORD_VIEWS.md#connected-workspace) follows those offsets automatically near the end of the loaded tasks. After an error, **Retry** requests the same offset. The existing task query remains responsible for refreshing loaded pages when the scope changes on the server. Boards, Gantt and subtasks embedded in a card keep their own loading controls.
+
 Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen` to acknowledge an assignment. A successful command returns 204.
 
 ### CRM links and task templates
