@@ -48,8 +48,8 @@ func relationStorage(b metadata.RelationBinding) (table, anchor, member string) 
 
 // Restrict an authorized target selection to a previously authorized source
 // endpoint. The target's own selection supplies the object type and row ACL.
-func (plan *selection) restrictMembers(b metadata.RelationBinding, sourceID string) {
-	table, anchor, member := relationStorage(b)
+func (t *recordTx) restrictMembers(plan *selection, b metadata.RelationBinding, sourceID string) {
+	table, anchor, member := t.projectedRelationStorage(b, &plan.args)
 	id := addArg(&plan.args, sourceID)
 	plan.from += " AND EXISTS (SELECT FROM " + table + " e WHERE e." + anchor + "=" + id + "::uuid AND e." + member + "=o.id)"
 }

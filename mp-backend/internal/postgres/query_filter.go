@@ -23,6 +23,18 @@ func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, 
 	if permitted(metadata.ScopeAll) && (object != "TaskList" || permitted(metadata.ScopeAll|metadata.ScopeListGuest)) {
 		return "TRUE", nil
 	}
+	masks := readableMasks(object, permitted)
+	if len(masks) == 0 {
+		return "", records.ErrInvalid
+	}
+	if scope == "" {
+		d := t.decisions[object]
+		scope = t.scopeExpr(object, d, d.RequiredScopes("read"), args)
+	}
+	return scope + " IN (" + strings.Join(masks, ",") + ")", nil
+}
+
+func readableMasks(object string, permitted func(metadata.RowScopes) bool) []string {
 	var masks []string
 	for _, mask := range []metadata.RowScopes{metadata.ScopeAll, metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
 		if permitted(mask) {
@@ -35,14 +47,7 @@ func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, 
 			masks = append(masks, fmt.Sprint(mask|metadata.ScopeListGuest))
 		}
 	}
-	if len(masks) == 0 {
-		return "", records.ErrInvalid
-	}
-	if scope == "" {
-		d := t.decisions[object]
-		scope = t.scopeExpr(object, d, d.RequiredScopes("read"), args)
-	}
-	return scope + " IN (" + strings.Join(masks, ",") + ")", nil
+	return masks
 }
 
 // A computed condition or sort must inherit every restriction of the

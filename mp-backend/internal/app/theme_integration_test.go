@@ -108,7 +108,9 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	first("update", "workspace")
 	second("update", "workspace")
 	tab("update", "workspace")
-	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320,"firstDayOfWeek":"monday","taskNavigation":{"weekStart":"today"}}}`)
+	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320,"firstDayOfWeek":"monday","taskNavigation":{"weekStart":"today",
+		"personal":[{"kind":"folder","id":"76abe75d-d8ca-4283-ac53-f52b5c1dfa4d","parentId":null,"label":"Studio"},
+		{"kind":"list","id":"7e781ae8-c966-4efe-a273-ff8deaf3b442","parentId":"76abe75d-d8ca-4283-ac53-f52b5c1dfa4d"}]}}}`)
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 200, nil)
 	second("update", "workspace")
 	tab("update", "workspace")
@@ -119,7 +121,10 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 			Values struct {
 				KanbanColumnWidth int
 				FirstDayOfWeek    string
-				TaskNavigation    struct{ WeekStart string }
+				TaskNavigation    struct {
+					WeekStart string
+					Personal  []struct{ ID, ParentID, Label string }
+				}
 			}
 		}
 	}
@@ -128,6 +133,15 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 		prefs.Workspace.Values["firstDayOfWeek"] != "sunday" || prefs.Personal.Values.FirstDayOfWeek != "monday" ||
 		prefs.Personal.Values.TaskNavigation.WeekStart != "today" {
 		t.Fatal(prefs)
+	}
+	rows := prefs.Personal.Values.TaskNavigation.Personal
+	if len(rows) != 2 || rows[0].Label != "Studio" || rows[1].ParentID != rows[0].ID {
+		t.Fatal("personal task placement", rows)
+	}
+	var owner struct{ Personal preferences.Personal }
+	admin.call("GET", workspace, "", nil, 200, &owner)
+	if owner.Personal.Values["taskNavigation"] != nil {
+		t.Fatal("another user's task menu was returned to an administrator")
 	}
 }
 

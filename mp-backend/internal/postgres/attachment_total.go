@@ -83,10 +83,11 @@ func (t *recordTx) attachmentBatches(object string, ids []string) (map[attachmen
 // own active-row and read predicates before counting or expanding anything.
 func (t *recordTx) enqueueAttachments(object string, folder attachmentFolder, ids []string, seen map[string]bool, next map[string][]string) error {
 	binding, _ := t.cat.RelationBinding(object, folder.item.Field)
-	table, anchor, member := relationStorage(binding)
+	args := []any{ids, folder.targets}
+	table, anchor, member := t.projectedRelationStorage(binding, &args)
 	stmt := "SELECT DISTINCT i.object_key,i.id::text FROM " + table + " e JOIN " + accountIdentities + " i ON i.id=e." + member +
 		" WHERE e." + anchor + "=ANY($1::text[]::uuid[]) AND i.object_key=ANY($2::text[])"
-	rows, err := t.Query(t.ctx, stmt, ids, folder.targets)
+	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return err
 	}
