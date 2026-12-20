@@ -64,6 +64,12 @@ The [row filter](../../mp-backend/internal/postgres/records_permissions.go) appl
 
 The factory ownership setting includes the task's `assignee` alongside the creator. The [picker](../../mp-backend/internal/postgres/task_assignee_candidates.go) checks the proposed list, CRM placement and task ownership before paging. With a custom owner field, assigning the task need not grant read access. Invitees to a personal list can choose themselves or the owner without revealing other invitees. For quick entry in a CRM workspace, choose a record before selecting an assignee. The [write check](../../mp-backend/internal/postgres/task_assignment.go) uses each assignee's own permissions on the final graph. A parent change checks all descendants, including unchanged assignments outside the caller's selection. An ineligible assignment rejects the entire command with `task_assignment` and identifies no hidden task. Historical imports validate the stored graph before account grants are restored.
 
+[Access revocation](../../mp-backend/internal/postgres/task_access_loss.go) rechecks the assignee's effective read access in the transaction that changes it. Catalog publication checks assignees of affected roles against the candidate permissions under the publication lock. A cold publisher without a matching prior model checks all active assignments. Membership changes include inverse links, archived groups and archived roles. Ownership changes on a CRM record also check the assigned descendants of its roots. Losing the final grant clears only the assignee. The task version and change journal advance together so subscribers, reminders and calculations observe the same change. Open tasks with a readable empty assignment appear in [Unassigned](#browser-workspace).
+
+A list editor resolves exclusions in the [list access dialog](../../mp-frontend/src/workspace/TaskListMenu.tsx). Send the proposed access settings with the list version to `PATCH /records/TaskList/{id}`. A change that would exclude active assignees returns HTTP 400 with the issue `task_list_assignments`. Its `params` include a `count` and an opaque `revision` covering the affected task IDs and versions. The server rolls back this attempt. If the editor cannot read an affected task, its list or its assignee field, the operation fails without disclosing the count.
+
+To confirm, repeat the same patch with a new idempotency key and a top-level `assignmentResolution` containing that `revision` and an explicit `assigneeId`. Use a user UUID to reassign or JSON `null` to clear. The [list writer](../../mp-backend/internal/postgres/task_list_assignments.go) rechecks the set and uses ordinary task batch permissions and validation for every change. A different nonempty set or task version requires a new confirmation, even at the same count. A stale list version or an obsolete confirmation for an empty set gives a conflict. The list, task changes and notifications commit together. Other commands that would leave invalid assignments fail atomically.
+
 An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 
 ## Task relationships
@@ -223,7 +229,8 @@ PostgreSQL batches these checks in the writing transaction. A WIP check locks th
 | `task_dependency` | A successor starts no earlier than the predecessor's end. Starting work or completing requires all predecessors to be completed or cancelled. A conflict can involve a private task. |
 | `task_destination` | The selected list, board and type must be active and compatible. |
 | `task_stage` | A selected column must belong to the board and agree with the resulting task status. Entering a board with columns requires a matching destination. |
-| `task_assignment` | The assignee must have access to the list. |
+| `task_assignment` | The assignee needs read access to the task, its list membership and any CRM placement. |
+| `task_list_assignments` | Confirm the [affected assignments](#visibility-and-assignments) before changing list access. |
 | `task_outcome` | A board or type with `requireOutcome` requires nonblank `outcome` on completion. |
 | `task_wip` | The board's `wipLimit` counts tasks whose `status` is `in_progress`. Other states are `open`, `completed` and `cancelled`. |
 | `task_recurrence` | A repeat rule requires a supported unit, time zone and compatible weekday options. |

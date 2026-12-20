@@ -53,7 +53,7 @@ func (h *Handler) validateOrEdit(w http.ResponseWriter, r *http.Request, p iam.P
 		return Result{}, records.ErrUnavailable
 	}
 	if route.Field == "" {
-		cmd, err := readChange(w, r, false)
+		cmd, err := readChange(w, r, route)
 		if err != nil {
 			return Result{}, err
 		}

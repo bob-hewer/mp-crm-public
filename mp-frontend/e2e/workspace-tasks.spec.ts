@@ -2587,3 +2587,83 @@ test('list sharing keeps personal and shared categories and respects invitation 
   await expect(menu.getByRole('button', { name: 'Invitation', exact: true })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'List actions · Invitation' })).toHaveCount(0)
 })
+
+test('list access confirms affected assignments, supports cancellation and retries both choices', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = member
+  const entries = [
+    { id: list, version: 2, values: { name: 'Studio', private: true, sharingEnabled: true,
+      members: [{ id: previous, name: 'Sam', canOpen: true }] } },
+    { id: folder, version: 4, values: { name: 'Team', private: false,
+      members: [{ id: previous, name: 'Sam', canOpen: true }, { id: member, name: 'Alex', canOpen: true }] } },
+  ]
+  const revision = 'a'.repeat(64)
+  const edits: unknown[] = []
+  let failed = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true, actions })),
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/User/query', route => route.fulfill({ json: { items: [
+    { id: member, version: 1, values: { name: 'Alex' } }, { id: previous, version: 1, values: { name: 'Sam' } },
+  ] } }))
+  await page.route('**/api/web/records/TaskList/*', route => {
+    const req = route.request()
+    const key = req.url().split('/').at(-1)
+    if (key === 'schema') return route.fulfill({ json: { ...shared, object: 'TaskList', fields: {
+      name: field('name'), private: field('private', 'boolean'), sharingEnabled: field('sharingEnabled', 'boolean'),
+      members: relation('members', 'User', true),
+    } } })
+    const body = req.postDataJSON()
+    if (key === 'query') return route.fulfill({ json: { items: entries.filter(row => !body.id || row.id === body.id) } })
+    if (key === 'capabilities') return route.fulfill({ json: { revision: 'r',
+      items: entries.filter(row => body.ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })),
+    } })
+    const row = entries.find(item => item.id === key)!
+    expect(req.method()).toBe('PATCH')
+    expect(body.version).toBe(row.version)
+    if (!body.assignmentResolution) return route.fulfill({ status: 400, json: { error: 'invalid_record',
+      issues: [{ object: 'TaskList', field: 'members', code: 'task_list_assignments', params: { count: 2, revision } }],
+    } })
+    if (key === folder && !failed) {
+      failed = true
+      return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ object: 'Task', code: 'task_assignment' }] } })
+    }
+    edits.push(body)
+    Object.assign(row.values, body.values)
+    row.version++
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/tasks/all')
+  const dialog = page.getByRole('dialog', { name: 'Access and members' })
+  const save = dialog.getByRole('button', { name: 'Save' })
+  async function review(title: string) {
+    await page.getByRole('button', { name: 'List actions · ' + title }).click()
+    await page.getByRole('menuitem', { name: 'Access and members' }).click()
+    if (title === 'Studio') await dialog.getByRole('switch', { name: 'Sharing' }).click()
+    else await dialog.getByRole('button', { name: 'Remove Sam' }).click()
+    await save.click()
+    await expect(dialog.getByText('Tasks affected (2)')).toBeVisible()
+    await expect(save).toBeDisabled()
+  }
+  await review('Studio')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(edits).toHaveLength(0)
+  await review('Studio')
+  await dialog.getByRole('button', { name: 'Unassign tasks' }).click()
+  await expect(dialog).toBeHidden()
+  await review('Team')
+  await dialog.getByRole('combobox', { name: 'New assignee' }).click()
+  await expect(page.getByRole('option', { name: 'Alex' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Sam' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Alex' }).click()
+  await save.click()
+  await expect(dialog.getByText(/The assignee cannot access this task/)).toBeVisible()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(edits).toEqual([
+    { version: 2, values: { sharingEnabled: false }, assignmentResolution: { revision, assigneeId: null } },
+    { version: 4, values: { members: [{ id: member }] }, assignmentResolution: { revision, assigneeId: member } },
+  ])
+})

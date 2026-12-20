@@ -276,6 +276,9 @@ func (t *recordTx) flushHistory() error {
 	if len(t.history) == 0 {
 		return nil
 	}
+	if err := t.reconcileAssignmentMemberships(); err != nil {
+		return err
+	}
 	if err := t.historyColumns(t.history, false); err != nil {
 		return err
 	}
