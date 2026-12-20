@@ -400,6 +400,34 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
   expect(screen.getByRole('dialog')).toHaveTextContent(id)
 })
 
+it('blocks a removed replica until a different connection is selected', async () => {
+  const entries = [
+    { id: 'local', name: 'Local', type: 'local' },
+    { id: record, name: 'Main', type: 's3' },
+    { id, name: 'Backup', type: 'webdav' },
+  ]
+  mount(props => <Storage {...props} catalog={false} canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/connections') return Response.json(entries)
+    expect(target).toBe('GET admin/storage/assignments')
+    return Response.json([{ purpose: 'backups', primaryId: 'local', replicaId: null }])
+  })
+  await click('Primary', 'combobox')
+  await click('Main', 'option')
+  await click('Replica', 'combobox')
+  await click('Backup', 'option')
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('combobox', { name: 'Replica' })).toHaveTextContent('Backup')
+  entries.pop()
+  await click('Refresh')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another connection')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await click('Replica', 'combobox')
+  await click('Local', 'option')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+})
+
 it('explains a changed storage destination and keeps replacement credentials private for correction', async () => {
   const path = 'admin/storage/connections'
   const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {

@@ -183,6 +183,113 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await expect(remove).toBeDisabled()
 })
 
+test('canceling a new connection returns to the selected purpose with all choices intact', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const archive = { id: crypto.randomUUID(), name: 'Archive', type: 'webdav' }
+  let reassigned = false
+  await page.route('**/api/web/admin/storage/**', route => {
+    expect(route.request().method()).toBe('GET')
+    if (route.request().url().endsWith('/connections')) return route.fulfill({ json: [
+      { id: 'local', name: 'Local', type: 'local' }, archive,
+    ] })
+    return route.fulfill({ json: ['files', 'backups', 'logs'].map(purpose => ({
+      purpose, primaryId: reassigned && purpose === 'files' ? archive.id : 'local', replicaId: null,
+    })) })
+  })
+  await page.setViewportSize({ width: 390, height: 670 })
+  await page.goto('/crm/storage')
+  const files = page.getByRole('group', { name: 'Files' })
+  const logs = page.getByRole('group', { name: 'Logs' })
+  await files.getByRole('combobox', { name: 'Replica' }).click()
+  await page.getByRole('option', { name: 'Archive' }).click()
+  await logs.getByRole('combobox', { name: 'Primary' }).click()
+  await page.getByRole('option', { name: 'Archive' }).click()
+  const add = logs.getByRole('button', { name: 'New connection' })
+  await expect(add).toBeVisible()
+  await add.click()
+  await expect(page).toHaveURL('/crm/storage-connections')
+  await page.reload()
+  await page.getByRole('button', { name: 'Connect S3' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await expect(add).toBeFocused()
+  await expect(add).toBeInViewport({ ratio: 1 })
+  await expect(files.getByRole('combobox', { name: 'Replica' })).toContainText('Archive')
+  await expect(logs.getByRole('combobox', { name: 'Primary' })).toContainText('Archive')
+  await logs.getByRole('button', { name: 'Cancel' }).click()
+  await expect(logs.getByRole('combobox', { name: 'Primary' })).toContainText('Local')
+  await expect(files.getByRole('button', { name: 'Save' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Storage connections' }).click()
+  const back = page.getByRole('button', { name: 'Storage assignments · Files' })
+  await expect(back).toBeVisible()
+  reassigned = true
+  await back.click()
+  await expect(files.getByRole('combobox', { name: 'Primary' })).toContainText('Archive')
+  await expect(files.getByRole('combobox', { name: 'Replica' })).toContainText('No replica')
+  await expect(files.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+test('a saved connection becomes a distinct choice without replacing the pending assignment', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { storage: ['read', 'update'] },
+  } }))
+  const first = { id: crypto.randomUUID(), name: 'Office', type: 'local' }
+  const second = { ...first, id: crypto.randomUUID() }
+  const available = [{ id: 'local', name: 'Local', type: 'local' }, first]
+  const assignments = [
+    { purpose: 'files', primaryId: first.id, replicaId: 'local' },
+    { purpose: 'backups', primaryId: 'local', replicaId: null },
+    { purpose: 'logs', primaryId: 'local', replicaId: null },
+  ]
+  const updates: unknown[] = []
+  await page.route('**/api/web/admin/storage/**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith('/connections') ? available : assignments })
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.method() === 'POST') {
+      expect(req.url()).toMatch(/\/connections$/)
+      expect(req.postDataJSON()).toMatchObject({ type: 'local', root: 'office-2', name: 'Office' })
+      available.push(second)
+      return route.fulfill({ status: 201, json: second })
+    }
+    expect(req.method()).toBe('PUT')
+    expect(req.url()).toMatch(/\/assignments\/backups$/)
+    updates.push(req.postDataJSON())
+    Object.assign(assignments[1], req.postDataJSON())
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/storage')
+  const backup = page.getByRole('group', { name: 'Backup archives' })
+  const main = backup.getByRole('combobox', { name: 'Primary' })
+  const copy = backup.getByRole('combobox', { name: 'Replica' })
+  await main.click()
+  await page.getByRole('option', { name: 'Office' }).click()
+  await copy.click()
+  await page.getByRole('option', { name: 'Local' }).click()
+  await backup.getByRole('button', { name: 'New connection' }).click()
+  await page.getByRole('button', { name: 'Add local folder' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Office')
+  await dialog.getByRole('textbox', { name: 'Folder path' }).fill('office-2')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await expect(main).toContainText(first.id)
+  await expect(copy).toContainText('Local')
+  expect(updates).toEqual([])
+  await copy.click()
+  await expect(page.getByRole('option', { name: new RegExp(first.id) })).toHaveCount(0)
+  await page.getByRole('option', { name: new RegExp(second.id) }).click()
+  await backup.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => updates).toEqual([{ primaryId: first.id, replicaId: second.id }])
+  await page.reload()
+  await expect(copy).toContainText(second.id)
+  await expect(page.getByRole('group', { name: 'Files' }).getByRole('combobox', { name: 'Replica' })).toContainText('Local')
+  await expect(page.getByRole('group', { name: 'Logs' }).getByRole('combobox', { name: 'Replica' })).toContainText('No replica')
+})
+
 test('removing a connection requires one explicit confirmation and allows retry after an error', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
