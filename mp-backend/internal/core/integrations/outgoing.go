@@ -66,7 +66,33 @@ type RulePage struct {
 	Origins []string      `json:"origins,omitempty"`
 }
 
+type ExampleInput struct {
+	OutgoingRule
+	Version    int64     `json:"version,omitempty"`
+	PreparedAt time.Time `json:"preparedAt,omitzero"`
+	RecordID   string    `json:"recordId,omitempty"`
+}
+
+type ExampleRecipient struct {
+	Status      int    `json:"status,omitempty"`
+	Failed      bool   `json:"failed,omitempty"`
+	Response    string `json:"response,omitempty"`
+	Destination string `json:"destination"`
+	URL         string `json:"url,omitempty"`
+}
+
+type OutgoingExample struct {
+	Version     int64              `json:"version,omitempty"`
+	PreparedAt  time.Time          `json:"preparedAt"`
+	Method      string             `json:"method"`
+	Headers     map[string]string  `json:"headers,omitempty"`
+	ContentType string             `json:"contentType,omitempty"`
+	Body        string             `json:"body,omitempty"`
+	Items       []ExampleRecipient `json:"items"`
+}
+
 type OutgoingStore interface {
+	OutgoingExample(context.Context, access.Principal, ExampleInput, bool) (OutgoingExample, error)
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)

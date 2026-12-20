@@ -269,6 +269,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	maps.Copy(editRule, obj{"revision": ref("RecordVersion"), "http": object(direct, "origin", "method"),
 		"keepURL": flag, "keepBody": flag, "keepHeaders": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"], "keepURL": flag}, "active", "origin")})
+	preview := maps.Clone(editRule)
+	preview["id"], preview["recordId"] = ref("RecordId"), ref("RecordId")
+	test := maps.Clone(preview)
+	test["version"], test["preparedAt"] = ref("RecordVersion"), obj{"type": "string", "format": "date-time"}
+	recipient := object(obj{"destination": enum("primary", "additional"), "url": text, "status": obj{"type": "integer"}, "response": text, "failed": flag}, "destination")
+	example := object(obj{"version": test["version"], "preparedAt": test["preparedAt"], "method": direct["method"], "headers": obj{"type": "object", "additionalProperties": text}, "body": text, "contentType": text, "items": list(recipient)}, "preparedAt", "method", "items")
+	example["description"] = "Saved request values and any response body that could echo them are omitted. Tests include a status or failed flag per address."
 	visibleRule := maps.Clone(editRule)
 	visibleRule["id"] = ref("RecordId")
 	visibleRule["http"] = object(safe, "origin", "method")
@@ -277,6 +284,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	delivery := object(obj{"id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
+		"PreviewOutgoing":       object(preview, "label", "object", "scope", "trigger", "active", "http"),
+		"TestOutgoing":          object(test, "label", "object", "scope", "trigger", "active", "http", "preparedAt"),
+		"OutgoingExample":       example,
 		"OutgoingPage":          object(obj{"items": list(overview), "more": flag, "origins": list(text)}, "items", "more"),
 		"CreateOutgoing":        object(createRule, "label", "object", "scope", "trigger", "active", "http"),
 		"EditOutgoing":          object(editRule, "revision", "label", "object", "scope", "trigger", "active", "http"),

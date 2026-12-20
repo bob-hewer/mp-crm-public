@@ -81,5 +81,14 @@
   "integrations.additional": "Дополнительный адрес",
   "integrations.addAddress": "Добавить адрес",
   "integrations.removeAddress": "Убрать адрес",
+  "integrations.testRule": "Проверка вебхука",
+  "integrations.sampleRecord": "Запись для примера",
+  "integrations.sampleChange": "Используется последнее доступное изменение записи.",
+  "integrations.previewRequest": "Предпросмотр запроса",
+  "integrations.sendTest": "Отправить тестовый запрос",
+  "integrations.testHint": "Предпросмотр ничего не отправляет. Тест отправляет данные на все указанные адреса, включая выключенные. Получатели могут выполнить реальные действия.",
+  "integrations.testFailed": "Не удалось получить корректный ответ",
+  "integrations.quotaResponse": "Слишком много запросов. Тест автоматически не повторяется.",
+  "integrations.hiddenResponse": "Тело ответа скрыто, так как оно может содержать сохранённые значения.",
   "integrations.pauseAddress": "При отключении адреса его ожидающие доставки отменяются. После включения на него поступят только новые события."
 }

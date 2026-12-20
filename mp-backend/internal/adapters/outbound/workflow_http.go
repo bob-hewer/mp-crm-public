@@ -3,7 +3,6 @@ package outbound
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -78,12 +77,7 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 }
 
 func setBodyType(req *http.Request, body []byte) {
-	if len(body) == 0 {
-		return
-	}
-	if json.Valid(body) {
-		req.Header.Set("Content-Type", "application/json")
-	} else {
-		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+	if value := workflows.HTTPContentType(body); value != "" {
+		req.Header.Set("Content-Type", value)
 	}
 }

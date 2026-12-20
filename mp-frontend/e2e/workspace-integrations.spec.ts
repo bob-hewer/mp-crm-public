@@ -587,3 +587,56 @@ test('an outgoing rule keeps tracked fields separate from the fields to send acr
   await pick('Task assigned')
   await expect(choice('Tracked fields')).toHaveCount(0)
 })
+
+test('an outgoing editor previews a record and explicitly tests both paused addresses', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const origin = 'https://receiver.example.test'
+  const id = subscription.id
+  const saved = { id, revision: 2, label: 'Dispatch', active: false, primaryDisabled: true,
+    object: 'Order', scope: 'record', trigger: { events: ['create'] },
+    keepURL: true, keepHeaders: true, http: { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] },
+    additional: { active: false, origin, keepURL: true } }
+  const preparedAt = '2026-03-20T08:30:00Z'
+  const row = { id: item.id, version: 4, values: { name: 'Invoice 123' } }
+  const body = JSON.stringify({ event: 'test', object: saved.object, timestamp: preparedAt, id: row.id, data: row.values })
+  const calls: string[] = []
+  await outgoingCatalog(page)
+  await page.route('**/api/web/records/Order/query', route => route.fulfill({ json: { items: [row] } }))
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id)
+      ? saved : { items: [{ id, revision: 2, label: saved.label, active: false, object: 'Order', primaryDisabled: true, additionalActive: false }],
+        more: false, origins: [origin] } })
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const send = req.url().endsWith('/test')
+    calls.push(req.url().split('/').at(-1)!)
+    expect(req.postDataJSON()).toEqual({ ...saved, recordId: row.id, ...send ? { version: row.version, preparedAt } : {} })
+    return route.fulfill({ json: { method: 'POST', version: row.version, preparedAt, contentType: 'application/json', body,
+      items: [{ destination: 'primary', status: send ? 202 : undefined }, { destination: 'additional', failed: send || undefined }] } })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  const preview = dialog.getByRole('button', { name: 'Preview request' })
+  const send = dialog.getByRole('button', { name: 'Send test request' })
+  await expect(preview).toBeDisabled()
+  await dialog.getByRole('combobox', { name: 'Sample record' }).click()
+  await page.getByRole('option', { name: /Invoice 123/ }).click()
+  await preview.click()
+  await expect(dialog.getByText(body)).toBeVisible()
+  await expect(dialog.getByText('Content-Type: application/json')).toBeVisible()
+  await expect(send).toBeEnabled()
+  expect(calls).toEqual(['preview'])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await send.click()
+  await expect(dialog.getByRole('region', { name: 'Primary address' })).toContainText('HTTP 202')
+  await expect(dialog.getByRole('region', { name: 'Additional address' })).toContainText('No valid response')
+  await expect(dialog.getByRole('switch', { name: 'Active', exact: true })).not.toBeChecked()
+  await expect(dialog.getByRole('switch', { name: 'Additional address' })).not.toBeChecked()
+  await dialog.getByRole('textbox', { name: /Webhook name/ }).fill('Edited')
+  await expect(send).toBeDisabled()
+  await expect(dialog.getByText(body)).toHaveCount(0)
+  expect(calls).toEqual(['preview', 'test'])
+})

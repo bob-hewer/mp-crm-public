@@ -10,6 +10,8 @@ func webhookEndpoints() []endpoint {
 	return []endpoint{
 		{"GET", "/admin/outgoing", "List standalone outgoing webhooks and origins available for editing", "200", ""},
 		{"POST", "/admin/outgoing", "Create an outgoing webhook without an API key", "201", "CreateOutgoing"},
+		{"POST", "/admin/outgoing/preview", "Preview a webhook request with current record access without saving or sending", "200", "PreviewOutgoing"},
+		{"POST", "/admin/outgoing/test", "Send one example to every configured recipient, even when disabled", "200", "TestOutgoing"},
 		{"GET", "/admin/outgoing/{id}", "Edit a webhook without retrieving private request values", "200", ""},
 		{"PUT", "/admin/outgoing/{id}", "Publish a new webhook revision", "200", "EditOutgoing"},
 		{"PATCH", "/admin/outgoing/{id}", "Change activation without changing the publisher", "200", "SwitchOutgoing"},
@@ -42,7 +44,7 @@ func webhookSchemas() map[string]obj {
 }
 
 func webhookParameters(r endpoint, params []any, success, responses obj) []any {
-	if r.path == "/admin/outgoing" || r.path == "/admin/outgoing/{id}" || r.path == "/admin/outgoing/{id}/history" {
+	if r.path == "/admin/outgoing/preview" || r.path == "/admin/outgoing/test" || r.path == "/admin/outgoing" || r.path == "/admin/outgoing/{id}" || r.path == "/admin/outgoing/{id}/history" {
 		for _, code := range []string{"400", "401", "403", "404", "409", "503"} {
 			responses[code] = webError(code)
 		}
@@ -57,6 +59,8 @@ func webhookParameters(r endpoint, params []any, success, responses obj) []any {
 				obj{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
 				obj{"name": "offset", "in": "query", "schema": obj{"type": "integer", "minimum": 0, "maximum": 1000000, "default": 0}})
 			success["content"] = jsonContent(ref("OutgoingPage"))
+		case r.path == "/admin/outgoing/preview" || r.path == "/admin/outgoing/test":
+			success["content"] = jsonContent(ref("OutgoingExample"))
 		case r.path == "/admin/outgoing/{id}/history":
 			success["content"] = jsonContent(ref("OutgoingHistory"))
 		case r.method != "DELETE":

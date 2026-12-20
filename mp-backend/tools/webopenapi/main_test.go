@@ -464,7 +464,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish", "/admin/outgoing/preview", "/admin/outgoing/test"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -481,7 +481,7 @@ func TestWebContract(t *testing.T) {
 	}
 	// The outgoing editor uses the same automatic trigger contract. Only a
 	// published workflow may expose an incoming integration key.
-	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule"} {
+	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule", "PreviewOutgoing", "TestOutgoing"} {
 		fields := schemas[name]["properties"].(obj)
 		trigger := dump(fields["trigger"])
 		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) {

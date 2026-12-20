@@ -94,6 +94,16 @@ type HTTPPayload struct {
 	TimeoutSeconds      int
 }
 
+func HTTPContentType(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	if json.Valid(body) {
+		return "application/json"
+	}
+	return "text/plain; charset=utf-8"
+}
+
 type HTTPResponse struct {
 	Status      int
 	Body        any
