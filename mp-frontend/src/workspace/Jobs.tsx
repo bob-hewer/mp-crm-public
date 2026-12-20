@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { recordRow, request, requestRaw } from '../records'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { downloadFile } from '../ui/AttachmentControl'
 import { CrmValue } from '../ui/CrmField'
@@ -18,7 +19,7 @@ import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
 import { ExportEditor, groupLabel, Queues, Schedules } from './JobSettings'
 import { groups, handler, run, states, useJobData, useRefreshJobs, type Run } from './jobs-model'
-import { Navigation, OperationDialog, projectedText, useOperations, type OperationsProps } from './Operations'
+import { Navigation, projectedText, useOperations, type OperationsProps } from './Operations'
 import { quiet } from './runtime'
 
 const tabs = { runs: IconHistory, mine: IconDatabaseExport, queues: IconListDetails, schedules: IconCalendarClock }
@@ -37,11 +38,8 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('jobs')}>
       <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-7xl gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-xl font-semibold">{op('jobs')}</h1>
-          {canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}
-        </div>
-        <ViewTabList label={op('jobs')} variant="pill" dark={dark}>
+        <ViewTabList label={op('jobs')} variant="pill" dark={dark}
+          endActions={canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}>
           {allowed.map(([key, icon]) =>
             <ViewTab key={key} value={key} icon={icon} name={op(key)} active={tab === key} />)}
         </ViewTabList>
@@ -133,7 +131,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
     schedule: row.scheduleId, failure: row.lastError && op(row.lastError),
     failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.rowFailure?.row : undefined,
   }
-  return <OperationDialog dark={dark} title={t('details')} close={close}>
+  return <SettingsDialog dark={dark} title={t('details')} onClose={close}>
     <div className="grid min-w-0 gap-2 sm:grid-cols-2">
       {Object.entries(values).map(([key, value]) => value != null && <CrmValue key={key} label={op(key)}
         widthUnits="full" fieldType={typeof value === 'number' ? 'integer' : 'text'} value={String(value)} />)}
@@ -147,7 +145,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
           <span className="block min-w-36 whitespace-pre-wrap wrap-anywhere">{projectedText(row.original.issue, i18n)}</span> },
       ]} />}
     {mine && row.kind === 'record_export' && row.state === 'succeeded' && <ExportResult dark={dark} id={row.id} />}
-  </OperationDialog>
+  </SettingsDialog>
 }
 
 function ExportResult({ dark, id }: { dark: boolean; id: string }) {

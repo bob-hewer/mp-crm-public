@@ -7,10 +7,28 @@ Published sections describe their respective releases. For current installation 
 ### Added
 
 - Integrations can [read and post record comments](docs/architecture/GO_COLLABORATION.md#integration-comments) through API v1, including replies and mentions. Retrying with the same comment ID and content avoids duplicate messages and notifications.
+- Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
+- Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
+- Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
+- Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
 
 ### Changed
 
 - New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
+- The [settings menu](docs/architecture/NAVIGATION.md#settings-menu) groups personal preferences, CRM settings and administration. Each section opens its first permitted tab. **Profile**, **Interface and region** and **Notifications** each have their own page.
+- Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs and background jobs.
+- Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
+- **Automation** lists draft, inactive and published workflows together. Filter run history by process.
+- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
+- [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
+- The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
+
+### Fixed
+
+- [Autosave](docs/architecture/CLIENT_RUNTIME.md#leaving-autosaved-settings) keeps the latest object and preference edits during slow requests. Navigation waits for confirmation. Failed saves and conflicts keep the draft available for review and retry.
+- Settings dialogs preserve edited forms on Escape or an outside click and prevent duplicate submissions.
+- Administrators can change the CRM time zone independently of their own. Reset your personal time zone to follow the CRM default again.
+- [Kanban columns](docs/architecture/RECORD_VIEWS.md#kanban) fill the available height on CRM, pipeline, task and related record boards. Long columns scroll independently.
 
 ## 0.1.0-alpha.4
 

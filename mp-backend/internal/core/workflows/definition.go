@@ -215,6 +215,12 @@ type Page[T any] struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
+type InboxQuery struct {
+	ID     string
+	Cursor string
+	Limit  int
+}
+
 type DraftSummary struct {
 	Key                string   `json:"key"`
 	Label              string   `json:"label"`
@@ -234,6 +240,19 @@ type DraftSummary struct {
 	PreviousVersion    int64    `json:"previousVersion,omitempty"`
 	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
 	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
+}
+
+// AssignmentSummary exposes the pending step without the assignee's task,
+// form, source record or answer values.
+type AssignmentSummary struct {
+	ID            string `json:"id"`
+	Process       string `json:"process"`
+	Version       int64  `json:"version"`
+	Node          string `json:"node"`
+	ProcessLabel  string `json:"processLabel"`
+	NodeLabel     string `json:"nodeLabel,omitempty"`
+	NodeKind      string `json:"nodeKind"`
+	AssigneeLabel string `json:"assigneeLabel,omitempty"`
 }
 
 type RunSummary struct {
@@ -292,6 +311,7 @@ type TaskMoveForm struct {
 }
 
 type Run struct {
+	WaitRevision int64         `json:"waitRevision,omitempty"`
 	Root         string        `json:"root,omitempty"`
 	Object       string        `json:"object"`
 	RecordID     string        `json:"recordId,omitempty"`
@@ -320,8 +340,9 @@ type Run struct {
 }
 
 type Answer struct {
-	Node   string         `json:"node"`
-	Values map[string]any `json:"values"`
+	WaitRevision int64          `json:"waitRevision,omitempty"`
+	Node         string         `json:"node"`
+	Values       map[string]any `json:"values"`
 }
 
 type Issue struct {
@@ -346,7 +367,8 @@ type Repository interface {
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)
 	RespondWorkflow(context.Context, access.Principal, string, string, Answer) error
-	WorkflowInbox(context.Context, access.Principal) ([]Run, error)
+	WorkflowMonitor(context.Context, access.Principal, string, int) (Page[AssignmentSummary], error)
+	WorkflowAssignments(context.Context, access.Principal, InboxQuery) (Page[Run], error)
 }
 
 type Transport interface {

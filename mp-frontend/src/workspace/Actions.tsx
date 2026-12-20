@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconMathFunction, IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
@@ -26,7 +26,7 @@ export const actionSchema = receipt.extend({
 })
 export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
-  recordLabel: z.string().optional(), processLabel: z.string().optional(),
+  waitRevision: z.int().positive().optional(), recordLabel: z.string().optional(), processLabel: z.string().optional(),
   nodeLabel: z.string().optional(), nodeKind: z.string().optional(),
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
@@ -171,16 +171,11 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
   }
 }
 
-async function workflowInbox(signal: AbortSignal) {
-  return z.object({ items: runSchema.array() }).parse(await request('workflow-inbox', { method: 'GET' }, signal)).items
-}
+const assignmentPage = z.object({ items: runSchema.array(), nextCursor: z.string().min(1).optional() })
 
-export function useWorkflowInbox(enabled: boolean) {
-  const subject = useSubject()
-  return useQuery({
-    ...quiet, enabled, queryKey: ['crm', 'workflowInbox', subject],
-    queryFn: ({ signal }) => workflowInbox(signal),
-  })
+export async function workflowInboxPage(signal: AbortSignal, params?: URLSearchParams) {
+  const path = params ? 'workflow-inbox?' + params : 'workflow-inbox'
+  return assignmentPage.parse(await request(path, { method: 'GET' }, signal))
 }
 
 // Only an explicitly launched process with an inline form opens a short
@@ -195,8 +190,15 @@ function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csr
       const current = runSchema.parse(await request('workflow-runs/' + root, { method: 'GET' }, signal))
       if (['completed', 'failed', 'cancelled'].includes(current.status)) return { done: true }
       if (current.status === 'waiting' && current.delivery === 'inline' && current.form) return { task: current }
-      const inbox = await workflowInbox(signal)
-      return { task: inbox.find(row => row.root === root && row.status === 'waiting' && row.delivery === 'inline') }
+      const seen = new Set<string>()
+      let page = await workflowInboxPage(signal)
+      for (;;) {
+        const task = page.items.find(row => row.root === root && row.status === 'waiting' && row.delivery === 'inline')
+        if (task || !page.nextCursor) return { task }
+        if (seen.has(page.nextCursor)) throw new RecordRequestError(409)
+        seen.add(page.nextCursor)
+        page = await workflowInboxPage(signal, new URLSearchParams({ cursor: page.nextCursor }))
+      }
     },
     refetchInterval: query => query.state.error || query.state.data?.done || query.state.data?.task ||
       query.state.dataUpdateCount >= 30 ? false : 1500,
@@ -211,11 +213,15 @@ function InlineForms({ dark, csrfToken, root, close }: Pick<Props, 'dark' | 'csr
     picked={{ title: workflowTaskTitle(task, key => i18n._('workflows.' + key)), task }} onAnswer={() => resume(value => value + 1)} />
 }
 
-export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
-  allowExpressions?: boolean; id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean; close: () => void; onAnswer?: () => void
+export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withdrawn, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
+  allowExpressions?: boolean; id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean
+  withdrawn?: boolean; close: () => void; onAnswer?: () => void
 }) {
   const { t, i18n, input, primary, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
+  const client = useQueryClient()
+  const subject = useSubject()
+  const refreshAssignments = () => client.invalidateQueries({ queryKey: ['crm', 'workflowAssignments', subject] })
   const text = (key: string) => i18n._('flow.' + key)
   const w = (key: string) => i18n._('workflows.' + key)
   const task = 'task' in picked ? picked.task : undefined
@@ -279,10 +285,11 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
       if (Object.keys(issues).length) return
       if (task) {
         await request('workflow-runs/' + task.id + '/answer', {
-          method: 'POST', csrfToken, body: { node: task.node, values },
+          method: 'POST', csrfToken, body: { node: task.node, waitRevision: task.waitRevision, values },
         })
         setAnswered(true)
         onAnswer?.()
+        void refreshAssignments()
       } else if (action) {
         const body = {
           ...(action.scope === 'record' ? { id: targets[0] } : action.scope === 'selection' ? { ids: targets } : {}),
@@ -293,7 +300,11 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
         setValidated({ body, version })
       }
     },
-    onError: error => {
+    onError: async error => {
+      // Keep submission blocked until the card has checked whether this question still exists.
+      if (task && (controlDenied(error) || error instanceof RecordRequestError && error.status === 409)) {
+        await refreshAssignments()
+      }
       const field = error instanceof RecordRequestError && error.workflowIssue?.input
       if (field && fields.some(([name]) => name === field)) setIssues({ [field]: text('invalid') })
     },
@@ -313,18 +324,19 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
     if (pending) return
     // An unfinished approval must never be submitted by a close command.
     if (!answered && !started && (Object.values(draft).some(Boolean) || Object.values(formulas).some(fx => fx.source) || (needsTargets && targets.length) ||
-      approval && submit.isError)) discard(true)
+      approval && submit.isError && !withdrawn)) discard(true)
     else close()
   }
   return <Modal open initialFocus={needsTargets ? 'dialog' : 'first'} onClose={dismiss} title={picked.title}>
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full grid-cols-1 gap-4 p-4">
         <h2 className="font-semibold wrap-anywhere">{picked.title}</h2>
-        {task?.taskMove && task.recordLabel && !answered &&
+        {task?.taskMove && task.recordLabel && !withdrawn && !answered &&
           <p className="text-sm text-muted wrap-anywhere">{task.recordLabel}</p>}
-        {task?.task?.description && !answered &&
+        {task?.task?.description && !withdrawn && !answered &&
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
+          withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> :
           started ? <>
             <Alert tone="success" dark={dark} title={text('started')} />
             {action?.inline && <InlineForms dark={dark} csrfToken={csrfToken} root={started} close={close} />}
@@ -383,15 +395,15 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, close
             {validated && <Alert tone="info" dark={dark} title={i18n._('flow.ready', { version: validated.version })} />}
             {paused && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
             {approval ? <div className="flex flex-wrap gap-2">
-              {task.task?.decision !== 'reject' && <ButtonControl label={approve} appearance={{ ...main, tone: buttonTone(dark, 'green') }} disabled={pending}
+              {task.task?.decision !== 'reject' && <ButtonControl label={approve} appearance={{ ...main, tone: buttonTone(dark, 'green') }} disabled={pending || paused}
                 onClick={() => submit.mutate(true)} />}
-              {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending}
+              {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending || paused}
                 onClick={() => submit.mutate(false)} />}
             </div> : <ButtonControl label={text(task ? 'answer' : validated ? 'start' : 'preview')}
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}
-        {error && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
+        {error && !withdrawn && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
           ? text('changed') : problem(error)} description={approval && submit.isError ? (submit.variables ? approve : reject) : undefined} />}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={dismiss} disabled={pending} />
         {leaving && <MessageDialog open dark={dark} size="md" tone="warning" title={t('unsaved')}

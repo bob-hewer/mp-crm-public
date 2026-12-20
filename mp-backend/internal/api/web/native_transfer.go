@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -64,13 +65,18 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 		return
 	}
 	if export {
+		// The editor needs one complete source document. Never treat
+		// record exports or a multi-object package as an editor read.
+		source, editor := body["sourceOnly"]
+		delete(body, "sourceOnly")
 		req, ok := exportSelection(body)
-		if !ok {
+		if !ok || editor && (source != true || len(req.Objects) != 1 || req.Records != nil) {
 			reject(w, 400, "invalid_import")
 			return
 		}
-		pack, err := transfer.Export(ctx, p, req, publisher, repo)
-		transferReply(w, pack, err)
+		runTransfer(w, ctx, store, p, "export", !editor, func(ctx context.Context) (any, error) {
+			return transfer.Export(ctx, p, req, publisher, repo)
+		})
 		return
 	}
 	in, ok := importSelection(body, strings.HasSuffix(r.URL.Path, "/apply"))
@@ -78,8 +84,9 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 		reject(w, 400, "invalid_import")
 		return
 	}
-	result, err := in.Process(ctx, p, publisher, repo)
-	transferReply(w, result, err)
+	runTransfer(w, ctx, store, p, "import", in.Digest != "", func(ctx context.Context) (any, error) {
+		return in.Process(ctx, p, publisher, repo)
+	})
 }
 
 // An explicit empty list selects none of this kind. Preserve the difference

@@ -1,38 +1,44 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
+import { useAppearanceLabels } from './appearance-labels'
+import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
-import en from '../../resources/i18n/en/shell-settings.json'
-import ru from '../../resources/i18n/ru/shell-settings.json'
-import type { useEntryPreferences } from '../entry-preferences'
-import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
-import { useDraftGuard } from '../unsaved'
+import { ThemeReview, type useEntryPreferences } from '../entry-preferences'
+import { editThemeValues, ThemeRequestError, type ThemePatch, type ThemeSnapshot } from '../theme'
+import { PreferenceComparison } from './PreferenceFeedback'
+import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
-import { InterfaceSettings } from '../ui/InterfaceSettings'
+import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Alert } from '../ui/feedback/Feedback'
+import { SaveFeedback } from '../ui/feedback/Feedback'
 import type { Tone } from '../ui/order-theme'
-import { primitiveMessages } from '../ui/primitive-preview'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
-import { useBuilderLabels } from './BuilderFields'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import { resetShell, resolveShell, schemes } from './appearance-model'
 
-const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMessages.ru, ...ru satisfies typeof en } }
 const sections = ['sizes', 'colors'] as const
 type Props = { general: boolean; appearance: ReturnType<typeof useEntryPreferences>; accent?: Tone['palette'] }
 
 function Sections({ scope, dark, label, items }: { scope: string; dark: boolean; label: string; items: { key: string; name: string; content: ReactNode }[] }) {
   const [saved, select] = useWorkspaceState('settings.appearance.' + scope, z.string(), items[0].key)
+  const request = useSettingRequest()
+  const target = useSettingTarget()
+  const parent = scope.split('.')[1]
+  const requested = parent ? request?.[0] === parent && request[1] : request?.[0]
+  const desired = items.find(item => item.key === requested)?.key
+  useLayoutEffect(() => {
+    if (desired) select(desired)
+  }, [request, desired, select])
   const selected = items.some(item => item.key === saved) ? saved : items[0].key
   return <Tabs.Root value={selected} onValueChange={select} className="grid min-w-0 gap-2">
-    <ViewTabList dark={dark} label={label} variant="pill" tone="neutral">
+    <ViewTabList dark={dark} reveal={selected} label={label} variant="pill" tone="neutral">
       {items.map(({ key, name }) => <ViewTab key={key} value={key} name={name} active={selected === key} />)}
     </ViewTabList>
-    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} className="grid min-w-0 gap-2">
+    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} ref={target(parent ? parent + '.' + key : key)} className="grid min-w-0 gap-2">
       {content}
     </Tabs.Panel>)}
   </Tabs.Root>
@@ -41,87 +47,132 @@ function Sections({ scope, dark, label, items }: { scope: string; dark: boolean;
 export function Appearance({ general, appearance, accent }: Props) {
   const { snapshot, issue, saving, apply, setPreview, dark, locale } = appearance
   const { i18n, action, primary, t } = useBuilderLabels(dark)
-  const labels = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const text = (key: keyof typeof messages.en) => labels._(key)
+  const text = useAppearanceLabels(locale)
+  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
-  const [patch, edit] = useState<ThemePatch>()
-  useDraftGuard(!!patch && Object.keys(patch).length > 0)
-  const [mode, changeMode] = useState<typeof schemes[number]>(dark ? 'dark' : 'light')
+  const [proposal, edit] = useState<{ patch: ThemePatch; base?: ThemeSnapshot }>()
+  const patch = proposal?.patch
+  const dirty = !!patch && Object.keys(patch).length > 0
+  useSettingsDraft(dirty, dirty && saving)
+  const [mode, changeMode] = useState<typeof schemes[number]>()
   const layer = general ? 'shared' : 'personal'
+  const request = useSettingRequest()
+  useLayoutEffect(() => {
+    if (sections.some(section => section === request?.[0])) {
+      changeMode(dark ? 'dark' : 'light')
+      edit(previous => previous ?? { patch: {} })
+    } else {
+      // A same-page search may target an input hidden by the preview.
+      // Suspend the preview without dropping the explicit patch.
+      changeMode(undefined)
+    }
+  }, [request])
+  // Display and compare all fields against one revision. A background
+  // refresh can revoke access immediately, even while a draft is open.
+  const original = snapshot && (!general || snapshot.canManage) ? proposal?.base ?? snapshot : undefined
+  const base = general ? original?.theme : original?.personal
   const draft = useMemo(() => {
-    if (!snapshot || !patch || general && !snapshot.canManage) return
+    if (!original || !base || !patch) return
     // The common preview must not inherit the administrator's personal values.
-    const base = general ? snapshot.theme : snapshot.personal
     const values = editThemeValues(base.values, patch)
-    const proposed = general ? { ...snapshot, theme: { ...snapshot.theme, values }, personal: { revision: 0, values: {} } }
-      : { ...snapshot, personal: { ...base, values } }
-    return { base: base.values, values, shell: resolveShell(proposed, accent) }
-  }, [snapshot, patch, general, accent])
+    const proposed = general ? { ...original, theme: { ...original.theme, values }, personal: { revision: 0, values: {} } }
+      : { ...original, personal: { ...base, values } }
+    return { values, shell: resolveShell(proposed, accent) }
+  }, [original, base, patch, general, accent])
 
   useLayoutEffect(() => {
-    if (!draft) return
+    if (!draft || !mode) return
     setPreview({
       dark: mode === 'dark', shell: draft.shell,
       setWidth: width => {
-        if (!saving && !issue) edit(current => current && { ...current, 'sizes.menu': Math.round(width) })
+        if (!saving && !issue && base) update('sizes.menu', Math.round(width))
       },
     })
     return () => setPreview(undefined)
   }, [draft, setPreview, mode, saving, issue])
 
+  function close() {
+    edit(undefined)
+    changeMode(undefined)
+  }
+  const review = issue?.error instanceof ThemeReview ? issue.error : undefined
   async function recover(reapply: boolean) {
     if (!issue) return
-    const saved = await apply(reapply ? { ...issue.edit, base: undefined } : { layer: 'personal', patch: {} })
-    if (saved && issue.edit.patch === patch) edit(undefined)
+    // A second conflict must compare with the version the user reviewed.
+    const saved = await apply(!reapply ? { layer: 'personal', patch: {} } : review ?
+      { ...issue.edit, base: review.current, refresh: false } : { ...issue.edit, refresh: true })
+    if (saved && issue.edit.patch === patch) close()
   }
   const conflict = issue?.error instanceof ThemeRequestError && issue.error.status === 409
-  const error = issue && <div className="flex flex-wrap gap-2">
-    <div className="w-full"><Alert dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')} /></div>
+  const error = issue && <SaveFeedback dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')}
+    description={review && <PreferenceComparison dark={dark} locale={locale} conflicts={review.conflicts} patch={issue.edit.patch} />}>
     <ButtonControl label={label('discard')} appearance={action} disabled={saving} onClick={() => void recover(false)} />
     {!!Object.keys(issue.edit.patch).length && <ButtonControl label={label('retry')} appearance={action}
       disabled={saving} onClick={() => void recover(true)} />}
-  </div>
-  if (!snapshot || general && !snapshot.canManage) return error ?? null
-  if (!draft || !patch) return <>
-    {error}
-    <ButtonControl label={label('customize')} appearance={action} className="justify-self-start" disabled={saving || !!issue}
-      onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} />
-  </>
-
-  const { shell, values } = draft
-  const colors = shellColors(shell, mode)
+  </SaveFeedback>
+  if (!base) return error ?? null
+  const values = draft?.values ?? base.values
   function update(key: string, value: ThemePatch[string]) {
     edit(current => {
-      if (!current) return
-      const next = { ...current, [key]: value }
-      if (value === draft?.base[key]) delete next[key]
-      return next
+      const next = { ...current?.patch, [key]: value }
+      if (value === base?.values[key]) delete next[key]
+      // The other layer can refresh while this draft is open. Keep the
+      // revision that was actually visible when the first key was edited.
+      return { patch: next, base: Object.keys(next).length ? current?.base ?? snapshot : undefined }
     })
   }
+  const actions = <>
+    <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
+    <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!dirty}
+      onClick={async () => { if (proposal && await apply({ ...proposal, layer })) close() }} />
+  </>
+  if (!draft || !mode) {
+    const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
+      disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(proposal ?? { patch: {} }) }} /></div>
+    if (!general) return <>{error}{customize}
+      {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
+    </>
+    const browser = label('browserDefault')
+    return <>
+      {error}
+      <section className="grid gap-3" inert={saving || !!issue}>
+        <p className="text-sm text-muted">{label('defaults')}</p>
+        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
+        <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
+          value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
+          display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
+          change={key => update('mode', key === 'browser' ? undefined : key)} /></div>
+        {customize}
+        <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+        <div ref={target('locale')}><Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
+          value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
+          display={key => key === 'ru' || key === 'en'
+            ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
+          change={key => update('locale', key === 'browser' ? undefined : key)} /></div>
+        {dirty && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
+      </section>
+    </>
+  }
+
+  const { shell } = draft
+  const colors = shellColors(shell, mode)
   function resetButton(key: string, title: string) {
     return <ButtonControl key={key} appearance={action} label={label('reset') + ' · ' + title}
       iconOnly leading={<IconRestore />} disabled={!Object.hasOwn(values, key)} onClick={() => update(key, undefined)} />
   }
-  function row(key: string, title: string, content: ReactNode) {
-    return <div key={key} className="flex items-center gap-1">
+  function row(key: string, anchor: string, title: string, content: ReactNode) {
+    return <div key={key} ref={target(anchor)} className="flex items-center gap-1">
       <div className="min-w-0 flex-1">{content}</div>
       {resetButton(key, title)}
     </div>
   }
   const defaults = resetShell(values)
-  const commonMode = values.mode === 'light' || values.mode === 'dark' ? values.mode : 'system'
   // Keep the editor legible even when the draft uses identical foreground and background colors.
   return <section style={shellVariables(initialShell, mode).style}
     className="grid min-w-0 gap-3 rounded-lg bg-surface p-3 text-content">
     <h2 className="font-semibold">{label(general ? 'shared' : 'personal')} · {text('settingsTitle')}</h2>
     {error}
     <div inert={saving || !!issue} className="grid min-w-0 gap-3">
-      {general && <>
-        <p className="text-sm text-muted">{label('defaults')}</p>
-        <InterfaceSettings dark={dark} mode={commonMode} locale={values.locale === 'ru' ? 'ru' : values.locale === 'en' ? 'en' : locale}
-          onModeChange={next => update('mode', next)} onLocaleChange={next => update('locale', next)}
-          renderReset={resetButton} />
-      </>}
       <p className="text-sm text-muted">{label('themePreview')}</p>
       <div className="flex flex-wrap gap-2">
         {schemes.map(id => <ButtonControl key={id} appearance={mode === id ? primary : action}
@@ -145,12 +196,12 @@ export function Appearance({ general, appearance, accent }: Props) {
             key: group.label, name: text(`group.${group.label}`),
             content: tab === 'sizes' ? group.sizes.map(key => {
               const label = text(`size.${key}`)
-              return row('sizes.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
+              return row('sizes.' + key, tab + '.' + group.label + '.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
                 value={shell.sizes[key]} bounds={sizeBounds(key, shell.sizes)} change={next => update('sizes.' + key, next)} />)
             }) : group.colors.map(key => {
               const name = mode + '.colors.' + key
               const label = text(`color.${key}`)
-              return row(name, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
+              return row(name, tab + '.' + group.label + '.' + key, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
             }),
           }))} />
         </>,
@@ -158,9 +209,7 @@ export function Appearance({ general, appearance, accent }: Props) {
       <div className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={label('resetAppearance')} appearance={action} disabled={!Object.keys(defaults).length}
           onClick={() => { for (const key of Object.keys(defaults)) update(key, undefined) }} />
-        <ButtonControl label={t('cancel')} appearance={action} onClick={() => edit(undefined)} />
-        <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!Object.keys(patch).length}
-          onClick={async () => { if (await apply({ base: snapshot, layer, patch })) edit(undefined) }} />
+        {actions}
       </div>
     </div>
   </section>

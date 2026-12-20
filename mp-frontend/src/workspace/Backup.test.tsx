@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { Backup } from './Backup'
+import { Builder } from './Builder'
 
 const requestPath = '/api/web/admin/imports/legacy/'
 const selected = ['entity:Invoice', 'records:Invoice']
@@ -37,9 +37,9 @@ async function mount(...responses: (Response | Error)[]) {
   client.setQueryData(['crm', 'schema', 'Invoice'], { revision: 'v1' })
   const i18n = createI18n(['en'])
   render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
-    <MemoryRouter><Backup dark={false} csrfToken="csrf" /></MemoryRouter>
+    <MemoryRouter><Builder dark={false} csrfToken="csrf" object="transfer" onPublished={vi.fn()} /></MemoryRouter>
   </QueryClientProvider></I18nProvider>)
-  await userEvent.upload(screen.getByLabelText('Configuration ZIP'), file)
+  await userEvent.upload(screen.getByLabelText('Configuration file'), file)
   await click('Inspect archive')
   return { calls, file, client, i18n }
 }
@@ -100,7 +100,7 @@ it('invalidates full and partial reviews on a mode change or a ZIP replacement, 
   await click('Preview import')
   await screen.findByRole('button', { name: 'Apply transfer' })
   const next = new File(['second archive'], 'customer.zip')
-  await userEvent.upload(screen.getByLabelText('Configuration ZIP'), next)
+  await userEvent.upload(screen.getByLabelText('Configuration file'), next)
   expect(screen.queryByRole('button', { name: 'Apply transfer' })).toBeNull()
   await click('Inspect archive')
   await screen.findByRole('checkbox', { name: 'Definition · Invoice' })
@@ -534,7 +534,8 @@ it('does not apply an archive with no supported sections', async () => {
   await screen.findByText(/credentials/)
   expect(screen.queryByRole('button', { name: 'Preview import' })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/crm/settings/transfer')
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.getByLabelText('Configuration file')).toBeEnabled()
 })
 
 it('drops confirmation after a lost response and never retries a write automatically', async () => {
@@ -555,10 +556,11 @@ it('discards the reviewed digest on a mapping edit and clears all choices when r
   await click('Map a reference')
   expect(screen.queryByRole('button', { name: 'Import selection' })).toBeNull()
   expect(button('Preview import')).toBeDisabled()
-  await click('Remove customer.zip')
+  await click('Remove file customer.zip')
   expect(screen.queryByRole('checkbox')).toBeNull()
   expect(screen.queryByRole('textbox')).toBeNull()
-  expect(button('Inspect archive')).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Inspect archive' })).toBeNull()
+  expect(screen.getByLabelText('Configuration file')).toBeEnabled()
   expect(calls).toHaveBeenCalledTimes(2)
 })
 

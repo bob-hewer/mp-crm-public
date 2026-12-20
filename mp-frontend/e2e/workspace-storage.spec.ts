@@ -14,12 +14,12 @@ test('a delegated storage reader sees assignments without administration command
     route.fulfill({ json: [{ purpose: 'backups', primaryId: 'local', replicaId: null }] }))
   await page.goto('/crm/general')
   const menu = page.locator('[data-shell=menu]')
-  await menu.getByRole('button', { name: 'Storage', exact: true }).click()
+  await menu.getByRole('button', { name: 'System', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Backup archives' })).toContainText('Local')
   await expect(page.getByRole('button', { name: 'Test connections' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New connection' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Replica' })).toHaveCount(0)
-  await expect(menu.getByRole('button', { name: 'Users', exact: true })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: 'Users and access', exact: true })).toHaveCount(0)
 })
 
 test('storage assignment changes only the chosen purpose and probes on request', async ({ page, iam }) => {
@@ -66,4 +66,153 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await page.getByRole('button', { name: 'Test connections' }).click()
   await expect(backup).toContainText('Healthy')
   expect(probes).toBe(1)
+})
+
+test('removing a connection requires one explicit confirmation and allows retry after an error', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  await page.route('**/api/web/admin/storage/connections', route => route.fulfill({ json:
+    requests < 2 ? [{ id, name: 'Reserve', type: 's3' }] : [],
+  }))
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections/' + id, async route => {
+    expect(route.request().method()).toBe('DELETE')
+    requests++
+    await response
+    await route.fulfill({ status: requests === 1 ? 503 : 204 })
+  })
+  await page.goto('/crm/storage')
+  const trigger = page.getByRole('button', { name: 'Remove', exact: true })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: /Remove connection/ })
+  const remove = dialog.getByRole('button', { name: 'Remove' })
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.mouse.click(12, 12)
+  await expect(dialog).toBeVisible()
+  expect(requests).toBe(0)
+  await remove.click()
+  await expect.poll(() => requests).toBe(1)
+  await expect(remove).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.mouse.click(12, 12)
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await remove.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toHaveCount(0)
+  expect(requests).toBe(2)
+})
+
+test('connection editor keeps actions on screen and preserves the draft for a corrected submission', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const names: string[] = []
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  const saved = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', name: 'Corrected', type: 'local' }
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: names.length === 2 ? [saved] : [] })
+    names.push(route.request().postDataJSON().name)
+    await response
+    if (names.length === 1) return route.fulfill({ status: 400 })
+    await route.fulfill({ status: 201, json: saved })
+  })
+  await page.goto('/crm/storage')
+  const trigger = page.getByRole('button', { name: 'New connection' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const save = dialog.getByRole('button', { name: 'Save' })
+  await expect(dialog).toHaveCSS('width', '640px')
+  await page.setViewportSize({ width: 390, height: 270 })
+  await name.fill('Draft')
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('textbox', { name: 'Folder path' }).fill('backups')
+  await expect(dialog.getByRole('heading', { name: 'New connection', level: 2 })).toBeInViewport({ ratio: 1 })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(name).toHaveValue('Draft')
+  expect(names).toEqual([])
+  await save.click()
+  await expect(save).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(name).toHaveValue('Draft')
+  await name.fill('Corrected')
+  await expect(dialog.getByRole('textbox', { name: 'Folder path' })).toHaveValue('backups')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(names).toEqual(['Draft', 'Corrected'])
+})
+
+test('system keeps the authorized tab on direct links, Back, Forward and reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/admin/storage/connections', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/audit')
+  const menu = page.locator('[data-shell=menu]').getByRole('button', { name: 'System', exact: true })
+  const tabs = page.getByRole('tablist', { name: 'System' })
+  await expect(menu).toHaveAttribute('aria-current', 'page')
+  await expect(tabs.getByRole('tab')).toHaveText(['Storage', 'Audit log', 'Background jobs'])
+  const audit = tabs.getByRole('tab', { name: 'Audit log' })
+  await expect(audit).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('table', { name: 'Audit log' })).toBeVisible()
+  await expect(page.getByTestId('work-area').getByRole('heading', { level: 1 })).toHaveText(['System'])
+  await tabs.getByRole('tab', { name: 'Storage' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await page.goBack()
+  await expect(audit).toHaveAttribute('aria-selected', 'true')
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/storage')
+  await page.reload()
+  await expect(tabs.getByRole('tab', { name: 'Storage' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a jobs monitor finds status and authorized commands in System without opening adjacent settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { jobs: ['read'] },
+  } }))
+  const job = { id: '87581744-fc40-4e03-bc8e-dfd34f388f11', group: 'bulk', kind: 'record_export',
+    state: 'running', attempts: 1, processed: 24, createdAt: '2026-04-03T08:00:00Z', canCancel: true }
+  await page.route('**/api/web/admin/jobs/groups', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/jobs/runs?*', route => route.fulfill({ json: [job,
+    { ...job, id: '67581744-fc40-4e03-bc8e-dfd34f388f11', kind: 'record_import', canCancel: undefined },
+  ] }))
+  await page.goto('/crm/jobs')
+  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(menu.getByRole('button')).toHaveText(['System'])
+  const tabs = page.getByRole('tablist', { name: 'System' })
+  await expect(tabs.getByRole('tab')).toHaveText(['Background jobs'])
+  const area = page.getByTestId('work-area')
+  const run = area.getByRole('row', { name: /Record export/ })
+  await expect(run).toContainText('Running')
+  await expect(area.getByRole('heading', { level: 1 })).toHaveText(['System'])
+  await expect(run.getByRole('button', { name: 'Cancel job' })).toBeVisible()
+  await expect(area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0)
+  await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
+  await run.getByRole('button', { name: 'Details' }).click()
+  await expect(page.getByRole('dialog')).toContainText(job.id)
+  await page.keyboard.press('Escape')
+  for (const screen of ['audit', 'storage', 'integrations', 'webhooks']) {
+    await page.goto('/crm/' + screen)
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(menu.getByRole('button')).toHaveText(['System'])
+  }
+  await menu.getByRole('button', { name: 'System' }).click()
+  await expect(run).toContainText('Running')
 })

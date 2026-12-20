@@ -4,10 +4,9 @@ import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import { getRecord, queryRecords, request } from '../records'
 import { readRelationMembers } from '../relations'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { FieldSet } from '../ui/field-presentation'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -57,28 +56,22 @@ export function Memberships(props: Props) {
   const source = inverse ? object : owner
   const candidate = inverse ? owner : object
   const field = candidate === 'User' ? 'users' : 'roles'
-  return <Modal title={title} open onClose={() => { if (!busy) close() }}>
-    <FieldSet usage="admin" locale={i18n.locale}>
-      <div className="grid w-[30rem] max-w-full grid-cols-1 gap-3 p-3">
-        <h2 className="font-semibold">{title}</h2>
-        {result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
-          result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !object ? <Alert tone="warning" dark={dark} title={t('denied')} /> :
-            <Tabs.Root value={object} onValueChange={value => { if (!busy) select(value) }}
-              className="@container grid min-w-0 grid-cols-1 gap-3">
-              <ViewTabList label={title} variant="pill" dark={dark}>
-                {objects.map(name => <ViewTab key={name} value={name}
-                  name={name === 'User' ? i18n._('identity.members') : text(name)} active={object === name} />)}
-              </ViewTabList>
-              {!props.readOnly && <p className="text-sm text-muted">{text('assignHint')}</p>}
-              {objects.map(name => <Tabs.Panel value={name} key={name}>
-                {name === object && <Assignments {...props} object={source} inverse={inverse} field={field} target={candidate}
-                  editable={!props.readOnly && !!result.data.items.find(item => item.object === source)?.actions.includes('update')} />}
-              </Tabs.Panel>)}
-            </Tabs.Root>}
-        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
-      </div>
-    </FieldSet>
-  </Modal>
+  return <SettingsDialog dark={dark} title={title} busy={busy} onClose={close}>
+    {result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
+      result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !object ? <Alert tone="warning" dark={dark} title={t('denied')} /> :
+        <Tabs.Root value={object} onValueChange={value => { if (!busy) select(value) }}
+          className="@container grid min-w-0 grid-cols-1 gap-3">
+          <ViewTabList label={title} variant="pill" dark={dark}>
+            {objects.map(name => <ViewTab key={name} value={name}
+              name={name === 'User' ? i18n._('identity.members') : text(name)} active={object === name} />)}
+          </ViewTabList>
+          {!props.readOnly && <p className="text-sm text-muted">{text('assignHint')}</p>}
+          {objects.map(name => <Tabs.Panel value={name} key={name}>
+            {name === object && <Assignments {...props} object={source} inverse={inverse} field={field} target={candidate}
+              editable={!props.readOnly && !!result.data.items.find(item => item.object === source)?.actions.includes('update')} />}
+          </Tabs.Panel>)}
+        </Tabs.Root>}
+  </SettingsDialog>
 }
 
 function Assignments({ id, dark, csrfToken, object, editable, field, target, inverse }: Props &

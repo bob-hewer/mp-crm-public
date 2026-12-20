@@ -42,8 +42,11 @@ test('an administrator previews a compatible subset and verifies the committed c
     return route.fulfill({ json: { revision: 'accepted' } })
   })
   await page.goto('/crm/backup')
-  await expect(page.getByRole('region', { name: 'Archive import' })).toHaveCSS('padding', '5px 10px')
-  await page.getByLabel('Configuration ZIP').setInputFiles({ name: 'v1.zip', mimeType: 'application/octet-stream', buffer: file })
+  await expect(page).toHaveURL('/crm/settings/transfer')
+  await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Import package' })).toHaveCSS('padding', '5px 10px')
+  await expect(page.locator('input[type=file]')).toHaveCount(1)
+  await page.getByLabel('Configuration file').setInputFiles({ name: 'v1.zip', mimeType: 'application/octet-stream', buffer: file })
   await page.getByRole('button', { name: 'Inspect archive' }).click()
   await expect(page.getByText('permissions', { exact: true })).toBeVisible()
   const preview = page.getByRole('button', { name: 'Preview import' })
@@ -70,7 +73,7 @@ test('an administrator previews a compatible subset and verifies the committed c
   await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
   await expect(page.getByText('Import completed')).toBeVisible()
   await page.getByRole('button', { name: 'Choose another archive' }).click()
-  await expect(page.getByLabel('Configuration ZIP')).toBeEnabled()
+  await expect(page.getByLabel('Configuration file')).toBeEnabled()
   await expect(page.getByText('Import completed')).toHaveCount(0)
   expect(requests).toEqual(['sections', 'preview', 'apply', 'verify', 'verify'])
 })
@@ -118,7 +121,7 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   })
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision: 'accepted' } }))
   await page.goto('/crm/backup')
-  await page.getByLabel('Configuration ZIP').setInputFiles({
+  await page.getByLabel('Configuration file').setInputFiles({
     name: 'v1.zip', mimeType: 'application/octet-stream', buffer: Buffer.from('archive fixture'),
   })
   await page.getByRole('button', { name: 'Inspect archive' }).click()
@@ -157,6 +160,7 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await expect(page.getByText('Catalog revision matches the import receipt')).toBeVisible()
   await expect(page.getByText('Import completed with warnings')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Choose another archive' })).toHaveCount(0)
+  await expect(page.locator('input[type=file]')).toHaveCount(0)
   await expect(page.getByText('Warnings · 3')).toBeVisible()
   await admin.click()
   await expect(permissions.getByRole('listitem')).toHaveCount(11)
@@ -164,4 +168,49 @@ test('a full transfer shows affected roles and fields before confirmation and ke
   await toggle.click()
   await expect(role).toBeVisible()
   expect(requests).toEqual(['sections', 'preview', 'apply'])
+})
+
+test('metadata editing alone cannot open data transfer through new or legacy links', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { metadata: ['read', 'update'] },
+  } }))
+  const requests: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/api/web/admin/')) requests.push(request.url())
+  })
+  for (const path of ['/crm/backup', '/crm/settings/transfer', '/crm/settings/export', '/crm/settings/transfer-history']) {
+    await page.goto(path)
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Data transfer', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('tablist', { name: 'Data transfer' })).toHaveCount(0)
+    await expect(page.getByLabel('Configuration file')).toHaveCount(0)
+  }
+  expect(requests).toEqual([])
+})
+
+test('a running ZIP transfer becomes a readable error and stays in history after reopening', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const operation = {
+    id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', kind: 'legacy', startedAt: '2026-01-07T19:25:32Z',
+    objects: 0, catalogs: 0, records: 0, warnings: 0,
+  }
+  let failed = false
+  await page.route('**/api/web/admin/configuration/history*', route => route.fulfill({ json: [failed
+    ? { ...operation, state: 'failed', finishedAt: '2026-01-07T19:25:35Z', error: 'import_conflict' }
+    : { ...operation, state: 'running' },
+  ] }))
+  await page.goto('/crm/settings/transfer-history')
+  const row = page.getByRole('row', { name: /ZIP import/ })
+  await expect(row).toContainText('Running')
+  await expect(row).not.toContainText('Records')
+  failed = true
+  await expect(row).toContainText('Failed')
+  await expect(row).toContainText('Preview again before applying.')
+  await page.getByRole('tab', { name: 'Import', exact: true }).click()
+  await expect(page.getByLabel('Configuration file')).toBeVisible()
+  await page.getByRole('tab', { name: 'Operation history' }).click()
+  await expect(row).toContainText('Preview again before applying.')
 })

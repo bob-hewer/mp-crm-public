@@ -4,15 +4,18 @@ import {
   IconCalendarMonth, IconChartBar, IconChecks, IconFilter, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconTable, IconX,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
-import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList, ViewTabMenu } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
+import { LocalSearch } from '../ui/shell/ShellSearch'
+import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
@@ -39,7 +42,8 @@ import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
-import { searchTerm, ViewSearch } from './WorkspaceSearch'
+import { DirectoryToolbar } from './SettingsTabs'
+import { ListQueries, useLocalSearch } from './local-search'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
 import { SmartFilters, type SmartFilterWrite } from './RecordListFilters'
@@ -80,7 +84,6 @@ type Props = Screen & {
 }
 type Selection = {
   key: string
-  search?: string
   order?: LiveQuery['sort']
   checked?: CheckedRows
 }
@@ -152,6 +155,12 @@ function RecordViews(props: Props & {
   const labels = useShellLabels(locale)
   const primitive = usePrimitiveLabels(locale)
   const barRef = useViewBarHeight()
+  const directory = useContext(DirectoryToolbar)
+  const memory = useContext(ListQueries)
+  const previous = memory?.queries.get(schema.object)
+  // Restore temporary filters on Back, or when switching identity tabs. A
+  // fresh visit to another CRM directory still starts without a funnel.
+  const restored = previous?.revision === schema.revision && (directory || previous.entry === memory?.entry) ? previous : undefined
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
@@ -160,8 +169,8 @@ function RecordViews(props: Props & {
   const [dialog, show] = useState<Dialog>()
   // The funnel follows the object. Sorting, search and selected rows belong
   // to a page. A favorite activated only on one tab must stay on that tab.
-  const [global, setGlobal] = useState<Filters>({})
-  const [tabTags, setTabTags] = useState<Record<string, Preset[]>>({})
+  const [global, setGlobal] = useState<Filters>(restored?.filters ?? {})
+  const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string; stage?: string; editStage?: boolean }>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
@@ -200,7 +209,7 @@ function RecordViews(props: Props & {
       const initial = savedMode('table')
       return [...automatic].find(([, tab]) => tab.mode === initial)?.[0] ?? 'table'
     })
-  const active = currentTab(remembered)
+  const active = directory ? 'table' : currentTab(remembered)
   const selected = saved.get(active)
   const builtin = automatic.get(active)
   const unavailable = !selected && !builtin
@@ -236,7 +245,13 @@ function RecordViews(props: Props & {
   const referenced = reference ? list.items.find(view => view.id === reference && view.filter) : undefined
   const baseFilter = selected?.filter ?? referenced?.filter
   const key = selectionKey(active, selected ?? referenced)
-  const [draft, setDraft] = useState<Selection>()
+  const scroll = useMemo(() => restored?.view === key ? restored.scroll : {}, [key, restored?.view, restored?.scroll])
+  const [draft, setDraft] = useState<Selection | undefined>(restored?.sort)
+  // Restore the query, never a bulk selection from a previous live window.
+  useLayoutEffect(() => {
+    memory?.queries.set(schema.object, { entry: memory.entry, view: key, scroll, revision: schema.revision, filters: global, tags: tabTags,
+      sort: draft && { key: draft.key, order: draft.order } })
+  }, [memory, key, scroll, schema.object, schema.revision, global, tabTags, draft])
   const defaults = personal.tabs?.table
   const personalView = selected?.scope === 'personal'
   const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
@@ -285,13 +300,21 @@ function RecordViews(props: Props & {
     return { key, order: order?.length ? order : undefined }
   }, [available, defaults, schema, selected, key])
   const current: Selection = draft?.key === key ? draft : initial
-  const { search: typed = '', checked } = current
+  const { checked } = current
+  const [typed, setSearch] = useLocalSearch('records.' + item.object + '.' + active)
   const localStars = personal.own?.[active]?.filterFavorites ?? []
   const globalTags = global.quick ?? []
   const localTags = tabTags[active] ?? []
   const quick = [...globalTags, ...localTags.filter(item => !globalTags.some(tag => tag.id === item.id))]
     .filter(item => item.id !== reference && item.id !== selected?.id)
-  const search = searchTerm(typed) || undefined
+  const [invalidSearch, setInvalidSearch] = useState<string>()
+  const search = typed.trim() || undefined
+  function searchView(value: string) {
+    if (searchTerm(value) === undefined) return setInvalidSearch(key)
+    setInvalidSearch(undefined)
+    setSearch(value)
+    change({ checked: undefined })
+  }
   const builtInBoard = builtin?.mode === 'board'
   // The list has its own server sort for page membership and a private
   // manual order within each page. A table sort cannot lock the list.
@@ -660,7 +683,7 @@ function RecordViews(props: Props & {
     if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
-  const commands = commandGroups<ActionMenuEntry>(
+  const commands = directory ? commandGroups<ActionMenuEntry>(displayCommands, dataCommands, defaultsCommands) : commandGroups<ActionMenuEntry>(
     canCreate ? [{ id: 'add', content: <ActionSubmenu label={primitive('add')} dark={dark} icon={<IconPlus />}
       disabled={saveDisabled} items={addItems} /> }] : [],
     tabCommands, displayCommands, modeCommands, dataCommands, defaultsCommands, adminCommands, removeCommands)
@@ -673,8 +696,8 @@ function RecordViews(props: Props & {
       leading={checked ? <IconX /> : <IconChecks />} appearance={action}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
     {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show}
-      search={<ViewSearch key={key} dark={dark} csrfToken={csrfToken} current={item.object}
-        value={typed} onSearch={search => change({ search, checked: undefined })} />} />}
+      search={<LocalSearch key={key} dark={dark} locale={locale}
+        value={typed} onSearch={searchView} />} />}
     {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
@@ -702,26 +725,22 @@ function RecordViews(props: Props & {
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
           listPane={props.listPane} listGroupBy={options.listGroupBy} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
-          viewKey={key} pageKey={!search && !quick.length && !global.filter ? key : undefined}
+          viewKey={key} scroll={scroll} pageKey={!search && !quick.length && !global.filter ? key : undefined}
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
+          directory={directory ? { admin: !!props.admin, canReadRoles: workspace?.adminActions?.roles?.includes('read') } : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}
           label={item.label || item.object} status={setStatus} checked={checked} check={checked =>
             change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
-  return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
-        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        overflow={overflow} menu={commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined}>
-        {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
-          index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
-        {unavailable && <ViewTab value={active} active name={t('missingView')} />}
-      </ViewTabList>
-    </SortableViewTabs>
+  const panel = <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
+  const panelStyle = 'shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none'
+  const body = <>
+    {invalidSearch === key && <Alert tone="warning" dark={dark} title={searchLabels(locale)('limit')}
+      dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}
     {canQuery && <FilterTags dark={dark} schema={schema} active={quick} value={global.filter}
       baseFilter={baseFilter} editBase={canEditBase ? editBase : undefined}
       favorites={[...new Set([...favorites, ...localStars])].flatMap(id => presets.filter(item => item.id === id))}
@@ -742,10 +761,8 @@ function RecordViews(props: Props & {
     {!dialog && save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}
-    <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
-      className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-      <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
-    </Tabs.Panel>
+    {directory ? <div className={panelStyle}>{panel}</div> :
+      <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active} className={panelStyle}>{panel}</Tabs.Panel>}
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
@@ -791,5 +808,23 @@ function RecordViews(props: Props & {
         schema={schema} modes={modes} groups={boardGroups} group={group}
         presentation={modes.includes(presentation) ? presentation : 'table'} save={value => save.mutate(value)} />}
     </>}
+  </>
+  const menu = commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined
+  if (directory) return <>
+    {directory.menu && menu && createPortal(<ViewTabMenu menu={menu} dark={dark} />, directory.menu)}
+    {directory.actions && createPortal(<>{workflows.buttons}{viewActions}</>, directory.actions)}
+    {body}
+  </>
+  return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+    <SortableViewTabs moveTab={moveTab}>
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
+        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
+        overflow={overflow} menu={menu}>
+        {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
+          index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
+        {unavailable && <ViewTab value={active} active name={t('missingView')} />}
+      </ViewTabList>
+    </SortableViewTabs>
+    {body}
   </Tabs.Root>
 }

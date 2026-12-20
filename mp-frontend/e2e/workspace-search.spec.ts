@@ -1,8 +1,10 @@
 import { expect, test } from './iam'
+import { savedDealEntry } from './object-save'
+import { actions, fields, id, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
-test('view search filters the live list, previews other objects, preserves the query on blur and opens a fresh record route on a narrow screen', async ({ page, iam }) => {
+test('local search filters only the live list while sidebar search previews all objects and opens a fresh record route on a narrow screen', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const album = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const artists = Array.from({ length: 6 }, (_, index) => ({
@@ -54,8 +56,11 @@ test('view search filters the live list, previews other objects, preserves the q
   const views = page.locator('[data-shell=views]')
   const trigger = views.getByRole('button', { name: 'Search', exact: true })
   const search = views.locator('[data-shell=search]')
-  const box = search.getByRole('combobox', { name: 'Search', exact: true })
+  const box = search.getByRole('textbox', { name: 'Search', exact: true })
   const list = page.getByRole('listbox', { name: 'Search' })
+  const global = page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' })
+  const window = page.getByRole('dialog', { name: 'Global search' })
+  const input = window.getByRole('combobox', { name: 'Search' })
   const group = views.locator('[data-control-group]').filter({ has: page.getByRole('button', { name: /Filter/ }) })
   const before = (await group.boundingBox())!
   const filter = group.getByRole('button', { name: /Filter/ })
@@ -81,15 +86,18 @@ test('view search filters the live list, previews other objects, preserves the q
   expect(queries).toBe(0)
   await box.fill('Spring')
   await expect.poll(() => searches).toContain('Spring')
-  await expect(list.getByRole('option', { name: /All results.*7/ })).toBeVisible()
-  await expect(list.getByRole('option', { name: 'Spring songs' })).toHaveCount(0)
-  await expect(list.locator('..')).toHaveCSS('width', '440px')
-  // Click empty space above the tabs clear of the menu's resize handle.
   await views.click({ position: { x: 12, y: 2 } })
   await expect(list).toBeHidden()
   await expect(box).toHaveValue('Spring')
   await expect(page.getByRole('row', { name: /Spring songs/ })).toBeVisible()
-  await box.click()
+  expect(queries).toBe(0)
+  await global.press('Enter')
+  await expect(input).toBeFocused()
+  await expect(list).toBeHidden()
+  expect((await window.boundingBox())!.width).toBeGreaterThan(640)
+  await input.fill('Spring')
+  await expect(list.getByRole('option', { name: /All results.*7/ })).toBeVisible()
+  await expect(list.getByRole('option', { name: /Spring songs/ })).toBeVisible()
   await expect(list.locator('[data-search-record]')).toHaveCount(5)
   await list.getByRole('option', { name: /All results.*7/ }).click()
   const dialog = page.getByRole('dialog', { name: /All results.*Spring/ })
@@ -98,29 +106,677 @@ test('view search filters the live list, previews other objects, preserves the q
   const target = '/crm/Artist/record/' + artists[5].row.id
   await expect(dialog.getByRole('link', { name: 'Spring 5' })).toHaveAttribute('href', target)
   await dialog.getByRole('button', { name: 'Close' }).click()
-  await expect(trigger).toBeFocused()
+  await expect(global).toBeFocused()
   await expect(list).toBeHidden()
+  await expect(box).toHaveValue('Spring')
   expect(queries).toBe(1)
+  await box.press('Escape')
+  await expect(trigger).toBeFocused()
   await page.setViewportSize({ width: 320, height: 640 })
   await expect(page.locator('[data-shell=menu]')).toHaveCSS('width', '48px')
   await trigger.press('Enter')
   await expect(box).toBeFocused()
   await expect(list).toBeHidden()
-  await box.blur()
-  await expect(trigger).toBeVisible()
-  await expect(views.locator('input[role=combobox]')).toBeHidden()
-  await trigger.click()
-  await expect(box).toBeFocused()
-  await box.fill('Spring 5')
-  await expect(list.getByRole('option', { name: /Spring 5.*Artists/ })).toBeVisible()
-  await expect(page.getByRole('alert')).toHaveCount(0)
   const bounds = (await search.boundingBox())!
   expect(bounds.x).toBeGreaterThanOrEqual((await views.boundingBox())!.x)
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(320)
-  await expect.poll(async () => (await list.locator('..').boundingBox())!.width).toBeCloseTo(bounds.width, 0)
-  await box.press('Enter')
+  await box.blur()
+  await expect(trigger).toBeVisible()
+  await expect(box).toBeHidden()
+  await global.click()
+  await expect(input).toBeFocused()
+  await input.fill('Spring 5')
+  await expect(list.getByRole('option', { name: /Spring 5.*Artists/ })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect((await window.boundingBox())!.width).toBeLessThanOrEqual(320)
+  await input.press('Enter')
   await expect(page).toHaveURL(target)
   await expect(page.getByRole('alert')).toContainText('Access denied or the item is no longer available')
   expect([...artistRequests]).toEqual(['/api/web/records/Artist/schema'])
   expect(queries).toBe(2)
+  expect(searches).toEqual(['Spring'])
+})
+
+test('task title matches open over another object and a stale result cannot reopen a private task', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const task = { id: 'ede08886-c59e-434d-bf36-30bf12e06c07', version: 1, values: { name: 'Confirm delivery' } }
+  let member = true
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', actions, navigation: true },
+    { object: 'Task', actions, serviceOnly: true, navigation: false },
+  ] } }))
+  await page.route('**/api/web/search', route => {
+    expect(route.request().postDataJSON().search).toBe('eliv')
+    return route.fulfill({ json: { items: member ? [{ object: 'Task', row: task }] : [] } })
+  })
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    revision: 'r', object: 'Task', titleField: 'name', maxHops: 2, fields: { name: fields.name },
+  } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: member ? [{ id: task.id, version: task.version, actions }] : [],
+  } }))
+  await page.route('**/api/web/records/Task/layouts/*', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (request.field) return
+      const isTask = request.id === task.id
+      if (isTask && !member) return socket.send(JSON.stringify({ type: 'revoked' }))
+      const row = isTask ? task : { id, version: 1, values: { name: 'First', stage: 'new' } }
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const source = page.getByRole('row', { name: /First/ })
+  await expect(source).toBeVisible()
+  const start = page.getByRole('button', { name: 'Global search' })
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  const search = async () => {
+    await start.click()
+    await dialog.getByRole('combobox', { name: 'Search' }).fill('eliv')
+  }
+  await search()
+  await dialog.getByRole('option', { name: /Confirm delivery.*Task/ }).click()
+  const path = '/crm/Task/record/' + task.id
+  await expect(page).toHaveURL(path)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(task.values.name)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(source).toBeVisible()
+
+  await search()
+  await dialog.getByRole('option', { name: /All results.*1/ }).click()
+  const result = page.getByRole('table', { name: 'Task' }).getByRole('link', { name: task.values.name })
+  await expect(result).toHaveAttribute('href', path)
+  member = false
+  await result.click()
+  await expect(page).toHaveURL(path)
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(card.locator('[data-card-title]')).toHaveCount(0)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await search()
+  await expect(dialog).toContainText('No matches')
+  await expect(dialog).not.toContainText(task.values.name)
+})
+
+test('sidebar search in settings resolves a translated tag to its exact key and closes by keyboard', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.routeWebSocket('**/api/web/live', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 0 })))
+  })
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 2, items: [
+    { key: 'priority', label: 'Важно', labels: { en: 'Urgent' }, active: true, color: 'red' },
+    { key: 'later', label: 'Later', active: true, color: 'blue' },
+  ] } }))
+  await page.route('**/api/web/search', route => {
+    expect(route.request().postDataJSON()).toEqual({ tag: 'priority', limit: 200, includeAvatar: false, includeCover: false })
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.goto('/crm/profile')
+  const trigger = page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' })
+  await trigger.click()
+  const search = page.getByRole('dialog', { name: 'Global search' })
+  await search.getByRole('button', { name: 'Search by tag' }).click()
+  const tags = search.getByRole('combobox', { name: 'Search by tag' })
+  await expect(tags).toBeFocused()
+  await tags.fill('urg')
+  await expect(page.getByRole('option', { name: /Urgent/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Later/ })).toHaveCount(0)
+  await tags.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Records tagged · Urgent' })).toContainText('No matching records.')
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('a draft stays editable after cancelling navigation from either a suggestion or all results', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  await page.route('**/api/web/search', route => route.fulfill({ json: {
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }],
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Unsaved subject')
+  const start = page.getByRole('button', { name: 'Global search' })
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  for (const all of [false, true]) {
+    await start.click()
+    const search = page.getByRole('dialog', { name: 'Global search' })
+    await search.getByRole('combobox', { name: 'Search' }).fill('Fir')
+    if (all) {
+      await search.getByRole('option', { name: /All results/ }).click()
+      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'First' }).click()
+    } else {
+      await search.getByRole('option', { name: /First/ }).click()
+    }
+    await leave.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page).toHaveURL('/crm/Order/draft/' + id)
+    if (all) await page.keyboard.press('Escape')
+    await expect(title).toHaveValue('Unsaved subject')
+    await expect(title).toBeEditable()
+  }
+})
+
+test('return from a global result restores the scrolled view, local query and saved filter', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const view = '657f9716-cea3-49f6-80c9-08cd9a8200eb'
+  const filter = { field: 'stage', op: 'eq', value: 'new' }
+  const quick = { id: '657f9716-cea3-49f6-80c9-08cd9a8200ef', name: 'Named', smartFilter: true, editable: true,
+    scope: 'personal', version: 1, filter: { field: 'name', op: 'ne', value: 'Draft' } }
+  let narrowed = false
+  const rows = Array.from({ length: 90 }, (_, i) => ({
+    id: '439d64f1-2432-4453-a3ba-' + String(i + 1).padStart(12, '0'),
+    version: 1, values: { name: 'Order ' + (i + 1), stage: 'new' },
+  }))
+  const match = { id, version: 1, values: { name: 'First', stage: 'new' } }
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: view, name: 'New orders', editable: true, scope: 'personal', version: 1, filter }, quick],
+    preferences: { version: 1, defaultId: view, favorites: [quick.id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  const searches: string[] = []
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let record = false
+    ws.onMessage(message => {
+      const { query, field, id: recordID } = JSON.parse(String(message))
+      if (field) return
+      if (recordID === id) record = true
+      if (query && !record) {
+        expect(query.filter).toEqual(narrowed ? { op: 'and', args: [filter, quick.filter] } : filter)
+        if (query.search) searches.push(query.search)
+      }
+      const result = query && !record ? query.search ? rows : [...rows, match] : [match]
+      const offset = query?.offset ?? 0
+      const end = offset + (query?.limit ?? result.length)
+      const items = result.slice(offset, end)
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items, order: items.map(row => row.id), total: result.length, nextCursor: end < result.length ? 'next' : '' } }))
+    })
+  })
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [{ object: 'Order', row: match }] } }))
+  await page.goto('/crm/Order')
+  const area = page.getByTestId('work-area')
+  const viewport = area.getByRole('table').locator('..')
+  await area.getByRole('button', { name: 'Search', exact: true }).click()
+  const local = area.getByRole('textbox', { name: 'Search', exact: true })
+  await local.fill('Order')
+  await expect.poll(() => searches).toContain('Order')
+  await expect(viewport.getByRole('link', { name: 'Order 1', exact: true })).toBeInViewport()
+  await viewport.evaluate(element => { element.scrollTop = 350 })
+  const position = () => viewport.evaluate(element => element.scrollTop)
+  await expect.poll(position).toBe(350)
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('First')
+  await dialog.getByRole('option', { name: /First/ }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(card).toHaveCount(0)
+  await expect(area.getByRole('tab', { selected: true })).toHaveAccessibleName('New orders')
+  await expect(local).toHaveValue('Order')
+  await expect(area.getByRole('button', { name: 'Filter applied' })).toBeVisible()
+  await expect.poll(position).toBe(350)
+  expect(searches.every(value => value === 'Order')).toBe(true)
+  narrowed = true
+  const favorite = area.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Named' })
+  await favorite.click()
+  await expect.poll(position).toBe(0)
+  const second = page.getByRole('button', { name: 'Page 2', exact: true })
+  await second.click()
+  await expect(viewport.getByRole('link', { name: 'Order 51', exact: true })).toBeInViewport()
+  await expect(second).toHaveAttribute('aria-current', 'page')
+  await viewport.evaluate(element => { element.scrollTop = 350 })
+  await page.getByRole('button', { name: 'Global search' }).click()
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('time zone')
+  await dialog.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeInViewport()
+  await page.goBack()
+  await expect(area.getByRole('tab', { selected: true })).toHaveAccessibleName('New orders')
+  await expect(local).toHaveValue('Order')
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(second).toHaveAttribute('aria-current', 'page')
+  await expect.poll(position).toBe(350)
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(viewport.getByRole('link', { name: 'Order 1', exact: true })).toBeInViewport()
+  await expect.poll(position).toBe(0)
+})
+
+test('administration tables keep local queries per object while global search stays independent', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const objects = ['User', 'Group', 'Role']
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { users: ['read'], roles: ['read'] },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: objects.map(object => ({ object, navigation: false, actions: ['read'] })),
+  } }))
+  await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
+    items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/*/schema', route => route.fulfill({ json: {
+    object: new URL(route.request().url()).pathname.split('/').at(-2), titleField: 'name', revision: 'r', maxHops: 2,
+    fields: { name: { type: 'short_text', multiple: false, create: false, update: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let object = ''
+    ws.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (!request.query) return ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))
+      object = request.object ?? object
+      const items = ['North', 'South'].map((name, index) => ({
+        id: id.slice(0, -1) + index, version: 1, values: { name: object + ' ' + name },
+      })).filter(row => row.values.name.includes(request.query.search ?? ''))
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/search', route => {
+    expect(route.request().postDataJSON().search).toBe('outside')
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.goto('/crm/User')
+  const area = page.getByTestId('work-area')
+  const tabs = area.getByRole('tablist', { name: 'Users and access' })
+  const input = area.getByRole('textbox', { name: 'Search', exact: true })
+  for (const object of objects) {
+    await tabs.getByRole('tab', { name: object + 's' }).click()
+    await expect(area.getByRole('row', { name: new RegExp(object + ' South') })).toBeVisible()
+    await area.getByRole('button', { name: 'Search', exact: true }).click()
+    await input.fill(object + ' North')
+    await expect(area.getByRole('row', { name: /South/ })).toHaveCount(0)
+    await expect(area.getByRole('row', { name: new RegExp(object + ' North') })).toBeVisible()
+  }
+  await tabs.getByRole('tab', { name: 'Users' }).click()
+  await expect(input).toHaveValue('User North')
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('outside')
+  await expect(dialog).toContainText('No matches')
+  await page.keyboard.press('Escape')
+  await expect(input).toHaveValue('User North')
+  await expect(area.getByRole('row', { name: /User North/ })).toBeVisible()
+  await expect(area.getByRole('row', { name: /User South/ })).toHaveCount(0)
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(area.getByRole('row', { name: /User South/ })).toBeVisible()
+})
+
+test('the same global search opens from Tasks, Calendar and Trash', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    object: 'Task', titleField: 'name', revision: 'r', maxHops: 2,
+    fields: { name: { type: 'short_text', multiple: false, create: false, update: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 })))
+  })
+  await page.goto('/crm/tasks/all')
+  for (const section of ['Tasks', 'Calendar', 'Trash']) {
+    const button = page.locator('[data-shell=rail]').getByRole('button', { name: section, exact: true })
+    if (section !== 'Tasks') await button.click()
+    await expect(button).toHaveAttribute('aria-current', 'page')
+    const search = page.getByRole('button', { name: 'Global search' })
+    await search.click()
+    await expect(page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(search).toBeFocused()
+    await expect(button).toHaveAttribute('aria-current', 'page')
+  }
+})
+
+test('opening a global result waits through an independent metadata conflict and returns to the saved object', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await workspaceRoutes(page)
+  await page.route('**/api/web/search', route => route.fulfill({ json: {
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }],
+  } }))
+  let release!: () => void
+  const first = new Promise<void>(resolve => { release = resolve })
+  const versions = ['a', 'b', 'c'].map(letter => letter.repeat(64))
+  let writes = 0
+  let source = { settings: { label: 'Deal', historyEnabled: true } }
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[writes], relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+    } })
+    const post = route.request().postDataJSON()
+    expect(post.revision).toBe(versions[writes])
+    if (++writes === 1) {
+      await first
+      source.settings.label = 'Quote'
+      return route.fulfill({ status: 409, json: { error: 'metadata_revision_conflict' } })
+    }
+    source = post.objects.Deal
+    return route.fulfill({ json: { revision: versions[writes] } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const history = page.getByRole('switch', { name: 'History' })
+  await history.click()
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('First')
+  await dialog.getByRole('option', { name: /First/ }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  release()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  expect(writes).toBe(2)
+  expect(source.settings).toMatchObject({ label: 'Quote', historyEnabled: false })
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('textbox', { name: 'Singular name' })).toHaveValue('Quote')
+  await expect(history).not.toBeChecked()
+})
+
+test('settings suggestions and all results follow the only delegated tab and reject a stale link', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let allowed = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: allowed ? { apiKeys: ['update'] } : {},
+  } }))
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/profile')
+  const start = page.getByRole('button', { name: 'Global search' })
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  const search = dialog.getByRole('combobox', { name: 'Search' })
+  const group = dialog.getByRole('group', { name: 'Settings' })
+  await start.click()
+  for (const term of ['API', 'Metadata', 'CRM time zone']) {
+    await search.fill(term)
+    await expect(dialog).toContainText('No matches')
+    await expect(group).toHaveCount(0)
+  }
+  await search.fill('Integrations')
+  await group.getByRole('option', { name: /Integrations.*Administration/ }).click()
+  await expect(page).toHaveURL('/crm/webhooks')
+  await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['Outgoing webhooks'])
+  await page.goBack()
+  await start.click()
+  await search.fill('webhooks')
+  await expect(group.getByRole('option', { name: /Outgoing webhooks.*Integrations/ })).toBeVisible()
+  await dialog.getByRole('option', { name: /All results.*1/ }).click()
+  const settings = page.getByRole('table', { name: 'Settings' })
+  const link = settings.getByRole('link', { name: 'Outgoing webhooks' })
+  await expect(link).toHaveAttribute('href', '/crm/webhooks')
+  await expect(settings).toContainText('Administration')
+  await expect(settings).not.toContainText('API')
+  await link.click()
+  await expect(page.getByRole('tab', { name: 'Outgoing webhooks', selected: true })).toBeVisible()
+  allowed = false
+  await page.reload()
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await start.click()
+  await search.fill('webhooks')
+  await expect(dialog).toContainText('No matches')
+  await expect(group).toHaveCount(0)
+})
+
+test('search distinguishes personal and CRM time zones alongside record matches and reveals each field', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await workspaceRoutes(page)
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: {
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Time zone conversion' } } }],
+  } }))
+  await page.setViewportSize({ width: 940, height: 240 })
+  await page.goto('/crm/Order')
+  const start = page.getByRole('button', { name: 'Global search' })
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  const group = dialog.getByRole('group', { name: 'Settings' })
+  await start.click()
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('TIME ZONE')
+  await expect(dialog.getByRole('option', { name: /Time zone conversion/ })).toBeVisible()
+  await expect(group.getByRole('option')).toHaveCount(2)
+  await expect(group.getByRole('option', { name: /CRM time zone.*CRM settings.*General/ })).toBeVisible()
+  await group.getByRole('option', { name: /Time zone.*Personal settings.*Interface and region/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeInViewport()
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/Order')
+  await start.click()
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('time zone')
+  await dialog.getByRole('option', { name: /All results.*3/ }).click()
+  const results = page.getByRole('dialog', { name: /All results/ })
+  await expect(results.getByRole('link', { name: 'Time zone conversion' })).toBeVisible()
+  const settings = results.getByRole('table', { name: 'Settings' })
+  await expect(settings.getByRole('row', { name: /Time zone.*Personal settings.*Interface and region/ })).toBeVisible()
+  await settings.getByRole('link', { name: 'CRM time zone' }).click()
+  await expect(page.getByRole('combobox', { name: 'CRM time zone' })).toBeInViewport()
+})
+
+test('choosing a work preference from either result list protects an unsaved draft', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Unsaved subject')
+  const start = page.getByRole('button', { name: 'Global search' })
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  for (const all of [false, true]) {
+    await start.click()
+    const search = page.getByRole('dialog', { name: 'Global search' })
+    await search.getByRole('combobox', { name: 'Search' }).fill('kanban width')
+    if (all) {
+      await search.getByRole('option', { name: /All results/ }).click()
+      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Kanban column width' }).click()
+    } else {
+      await expect(search.getByRole('option', { name: /Kanban column width/ })).toBeVisible()
+      await search.getByRole('combobox', { name: 'Search' }).press('Enter')
+    }
+    await leave.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page).toHaveURL('/crm/Order/draft/' + id)
+    if (all) await page.keyboard.press('Escape')
+    await expect(title).toHaveValue('Unsaved subject')
+    await expect(title).toBeEditable()
+  }
+})
+
+test('parameter links reveal the requested profile, subscription and appearance controls', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.setViewportSize({ width: 980, height: 280 })
+  await page.goto('/crm/preferences')
+  const find = async (term: string, name: RegExp) => {
+    await page.getByRole('button', { name: 'Global search' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Global search' })
+    await dialog.getByRole('combobox', { name: 'Search' }).fill(term)
+    const match = dialog.getByRole('option', { name })
+    await expect(match).toBeVisible()
+    await match.click()
+  }
+  await find('password', /Change password.*Profile/)
+  await expect(page.getByRole('button', { name: 'Change password' })).toBeInViewport()
+  await find('summaries', /Web Push.*Task summaries.*Notifications/)
+  await expect(page.getByRole('switch', { name: 'Web Push · Task summaries' })).toBeInViewport()
+  await find('language', /Interface language.*CRM settings.*General/)
+  await expect(page.getByRole('combobox', { name: 'Interface language' })).toBeInViewport()
+  await find('theme', /Theme.*CRM settings.*General/)
+  await expect(page.getByRole('combobox', { name: 'Theme' })).toBeInViewport()
+  await find('Users and access', /Users and access.*Administration/)
+  await expect(page.getByRole('dialog', { name: 'Accounts' })).toBeVisible()
+})
+
+test('leaving a profile form from search requires a decision and cancelling keeps the current input', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/profile')
+  const name = page.getByRole('textbox', { name: 'Full Name' })
+  await name.fill('Unsaved profile')
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('Time zone')
+  await dialog.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  await expect(leave).toBeVisible()
+  await leave.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(name).toHaveValue('Unsaved profile')
+  await page.getByRole('button', { name: 'Interface and region' }).click()
+  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeVisible()
+  await page.goBack()
+  await expect(name).toHaveValue(iam.profile.name)
+})
+
+test('a search within General reveals language and retains unsaved preview sizes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/general')
+  const customize = page.getByRole('button', { name: 'Customize appearance' })
+  await customize.click()
+  await page.getByRole('tab', { name: 'Menu', exact: true }).click()
+  const width = page.getByRole('slider', { name: 'Sidebar width' })
+  await width.press('ArrowRight')
+  const size = await width.inputValue()
+  await expect(page.getByRole('button', { name: 'Save appearance' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('language')
+  await dialog.getByRole('option', { name: /Interface language.*CRM settings.*General/ }).click()
+  const language = page.getByRole('combobox', { name: 'Interface language' })
+  await expect(language).toBeInViewport()
+  await language.click()
+  await page.getByRole('option', { name: /English/ }).click()
+  await customize.click()
+  await expect(width).toHaveValue(size)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(language).not.toContainText('English')
+})
+
+test('search opens nested appearance tabs and scrolls to the chosen size without changing it', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.setViewportSize({ width: 980, height: 360 })
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('menu item spacing')
+  const result = dialog.getByRole('option', { name: /Menu item spacing.*Personal settings.*Sizes.*Menu/ })
+  await expect(result).toBeVisible()
+  await result.click()
+  await expect(page.getByRole('tab', { name: 'Sizes, px', selected: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Menu', selected: true })).toBeVisible()
+  await expect(page.getByRole('slider', { name: 'Menu item spacing' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('button', { name: 'Customize appearance' })).toBeVisible()
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
+test('an authorized settings reader opens the object archive and tag catalog directly', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { metadata: ['read'] },
+  } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [],
+    objects: [savedDealEntry({ settings: { label: 'Contract', archived: true } })],
+  } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ key: 'repeat', label: 'Returning', color: 'neutral', active: true }],
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/profile')
+  const start = page.getByRole('button', { name: 'Global search' })
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await start.click()
+  await dialog.getByRole('combobox').fill('Archived')
+  const archive = dialog.getByRole('option', { name: /Archived.*Objects/ })
+  await expect(archive).toBeVisible()
+  await archive.click()
+  await expect(page.getByRole('tab', { name: 'Archived', selected: true })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Contract/ })).toBeVisible()
+  await start.click()
+  await dialog.getByRole('combobox').fill('Tags')
+  await dialog.getByRole('option', { name: /Tags.*Catalogs/ }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
+})
+
+test('local settings remain searchable during a slow or failed record lookup and retry restores both groups', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let fail!: () => void
+  let attempt = 0
+  const pending = new Promise<void>(resolve => { fail = resolve })
+  await page.route('**/api/web/search', async route => {
+    if (++attempt === 1) {
+      await pending
+      return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    }
+    return route.fulfill({ json: { items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Time zone support' } } }] } })
+  })
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('time zone')
+  const setting = dialog.getByRole('option', { name: /Time zone.*Personal settings/ })
+  await expect(setting).toBeVisible()
+  await expect(dialog.getByRole('option', { name: /All results/ })).toHaveCount(0)
+  fail()
+  const retry = dialog.getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  await expect(setting).toBeVisible()
+  await retry.click()
+  await expect(dialog.getByRole('option', { name: /All results.*2/ })).toBeVisible()
+  await expect(setting).toBeVisible()
+})
+
+test('Russian settings search preserves an unsubmitted CRM default on cancellation', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru' }
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { timeZone: 'Asia/Tokyo' } },
+    personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/general')
+  const shared = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await shared.fill('Moscow')
+  await page.getByRole('option', { name: 'Europe/Moscow', exact: true }).click()
+  await page.getByRole('button', { name: 'Глобальный поиск' }).click()
+  const search = page.getByRole('dialog', { name: 'Глобальный поиск' })
+  await search.getByRole('combobox').fill('ЧАСОВОЙ ПОЯС')
+  const group = search.getByRole('group', { name: 'Настройки' })
+  await expect(group.getByRole('option', { name: /Часовой пояс CRM.*Настройки CRM.*Общие/ })).toBeVisible()
+  await group.getByRole('option', { name: /Часовой пояс.*Личные настройки.*Интерфейс и регион/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/general')
+  await expect(shared).toHaveValue('Europe/Moscow')
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
 })

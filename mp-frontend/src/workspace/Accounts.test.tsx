@@ -21,7 +21,7 @@ async function mount(handler: (path: string) => Response) {
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <Accounts csrfToken="session" dark={false} />
   </QueryClientProvider></I18nProvider>)
-  fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Invitation' }))
   return { calls, client }
 }
 
@@ -44,7 +44,7 @@ it('issues a private invitation only on request, shows its expiry and discards i
   expect(client.getMutationCache().getAll().some(item => item.state.data !== undefined)).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByDisplayValue(invitation)).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Accounts' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Invitation' }))
   expect(await screen.findByRole('textbox', { name: 'Email' })).toHaveValue('')
   expect(calls).toHaveBeenCalledTimes(1)
 })

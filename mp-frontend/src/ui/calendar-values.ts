@@ -38,6 +38,7 @@ function calendarFormat(pattern: string) {
   }
   return {
     masks,
+    example: transpose('2026-12-31', isoDay, pattern),
     format: (instant: number) => format(instant, pattern + ', HH:mm'),
     display: (value: string) => transpose(value, isoDay, pattern),
     read: (text: string) => transpose(text, pattern, isoDay),

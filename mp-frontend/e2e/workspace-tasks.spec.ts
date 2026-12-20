@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
 const previous = 'b92ac30f-b9b4-43c9-b3f0-159831937f46'
@@ -572,12 +573,46 @@ test('summary boards group tasks independently without loading or changing actua
   expect(violations).toEqual([])
 })
 
+test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
+    personal: { revision: 1, values: { taskViews: { mine: ['board'] } } },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  const tasks = Array.from({ length: 51 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + task.slice(8), version: 1,
+    values: { name: 'Task ' + (index + 1), status: index === 50 ? 'completed' : 'open' },
+  }))
+  await page.route('**/api/web/tasks/query', route => {
+    const { offset = 0, limit } = route.request().postDataJSON()
+    const end = offset + limit
+    return route.fulfill({ json: { items: tasks.slice(offset, end), ...end < tasks.length && { nextOffset: end } } })
+  })
+  await page.goto('/crm/tasks/mine')
+  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  const panel = page.getByRole('tabpanel')
+  const board = panel.getByRole('region', { name: 'Kanban', exact: true })
+  const more = panel.getByRole('button', { name: 'Load more' })
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const height = (await board.boundingBox())!.height
+  await more.click()
+  await expect(board.getByRole('button', { name: 'Task 51' })).toBeInViewport()
+  await expect(more).toHaveCount(0)
+  expect((await board.boundingBox())!.height).toBeGreaterThan(height)
+  await expectBoardFit(panel)
+})
+
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false }
   const columns: { id: string; version: number; values: { name: string; outcome: string; position: number } }[] = []
   const record = { id: task, version: 1, values: { name: 'Proofread', status: 'open', boardId: list, stageId: null as string | null } }
   let quick: object | undefined
+  const records: { id: string; version: number; values: object }[] = [record]
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {
     state.personal = { revision: state.personal.revision + 1, values: route.request().postDataJSON().values }
@@ -638,13 +673,17 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await page.route('**/api/web/tasks/query', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ scope: 'list', id: folder })
-    return route.fulfill({ json: { items: body.boardId === list ? [record] : [] } })
+    return route.fulfill({ json: { items: body.boardId === list ? records : [] } })
   })
   await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
-    revision: 'r', items: [{ id: task, version: record.version, actions }],
+    revision: 'r', items: records.map(({ id, version }) => ({ id, version, actions })),
   } }))
   await page.route('**/api/web/records/Task/drafts**', route => {
-    if (route.request().url().endsWith('/save')) return route.fulfill({ json: { id: folder, version: 1, values: quick } })
+    if (route.request().url().endsWith('/save')) {
+      const saved = { id: folder, version: 1, values: { ...quick, status: 'completed' } }
+      records.push(saved)
+      return route.fulfill({ json: saved })
+    }
     if (route.request().method() === 'PATCH') quick = route.request().postDataJSON().values
     return route.fulfill({ json: { id: folder, revision: quick ? 2 : 1, values: quick ?? {} } })
   })
@@ -674,6 +713,8 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await save.click()
   await expect(lanes).toHaveCount(2)
   await expect(lanes.getByRole('textbox', { name: 'Add task' })).toHaveCount(2)
+  await page.setViewportSize({ width: 1160, height: 540 })
+  await expectBoardFit(page.getByRole('tabpanel'))
   await page.getByRole('button', { name: 'Column settings · Draft' }).click()
   await page.getByRole('menuitem', { name: 'Edit column' }).click()
   await title.fill('Review')
@@ -687,6 +728,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await add.fill('Published')
   await add.press('Enter')
   await expect.poll(() => quick).toEqual({ name: 'Published', listId: folder, stageId: member, boardId: list })
+  await expect(lanes.first().getByRole('button', { name: 'Published' })).toBeInViewport()
   const card = page.locator('[data-record="' + task + '"]')
   await expect(card).toHaveAttribute('tabindex', '0')
   await card.getByRole('button', { name: 'Proofread' }).dragTo(lanes.first().locator('[data-items]'), { steps: 20 })
@@ -2003,4 +2045,212 @@ test('a published CRM context can move from the main block to a tile without cha
   await expect(context.locator('[data-field-layout=tile]')).toBeVisible()
   await expect(context.getByRole('button', { name: 'Clear' })).toHaveCount(0)
   expect(writes).toEqual([])
+})
+
+test('Inbox opens the assigned workflow task after reload and preserves a deferred answer', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+    { object: 'Order', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  let ordinary = { id: task, version: 1, values: { name: 'Call client', status: 'open' } }
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [ordinary] } }))
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    expect(route.request().postDataJSON().ids).toEqual([task])
+    return route.fulfill({ json: { revision: 'r', items: [{ id: task, version: ordinary.version, actions }] } })
+  })
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 1, values: { status: 'completed' } }] })
+    const next = { ...ordinary, version: 2, values: { ...ordinary.values, status: 'completed' } }
+    if (route.request().url().endsWith('/apply')) ordinary = next
+    return route.fulfill({ json: { items: [next] } })
+  })
+  const review = {
+    id: previous, object: 'Order', process: 'sales', processLabel: 'Sales review', status: 'waiting',
+    recordId: list, recordLabel: 'Spring order',
+    node: 'review', nodeLabel: 'Verify price', nodeKind: 'approval', waitRevision: 3,
+    approval: true, form: { approved: { kind: 'boolean', required: true } },
+    task: { title: 'Sign the offer', approve: 'Accept', reject: 'Return' },
+  }
+  let answers = 0
+  await page.route('**/api/web/workflow-inbox?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.has('id')) expect(params.get('id')).toBe(previous)
+    return route.fulfill({ json: { items: answers ? [] : [review] } })
+  })
+  await page.route('**/api/web/workflow-runs/' + previous + '/answer', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(route.request().postDataJSON()).toEqual({ node: 'review', waitRevision: 3, values: { approved: true } })
+    answers++
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/tasks/inbox')
+  await expect(page.getByText('Call client', { exact: true })).toBeVisible()
+  const assigned = page.getByRole('listitem').filter({ hasText: 'Sign the offer' })
+  await expect(assigned).toContainText('Sales review')
+  await expect(assigned).toContainText('Approval')
+  await expect(assigned.getByRole('checkbox')).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Complete task · Call client' }).click()
+  await expect.poll(() => ordinary.values.status).toBe('completed')
+  expect(answers).toBe(0)
+  await assigned.click()
+  await expect(page).toHaveURL('/crm/tasks/inbox/' + previous)
+  const card = page.getByRole('region', { name: 'Sign the offer' })
+  await expect(card.getByRole('heading', { name: 'Sign the offer' })).toBeVisible()
+  const block = card.getByRole('group', { name: 'Approval required' })
+  await expect(block).toContainText('Verify price')
+  await expect(block.getByRole('link', { name: 'Spring order' })).toHaveAttribute('href', '/crm/Order/record/' + list)
+  await block.getByRole('button', { name: 'Review decision' }).click()
+  const form = page.getByRole('dialog', { name: 'Sign the offer' })
+  await expect(form.getByRole('button', { name: 'Return' })).toBeVisible()
+  await form.getByRole('button', { name: 'Close' }).click()
+  expect(answers).toBe(0)
+  await page.reload()
+  await card.getByRole('button', { name: 'Review decision' }).click()
+  await form.getByRole('button', { name: 'Accept' }).click()
+  await expect(page.getByText('Answer sent', { exact: true })).toBeVisible()
+  await expect(assigned).toHaveCount(0)
+  await expect(page.getByText('Call client', { exact: true })).toBeVisible()
+  expect(answers).toBe(1)
+})
+
+test('An assignee without Task access reaches a form beyond an empty inbox page without reading ordinary tasks', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { crm: ['read'] },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions: ['read'] },
+  ] } }))
+  const cursor = '2026-12-20T08:00:00Z,' + previous
+  const pending = {
+    id: task, object: 'Order', process: 'update', processLabel: 'Order confirmation', status: 'waiting',
+    node: 'details', nodeKind: 'form', waitRevision: 3, task: { title: 'Provide delivery details' },
+    form: { address: { kind: 'text', required: true, label: 'Door' } },
+  }
+  let cancelled = false
+  await page.route('**/api/web/workflow-inbox?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    if (cancelled) return route.fulfill({ json: { items: [] } })
+    if (params.get('id') === task || params.get('cursor') === cursor) return route.fulfill({ json: { items: [pending] } })
+    return route.fulfill({ json: { items: [], nextCursor: cursor } })
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Tasks', exact: true }).click()
+  await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Inbox', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'All tasks' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More automation tasks' }).click()
+  const assignment = page.getByRole('listitem').filter({ hasText: 'Provide delivery details' })
+  await expect(assignment.getByText('Order confirmation · Request input', { exact: true })).toBeVisible()
+  await assignment.click()
+  await expect(page).toHaveURL('/crm/tasks/inbox/' + task)
+  await page.reload()
+  const card = page.getByRole('region', { name: 'Provide delivery details' })
+  await expect(card.getByText('Order confirmation · Request input', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const form = page.getByRole('dialog', { name: 'Provide delivery details' })
+  await expect(form.getByRole('textbox', { name: /Door/ })).toBeVisible()
+  cancelled = true
+  await expect(form.getByText('This task no longer needs your answer.')).toBeVisible({ timeout: 10000 })
+  await expect(form.getByRole('button', { name: 'Send answer' })).toHaveCount(0)
+  await form.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('button', { name: 'Fill in form' })).toHaveCount(0)
+  await expect(page.getByText('No assigned tasks.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('This task no longer needs your answer.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Fill in form' })).toHaveCount(0)
+  expect(iam.requests.some(req => /\/(tasks\/query|records\/Task|admin\/)/.test(req.url()))).toBe(false)
+})
+
+test('Two tabs reject a stale decision, show the follow-up form and keep the parallel assignment', async ({ page, context, iam }) => {
+  iam.state = 'authenticated'
+  const second = await context.newPage()
+  await iam.attach(second)
+  const review = {
+    id: previous, object: 'Order', process: 'sales', status: 'waiting', node: 'review', waitRevision: 3,
+    approval: true, form: { approved: { kind: 'boolean', required: true } },
+    task: { title: 'Check price', decision: 'reject', approve: 'Accept', reject: 'Return for edits' },
+  }
+  const correction = {
+    id: previous, object: 'Order', process: 'sales', status: 'waiting', node: 'edit', waitRevision: 5,
+    task: { title: 'Correct price' }, form: { reason: { kind: 'text', label: 'Reason', required: true } },
+  }
+  const other = { ...correction, id: task, task: { title: 'Verify delivery' } }
+  let accepted = 0
+  let attempts = 0
+  for (const tab of [page, second]) {
+    // The second tab keeps its older projection until the first attempt to answer.
+    let stale = tab === second
+    await tab.route('**/api/web/workflow-inbox?*', route => {
+      const id = new URL(route.request().url()).searchParams.get('id')
+      const current = stale || !accepted ? [review] : accepted === 1 ? [correction] : []
+      return route.fulfill({ json: { items: [...current, other].filter(item => !id || item.id === id) } })
+    })
+    await tab.route('**/api/web/workflow-runs/' + previous + '/answer', route => {
+      attempts++
+      const body = route.request().postDataJSON()
+      if (stale || !accepted) expect(body).toEqual({ node: 'review', waitRevision: 3, values: { approved: false } })
+      else expect(body).toEqual({ node: 'edit', waitRevision: 5, values: { reason: 'New price' } })
+      if (stale) {
+        stale = false
+        return route.fulfill({ status: 409, json: { error: 'conflict' } })
+      }
+      accepted++
+      return route.fulfill({ status: 204 })
+    })
+    await tab.goto('/crm/tasks/inbox/' + previous)
+    await tab.getByRole('button', { name: 'Review decision' }).click()
+    await expect(tab.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  }
+  await page.getByRole('button', { name: 'Return for edits' }).click()
+  await expect(page.getByRole('heading', { name: 'Correct price' })).toBeVisible()
+  const dialog = second.getByRole('dialog', { name: 'Check price' })
+  await dialog.getByRole('button', { name: 'Return for edits' }).click()
+  await expect(dialog.getByRole('button', { name: 'Return for edits' })).toHaveCount(0, { timeout: 3000 })
+  await expect(dialog.getByText('This task no longer needs your answer.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(second.getByRole('heading', { name: 'Correct price' })).toBeVisible()
+  expect(accepted).toBe(1)
+  await page.getByRole('group', { name: 'Form required' }).getByRole('button', { name: 'Fill in form' }).click()
+  await page.getByRole('textbox', { name: /Reason/ }).fill('New price')
+  await page.getByRole('button', { name: 'Send answer' }).click()
+  await expect(page.getByText('Answer sent')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Correct price' })).toHaveCount(0)
+  await expect(page.getByRole('listitem').filter({ hasText: 'Verify delivery' })).toBeVisible()
+  expect([attempts, accepted]).toEqual([3, 2])
+})
+
+test('A form keeps its draft on failure and stops accepting answers when access changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let allowed = true
+  const form = {
+    id: previous, object: 'Order', process: 'delivery', status: 'waiting', node: 'ask', waitRevision: 2,
+    task: { title: 'Delivery instructions' }, form: { place: { kind: 'text', required: true, label: 'Location' } },
+  }
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: allowed ? [form] : [] } }))
+  let attempts = 0
+  await page.route('**/api/web/workflow-runs/' + previous + '/answer', route => {
+    attempts++
+    expect(route.request().postDataJSON()).toEqual({ node: 'ask', waitRevision: 2, values: { place: 'Entrance 4' } })
+    if (attempts === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    allowed = false
+    return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+  })
+  await page.goto('/crm/tasks/inbox/' + previous)
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delivery instructions' })
+  const field = dialog.getByRole('textbox', { name: /Location/ })
+  const send = dialog.getByRole('button', { name: 'Send answer' })
+  await field.fill('Entrance 4')
+  await send.click()
+  await expect(dialog.getByText('Could not complete the request')).toBeVisible()
+  await expect(field).toHaveValue('Entrance 4')
+  await send.click()
+  await expect(dialog.getByText('This task no longer needs your answer.')).toBeVisible()
+  await expect(send).toHaveCount(0)
+  await expect(page.getByText('Answer sent')).toHaveCount(0)
+  expect(attempts).toBe(2)
 })

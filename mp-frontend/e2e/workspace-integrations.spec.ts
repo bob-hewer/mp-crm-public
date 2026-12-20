@@ -1,11 +1,22 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
+const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', userId: '09d8cc4f-db6e-498f-a4ba-07086045fecc',
+  name: 'Reports', scopes: ['records:read'], createdAt: '2026-03-20T08:30:00Z' }
+const subscription = { id: '4c05a852-167c-4dba-ad46-009222fbdf15', keyId: item.id,
+  object: 'Order', actions: ['create'], origin: 'https://receiver.example.org' }
+
+function delegate(page: Page, adminActions: { apiKeys: string[]; webhooks?: string[] }) {
+  return page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions,
+  } }))
+}
+
 test('an administrator issues an integration and can return to it without redisplaying the key', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  const item = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', userId: '09d8cc4f-db6e-498f-a4ba-07086045fecc',
-    name: 'Reports', scopes: ['records:read'], createdAt: '2026-03-20T08:30:00Z' }
   let issued = false
   let revoked = false
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
@@ -35,6 +46,9 @@ test('an administrator issues an integration and can return to it without redisp
   await dialog.getByRole('checkbox', { name: 'Read records' }).click()
   await dialog.getByRole('button', { name: 'Issue API key' }).click()
   await expect(dialog.getByRole('textbox', { name: 'API key' })).toHaveValue('fixture-only')
+  await page.mouse.click(12, 12)
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('textbox', { name: 'API key' })).toHaveValue('fixture-only')
   await dialog.getByRole('contentinfo').getByRole('button', { name: 'Close' }).click()
   await page.reload()
   const entry = page.getByRole('article').filter({ hasText: item.name })
@@ -45,4 +59,261 @@ test('an administrator issues an integration and can return to it without redisp
   await dialog.getByRole('button', { name: 'Revoke key' }).click()
   await expect(entry).toContainText('Revoked')
   await expect(entry.getByRole('button', { name: 'Rotate key' })).toHaveCount(0)
+})
+
+test('opening a protected dialog cancels Back while a menu resize is still saving', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['create'] })
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/theme/preferences', async route => {
+    await hold
+    await route.fallback()
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Integrations' }).click()
+  const writing = page.waitForRequest('**/api/web/theme/preferences')
+  await page.getByRole('separator', { name: 'Menu width' }).press('ArrowRight')
+  await writing
+  await page.goBack()
+  await page.getByRole('button', { name: 'New integration' }).click()
+  const name = page.getByRole('textbox', { name: /Integration name/ })
+  await name.fill(item.name)
+  release()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await expect(name).toHaveValue(item.name)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(name).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('browser history cannot dismiss integration input, an in-flight request or its one-time result', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['create'] })
+  let finish!: () => void
+  const issued = new Promise<void>(resolve => { finish = resolve })
+  await page.route('**/api/web/admin/api-keys', async route => {
+    await issued
+    return route.fulfill({ status: 201, json: { ...item, token: 'fixture-only' } })
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Integrations' }).click()
+  await page.getByRole('button', { name: 'New integration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New integration' })
+  const name = dialog.getByRole('textbox', { name: /Integration name/ })
+  await name.fill(item.name)
+  await page.goBack()
+  await expect(name).toHaveValue(item.name)
+  await dialog.getByRole('button', { name: 'Issue API key' }).click()
+  await expect(name).toBeDisabled()
+  await page.goBack()
+  await expect(name).toHaveValue(item.name)
+  finish()
+  const value = dialog.getByRole('textbox', { name: 'API key' })
+  await expect(value).toHaveValue('fixture-only')
+  await page.goBack()
+  await expect(value).toHaveValue('fixture-only')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('a delegated API key creator can reopen Integrations without access to other administration screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['create'] })
+  await page.goto('/crm/integrations')
+  const administration = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(administration.getByRole('button')).toHaveText(['Integrations'])
+  await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['API'])
+  await expect(page.getByTestId('work-area').getByRole('button', { name: 'Search', exact: true })).toHaveCount(0)
+  const create = page.getByRole('button', { name: 'New integration' })
+  await expect(create).toBeVisible()
+  await page.route('**/api/web/admin/api-keys', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ name: item.name, scopes: [] })
+    return route.fulfill({ status: 201, json: { id: item.id, userId: item.userId, scopes: [], token: 'fixture-only' } })
+  })
+  await create.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: /Integration name/ }).fill(item.name)
+  await dialog.getByRole('button', { name: 'Issue API key' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'API key' })).toHaveValue('fixture-only')
+  await dialog.getByRole('contentinfo').getByRole('button', { name: 'Close' }).click()
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await page.goBack()
+  await expect(create).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/profile')
+  await administration.getByRole('button', { name: 'Integrations' }).click()
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.reload()
+  await expect(create).toBeVisible()
+  for (const screen of ['storage', 'webhooks']) {
+    await page.goto('/crm/' + screen)
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(administration.getByRole('button')).toHaveText(['Integrations'])
+  }
+})
+
+test('workflow trigger permissions leave outgoing subscriptions closed for a key reader', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['read'], webhooks: ['update'] })
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [item], more: false } }))
+  await page.goto('/crm/integrations')
+  await expect(page.getByRole('heading', { name: item.name })).toBeVisible()
+  await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['API'])
+  await expect(page.getByRole('button', { name: /Outgoing webhooks|Rotate key|Revoke key|New integration/ })).toHaveCount(0)
+  await page.goto('/crm/webhooks')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+})
+
+test('a key manager opens outgoing subscriptions from Integrations and returns to API with browser history', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['read', 'update'] })
+  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [item], more: false } }))
+  await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route => route.fulfill({ json: { items: [subscription] } }))
+  await page.goto('/crm/integrations')
+  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(menu.getByRole('button')).toHaveText(['Integrations'])
+  const tabs = page.getByRole('tablist', { name: 'Integrations' })
+  await expect(tabs.getByRole('tab')).toHaveText(['API', 'Outgoing webhooks'])
+  await expect(page.getByRole('button', { name: 'Rotate key' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Roles and groups|New integration/ })).toHaveCount(0)
+  await tabs.getByRole('tab', { name: 'Outgoing webhooks' }).click()
+  await expect(page).toHaveURL('/crm/webhooks')
+  await expect(menu.getByRole('button')).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('article').filter({ hasText: item.name }).getByRole('button', { name: 'Outgoing webhooks' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(subscription.origin)
+  await expect(dialog.getByRole('button', { name: 'Delete webhook' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Rotate key|Revoke key/ })).toHaveCount(0)
+  await page.goBack()
+  await expect(tabs.getByRole('tab', { name: 'API' })).toHaveAttribute('aria-selected', 'true')
+  await page.goForward()
+  await page.reload()
+  await expect(tabs.getByRole('tab', { name: 'Outgoing webhooks' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('Back from a searched setting restores the filtered API key page and scroll position', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['read'] })
+  const keys = Array.from({ length: 70 }, (_, index) => ({
+    ...item, id: crypto.randomUUID(), name: 'Shop ' + index,
+  }))
+  await page.route('**/api/web/admin/api-keys?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get('offset'))
+    const end = offset + Number(params.get('limit'))
+    return route.fulfill({ json: { items: keys.slice(offset, end), more: keys.length > end } })
+  })
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/integrations')
+  const area = page.getByTestId('work-area')
+  await area.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = area.getByRole('textbox', { name: 'Search', exact: true })
+  await input.fill('Shop')
+  await area.getByRole('button', { name: 'Next', exact: true }).click()
+  const second = area.getByRole('heading', { name: 'Shop 50' })
+  await expect(second).toBeVisible()
+  const list = page.getByRole('region', { name: 'Integrations' }).filter({ has: page.getByRole('button', { name: 'Next', exact: true }) })
+  await list.evaluate(element => { element.scrollTop = 320 })
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('Profile')
+  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(page.getByRole('textbox', { name: 'Full Name' })).toBeVisible()
+  await page.goBack()
+  await expect(input).toHaveValue('Shop')
+  await expect(second).toBeVisible()
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(320)
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(area.getByRole('heading', { name: 'Shop 0' })).toBeVisible()
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0)
+})
+
+test('integration tabs search all pages by name and retain independent queries', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const keys = Array.from({ length: 51 }, (_, index) => ({
+    id: crypto.randomUUID(), userId: crypto.randomUUID(), name: index === 50 ? 'Warehouse' : 'Shop ' + index,
+    scopes: ['records:read'], createdAt: '2026-03-20T08:30:00Z',
+  }))
+  await page.route('**/api/web/admin/api-keys?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get('offset'))
+    const end = offset + Number(params.get('limit'))
+    const term = params.get('search')?.toLowerCase() ?? ''
+    const rows = keys.filter(key => key.name.toLowerCase().includes(term))
+    return route.fulfill({ json: { items: rows.slice(offset, end), more: rows.length > end } })
+  })
+  await page.goto('/crm/integrations')
+  const area = page.getByTestId('work-area')
+  const tabs = area.getByRole('tablist', { name: 'Integrations' })
+  const trigger = area.getByRole('button', { name: 'Search', exact: true })
+  const input = area.getByRole('textbox', { name: 'Search', exact: true })
+  const warehouse = area.getByRole('heading', { name: 'Warehouse' })
+  const shop = area.getByRole('heading', { name: 'Shop 42' })
+  await expect(shop).toBeVisible()
+  await expect(warehouse).toHaveCount(0)
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  await input.fill('ware')
+  await expect(warehouse).toBeVisible()
+  await expect(shop).toHaveCount(0)
+  await tabs.getByRole('tab', { name: 'Outgoing webhooks' }).click()
+  await area.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(warehouse).toBeVisible()
+  await trigger.click()
+  await input.fill('42')
+  await expect(shop).toBeVisible()
+  await expect(warehouse).toHaveCount(0)
+  await page.goBack()
+  await expect(input).toHaveValue('ware')
+  await expect(warehouse).toBeVisible()
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(shop).toBeVisible()
+  await page.goForward()
+  await expect(input).toHaveValue('42')
+  await expect(shop).toBeVisible()
+  await expect(area.getByRole('article')).toHaveCount(1)
+})
+
+test('an update-only delegate can manage a known key’s subscriptions without opening the key directory', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['update'] })
+  let removed = false
+  await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route =>
+    route.fulfill({ json: { items: removed ? [] : [subscription] } }))
+  await page.route('**/api/web/admin/webhooks/' + subscription.id, route => {
+    expect(route.request().method()).toBe('DELETE')
+    expect(route.request().headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    removed = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/profile')
+  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(menu.getByRole('button')).toHaveText(['Integrations'])
+  await menu.getByRole('button', { name: 'Integrations' }).click()
+  await expect(page).toHaveURL('/crm/webhooks')
+  await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['Outgoing webhooks'])
+  await expect(page.getByRole('button', { name: /New integration|Rotate key|Revoke key|^Search$/ })).toHaveCount(0)
+  const open = page.getByRole('button', { name: 'Outgoing webhooks' })
+  await expect(open).toBeDisabled()
+  await page.getByRole('textbox', { name: 'Key ID' }).fill(item.id)
+  await open.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  expect(removed).toBe(false)
+  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  await expect(dialog).toContainText('No webhook subscriptions')
+  await page.goto('/crm/integrations')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
 })

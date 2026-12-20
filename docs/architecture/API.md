@@ -73,10 +73,12 @@ The server checks each settings grant and any additional conditions on the targe
 | `/iam`, `/acl`, `/theme` | Administrator operations for [accounts and invitations](AUTHENTICATION.md#browser-profile-and-invitations-in-go), [object and role policies](ACL.md) and the installation theme. |
 | `/metadata` and `/metadata/preview` | Read, preview or publish [object definitions](GO_METADATA.md#saving-an-object) under metadata permissions and factory protection. |
 | `/configuration/export`, `/configuration/preview`, `/configuration/apply` | POST operations for [portable JSON packages](RECORD_EXCHANGE.md#portable-configuration) under human administrator and metadata update checks. |
+| `GET /configuration/history` | Read the signed-in administrator’s [configuration transfer receipts](RECORD_EXCHANGE.md#operation-history) with current metadata update access. |
 | `/imports/legacy` | Inspect, preview and apply [ZIP configuration imports](GO_LEGACY_IMPORT.md#browser-requests). Requires a human administrator with metadata update access. |
 | `/api-keys` and `/webhooks` | [Issue, rotate and revoke keys](INTEGRATIONS.md#api-key-lifecycle) and manage [outgoing subscriptions](GO_WEBHOOKS.md). |
 | `/jobs` and `/storage` | Inspect and administer [queues and schedules](GO_JOBS_API.md#operating-the-queues) or [connections, folders and assignments](GO_STORAGE.md#administrator-web-api). |
 | `/audit` | Human administrators and delegates with `audit.read` can browse and filter [visible record changes](GO_HISTORY.md#administrative-audit) across objects. |
+| `/workflow-assignments` | Administrators can [monitor pending human steps](GO_WORKFLOWS.md#monitoring-assignments) across users. |
 | `/workflows`, `/workflows/{key}` | Human administrators and [authorized delegates](ACL.md#file-and-administration-permissions) can edit drafts and [publish workflows](GO_WORKFLOWS.md#publish-a-process). Separate grants control [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser), graph editing and trigger activation. |
 
 ### Integration families under /api/v1

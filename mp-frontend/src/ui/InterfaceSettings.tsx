@@ -11,6 +11,7 @@ type Settings = {
   locale: InterfaceLocale
   dark: boolean
   onLocaleChange: (locale: InterfaceLocale) => void
+  only?: 'mode' | 'locale'
   renderReset?: (key: 'locale' | 'mode', label: string) => ReactNode
 } & (
   | { mode?: never; onDarkChange: (dark: boolean) => void }
@@ -57,20 +58,24 @@ export function InterfaceSettings(settings: Settings) {
   const t = useLabels(locale)
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <ChoiceBar<InterfaceMode> dark={dark} label={t('themeChoice')} value={settings.mode ?? (dark ? 'dark' : 'light')}
-        onChange={mode => settings.mode ? settings.onModeChange(mode) : settings.onDarkChange(mode === 'dark')}
-        options={[
-          { value: 'light', label: t('light'), content: <IconSun aria-hidden className="size-icon-sm" /> },
-          { value: 'dark', label: t('dark'), content: <IconMoon aria-hidden className="size-icon-sm" /> },
-          ...(settings.mode ? [{ value: 'system' as const, label: t('systemTheme'), content: <IconDeviceDesktop aria-hidden className="size-icon-sm" /> }] : []),
-        ]} />
-      {settings.renderReset?.('mode', t('themeChoice'))}
-      <ChoiceBar<InterfaceLocale> dark={dark} label={t('languageChoice')} value={locale} onChange={onLocaleChange}
-        options={[
-          { value: 'ru', label: t('russian'), content: <span lang="ru">{t('ruShort')}</span> },
-          { value: 'en', label: t('english'), content: <span lang="en">{t('enShort')}</span> },
-        ]} />
-      {settings.renderReset?.('locale', t('languageChoice'))}
+      {settings.only !== 'locale' && <>
+        <ChoiceBar<InterfaceMode> dark={dark} label={t('themeChoice')} value={settings.mode ?? (dark ? 'dark' : 'light')}
+          onChange={mode => settings.mode ? settings.onModeChange(mode) : settings.onDarkChange(mode === 'dark')}
+          options={[
+            { value: 'light', label: t('light'), content: <IconSun aria-hidden className="size-icon-sm" /> },
+            { value: 'dark', label: t('dark'), content: <IconMoon aria-hidden className="size-icon-sm" /> },
+            ...(settings.mode ? [{ value: 'system' as const, label: t('systemTheme'), content: <IconDeviceDesktop aria-hidden className="size-icon-sm" /> }] : []),
+          ]} />
+        {settings.renderReset?.('mode', t('themeChoice'))}
+      </>}
+      {settings.only !== 'mode' && <>
+        <ChoiceBar<InterfaceLocale> dark={dark} label={t('languageChoice')} value={locale} onChange={onLocaleChange}
+          options={[
+            { value: 'ru', label: t('russian'), content: <span lang="ru">{t('ruShort')}</span> },
+            { value: 'en', label: t('english'), content: <span lang="en">{t('enShort')}</span> },
+          ]} />
+        {settings.renderReset?.('locale', t('languageChoice'))}
+      </>}
     </div>
   )
 }

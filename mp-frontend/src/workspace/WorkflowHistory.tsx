@@ -1,19 +1,20 @@
-import { useLingui } from '@lingui/react'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
-import { Link } from 'react-router'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog, workflowNodeTitle, workflowTaskTitle } from './Actions'
+import { Choice } from './BuilderFields'
 import { PreferencesContext } from './preferences'
-import { useLinkedCard } from './card-navigation'
+import { workflowKey } from './workflow-model'
+import { useWorkspaceState } from './workspace-state'
+import { WorkflowRecordLink } from './WorkflowRecordLink'
 import { quiet, useSubject, type Screen } from './runtime'
-import { useWorkflowLabels } from './WorkflowFields'
+import { useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 const stepPage = 50
@@ -32,14 +33,11 @@ const page = z.object({
     .extend({ version: z.int(), createdAt: z.string(), actorLabel: z.string().optional() }).array(),
 })
 
-export function WorkflowRecordLink({ run, close }: { run: z.infer<typeof runSchema>; close?: () => void }) {
-  const record = useLinkedCard('other')
-  const { i18n } = useLingui()
-  return run.recordId && <Link state={record} onClick={close} className="crm-link wrap-anywhere"
-    to={'/crm/' + run.object + '/record/' + run.recordId}>{run.recordLabel?.trim() || i18n._('workflows.historyRecord')}</Link>
-}
-
-export function WorkflowHistory({ process, processLabel, close, ...props }: Props & { process?: string; processLabel?: string; close?: () => void }) {
+export function WorkflowHistory({ process: fixed, processLabel, close, canReadCatalog = false, ...props }: Props & {
+  process?: string; processLabel?: string; close?: () => void; canReadCatalog?: boolean
+}) {
+  const [filter, changeFilter] = useWorkspaceState('settings.workflowProcess', workflowKey.optional(), undefined)
+  const process = fixed ?? filter
   const { dark } = props
   const { w, action, problem, t, i18n } = useWorkflowLabels(dark)
   const subject = useSubject()
@@ -47,6 +45,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   const [confirm, ask] = useState(false)
   const [answer, respond] = useState<z.infer<typeof runDetails>>()
   const [depth, show] = useState(stepPage)
+  const catalog = useWorkflowCatalog(canReadCatalog)
   const list = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'workflowRuns', subject, process],
     initialPageParam: '',
@@ -71,6 +70,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   function refresh() {
     void list.refetch()
     if (picked) void detail.refetch()
+    else if (canReadCatalog) void catalog.refetch()
   }
   const control = useMutation({
     ...quiet, mutationFn: (command: 'retry' | 'cancel') =>
@@ -85,21 +85,35 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   }
   const busy = control.isPending || detail.isFetching || list.isFetching
   const rows = list.data?.pages.flatMap(page => page.items) ?? []
+  // Runs carry their published names even after the original draft is retired.
+  const names = new Map<string, string>()
+  if (canReadCatalog) for (const page of catalog.data?.pages ?? []) {
+    for (const draft of page.items) names.set(draft.key, draft.label || w('noLabel'))
+  }
+  for (const row of rows) if (!names.has(row.process)) names.set(row.process, row.processLabel || w('noLabel'))
   const run = detail.error ? undefined : detail.data
   const pending = run?.status === 'waiting' && !!run.form && !!subject && run.assignee === subject
-  const error = control.error ?? detail.error ?? list.error
+  const error = control.error ?? detail.error ?? list.error ?? (canReadCatalog && !picked && catalog.error)
   const { timeZone } = useContext(PreferencesContext)
   const date = (value: string) => new Date(value).toLocaleString(i18n.locale, { timeZone })
   const status = (state: string) => ['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled'].includes(state)
     ? i18n._('flow.' + state) : w(state)
+  const title = w('history') + (!picked && processLabel ? ' · ' + processLabel : '')
+  const reload = <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
+    disabled={busy} onClick={() => { control.reset(); refresh() }} />
   const content = <>
-    <div className={close ? 'flex max-h-[85dvh] w-[min(48rem,94vw)] flex-col gap-3 p-3' : 'grid gap-3'}>
-      <header className="flex flex-wrap items-center gap-2">
-        <h2 className="me-auto font-semibold wrap-anywhere">{w('history')}{!picked && processLabel && ' · ' + processLabel}</h2>
-        <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
-          disabled={busy} onClick={() => { control.reset(); refresh() }} />
-        {close && <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={control.isPending} onClick={close} />}
-      </header>
+    <div className="grid min-w-0 gap-3">
+      {!close && <div className="flex flex-wrap items-end justify-end gap-2">
+        {!picked && <div className="me-auto w-80 max-w-full">
+          <Choice dark={dark} label={w('historyProcess')} items={['$all', ...names.keys()]}
+            value={filter ?? '$all'} change={value => changeFilter(value === '$all' ? undefined : value)}
+            display={key => key === '$all' ? w('allProcesses') : names.get(key) || w('unavailableProcess')} />
+        </div>}
+        {!picked && canReadCatalog && catalog.hasNextPage &&
+          <ButtonControl label={w('moreProcesses')} appearance={action} disabled={catalog.isFetching}
+            onClick={() => void catalog.fetchNextPage()} />}
+        {reload}
+      </div>}
       {error && <Alert dark={dark} tone="error" title={problem(error)} />}
       <div className="grid min-h-0 gap-2 overflow-auto text-sm">
         {picked ? <>
@@ -157,5 +171,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
     {answer && <WorkflowDialog {...props} picked={{ task: answer, title: workflowTaskTitle(answer, w) }}
       close={() => { respond(undefined); refresh() }} />}
   </>
-  return close ? <Modal open onClose={() => { if (!control.isPending) close() }} title={w('history')}>{content}</Modal> : content
+  return close ? <SettingsDialog dark={dark} title={title} wide onClose={close} busy={control.isPending} actions={reload}>
+    {content}
+  </SettingsDialog> : content
 }

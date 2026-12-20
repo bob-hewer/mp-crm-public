@@ -4,6 +4,7 @@ import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { useBuilderLabels } from './BuilderFields'
+import { translationFields } from './BuilderLocalization'
 import { indexes } from './BuilderIndexes'
 import { optionLabel } from '../ui/catalog-model'
 import { catalogOptions } from './BuilderOptions'
@@ -65,8 +66,8 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
 
 type Props = { dark: boolean; item: ObjectSummary; catalogs: Manager['optionCatalogs']; tab: string }
 
-export function BuilderOverview({ dark, item, catalogs, tab }: Props) {
-  const { b, t } = useBuilderLabels(dark)
+export function BuilderOverview({ dark, item, catalogs, tab, query }: Props & { query: string }) {
+  const { b, t, i18n } = useBuilderLabels(dark)
   const flag = (value?: boolean) => b(value ? 'enabled' : 'disabled')
   if (tab === 'settings') return <PublishedProperties dark={dark} item={item} catalogs={catalogs} />
   if (tab === 'indexes') {
@@ -83,7 +84,7 @@ export function BuilderOverview({ dark, item, catalogs, tab }: Props) {
     const translations = objectValue(setting(item, tab)?.value)
     const rows = [
       ...['label', 'pluralLabel'].map(key => ({ key, label: b('translate.' + key), field: false })),
-      ...(item.fields ?? []).filter(f => f.open && setting(f, 'label')).map(f => ({ key: f.key, label: caption(f), field: true })),
+      ...translationFields(item, query, i18n.locale).map(f => ({ key: f.key, label: caption(f), field: true })),
     ]
     return <RecordTable data={rows} rowId={row => row.field ? 'fields.' + row.key : row.key}
       label={b(tab)} emptyLabel={t('empty')} columns={[
@@ -116,7 +117,7 @@ function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
   const rows = pipelineRows(root, Array.isArray(selector) ? catalogOptions(selector) : [], i18n.locale)
   const row = rows.find(entry => entry.key === selected)
   const graph = row && readGraph({ settings: { pipeline } }, row.key)
-  if (!row || !graph) return <PipelineDirectory dark={dark} rows={rows} open={select} />
+  if (!row || !graph) return <PipelineDirectory object={item.key} dark={dark} rows={rows} open={select} />
   const field = item.fields?.find(f => f.key === graph.field)
   const options = choices(field)
   const names = new Map<string, string>()

@@ -9,6 +9,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	wf "mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
@@ -340,4 +341,67 @@ func TestWorkflowWebhookApprovalChecksOriginalIntegration(t *testing.T) {
 	if got := f.rows(); len(got) != 1 || got[0].Version != 1 {
 		t.Fatal(got)
 	}
+}
+
+func TestWorkflowInboxOpensOnlyTheCurrentAssigneesRequestWithoutTaskAccess(t *testing.T) {
+	ctx := t.Context()
+	r, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	queue, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, admin, queue}
+	reader := discussionMember(t, r, admin, "reviewer@example.com")
+	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": reader.SubjectID}}})
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"}
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TaskWorkspace(ctx, reader, tasks.Query{Scope: "inbox"}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("expected no access to the task list", err)
+	}
+	f.publish("request", fmt.Sprintf(`{"label":"Details","object":"Note","scope":"object","placements":["button"],"start":"ask","nodes":{
+		"ask":{"kind":"form","assignee":{"literal":%q},"form":{"title":{"kind":"text","required":true}},"next":"end"},
+		"end":{"kind":"end"}}}`, reader.SubjectID))
+	start := func(key string) string {
+		t.Helper()
+		run, err := f.StartWorkflow(ctx, admin, "request", "run", wf.Input{}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		return run.ID
+	}
+	first, second := start("first"), start("second")
+	open := func(user access.Principal, id string, want bool) {
+		t.Helper()
+		page, err := f.WorkflowAssignments(ctx, user, wf.InboxQuery{ID: id, Limit: 1})
+		if err != nil || page.NextCursor != "" || !want && len(page.Items) != 0 ||
+			want && (len(page.Items) != 1 || page.Items[0].ID != id || !page.Items[0].Form["title"].Required) {
+			t.Fatal(id, page, err)
+		}
+	}
+	open(reader, second, true)
+	open(admin, second, false)
+	if err := f.RespondWorkflow(ctx, reader, second, "answer", wf.Answer{Node: "ask", Values: map[string]any{"title": "Response"}}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, second, false)
+	open(reader, first, true)
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, first, false)
+	stale := wf.Answer{Node: "ask", Values: map[string]any{"title": "Response"}}
+	if err := f.RespondWorkflow(ctx, reader, first, "answer", stale); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("accepted answer after revoking access to the workflow object", err)
+	}
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, first, true)
+	if err := f.RespondWorkflow(ctx, admin, first, "cancel", wf.Answer{}); err != nil {
+		t.Fatal(err)
+	}
+	open(reader, first, false)
 }

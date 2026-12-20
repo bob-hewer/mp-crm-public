@@ -1,20 +1,21 @@
-import { IconArrowsExchange } from '@tabler/icons-react'
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { RecordRequestError, request, requestRaw } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { useDraftGuard } from '../unsaved'
+import { ButtonControl } from '../ui/ActionControls'
 import { AttachmentControl, downloadFile } from '../ui/AttachmentControl'
 import { CrmField } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
 import { RecordPicker } from './RecordPicker'
-import { caption, setting, type Manager } from './builder-model'
+import { caption, setting } from './builder-model'
+import { useBuilderCatalog } from './builder-publication'
 import {
   envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Package, type Review,
 } from './builder-transfer'
@@ -22,7 +23,12 @@ import { quiet } from './runtime'
 
 type Props = {
   onRestored?: () => void
-  dark: boolean; data: Manager; csrfToken: string; onPublished: (key: string) => void
+  dark: boolean
+  admin: boolean
+  canManage: boolean
+  importing: boolean
+  csrfToken: string
+  onPublished: (key: string) => void
 }
 
 const path = 'admin/configuration/'
@@ -32,15 +38,15 @@ class UnsupportedFile extends Error {}
 async function readPackage(entries: File[]): Promise<{ archive: File; pack?: never } | { archive?: never; pack: Package }> {
   if (entries.length !== 1) throw new UnsupportedFile()
   const file = entries[0]
-  if (/\.zip$/i.test(file.name) || ['application/zip', 'application/x-zip-compressed'].includes(file.type)) {
-    return { archive: file }
-  }
-  // Downloads can have opaque names or no MIME type. Inspect only a short
-  // prefix before applying the JSON size limit or decoding the whole file.
-  if (!/\.json$/i.test(file.name) && file.type !== 'application/json') {
-    const header = await file.slice(0, 64).text()
-    if (header.startsWith('PK\x03\x04')) return { archive: file }
-    if (!header.trimStart().startsWith('{')) throw new UnsupportedFile()
+  // Names and MIME types can be missing or disagree with the content.
+  // Inspect a bounded prefix before deciding which size limit to enforce.
+  const header = await file.slice(0, 64).text()
+  if (header.startsWith('PK\x03\x04')) return { archive: file }
+  if (!header.trimStart().startsWith('{')) {
+    if (/\.zip$/i.test(file.name) || ['application/zip', 'application/x-zip-compressed'].includes(file.type)) {
+      return { archive: file }
+    }
+    if (!/\.json$/i.test(file.name) && file.type !== 'application/json') throw new UnsupportedFile()
   }
   if (file.size > packageLimit) throw new TransferLimit()
   try {
@@ -94,31 +100,31 @@ function Summary({ dark, result, catalogs }: { dark: boolean; result: Review; ca
   </>
 }
 
-export function BuilderTransfer(props: Props) {
-  const { action, b } = useBuilderLabels(props.dark)
-  const [open, show] = useState(false)
-  return <>
-    <ButtonControl label={b('transfer')} appearance={action} leading={<IconArrowsExchange />} onClick={() => show(true)} />
-    {open && <TransferDialog {...props} close={() => show(false)} />}
-  </>
-}
-
-export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored, close, standalone }: Props & { close: () => void; standalone?: boolean }) {
-  const { action, primary, b, t } = useBuilderLabels(dark)
+export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, importing, admin, canManage }: Props) {
+  const { action, primary, b, t, i18n } = useBuilderLabels(dark)
   const client = useQueryClient()
-  const [importing, mode] = useState(false)
   const [objects, select] = useState<string[]>([])
   const [sources, chooseSources] = useState<Record<string, RelationRecord[]>>({})
   const [{ files, generation }, choose] = useState({ files: [] as File[], generation: 0 })
-  const archiveKey = ['legacy-import', useId()]
-  const archiveBusy = useIsMutating({ mutationKey: archiveKey }) > 0
   const [records, chooseRecords] = useState<string[]>([])
   const [keep, preserve] = useState<string[]>([])
   const [resolutions, resolve] = useState<Resolutions>(noChoices)
   const [report, setReport] = useState<Review>()
+  const [receipt, setReceipt] = useState<Review>()
   const [confirm, ask] = useState(false)
 
-  const custom = data.objects.filter(item => item.instance)
+  const load = useMutation({
+    ...quiet,
+    mutationFn: readPackage,
+    onSuccess: ({ pack }) => {
+      if (pack) { select(pack.objects); chooseRecords(pack.records) }
+    },
+  })
+  const { pack, archive } = load.data ?? {}
+  // Reading a ZIP must work independently of the native configuration catalog.
+  const catalog = useBuilderCatalog({ locale: i18n.locale, admin, canManage, enabled: !importing || !!pack })
+  const data = catalog.data
+  const custom = data?.objects.filter(item => item.instance) ?? []
   const definitions = custom.filter(item => item.open).map(item => item.key)
   const active = custom.filter(item => !setting(item, 'archived')?.value).map(item => item.key)
   const labels = Object.fromEntries(custom.map(item => [item.key, caption(item) + ' · ' + item.key]))
@@ -136,14 +142,6 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
       downloadFile(new File([blob], 'mpcrm.configuration.json', { type: 'application/json' }))
     },
   })
-  const load = useMutation({
-    ...quiet,
-    mutationFn: readPackage,
-    onSuccess: ({ pack }) => {
-      if (pack) { select(pack.objects); chooseRecords(pack.records) }
-    },
-  })
-  const { pack, archive } = load.data ?? {}
   function refresh(error: Error) {
     if (error instanceof RecordRequestError && error.status === 409) {
       void client.invalidateQueries({ queryKey: ['crm', 'builder'] })
@@ -157,26 +155,26 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
       const selection = { objects, records, keepExisting: keep, decisions: resolutions.decisions, replacements }
       const rawJSON = envelope(pack.source, selection)
       const result = review.parse(await request(path + 'preview', { ...send, rawJSON }))
-      if (result.revision !== data.revision) throw new RecordRequestError(409)
+      if (result.revision !== data?.revision) throw new RecordRequestError(409)
       return { result, selection, source: pack.source }
     },
     onSuccess: ({ result }) => setReport(result),
     onError: refresh,
   })
   const preview = check.data
-  const result = preview?.result.revision === data.revision ? preview.result : undefined
+  const result = preview && preview.result.revision === data?.revision ? preview.result : undefined
   const ready = !!result?.digest && !result.conflicts.length && result.objects.length + result.records + (result.catalogs?.length ?? 0) > 0
   const apply = useMutation({
     ...quiet,
     mutationFn: async () => {
       if (!preview || !ready || !result?.digest) throw new InvalidPackage()
       const rawJSON = envelope(preview.source, preview.selection, result.digest)
-      review.parse(await request(path + 'apply', { ...send, rawJSON }))
+      return review.parse(await request(path + 'apply', { ...send, rawJSON }))
     },
-    onSuccess: () => { close(); onPublished('') },
+    onSuccess: imported => { changeFiles([]); setReceipt(imported); onPublished('') },
     onError: error => { check.reset(); refresh(error) },
   })
-  const busy = archiveBusy || download.isPending || load.isPending || check.isPending || apply.isPending
+  const busy = download.isPending || load.isPending || check.isPending || apply.isPending
   const error = load.error ?? download.error ?? check.error ?? apply.error
   function invalidate(next?: Resolutions) {
     check.reset()
@@ -184,6 +182,7 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
     download.reset()
     ask(false)
     resolve(next ?? noChoices)
+    setReceipt(undefined)
     if (!next) setReport(undefined)
   }
   function changeFiles(next: File[]) {
@@ -196,61 +195,66 @@ export function TransferDialog({ dark, data, csrfToken, onPublished, onRestored,
     load.reset()
     if (next.length) load.mutate(next)
   }
+  useDraftGuard(busy || !archive && !!files.length)
   const field = { dark, disabled: busy }
-  const blocked = busy || overLimit || !objects.length && !count
-  const content = <section className="grid max-h-[85dvh] w-2xl max-w-full grid-cols-1 gap-3 overflow-auto p-4">
-    {!standalone && <h2 className="font-semibold">{b('transfer')}</h2>}
-    {!archive && <p className="text-sm text-muted">{b(importing ? 'importHint' : 'transferHint')}</p>}
-    <div className="flex flex-wrap gap-2">
-      {[false, true].map(value => <ButtonControl key={String(value)} label={b(value ? 'importDefinitions' : 'exportDefinitions')}
-        appearance={value === importing ? primary : action} disabled={busy}
-        onClick={() => { if (value !== importing) { changeFiles([]); mode(value) } }} />)}
+  const blocked = !data || busy || overLimit || !objects.length && !count
+  const actions = !archive && (!importing ?
+    <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
+    ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
+      onClick={() => records.length ? ask(true) : apply.mutate()} /> :
+      data && pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
+        onClick={() => { apply.reset(); check.mutate() }} />)
+  const picker = (disabled: boolean) => <CrmField dark={dark} disabled={disabled} standalone widthUnits="full"
+    fieldType="files" label={b('packageFile')}>
+    {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
+  </CrmField>
+  return <section aria-label={b(importing ? 'importDefinitions' : 'exportDefinitions')}
+    className="min-h-0 min-w-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
+    <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-3">
+      {!archive && <p className="text-sm text-muted">{b(importing ? 'importHint' : 'transferHint')}</p>}
+      {importing && !archive && picker(busy)}
+      {(load.isPending || catalog.isLoading) && <ShellLoading>{t('loading')}</ShellLoading>}
+      {(!importing || pack) && catalog.error && <>
+        <TransferError dark={dark} error={catalog.error} />
+        <ButtonControl label={t('retry')} appearance={action} onClick={() => void catalog.refetch()} />
+      </>}
+      {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
+        file={archive} picker={picker} onReset={() => changeFiles([])} />}
+      {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
+        labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
+      {!importing && <>
+        <Selection {...field} label={b('recordSources')} items={active} labels={labels} value={Object.keys(sources)}
+          change={keys => { invalidate(); chooseSources(Object.fromEntries(keys.map(key => [key, sources[key] ?? []]))) }} />
+        {Object.entries(sources).map(([key, rows]) => <RecordPicker key={key} {...field} csrfToken={csrfToken} object={key}
+          label={b('transferRecords') + ' · ' + labels[key]} showId multiple value={rows} excluded={new Set(selected)}
+          change={next => { invalidate(); chooseSources({ ...sources, [key]: next }) }} />)}
+      </>}
+      {pack && <>
+        <Selection {...field} label={b('keep')} items={objects.filter(key => labels[key])}
+          labels={labels} value={keep} change={values => { invalidate(); preserve(values) }} />
+        <Selection {...field} label={b('transferRecords')} items={pack.records} labels={pack.labels}
+          value={records} change={values => { invalidate(); chooseRecords(values) }} />
+        {pack.records.length > 1 && <div>
+          <ButtonControl label={b(records.length ? 'clearRecords' : 'selectRecords')} disabled={busy} appearance={action}
+            onClick={() => { invalidate(); chooseRecords(records.length ? [] : pack.records) }} />
+        </div>}
+      </>}
+      {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
+      {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
+      {pack && result && <Summary dark={dark} result={result} catalogs={pack.catalogs} />}
+      {pack && report && <>
+        {!result && !busy && !error && <Alert dark={dark} tone="info" title={b('reviewAgain')} />}
+        <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />
+      </>}
+      {receipt && <Alert inline dark={dark} tone="success" title={i18n._('backup.accepted')}
+        description={b('modified') + ' · ' + receipt.objects.length + '. ' + i18n._('backup.imported') + ' · ' + receipt.records} />}
+      {error && <TransferError dark={dark} error={error} />}
+      {actions && <footer className="flex flex-wrap justify-end gap-2">{actions}</footer>}
+      {confirm && ready && result && <SettingsDialog dark={dark} title={b('confirmImportTitle')} explicit
+        cancelLabel={t('cancel')} onClose={() => ask(false)}
+        actions={<ButtonControl label={b('confirmImport')} appearance={primary} onClick={() => { ask(false); apply.mutate() }} />}>
+        <p>{b('modified')} · {result.objects.length}. {b('importCount')} · {result.records}</p>
+      </SettingsDialog>}
     </div>
-    {importing && <CrmField {...field} standalone widthUnits="full" fieldType="files" label={b('packageFile')}>
-      {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
-    </CrmField>}
-    {load.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
-    {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
-      embedded={{ file: archive, dialog: !standalone, mutationKey: archiveKey, onReset: () => changeFiles([]), onBack: close }} />}
-    {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
-      labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
-    {!importing && <>
-      <Selection {...field} label={b('recordSources')} items={active} labels={labels} value={Object.keys(sources)}
-        change={keys => { invalidate(); chooseSources(Object.fromEntries(keys.map(key => [key, sources[key] ?? []]))) }} />
-      {Object.entries(sources).map(([key, rows]) => <RecordPicker key={key} {...field} csrfToken={csrfToken} object={key}
-        label={b('transferRecords') + ' · ' + labels[key]} showId multiple value={rows} excluded={new Set(selected)}
-        change={next => { invalidate(); chooseSources({ ...sources, [key]: next }) }} />)}
-    </>}
-    {pack && <>
-      <Selection {...field} label={b('keep')} items={objects.filter(key => labels[key])}
-        labels={labels} value={keep} change={values => { invalidate(); preserve(values) }} />
-      <Selection {...field} label={b('transferRecords')} items={pack.records} labels={pack.labels}
-        value={records} change={values => { invalidate(); chooseRecords(values) }} />
-      {pack.records.length > 1 && <div>
-        <ButtonControl label={b(records.length ? 'clearRecords' : 'selectRecords')} disabled={busy} appearance={action}
-          onClick={() => { invalidate(); chooseRecords(records.length ? [] : pack.records) }} />
-      </div>}
-    </>}
-    {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
-    {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
-    {pack && result && <Summary dark={dark} result={result} catalogs={pack.catalogs} />}
-    {pack && report && <>
-      {!result && !busy && !error && <Alert dark={dark} tone="info" title={b('reviewAgain')} />}
-      <BuilderMatches {...field} csrfToken={csrfToken} report={report} pack={pack} records={records} value={resolutions} change={invalidate} />
-    </>}
-    {error && <TransferError dark={dark} error={error} />}
-    {!archive && <footer className="flex flex-wrap justify-end gap-2">
-      <ButtonControl label={t('back')} appearance={standalone ? action : dialogSecondary(dark)} disabled={busy} onClick={close} />
-      {!importing ? <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
-        ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
-          onClick={() => records.length ? ask(true) : apply.mutate()} /> :
-        pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
-          onClick={() => { apply.reset(); check.mutate() }} />}
-    </footer>}
-    {confirm && ready && result && <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmImportTitle')}
-      description={b('modified') + ' · ' + result.objects.length + '. ' + b('importCount') + ' · ' + result.records}
-      cancelLabel={t('cancel')} onClose={() => ask(false)}
-      confirm={{ label: b('confirmImport'), onClick: () => { ask(false); apply.mutate() } }} />}
   </section>
-  return standalone ? content : <Modal title={b('transfer')} open onClose={() => { if (!busy) close() }}>{content}</Modal>
 }

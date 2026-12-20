@@ -21,6 +21,7 @@ it('keeps destinations separate by subject and checks routes against the current
   expect(workspaceStorage('second').read('section.crm', destination)).toBeUndefined()
   expect(sectionPath('crm', record, access)).toBe('/Order/record/' + id)
   expect(sectionPath('settings', restored.read('section.settings', destination)!, access)).toBe('/settings/Order')
+  expect(sectionPath('settings', { object: 'settings', section: 'transfer' }, access)).toBeUndefined()
   expect(sectionPath('tasks', { object: 'tasks', section: 'crm-Order' }, access)).toBe('/tasks/crm-Order')
   expect(sectionPath('tasks', { object: 'tasks', section: 'crm-Unknown' }, access)).toBeUndefined()
   expect(sectionPath('crm', record, { ...access, objectArea: () => undefined })).toBeUndefined()

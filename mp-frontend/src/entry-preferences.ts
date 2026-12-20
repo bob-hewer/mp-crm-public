@@ -1,6 +1,9 @@
 import { useLingui } from '@lingui/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemeSnapshot, type ThemeValues } from './theme'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemePatch, type ThemeSnapshot, type ThemeValues } from './theme'
+import { useDraftGuard } from './unsaved'
+import { mergeSettings, type SettingConflict } from './workspace/merge-settings'
+import { usePreferenceAutosave } from './workspace/usePreferenceAutosave'
 import type { InterfaceLocale, InterfaceMode } from './ui/InterfaceSettings'
 import type { ShellSettingsValue } from './ui/shell/shell-theme'
 
@@ -39,28 +42,36 @@ function store(key: string, value: Choice) {
 
 type Preview = { shell: ShellSettingsValue; dark: boolean; setWidth: (width: number) => void }
 
+export class ThemeReview extends ThemeRequestError {
+  constructor(readonly current: ThemeSnapshot, readonly conflicts: SettingConflict[]) { super(409) }
+}
+
 async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () => boolean) {
-  const current = edit.base ?? await readTheme()
+  const current = !edit.base || edit.refresh ? await readTheme() : edit.base
   if (cancelled()) return
   if (current.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
   if (edit.layer === 'shared' && !current.canManage) throw new ThemeRequestError(403)
   const { values } = edit.layer === 'shared' ? current.theme : current.personal
-  const changed = Object.entries(edit.patch).some(([key, value]) => values[key] !== value)
+  let next = editThemeValues(values, edit.patch)
+  if (edit.refresh && edit.base) {
+    const original = (edit.layer === 'shared' ? edit.base.theme : edit.base.personal).values
+    const { value, conflicts } = mergeSettings(original, editThemeValues(original, edit.patch), values)
+    if (conflicts.length) throw new ThemeReview(current, conflicts)
+    next = value
+  }
+  const changed = Object.keys(edit.patch).some(key => values[key] !== next[key])
   const snapshot = changed
-    ? await saveTheme(current, edit.layer, editThemeValues(values, edit.patch), csrfToken)
+    ? await saveTheme(current, edit.layer, next, csrfToken)
     : current
   if (snapshot.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
-  const overrides = choices(snapshot.personal.values)
-  return { choices: { ...choices(snapshot.theme.values), ...overrides }, overrides, snapshot }
+  return snapshot
 }
 
 export function useEntryPreferences(session?: Session, preview = false) {
   const { i18n } = useLingui()
   const key = preview ? browserKey + '.preview' : browserKey
   const [local, setLocal] = useState(() => load(key))
-  const [account, setAccount] = useState<Choice>({})
-  const [overrides, setOverrides] = useState<Choice>({})
-  const [snapshot, setSnapshot] = useState<ThemeSnapshot>()
+  const [confirmed, setConfirmed] = useState<ThemeSnapshot>()
   const [issue, setIssue] = useState<{ edit: ThemeEdit; error: unknown }>()
   const [saving, setSaving] = useState(false)
   const [shellPreview, setPreview] = useState<Preview>()
@@ -69,8 +80,24 @@ export function useEntryPreferences(session?: Session, preview = false) {
   const [initialLocale] = useState<InterfaceLocale>(i18n.locale === 'ru' ? 'ru' : 'en')
   const pending = useRef<Choice | null>(null)
   const signingIn = useRef(false)
-  const updateAccount = useRef<(edit: ThemeEdit) => Promise<boolean>>(undefined)
+  const updateAccount = useRef<(edit: ThemeEdit, automatic?: boolean) => Promise<ThemeSnapshot | undefined>>(undefined)
   const { subjectId, csrfToken } = session ?? {}
+  async function save(patch: ThemePatch, base?: ThemeSnapshot) {
+    const result = await updateAccount.current?.({ layer: 'personal', base, patch }, true)
+    if (!result) throw new ThemeRequestError(401)
+    return result
+  }
+  const autosave = usePreferenceAutosave<ThemeSnapshot, ThemePatch>(confirmed, {
+    write: (base, patch) => save(patch, base),
+    read: () => save({}),
+  })
+  useDraftGuard(autosave.pending)
+  const patch = autosave.draft?.patch
+  const snapshot = useMemo(() => !confirmed || !patch ? confirmed : {
+    ...confirmed, personal: { ...confirmed.personal, values: editThemeValues(confirmed.personal.values, patch) },
+  }, [confirmed, patch])
+  const overrides = choices(snapshot?.personal.values ?? editThemeValues({}, patch ?? {}))
+  const account = { ...choices(snapshot?.theme.values ?? {}), ...overrides }
   const mode = account.mode ?? local.mode ?? 'system'
   const locale = account.locale ?? local.locale ?? initialLocale
 
@@ -85,9 +112,8 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }, [locale, i18n, preview])
 
   useEffect(() => {
-    setAccount({})
-    setOverrides({})
-    setSnapshot(undefined)
+    autosave.discard()
+    setConfirmed(undefined)
     setIssue(undefined)
     setSaving(false)
     setPreview(undefined)
@@ -99,31 +125,28 @@ export function useEntryPreferences(session?: Session, preview = false) {
     pending.current = null
     store(pendingKey, {})
     let cancelled = false
-    // Serialize edits made in the account menu so each write observes the
-    // revision from the previous one. Discard results from a replaced session.
+    // Initial reads and explicit appearance saves share the same transport
+    // queue as automatic edits. Ignore responses for a replaced session.
     let queued = Promise.resolve()
     let latest = 0
-    function update(edit: ThemeEdit) {
+    function update(edit: ThemeEdit, automatic = false) {
       const current = ++latest
       setSaving(true)
       const request = queued.then(async () => {
-        if (cancelled || !csrfToken) return false
+        if (cancelled || !csrfToken) return
         const value = await accountChoices(csrfToken, edit, () => cancelled)
-        if (cancelled || !value) return false
-        setSnapshot(value.snapshot)
-        if (current === latest) {
-          setAccount(value.choices)
-          setOverrides(value.overrides)
-          setIssue(undefined)
-        }
-        return true
+        if (cancelled || !value) return
+        setConfirmed(value)
+        if (!automatic) setIssue(undefined)
+        return value
       }).catch((error: unknown) => {
+        if (automatic && !cancelled) throw error
         if (!cancelled) setIssue({ edit, error })
-        return false
+        return undefined
       }).finally(() => {
         if (!cancelled && current === latest) setSaving(false)
       })
-      queued = request.then(() => undefined)
+      queued = request.then(() => undefined, () => undefined)
       return request
     }
     void update({ layer: 'personal', patch: changes })
@@ -133,8 +156,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
 
   function change(patch: Choice) {
     if (subjectId && !preview) {
-      setAccount(previous => ({ ...previous, ...patch }))
-      void updateAccount.current?.({ layer: 'personal', patch })
+      autosave.edit(patch)
       return
     }
     const next = { ...local, ...patch }
@@ -146,12 +168,22 @@ export function useEntryPreferences(session?: Session, preview = false) {
     }
   }
 
+  // Menu edits are possible before the first theme revision is available.
+  // Surface a failed initial read through the same feedback and navigation
+  // guard as a failed write. A retry must read before publishing the draft.
+  const unavailable = !confirmed && issue && autosave.draft
+  const status = unavailable && !saving ? {
+    ...autosave,
+    draft: { ...unavailable, failure: { reason: issue.error } },
+    retry: () => { void updateAccount.current?.(issue.edit) },
+  } : autosave
+
   return {
     admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
-    overrides, snapshot, issue, saving, preview: shellPreview, setPreview,
+    overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
     refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }),
-    apply: (edit: ThemeEdit) => updateAccount.current?.(edit) ?? Promise.resolve(false),
+    apply: async (edit: ThemeEdit) => !!await updateAccount.current?.(edit),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),
     signedIn: () => { signingIn.current = true },
     onModeChange: (mode: InterfaceMode) => change({ mode }),

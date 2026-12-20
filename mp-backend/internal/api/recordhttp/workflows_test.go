@@ -24,6 +24,7 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/actions/review/preview", "POST", false, false},
 		{"/actions/review/run", "POST", false, false},
 		{"/webhooks/review", "POST", false, true},
+		{"/admin/workflow-assignments", "GET", true, false},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
 		{"/admin/workflows", "GET", true, false},
@@ -203,6 +204,9 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	if err := call("POST", answer, `{"node":"review","values":{"approved":false}}`); err != nil || probe.answer.Node != "review" || probe.answer.Values["approved"] != false {
 		t.Fatal(err, probe.answer)
 	}
+	if err := call("POST", answer, `{"node":"review","waitRevision":3,"values":{"approved":true}}`); err != nil || probe.answer.WaitRevision != 3 {
+		t.Fatal(err, probe.answer)
+	}
 	for _, tc := range []struct {
 		path, body string
 		keys       []string
@@ -223,6 +227,9 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":null}`, nil},
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":2,"extra":false}`, nil},
 		{answer, `{"node":"review"}`, nil},
+		{answer, `{"node":"review","waitRevision":0,"values":{}}`, nil},
+		{answer, `{"node":"review","waitRevision":null,"values":{}}`, nil},
+		{answer, `{"node":"review","waitRevision":1,"extra":true,"values":{}}`, nil},
 		{answer, `{"node":"review","values":null}`, nil},
 		{"/workflow-runs/" + id + "/cancel", "{}", nil},
 	} {

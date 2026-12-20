@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, registration, test } from './iam'
 import { openUserMenu } from './user-menu'
 
@@ -18,7 +19,10 @@ test('settings use the session profile revision and keep personal pages separate
   await page.goto('/crm')
   await page.getByRole('button', { name: 'Настройки', exact: true }).click()
   const sidebar = page.locator('[data-shell=menu]')
-  await expect(sidebar.getByRole('button', { name: 'Автоматизации' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(sidebar.getByRole('heading')).toHaveText(['Личные настройки'])
+  await expect(sidebar.getByRole('button', { name: 'Автоматизация' })).toHaveCount(0)
+  await expect(sidebar.getByRole('button', { name: 'Общие' })).toHaveCount(0)
   await expect(sidebar.getByRole('button', { name: 'Учётные записи' })).toHaveCount(0)
   await sidebar.getByRole('button', { name: 'Профиль' }).click()
   const field = page.getByRole('textbox', { name: 'Полное имя' })
@@ -30,6 +34,16 @@ test('settings use the session profile revision and keep personal pages separate
   await expect(sidebar.getByRole('button', { name: 'Меню пользователя' })).toContainText('Алексей Иванов')
   const menu = await openUserMenu(page, 'Меню пользователя')
   await expect(menu.getByText('Алексей Иванов')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await sidebar.getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await (await openUserMenu(page)).getByRole('link', { name: 'Профиль' }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(field).toHaveValue('Алексей Иванов')
+  await expect(page.getByText(registration.login, { exact: true })).toBeVisible()
+  const security = page.getByRole('region', { name: 'Безопасность' })
+  await expect(security.getByRole('button', { name: 'Сменить пароль' })).toBeVisible()
+  await expect(security.getByRole('button', { name: 'Завершить все сеансы' })).toBeVisible()
 })
 
 for (const operation of ['password/change', 'sessions/revoke']) {
@@ -195,7 +209,7 @@ test('an expired profile request leaves the protected page and sign-in restores 
   await page.getByLabel('Пароль', { exact: true }).fill(registration.password)
   await page.getByRole('button', { name: 'Войти' }).click()
   await expect(page).toHaveURL(destination)
-  await expect(page.getByRole('button', { name: 'Сбросить личные настройки' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Сбросить интерфейс и регион' })).toBeVisible()
 })
 
 test('offers a client update without stealing focus and preserves unsaved input when reload is cancelled', async ({ page, iam }) => {
@@ -290,6 +304,317 @@ test('the inbox opens beside the rail bell, follows the dark shell and closes wi
   await expect(popup).toBeHidden()
 })
 
+test('personal language controls regional dates and keeps work settings separate from subscriptions', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'dark' }
+  await page.goto('/crm/preferences')
+  await expect(page.getByRole('heading', { name: 'Язык и регион' })).toBeVisible()
+  await expect(page.getByText('Формат даты · 31.12.2026')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Параметры работы' })).toBeVisible()
+  await expect(page.getByText('Начало дня для задач', { exact: true })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'В CRM · Упоминания' })).toHaveCount(0)
+  await page.getByRole('radio', { name: 'English' }).click()
+  await expect(page.getByText('Date format · 12/31/2026')).toBeVisible()
+  await expect.poll(() => iam.preferences).toEqual({ locale: 'en', mode: 'dark' })
+  await page.reload()
+  await expect(page.getByText('Date format · 12/31/2026')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeVisible()
+  await (await openUserMenu(page)).getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL('/login')
+  await page.getByLabel('Логин', { exact: true }).fill(registration.login)
+  await page.getByLabel('Пароль', { exact: true }).fill(registration.password)
+  await page.getByRole('button', { name: 'Войти' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(page.getByText('Date format · 12/31/2026')).toBeVisible()
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
+})
+
+async function refreshDuringThemeEdit(page: Page, remote: { mode: string; locale: string }) {
+  let personal = { revision: 1, values: { locale: 'ru' } }
+  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system', locale: 'ru' } }
+  const writes: number[] = []
+  await page.route('**/api/web/{admin/,}theme{,/preferences}', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      const shared = request.url().endsWith('/admin/theme')
+      if (shared) writes.push(body.revision)
+      if (theme.revision !== (shared ? body.revision : body.themeRevision)) {
+        return route.fulfill({ status: 409, json: { error: 'theme_conflict' } })
+      }
+      if (shared) theme = { ...body, revision: theme.revision + 1 }
+      else personal = { revision: personal.revision + 1, values: body.values }
+    }
+    return route.fulfill({ json: { theme, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  await page.getByRole('combobox', { name: 'Тема', exact: true }).click()
+  await page.getByRole('option', { name: /Светлая/ }).click()
+  theme = { ...theme, revision: 8, values: remote }
+  await (await openUserMenu(page)).getByRole('radio', { name: 'English' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  return { shared: () => theme.values, writes }
+}
+
+test('a shared theme draft keeps untouched fields on its original version until the changes are merged', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { shared, writes } = await refreshDuringThemeEdit(page, { mode: 'system', locale: 'en' })
+  const language = page.getByRole('combobox', { name: 'Interface language' })
+  await expect(language).toContainText('Русский')
+  const save = page.getByRole('button', { name: 'Save appearance' })
+  await save.click()
+  await expect(page.getByRole('alert')).toContainText('changed on the server')
+  await page.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(language).toContainText('English')
+  expect(writes).toEqual([7, 8])
+  expect(shared()).toEqual({ mode: 'light', locale: 'en' })
+  await language.click()
+  await page.getByRole('option', { name: /Русский/ }).click()
+  await save.click()
+  await expect.poll(shared).toEqual({ mode: 'light', locale: 'ru' })
+  expect(writes).toEqual([7, 8, 9])
+})
+
+test('refreshing the personal language does not replace the base of an unsaved shared theme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { shared, writes } = await refreshDuringThemeEdit(page, { mode: 'dark', locale: 'ru' })
+  await page.getByRole('button', { name: 'Save appearance' }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('changed on the server')
+  await page.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(alert).toContainText('Dark theme')
+  await expect(alert).toContainText('Light theme')
+  expect(writes).toEqual([7])
+  await page.getByRole('button', { name: 'Reload from server' }).click()
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toContainText('Dark theme')
+  expect(shared().mode).toBe('dark')
+})
+
+test('shared appearance compares a conflicting choice and retries only the reviewed theme revision', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const personal = { revision: 1, values: { locale: 'en' } }
+  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system', 'other.key': 1 } }
+  const writes: number[] = []
+  await page.route('**/api/web/{admin/,}theme', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      writes.push(body.revision)
+      if (theme.revision !== body.revision) return route.fulfill({ status: 409, json: { error: 'theme_conflict' } })
+      theme = { ...body, revision: theme.revision + 1 }
+    }
+    return route.fulfill({ json: { theme, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).click()
+  await page.getByRole('option', { name: 'Light' }).click()
+  theme = { ...theme, revision: 8, values: { mode: 'dark', 'other.key': 2 } }
+  await page.getByRole('button', { name: 'Save appearance' }).click()
+  const alert = page.getByRole('alert')
+  const retry = page.getByRole('button', { name: 'Apply to latest version' })
+  await retry.click()
+  await expect(alert).toContainText('Dark')
+  await expect(alert).toContainText('Light')
+  expect(writes).toEqual([7])
+  theme = { ...theme, revision: 9, values: { mode: 'dark', 'other.key': 3 } }
+  await retry.click()
+  await expect.poll(() => writes).toEqual([7, 8])
+  await expect(alert).toContainText('changed on the server')
+  await retry.click()
+  await expect(alert).toHaveCount(0)
+  expect(writes).toEqual([7, 8, 9])
+  expect(theme.values).toEqual({ mode: 'light', 'other.key': 3 })
+})
+
+test('general theme and language defaults never adopt the administrator’s personal settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const personal = { revision: 3, values: { mode: 'dark', locale: 'ru' } }
+  let theme = { formatVersion: 1, revision: 7, values: { 'other.key': true } as Record<string, unknown> }
+  await page.route('**/api/web/{admin/,}theme', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.url()).toMatch(/\/admin\/theme$/)
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...theme, values: { 'other.key': true, mode: 'light', locale: 'en' } })
+      theme = { ...data, revision: theme.revision + 1 }
+    }
+    await route.fulfill({ json: { theme, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const mode = page.getByRole('combobox', { name: 'Тема' })
+  const language = page.getByRole('combobox', { name: 'Язык интерфейса' })
+  await expect(mode).toContainText('По настройкам браузера')
+  await expect(language).toContainText('По настройкам браузера')
+  await mode.click()
+  await page.getByRole('option', { name: 'Светлая' }).click()
+  await language.click()
+  await page.getByRole('option', { name: /English.*12\/31\/2026/ }).click()
+  expect(theme.revision).toBe(7)
+  await page.getByRole('button', { name: 'Сохранить оформление' }).click()
+  await expect.poll(() => theme.revision).toBe(8)
+  await page.reload()
+  await expect(language).toContainText('English')
+  await expect(mode).toContainText('Светлая')
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page.getByRole('radio', { name: 'Русский' })).toBeChecked()
+  await expect(page.getByText('Формат даты · 31.12.2026')).toBeVisible()
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
+test('the CRM time zone is saved separately from the administrator’s own choice', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 2, values: { timeZone: 'Asia/Tokyo', defaultCountry: 'RU' } }
+  const personal = { revision: 1, values: { timeZone: 'Europe/Berlin' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.url()).toMatch(/\/admin\/workspace$/)
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...workspace, values: { timeZone: 'Europe/Moscow', defaultCountry: 'RU' } })
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const shared = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await shared.fill('Moscow')
+  await page.getByRole('option', { name: 'Europe/Moscow', exact: true }).click()
+  expect(workspace.revision).toBe(2)
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(3)
+  await page.reload()
+  await expect(shared).toHaveValue('Europe/Moscow')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toHaveValue('Europe/Berlin')
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
+test('an explicit time zone survives CRM changes and resetting restores inheritance across accounts', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const admin = iam.subjectId
+  const member = { revision: 0, values: {} }
+  let personal = { revision: 2, values: { taskDayStart: '08:00' } }
+  let workspace = { formatVersion: 1, revision: 7, values: { timeZone: 'Europe/Moscow' } }
+  await page.route('**/api/web/workspace{,/preferences}', async route => {
+    const request = route.request()
+    const canManage = iam.subjectId === admin
+    if (request.method() === 'PUT') {
+      expect(canManage).toBe(true)
+      expect(request.url()).toMatch(/\/workspace\/preferences$/)
+      const data = request.postDataJSON()
+      expect(data).toEqual({ workspaceRevision: workspace.revision, revision: personal.revision, values:
+        personal.revision === 2 ? { taskDayStart: '08:00', timeZone: 'Europe/Moscow' } : { taskDayStart: '08:00' } })
+      personal = { revision: personal.revision + 1, values: data.values }
+    }
+    await route.fulfill({ json: { workspace, personal: canManage ? personal : member, canManage } })
+  })
+  await page.goto('/crm/preferences')
+  const zone = page.getByRole('combobox', { name: 'Часовой пояс' })
+  const reset = page.getByRole('button', { name: 'Сбросить · Часовой пояс' })
+  await expect(zone).toHaveValue('Как в CRM · Europe/Moscow')
+  await expect(reset).toBeDisabled()
+  // Pin the current default explicitly before a different administrator changes it.
+  await zone.fill('Moscow')
+  await page.getByRole('option', { name: 'Europe/Moscow', exact: true }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(personal.revision).toBe(3)
+  workspace = { ...workspace, revision: 8, values: { timeZone: 'Asia/Tokyo' } }
+  await page.reload()
+  await expect(zone).toHaveValue('Europe/Moscow')
+  iam.subjectId = 'other-account'
+  iam.canManageTheme = false
+  await page.reload()
+  await expect(zone).toHaveValue('Как в CRM · Asia/Tokyo')
+  await expect(reset).toBeDisabled()
+  await expect(page.locator('[data-shell=menu]').getByRole('button', { name: 'Общие' })).toHaveCount(0)
+  iam.subjectId = admin
+  iam.canManageTheme = true
+  await page.reload()
+  await expect(zone).toHaveValue('Europe/Moscow')
+  await reset.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(personal.revision).toBe(4)
+  await expect(zone).toHaveValue('Как в CRM · Asia/Tokyo')
+  workspace = { ...workspace, revision: 9, values: { timeZone: 'Europe/Berlin' } }
+  await page.reload()
+  await expect(zone).toHaveValue('Как в CRM · Europe/Berlin')
+  await expect(reset).toBeDisabled()
+})
+
+test('a conflicting CRM time zone is reviewed before retrying with the current phone settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 1, values: { timeZone: 'UTC', displayFormat: 'national' } }
+  const personal = { revision: 3, values: { timeZone: 'Europe/Berlin' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...workspace, values: { ...workspace.values, timeZone: 'Asia/Tokyo' } })
+      if (workspace.revision === 1) {
+        workspace = { ...workspace, revision: 2, values: { timeZone: 'Europe/Moscow', displayFormat: 'compact' } }
+        return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+      }
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const shared = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await shared.fill('Tokyo')
+  await page.getByRole('option', { name: 'Asia/Tokyo' }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
+  await expect(conflict).toContainText('На сервере · Europe/Moscow')
+  await expect(conflict).toContainText('Ваше значение · Asia/Tokyo')
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await conflict.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(3)
+  await page.reload()
+  await expect(shared).toHaveValue('Asia/Tokyo')
+  await expect(page.getByRole('combobox', { name: 'Отображение телефона' })).toContainText('Без разделителей')
+})
+
+test('an administrator edits phone defaults in General and finds currency settings in Objects', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const personal = { revision: 2, values: { defaultCountry: 'FR', displayFormat: 'spaced' } }
+  let workspace = { formatVersion: 1, revision: 4, values: { defaultCountry: 'RU', displayFormat: 'national', taskDayStart: '08:00' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.url()).toMatch(/\/admin\/workspace$/)
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const data = request.postDataJSON()
+      expect(data).toEqual({ ...workspace, values: { ...workspace.values, displayFormat: 'compact' } })
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const format = page.getByRole('combobox', { name: 'Отображение телефона' })
+  await expect(format).toContainText('Национальный')
+  await format.click()
+  await page.getByRole('option', { name: 'Без разделителей' }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.revision).toBe(5)
+  await page.reload()
+  await expect(format).toContainText('Без разделителей')
+  await expect(page.getByRole('heading', { name: 'Валюты' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Объекты' })).toHaveAttribute('href', '/crm/settings')
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
 test('appearance previews the live shell, cancels and saves only personal changes for the selected scheme', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', 'sizes.menu': 340, 'other.theme': true }
@@ -326,7 +651,8 @@ test('personal workspace settings preserve unknown values, reset a single field 
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru', 'other.theme': true }
   let revision = 4
-  let values: Record<string, unknown> = { 'other.value': true, kanbanColumnWidth: 360 }
+  const preserved = { 'other.value': true, interfaceMode: 'auto', accentColor: 'pink' }
+  let values: Record<string, unknown> = { ...preserved, kanbanColumnWidth: 360 }
   await page.route('**/api/web/workspace{,/preferences}', async route => {
     const request = route.request()
     if (request.method() === 'PUT') {
@@ -350,26 +676,40 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await expect(width).toContainText('360')
   await width.click()
   await page.getByRole('option', { name: '420' }).click()
-  await expect.poll(() => values).toEqual({ 'other.value': true, kanbanColumnWidth: 420 })
+  await expect.poll(() => values).toEqual({ ...preserved, kanbanColumnWidth: 420 })
   await page.getByRole('button', { name: /Сбросить.*Ширина колонки/ }).click()
   await expect(width).toContainText('280')
-  expect(values).toEqual({ 'other.value': true })
+  expect(values).toEqual(preserved)
   const mentions = page.getByRole('switch', { name: 'В CRM · Упоминания' })
+  await expect(mentions).toHaveCount(0)
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Уведомления' }).click()
+  await expect(page).toHaveURL('/crm/notifications')
+  await expect(width).toHaveCount(0)
+  await expect(mentions).toBeChecked()
   await mentions.click()
   await expect(mentions).not.toBeChecked()
-  expect(values).toMatchObject({ 'other.value': true, notifications: { categories: { mention: { popup: false, push: true } } } })
+  expect(values).toMatchObject({ ...preserved, notifications: { categories: { mention: { popup: false, push: true } } } })
   await page.getByRole('button', { name: /Сбросить.*Уведомления/ }).click()
   await expect(mentions).toBeChecked()
-  expect(values).toEqual({ 'other.value': true })
+  expect(values).toEqual(preserved)
   expect(iam.requests.some(request => request.url().includes('/notifications/push/'))).toBe(false)
-  await page.getByRole('combobox', { name: 'Режим интерфейса' }).click()
-  await page.getByRole('option', { name: 'Мобильный' }).click()
+  await page.goBack()
+  await expect(width).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Режим интерфейса' })).toHaveCount(0)
+  await expect(page.getByText('Акцентный цвет')).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 720 })
   await expect(page.locator('[data-shell=logo] button')).toHaveAttribute('aria-expanded', 'false')
+  const reset = page.getByRole('button', { name: 'Сбросить интерфейс и регион' })
+  await reset.scrollIntoViewIfNeeded()
+  await expect(reset).toBeInViewport({ ratio: 1 })
   await page.reload()
   await expect(page.locator('[data-shell=logo] button')).toHaveAttribute('aria-expanded', 'false')
   await page.goto('/crm/general')
+  await expect(page).toHaveURL('/crm/preferences')
   await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toBeVisible()
   await expect(page.getByText('Страна по умолчанию для телефонов')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Валюты' })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: 'Язык интерфейса' })).toHaveCount(0)
 })
 
 test('preserves personal input across workspace conflicts, discards on request and resets both settings layers', async ({ page, iam }) => {
@@ -377,7 +717,8 @@ test('preserves personal input across workspace conflicts, discards on request a
   iam.preferences = { mode: 'dark', locale: 'ru', 'sizes.menu': 340, 'other.theme': true }
   let revision = 2
   let shared = 3
-  let values: Record<string, unknown> = { kanbanColumnWidth: 360, taskDayStart: '07:00', 'other.value': true }
+  const notifications = { badge: false, categories: { mention: { popup: false, push: true } } }
+  let values: Record<string, unknown> = { notifications, kanbanColumnWidth: 360, taskDayStart: '07:00', 'other.value': true }
   let writes = 0
   await page.route('**/api/web/workspace{,/preferences}', async route => {
     const request = route.request()
@@ -405,19 +746,23 @@ test('preserves personal input across workspace conflicts, discards on request a
   await page.getByRole('option', { name: '420' }).click()
   const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
   await expect(conflict).toBeVisible()
+  await expect(conflict).toContainText('На сервере · 440')
+  await (await openUserMenu(page)).getByRole('link', { name: 'Профиль' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(conflict).toContainText('Ваше значение · 420')
   await expect(width).toContainText('420')
   expect(writes).toBe(1)
   await page.getByRole('button', { name: 'Применить к новой версии' }).click()
   await expect(conflict).toHaveCount(0)
   await expect(width).toContainText('420')
-  expect(values).toEqual({ 'other.value': 'changed', kanbanColumnWidth: 420, taskDayStart: '07:00' })
+  expect(values).toEqual({ notifications, 'other.value': 'changed', kanbanColumnWidth: 420, taskDayStart: '07:00' })
   await page.getByRole('button', { name: /Сбросить.*Ширина колонки/ }).click()
   await expect(conflict).toBeVisible()
   await expect(width).toContainText('280')
   await page.getByRole('button', { name: 'Загрузить с сервера' }).click()
   await expect(width).toContainText('460')
   expect(writes).toBe(3)
-  const reset = page.getByRole('button', { name: 'Сбросить личные настройки' })
+  const reset = page.getByRole('button', { name: 'Сбросить интерфейс и регион' })
   await reset.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('button', { name: 'Сбросить', exact: true })).toHaveCSS('height', '32px')
@@ -426,12 +771,16 @@ test('preserves personal input across workspace conflicts, discards on request a
   expect(iam.preferences['sizes.menu']).toBe(340)
   await reset.click()
   await dialog.getByRole('button', { name: 'Сбросить', exact: true }).click()
-  await expect.poll(() => values).toEqual({ 'other.value': 'changed' })
+  await expect.poll(() => values).toEqual({ notifications, 'other.value': 'changed' })
   await expect.poll(() => iam.preferences).toEqual({ 'other.theme': true })
   await expect(width).toContainText('280')
   await page.reload()
   await expect(width).toContainText('280')
   expect(writes).toBe(4)
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Уведомления' }).click()
+  const mentions = page.getByRole('switch', { name: 'В CRM · Упоминания' })
+  await expect(mentions).toBeVisible()
+  await expect(mentions).not.toBeChecked()
 })
 
 test('profile avatar uses the current account and binds only the returned image', async ({ page, iam }) => {
@@ -469,4 +818,368 @@ test('profile avatar uses the current account and binds only the returned image'
   await expect(remove).toHaveCount(0)
   await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   expect(saved).toBeFalsy()
+})
+
+test('administrators see the three settings groups in order without technical screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.goto('/crm/profile')
+  const menu = page.locator('[data-shell=menu]')
+  await expect(menu.getByRole('heading')).toHaveText(['Личные настройки', 'Настройки CRM', 'Администрирование'])
+  const entries = (name: string) => menu.getByRole('group', { name, exact: true }).getByRole('button')
+  await expect(entries('Личные настройки')).toHaveText(['Профиль', 'Интерфейс и регион', 'Уведомления'])
+  await expect(entries('Настройки CRM')).toHaveText(['Общие', 'Объекты', 'Справочники', 'Автоматизация', 'Переводы'])
+  await expect(entries('Администрирование')).toHaveText(['Пользователи и доступ', 'Интеграции', 'Перенос данных', 'Система'])
+})
+
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(release => { resolve = release })
+  return { promise, resolve }
+}
+
+test('rapid subscription edits stay visible and confirm only the last choice for each channel', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const first = gate()
+  const last = gate()
+  const writes: unknown[] = []
+  await page.route('**/api/web/workspace/preferences', async route => {
+    writes.push(route.request().postDataJSON())
+    await (writes.length === 1 ? first : last).promise
+    await route.fallback()
+  })
+  await page.goto('/crm/notifications')
+  const popup = page.getByRole('switch', { name: 'В CRM · Упоминания' })
+  const push = page.getByRole('switch', { name: 'Системные · Упоминания' })
+  const replies = page.getByRole('switch', { name: 'В CRM · Ответы' })
+  const saved = page.getByRole('status').filter({ hasText: 'Настройки сохранены' })
+  await popup.click()
+  await expect.poll(() => writes.length, { timeout: 900 }).toBe(1)
+  await expect(popup).not.toBeChecked()
+  await push.click({ timeout: 2000 })
+  await replies.click()
+  await popup.click()
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+  await expect(replies).not.toBeChecked()
+  expect(writes).toHaveLength(1)
+  first.resolve()
+  await expect.poll(() => writes.length).toBe(2)
+  await expect(saved).toHaveCount(0)
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+  await expect(replies).not.toBeChecked()
+  expect(writes[1]).toMatchObject({ revision: 1, values: { notifications: { categories: {
+    mention: { popup: true, push: false }, reply: { popup: false, push: true },
+  } } } })
+  last.resolve()
+  await expect(saved).toHaveCount(1)
+  await expect(saved.locator('svg')).toBeVisible()
+  await page.reload()
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+  await expect(replies).not.toBeChecked()
+  expect(writes).toHaveLength(2)
+})
+
+test('two tabs merge independent subscriptions even when neither had overrides', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const tab = await page.context().newPage()
+  await iam.attach(tab)
+  const personal = { revision: 0, values: {} }
+  let conflicts = 0
+  for (const client of [page, tab]) {
+    await client.route('**/api/web/workspace{,/preferences}', async route => {
+      const request = route.request()
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON()
+        if (body.revision !== personal.revision) {
+          conflicts++
+          return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+        }
+        personal.revision++
+        personal.values = body.values
+      }
+      return route.fulfill({ json: { workspace: { formatVersion: 1, revision: 1, values: {} }, personal, canManage: false } })
+    })
+    await client.goto('/crm/notifications')
+    await expect(client.getByRole('switch', { name: 'В CRM · Ответы' })).toBeChecked()
+  }
+  await page.getByRole('switch', { name: 'В CRM · Упоминания' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  await tab.getByRole('switch', { name: 'Системные · Упоминания' }).click()
+  await expect(tab.getByText('Настройки сохранены')).toBeVisible()
+  expect(conflicts).toBe(1)
+  expect(personal.revision).toBe(2)
+  await expect(tab.getByRole('switch', { name: 'В CRM · Упоминания' })).not.toBeChecked()
+  await tab.close()
+  await page.reload()
+  await expect(page.getByRole('switch', { name: 'В CRM · Упоминания' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Системные · Упоминания' })).not.toBeChecked()
+})
+
+test('a slow theme save keeps subsequent language and workspace choices live until the series is confirmed', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'light', 'other.theme': true }
+  const theme = gate()
+  const workspace = gate()
+  const writes: unknown[] = []
+  await page.route('**/api/web/theme/preferences', async route => {
+    writes.push(route.request().postDataJSON())
+    await theme.promise
+    await route.fallback()
+  })
+  await page.route('**/api/web/workspace/preferences', async route => {
+    await workspace.promise
+    await route.fallback()
+  })
+  await page.goto('/crm/preferences')
+  await page.getByRole('radio', { name: 'Тёмная' }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  await page.getByRole('radio', { name: 'English' }).click({ timeout: 2000 })
+  await expect(page.getByText('Date format · 12/31/2026')).toBeVisible()
+  await page.getByRole('radio', { name: 'Light theme' }).click()
+  const area = page.getByTestId('work-area')
+  await expect(area).toHaveCSS('color-scheme', 'light')
+  const width = page.getByRole('combobox', { name: 'Kanban column width' })
+  await width.click()
+  await page.getByRole('option', { name: '360' }).click()
+  await expect(width).toContainText('360')
+  expect(writes).toHaveLength(1)
+  theme.resolve()
+  await expect.poll(() => writes).toEqual([
+    { revision: 1, themeRevision: 2, values: { mode: 'dark', locale: 'ru', 'other.theme': true } },
+    { revision: 2, themeRevision: 2, values: { mode: 'light', locale: 'en', 'other.theme': true } },
+  ])
+  const success = page.getByRole('status').filter({ hasText: 'Settings saved' })
+  await expect(success).toHaveCount(0)
+  workspace.resolve()
+  await expect(success).toHaveCount(1)
+  await page.reload()
+  await expect(width).toContainText('360')
+  await expect(page.getByRole('radio', { name: 'English' })).toBeChecked()
+  await expect(area).toHaveCSS('color-scheme', 'light')
+})
+
+test('an incompatible theme in another tab requires review before replacing its value', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const tab = await page.context().newPage()
+  await iam.attach(tab)
+  const personal = { revision: 1, values: { mode: 'light', locale: 'ru' } }
+  let writes = 0
+  for (const client of [page, tab]) {
+    await client.route('**/api/web/theme{,/preferences}', async route => {
+      const request = route.request()
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON()
+        writes++
+        if (body.revision !== personal.revision) {
+          return route.fulfill({ status: 409, json: { error: 'theme_conflict' } })
+        }
+        personal.values = body.values
+        personal.revision++
+      }
+      return route.fulfill({ json: { theme: { formatVersion: 1, revision: 1, values: {} }, personal, canManage: false } })
+    })
+    await client.goto('/crm/preferences')
+    await expect(client.getByRole('radio', { name: 'Светлая тема' })).toBeChecked()
+  }
+  await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  await tab.getByRole('radio', { name: 'Как в системе' }).click()
+  const conflict = tab.getByRole('alert')
+  await expect(conflict).toContainText('На сервере · Тёмная тема')
+  await expect(conflict).toContainText('Ваше значение · Как в системе')
+  await expect(tab.getByRole('radio', { name: 'Как в системе' })).toBeChecked()
+  expect(personal.values.mode).toBe('dark')
+  expect(writes).toBe(2)
+  await conflict.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await expect(tab.getByText('Настройки сохранены')).toBeVisible()
+  expect(personal.values.mode).toBe('system')
+  expect(writes).toBe(3)
+  await tab.close()
+})
+
+test('retry preserves a newer toggle when the server accepted the write but its response was lost', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const first = gate()
+  let writes = 0
+  const personal = { revision: 0, values: {} }
+  await page.route('**/api/web/workspace{,/preferences}', async route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      expect(body.revision).toBe(personal.revision)
+      if (++writes === 2) return route.fulfill({ status: 503, json: { error: 'workspace_unavailable' } })
+      personal.values = body.values
+      personal.revision++
+      if (writes === 1) {
+        await first.promise
+        return route.abort('failed')
+      }
+    }
+    return route.fulfill({ json: { workspace: { formatVersion: 1, revision: 1, values: {} }, personal, canManage: false } })
+  })
+  await page.goto('/crm/notifications')
+  const popup = page.getByRole('switch', { name: 'В CRM · Упоминания' })
+  const push = page.getByRole('switch', { name: 'Системные · Ответы' })
+  await popup.click()
+  await expect.poll(() => writes).toBe(1)
+  await popup.click()
+  await push.click()
+  first.resolve()
+  const error = page.getByRole('alert')
+  const retry = error.getByRole('button', { name: 'Повторить' })
+  await expect(error).toContainText('Не удалось сохранить')
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+  await retry.click()
+  await expect.poll(() => writes).toBe(2)
+  await expect(error).toContainText('Не удалось сохранить')
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+  await retry.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(writes).toBe(3)
+  await page.reload()
+  await expect(popup).toBeChecked()
+  await expect(push).not.toBeChecked()
+})
+
+test('a failed initial theme read offers retry or discard for account menu edits on an ordinary page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'light', 'other.theme': true }
+  let failures = 2
+  await page.route('**/api/web/theme', route => failures-- > 0 ?
+    route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback())
+  await page.goto('/crm/profile')
+  const choose = async () => {
+    const menu = await openUserMenu(page)
+    await menu.getByRole('radio', { name: 'English' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  }
+  const error = page.getByRole('alert').filter({ hasText: 'Could not load or save the theme' })
+  await choose()
+  await expect(error).toBeVisible()
+  await error.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+  await choose()
+  const retry = error.getByRole('button', { name: 'Retry' })
+  await retry.click()
+  await expect.poll(() => failures).toBe(0)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await retry.click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  expect(iam.preferences).toEqual({ locale: 'en', mode: 'light', 'other.theme': true })
+  await (await openUserMenu(page)).getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL('/login')
+})
+
+test('a late initial theme read keeps choices made while it was loading', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'light', locale: 'ru', 'other.theme': true }
+  const reading = gate()
+  await page.route('**/api/web/theme', async route => {
+    await reading.promise
+    await route.fallback()
+  })
+  await page.goto('/crm/preferences')
+  await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+  await page.getByRole('radio', { name: 'English' }).click()
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
+  await expect(page.getByText('Date format · 12/31/2026')).toBeVisible()
+  reading.resolve()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  expect(iam.preferences).toEqual({ mode: 'dark', locale: 'en', 'other.theme': true })
+  expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(1)
+})
+
+test('browser Back waits for theme and workspace saves, with a reload warning only while pending', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'light' }
+  const theme = gate()
+  const workspace = gate()
+  await page.route('**/api/web/theme/preferences', async route => {
+    await theme.promise
+    await route.fallback()
+  })
+  await page.route('**/api/web/workspace/preferences', async route => {
+    await workspace.promise
+    await route.fallback()
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  const width = page.getByRole('combobox', { name: 'Ширина колонки канбана' })
+  await width.click()
+  await page.getByRole('option', { name: '420' }).click()
+  await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+  const prompts: string[] = []
+  page.on('dialog', async native => {
+    prompts.push(native.type())
+    await native.dismiss()
+  })
+  await page.evaluate(() => window.location.reload())
+  await expect.poll(() => prompts).toEqual(['beforeunload'])
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/preferences')
+  const written = page.waitForResponse('**/api/web/workspace/preferences')
+  workspace.resolve()
+  await written
+  await expect(width).toContainText('420')
+  await expect(page).toHaveURL('/crm/preferences')
+  theme.resolve()
+  await expect(page).toHaveURL('/crm/profile')
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/preferences')
+  await page.reload()
+  await expect(width).toContainText('420')
+  await expect(page.getByRole('radio', { name: 'Тёмная тема' })).toBeChecked()
+  expect(prompts).toEqual(['beforeunload'])
+})
+
+test('sign out waits for theme autosave and stays in the session when the write fails', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'light', locale: 'ru' }
+  const failed = gate()
+  await page.route('**/api/web/theme/preferences', async route => {
+    await failed.promise
+    await route.abort('failed')
+  }, { times: 1 })
+  await page.goto('/crm/profile')
+  const menu = await openUserMenu(page)
+  await menu.getByRole('radio', { name: 'Тёмная тема' }).click()
+  await menu.getByRole('button', { name: 'Выйти' }).click()
+  failed.resolve()
+  const error = page.getByRole('alert')
+  await expect(error).toContainText('Не удалось загрузить или сохранить тему')
+  expect(iam.state).toBe('authenticated')
+  await expect(page).toHaveURL('/crm/profile')
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(iam.preferences.mode).toBe('dark')
+  expect(iam.state).toBe('authenticated')
+  await (await openUserMenu(page)).getByRole('button', { name: 'Выйти' }).click()
+  await expect(page).toHaveURL('/login')
+})
+
+test('an incomplete task time stays editable on departure and can be discarded without resetting the preference', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.goto('/crm/preferences')
+  const time = page.getByRole('textbox', { name: 'Начало дня для задач' })
+  await expect(time).toHaveValue('09:00')
+  await time.fill('12')
+  const profile = page.locator('[data-shell=menu]').getByRole('button', { name: 'Профиль' })
+  await profile.click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(time).toHaveValue(/^12/)
+  await page.getByRole('button', { name: /Отменить правки.*Начало дня/ }).click()
+  await expect(time).toHaveValue('09:00')
+  expect(iam.requests.some(request => request.method() === 'PUT')).toBe(false)
+  await profile.click()
+  await expect(page).toHaveURL('/crm/profile')
 })

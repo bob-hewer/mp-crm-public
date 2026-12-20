@@ -18,7 +18,9 @@ export function Showcase({ title, children, fitViewport }: {
   return (
     <ControlPortalContext.Provider value={portal}>
       <main lang={locale} style={style}
-        className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'} ${fitViewport ? 'flex h-dvh flex-col' : ''}`}>
+        className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6
+          has-[.record-board]:flex has-[.record-board]:h-dvh has-[.record-board]:flex-col max-sm:has-[.record-board]:pb-3
+          ${dark ? 'scheme-dark' : 'scheme-light'} ${fitViewport ? 'flex h-dvh flex-col' : ''}`}>
         {/* Always-mounted portals such as Toast resolve this ref on their first layout effect. */}
         <div ref={portal} />
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">

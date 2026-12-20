@@ -29,6 +29,8 @@ func matchWorkflow(path string) (Route, bool) {
 		route.operation = "workflow_runs"
 	case "/actions":
 		route.operation = "actions"
+	case "/admin/workflow-assignments":
+		route.operation = "workflow_monitor"
 	case "/workflow-inbox":
 		route.operation = "workflow_inbox"
 	default:
@@ -86,7 +88,7 @@ func matchWorkflow(path string) (Route, bool) {
 }
 
 func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
-	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs"
+	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
 	if !list && r.URL.RawQuery != "" {
 		return Result{}, records.ErrInvalid
 	}
@@ -163,14 +165,35 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		return Result{http.StatusOK, struct {
 			Items []workflows.Action `json:"items"`
 		}{actions}}, err
-	case "workflow_inbox":
-		inbox, err := repo.WorkflowInbox(ctx, p)
-		if inbox == nil {
-			inbox = []workflows.Run{}
+	case "workflow_inbox", "workflow_monitor":
+		query := workflows.InboxQuery{Limit: records.MaxRequestRecords}
+		for key, values := range q {
+			if len(values) != 1 || values[0] == "" {
+				return Result{}, records.ErrInvalid
+			}
+			switch key {
+			case "cursor":
+				query.Cursor = values[0]
+			case "id":
+				query.ID = values[0]
+			case "limit":
+				query.Limit, err = strconv.Atoi(values[0])
+				if err != nil {
+					return Result{}, records.ErrInvalid
+				}
+			default:
+				return Result{}, records.ErrInvalid
+			}
 		}
-		return Result{http.StatusOK, struct {
-			Items []workflows.Run `json:"items"`
-		}{inbox}}, err
+		if path.operation == "workflow_monitor" {
+			if query.ID != "" {
+				return Result{}, records.ErrInvalid
+			}
+			page, err := repo.WorkflowMonitor(ctx, p, query.Cursor, query.Limit)
+			return Result{http.StatusOK, page}, err
+		}
+		page, err := repo.WorkflowAssignments(ctx, p, query)
+		return Result{http.StatusOK, page}, err
 	case "workflow_run":
 		run, err := repo.WorkflowRun(ctx, p, path.ID)
 		return Result{http.StatusOK, run}, err
@@ -217,6 +240,14 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		if path.operation == "answer" {
 			answer.Node, _ = body["node"].(string)
 			answer.Values, _ = body["values"].(map[string]any)
+			if raw, supplied := body["waitRevision"]; supplied {
+				revision, ok := parseVersion(raw)
+				if !ok {
+					return Result{}, records.ErrInvalid
+				}
+				answer.WaitRevision = revision
+				delete(body, "waitRevision")
+			}
 			if !workflows.ValidName(answer.Node) || len(body) != 2 || answer.Values == nil {
 				return Result{}, records.ErrInvalid
 			}

@@ -1,11 +1,22 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { RecordRequestError, request } from '../records'
-import { receipt, review, setting, sourceFor, type Publication } from './builder-model'
+import { manager, managerCaptions, receipt, review, setting, sourceFor, type Manager, type Publication } from './builder-model'
 import { catalogWrite } from './catalog-updates'
 import { quiet, useSubject } from './runtime'
 
 const path = 'admin/metadata'
 const editing = { ...quiet, staleTime: Infinity }
+
+export function useBuilderCatalog({ locale, admin, canManage, generation = 0, enabled }: {
+  locale: string; admin: boolean; canManage: boolean; generation?: number; enabled: boolean
+}) {
+  const subject = useSubject()
+  return useQuery({
+    ...editing, enabled, queryKey: ['crm', 'builder', subject, admin, canManage, generation],
+    queryFn: async ({ signal }) => manager.parse(await request(path, { method: 'GET' }, signal)),
+    select: (data: Manager) => managerCaptions(data, locale),
+  })
+}
 
 // The instance projection can omit authored properties. Read the complete
 // instance definition under the separate export grant before editing it.

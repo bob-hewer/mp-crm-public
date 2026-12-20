@@ -6,6 +6,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { ControlGroup } from '../ui/ControlGroup'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
+import { DirectoryToolbar } from './SettingsTabs'
 import { useWorkspaceStorage } from './workspace-state'
 import type { CatalogItem, Schema } from './schema'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -90,12 +91,13 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
     {createAction}
   </>
   const barRef = useViewBarHeight(true)
+  const directory = useContext(DirectoryToolbar)
   return <>
-    <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
+    {!directory && <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
       <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={actions}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
-    </Tabs.Root>
+    </Tabs.Root>}
     <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>
         <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />

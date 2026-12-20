@@ -1,8 +1,7 @@
 import type { I18n } from '@lingui/core'
-import { useContext, type ReactNode } from 'react'
+import { useContext } from 'react'
 import { RecordRequestError } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { Modal } from '../ui/Modal'
+import { ButtonControl } from '../ui/ActionControls'
 import { PreferencesContext } from './preferences'
 import { type Screen, useLabels } from './runtime'
 
@@ -35,19 +34,6 @@ export function useOperations(dark: boolean) {
     ...ui, op, date, timeZone, action: { ...ui.action, size: 'md' } as const, primary: { ...ui.primary, size: 'md' } as const,
     problem: (error: unknown) => error instanceof RecordRequestError && error.status === 400 ? op('invalidInput') : ui.problem(error),
   }
-}
-
-export function OperationDialog({ dark, title, close, pending, children }: {
-  dark: boolean; title: string; close: () => void; pending?: boolean; children: ReactNode
-}) {
-  const { t } = useOperations(dark)
-  return <Modal open onClose={() => { if (!pending) close() }} title={title}>
-    <div className="grid w-[min(38rem,93vw)] min-w-0 gap-3 p-4">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {children}
-      <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
-    </div>
-  </Modal>
 }
 
 export function Navigation({ dark, previous, next, busy }: {
