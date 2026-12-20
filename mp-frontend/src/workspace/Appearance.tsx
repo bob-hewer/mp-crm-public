@@ -67,22 +67,25 @@ export function Appearance({ general, appearance, accent }: Props) {
       changeMode(undefined)
     }
   }, [request])
+  // Display and compare all fields against one revision. A background
+  // refresh can revoke access immediately, even while a draft is open.
+  const original = snapshot && (!general || snapshot.canManage) ? proposal?.base ?? snapshot : undefined
+  const base = general ? original?.theme : original?.personal
   const draft = useMemo(() => {
-    if (!snapshot || !patch || general && !snapshot.canManage) return
+    if (!original || !base || !patch) return
     // The common preview must not inherit the administrator's personal values.
-    const base = general ? snapshot.theme : snapshot.personal
     const values = editThemeValues(base.values, patch)
-    const proposed = general ? { ...snapshot, theme: { ...snapshot.theme, values }, personal: { revision: 0, values: {} } }
-      : { ...snapshot, personal: { ...base, values } }
+    const proposed = general ? { ...original, theme: { ...original.theme, values }, personal: { revision: 0, values: {} } }
+      : { ...original, personal: { ...base, values } }
     return { values, shell: resolveShell(proposed, accent) }
-  }, [snapshot, patch, general, accent])
+  }, [original, base, patch, general, accent])
 
   useLayoutEffect(() => {
     if (!draft || !mode) return
     setPreview({
       dark: mode === 'dark', shell: draft.shell,
       setWidth: width => {
-        if (!saving && !issue && snapshot) update('sizes.menu', Math.round(width))
+        if (!saving && !issue && base) update('sizes.menu', Math.round(width))
       },
     })
     return () => setPreview(undefined)
@@ -107,13 +110,12 @@ export function Appearance({ general, appearance, accent }: Props) {
     {!!Object.keys(issue.edit.patch).length && <ButtonControl label={label('retry')} appearance={action}
       disabled={saving} onClick={() => void recover(true)} />}
   </SaveFeedback>
-  if (!snapshot || general && !snapshot.canManage) return error ?? null
-  const base = general ? snapshot.theme.values : snapshot.personal.values
-  const values = draft?.values ?? base
+  if (!base) return error ?? null
+  const values = draft?.values ?? base.values
   function update(key: string, value: ThemePatch[string]) {
     edit(current => {
       const next = { ...current?.patch, [key]: value }
-      if (value === base[key]) delete next[key]
+      if (value === base?.values[key]) delete next[key]
       // The other layer can refresh while this draft is open. Keep the
       // revision that was actually visible when the first key was edited.
       return { patch: next, base: Object.keys(next).length ? current?.base ?? snapshot : undefined }

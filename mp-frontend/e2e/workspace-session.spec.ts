@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, registration, test } from './iam'
 import { openUserMenu } from './user-menu'
 
@@ -328,10 +329,9 @@ test('personal language controls regional dates and keeps work settings separate
   await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
 })
 
-test('refreshing the personal language does not replace the base of an unsaved shared theme', async ({ page, iam }) => {
-  iam.state = 'authenticated'
+async function refreshDuringThemeEdit(page: Page, remote: { mode: string; locale: string }) {
   let personal = { revision: 1, values: { locale: 'ru' } }
-  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system' } }
+  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system', locale: 'ru' } }
   const writes: number[] = []
   await page.route('**/api/web/{admin/,}theme{,/preferences}', route => {
     const request = route.request()
@@ -350,10 +350,35 @@ test('refreshing the personal language does not replace the base of an unsaved s
   await page.goto('/crm/general')
   await page.getByRole('combobox', { name: 'Тема', exact: true }).click()
   await page.getByRole('option', { name: /Светлая/ }).click()
-  theme = { ...theme, revision: 8, values: { mode: 'dark' } }
+  theme = { ...theme, revision: 8, values: remote }
   await (await openUserMenu(page)).getByRole('radio', { name: 'English' }).click()
   await page.keyboard.press('Escape')
   await expect(page.getByText('Settings saved')).toBeVisible()
+  return { shared: () => theme.values, writes }
+}
+
+test('a shared theme draft keeps untouched fields on its original version until the changes are merged', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { shared, writes } = await refreshDuringThemeEdit(page, { mode: 'system', locale: 'en' })
+  const language = page.getByRole('combobox', { name: 'Interface language' })
+  await expect(language).toContainText('Русский')
+  const save = page.getByRole('button', { name: 'Save appearance' })
+  await save.click()
+  await expect(page.getByRole('alert')).toContainText('changed on the server')
+  await page.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(language).toContainText('English')
+  expect(writes).toEqual([7, 8])
+  expect(shared()).toEqual({ mode: 'light', locale: 'en' })
+  await language.click()
+  await page.getByRole('option', { name: /Русский/ }).click()
+  await save.click()
+  await expect.poll(shared).toEqual({ mode: 'light', locale: 'ru' })
+  expect(writes).toEqual([7, 8, 9])
+})
+
+test('refreshing the personal language does not replace the base of an unsaved shared theme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { shared, writes } = await refreshDuringThemeEdit(page, { mode: 'dark', locale: 'ru' })
   await page.getByRole('button', { name: 'Save appearance' }).click()
   const alert = page.getByRole('alert')
   await expect(alert).toContainText('changed on the server')
@@ -363,7 +388,7 @@ test('refreshing the personal language does not replace the base of an unsaved s
   expect(writes).toEqual([7])
   await page.getByRole('button', { name: 'Reload from server' }).click()
   await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toContainText('Dark theme')
-  expect(theme.values.mode).toBe('dark')
+  expect(shared().mode).toBe('dark')
 })
 
 test('shared appearance compares a conflicting choice and retries only the reviewed theme revision', async ({ page, iam }) => {
