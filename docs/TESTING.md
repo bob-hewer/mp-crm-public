@@ -59,6 +59,8 @@ For [views](architecture/GO_PRESENTATION.md), [pipelines](architecture/GO_PIPELI
 go test -race -count=1 -run 'Presentation|Calendar|Pipeline|Workflow|PublicationRejectsAmbiguous|RecordKey|Webhook|OpenAPI|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{presentation,pipelines,workflows} ./internal/postgres ./internal/api/... ./internal/adapters/outbound ./internal/app ./tools/webopenapi
 ```
 
+For [workflow assignments](architecture/GO_WORKFLOWS.md#workflow-assignments), the PostgreSQL `TestWorkflowInbox` and `TestWorkflowTaskMoveAsksForTypeThenOutcome` cases cover P0 access boundaries and stale answers, plus P1 delivery after restart and parallel pagination. The P1 [task browser tests](../mp-frontend/e2e/workspace-tasks.spec.ts) check direct card links, deferred answers and the restricted inbox. The [action tests](../mp-frontend/src/workspace/Actions.test.tsx) check inline prompts across inbox pages.
+
 Check restricted totals and drilldowns, date boundaries, concurrent admission to the last stage slot, transactional rollback, worker recovery, approval after permission changes and replay of a lost response. The outbound adapter uses a local TLS receiver. Run `go test -race -count=1 ./internal/adapters/outbound ./internal/core/integrations` for the complete delivery and signing checks.
 
 For [browser settings](architecture/PREFERENCES.md#browser-theme-in-go), use disposable PostgreSQL and Redis with `go test -race -count=1 ./internal/api/web ./internal/app ./internal/postgres ./internal/redis ./tools/webopenapi` from `mp-backend`. Cover the two-account browser workflow, lost-update protection, format changes, cache separation, corruption and revocation of the live administrator grant.

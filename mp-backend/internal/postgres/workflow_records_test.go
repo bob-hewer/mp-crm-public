@@ -190,7 +190,7 @@ func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(field string) {
+	check := func(field string) int64 {
 		t.Helper()
 		f.drain()
 		run := f.run(receipt.ID)
@@ -204,6 +204,10 @@ func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
 		if row, err := f.Get(ctx, f.admin, "Task", task.ID); err != nil || row.Version != task.Version {
 			t.Fatal("a wait committed a partial task change", row, err)
 		}
+		if inbox[0].WaitRevision == 0 || inbox[0].WaitRevision != run.WaitRevision {
+			t.Fatal("the run and inbox must identify the same prompt", inbox, run)
+		}
+		return inbox[0].WaitRevision
 	}
 	answer := func(field, value string, accept bool) {
 		t.Helper()
@@ -212,7 +216,7 @@ func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
 			t.Fatal("unexpected response", field, err)
 		}
 	}
-	check("taskTypeId")
+	initial := check("taskTypeId")
 	if err := f.RespondWorkflow(ctx, f.admin, receipt.ID, "answer", wf.Answer{Node: "move", Values: map[string]any{"taskTypeId": next.ID}}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("only the chosen reviewer may respond", err)
 	}
@@ -225,10 +229,16 @@ func TestWorkflowTaskMoveAsksForTypeThenOutcome(t *testing.T) {
 	}
 	answer("taskTypeId", old.ID, false)
 	answer("taskTypeId", next.ID, true)
-	check("outcome")
+	latest := check("outcome")
+	stale := wf.Answer{Node: "move", WaitRevision: initial, Values: map[string]any{"outcome": "Stale answer"}}
+	if err := f.RespondWorkflow(ctx, reviewer, receipt.ID, "answer", stale); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("same node advanced with the previous prompt's revision", err)
+	}
 	answer("taskTypeId", next.ID, false)
 	answer("outcome", "   ", false)
-	answer("outcome", "Ready", true)
+	if err := f.RespondWorkflow(ctx, reviewer, receipt.ID, "answer", wf.Answer{Node: "move", WaitRevision: latest, Values: map[string]any{"outcome": "Ready"}}); err != nil {
+		t.Fatal(err)
+	}
 	f.drain()
 	if run := f.run(receipt.ID); run.Status != "completed" || run.TaskMove != nil {
 		t.Fatal(run)

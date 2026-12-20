@@ -56,6 +56,11 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           expect(new URL(req.url()).search).toBe('?limit=20')
           await route.fulfill({ json: { items: [], unread: 0 } })
           break
+        case 'GET /api/web/workflow-inbox':
+          expect(iam.state).toBe('authenticated')
+          expect(new URL(req.url()).search).toMatch(/^\?limit=(1|50)$/)
+          await route.fulfill({ json: { items: [] } })
+          break
         case 'GET /api/web/actions':
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: { items: [] } })
