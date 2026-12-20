@@ -74,12 +74,17 @@ func TestWebContract(t *testing.T) {
 			t.Fatal("missing administrator-only browser schema or secret state")
 		}
 		apply := schemas["InstallationVariable"]["properties"].(obj)["apply"].(obj)["enum"].([]string)
+		if !slices.Contains(schemas["InstallationVariable"]["required"].([]string), "editable") {
+			t.Fatal("browser needs the per-setting edit flag")
+		}
 		if slices.Contains(apply, "deployment") || !slices.Contains(apply, "address") {
 			t.Fatal("expected a trusted origin change without external deployment controls")
 		}
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
-		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN"} {
+		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION",
+			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
 			}

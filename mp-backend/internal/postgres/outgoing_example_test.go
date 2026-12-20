@@ -126,3 +126,44 @@ func TestOutgoingExampleLeavesPendingDeliveries(t *testing.T) {
 		}
 	}
 }
+
+// A manual 429 must neither consume an automatic attempt nor extend the
+// receiver's existing Retry-After deadline.
+func TestOutgoingExampleDuringQuotaPause(t *testing.T) {
+	s := pacedRequests(t)
+	rule := s.createRule(strings.Replace(outgoingInput, `"method"`, limitedRequest+`,"method"`, 1))
+	s.reply = func(httpAttempt) (workflows.HTTPResponse, error) {
+		switch len(s.attempts) {
+		case 1:
+			return workflows.HTTPResponse{Status: 429, RetryAfter: "120"}, nil
+		case 2:
+			return workflows.HTTPResponse{Status: 429, RetryAfter: "3600"}, nil
+		default:
+			return workflows.HTTPResponse{Status: 204}, nil
+		}
+	}
+	row := fCreate(t, s.RecordRepository, s.admin, "Note", map[string]any{"name": "Order"})
+	s.drainReady()
+	s.advance(119 * time.Second)
+	if len(s.attempts) != 1 {
+		t.Fatal("expected an automatic pause")
+	}
+	input := integrations.ExampleInput{OutgoingRule: rule, RecordID: row.ID}
+	preview, err := s.OutgoingExample(t.Context(), s.admin, input, false)
+	if err != nil || len(s.attempts) != 1 {
+		t.Fatal("preview during pause", err)
+	}
+	input.Version, input.PreparedAt = preview.Version, preview.PreparedAt
+	result, err := s.OutgoingExample(t.Context(), s.admin, input, true)
+	if err != nil || len(result.Items) != 1 || result.Items[0].Status != 429 || len(s.attempts) != 2 || s.attempts[0].id == s.attempts[1].id {
+		t.Fatal("the pause blocked the manual test", err)
+	}
+	s.advance(time.Second)
+	if len(s.attempts) != 3 || s.attempts[2].id != s.attempts[0].id {
+		t.Fatal("the test moved the automatic retry")
+	}
+	history, err := s.OutgoingHistory(t.Context(), s.admin, rule.ID)
+	if err != nil || len(history) != 1 || history[0].State != "delivered" {
+		t.Fatal("unexpected history", err)
+	}
+}

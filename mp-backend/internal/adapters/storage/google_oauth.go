@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -14,7 +16,7 @@ import (
 
 var _ storage.OAuthProvider = (*GoogleDrive)(nil)
 
-const googleScope = "drive.file"
+const googleScope = "drive"
 
 func (p *GoogleDrive) googleOAuth(redirect string) (*oauth2.Config, error) {
 	if p.OAuth == nil {
@@ -57,7 +59,7 @@ func (p *GoogleDrive) ExchangeOAuth(ctx context.Context, redirect, code, verifie
 		return storage.Config{}, providerOAuthError(err)
 	}
 	granted, _ := token.Extra("scope").(string)
-	if !token.Valid() || token.RefreshToken == "" || granted != "" && granted != client.Scopes[0] {
+	if !token.Valid() || token.RefreshToken == "" || !slices.Contains(strings.Fields(granted), client.Scopes[0]) {
 		return storage.Config{}, storage.ErrProviderDenied
 	}
 	g := googleClient{oauth: true, client: httpClient, token: token, cache: &p.tokens, key: oauthTokenKey(client, token.RefreshToken)}

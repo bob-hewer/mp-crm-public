@@ -103,5 +103,8 @@ func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, se
 		return 0, errUnavailable
 	}
 	response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return response.StatusCode, &workflows.HTTPThrottle{RetryAfter: response.Header.Get("Retry-After")}
+	}
 	return response.StatusCode, nil
 }

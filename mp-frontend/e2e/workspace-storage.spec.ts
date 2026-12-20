@@ -485,7 +485,7 @@ test('OAuth replacements survive a conflict and reset independently without a pa
     } else reads++
     const n = writes.length
     const configured = n === 2 || n === 3
-    const status = { apply: 'live', pending: null, oauthReady: configured }
+    const status = { editable: true, apply: 'live', pending: null, oauthReady: configured }
     return route.fulfill({ headers: { ETag: '"v' + n + '"' }, json: [
       { ...status, name: id, source: n ? 'override' : 'default', default: '', value: n === 0 ? '' : n === 1 ? 'concurrent' : 'mine' },
       { ...status, name: secret, source: configured ? 'override' : 'default', configured },
@@ -544,9 +544,9 @@ test('only an administrator can open and search the installation variables in Sy
     expect(route.request().method()).toBe('GET')
     reads++
     return route.fulfill({ json: [
-      { name: 'DB_PASSWORD', configured: true, source: 'file', pending: null, apply: 'restart' },
-      { name: 'DB_USER', value: 'crm-user', default: '', source: 'process', pending: null, apply: 'restart' },
-      { name: 'WORKFLOW_HTTP_ORIGINS', value: '', default: '', source: 'default', pending: null, apply: 'restart' },
+      { name: 'DB_PASSWORD', configured: true, source: 'file', pending: null, editable: true, apply: 'restart' },
+      { name: 'DB_USER', value: 'crm-user', default: '', source: 'process', pending: null, editable: true, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', value: '', default: '', source: 'default', pending: null, editable: true, apply: 'restart' },
     ] })
   })
   await page.goto('/crm/audit')
@@ -766,7 +766,17 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
         ...(starts === 1 ? { result: 'cancelled' } : { result: 'ready', draftId: 'pending' }) } })
     }
     if (path === 'folders/list') {
-      expect(body).toEqual(body.parent ? { draftId: 'pending', parent: 'chosen' } : { draftId: 'pending' })
+      expect(body).toEqual(body.parent ? { draftId: 'pending', parent: body.parent } : { draftId: 'pending' })
+      if (body.parent === '@shared-with-me') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'invited', name: 'Reports' }],
+      } })
+      if (body.parent === '@shared-drives') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'team', name: 'Studio' }],
+      } })
+      if (body.parent === 'team') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'nested', name: 'Reports' }],
+      } })
+      expect([undefined, 'chosen', 'invited', 'nested']).toContain(body.parent)
       return route.fulfill({ json: { folders: body.parent ? [] : [{ id: 'old', name: 'Reports' }] } })
     }
     if (path === 'folders/create') {
@@ -783,11 +793,19 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await page.getByRole('button', { name: 'New connection' }).click()
   await page.getByRole('button', { name: 'Connect Google Drive' }).click()
   const dialog = page.getByRole('dialog', { name: /Google Drive/ })
-  await expect(dialog).toContainText('folders created by this app')
+  await expect(dialog).toContainText('full access to Google Drive')
   await expect(dialog.getByLabel('Service account key (JSON)')).toBeAttached()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
+  const warning = page.getByRole('dialog', { name: 'Full access to Google Drive' })
+  await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+  await expect(warning).toContainText('outside the selected folder')
+  await warning.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
+  await expect(page).toHaveURL('/crm/storage-connections')
+  expect(starts).toBe(0)
   for (let index = 0; index < 2; index++) {
     await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+    await warning.getByRole('button', { name: 'Continue to Google' }).click()
     await page.getByRole('link', { name: 'Return' }).click()
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
@@ -795,6 +813,25 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
     expect(writes).toHaveLength(0)
   }
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await expect(dialog.getByRole('tab', { name: 'My Drive' })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByRole('button', { name: /Reports.*old/ })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Shared with me' }).click()
+  await expect(dialog.getByRole('button', { name: /Reports.*invited/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Create folder' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: /Reports.*invited/ }).click()
+  await expect(dialog).toContainText('No folders here')
+  await expect(dialog.getByRole('button', { name: 'Use this folder' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await expect(dialog.getByRole('button', { name: /Reports.*invited/ })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Shared drives' }).click()
+  await dialog.getByRole('button', { name: /Studio.*team/ }).click()
+  await expect(dialog).toContainText('This folder is read-only')
+  await expect(dialog.getByRole('button', { name: 'Use this folder' })).toBeDisabled()
+  await dialog.getByRole('button', { name: /Reports.*nested/ }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await expect(dialog).toContainText('Reports · nested')
+  await dialog.getByRole('button', { name: 'Browse folders' }).click()
+  await dialog.getByRole('tab', { name: 'My Drive' }).click()
   await dialog.getByRole('textbox', { name: 'New folder name' }).fill('Reports')
   await dialog.getByRole('button', { name: 'Create folder' }).click()
   await dialog.getByRole('button', { name: /Reports.*chosen/ }).click()
@@ -804,6 +841,14 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await expect(page.getByRole('combobox', { name: 'Replica' })).toContainText('NAS')
   expect(resumes).toBe(2)
   expect(writes).toEqual([{ draftId: 'pending', name: 'Studio', folder: 'chosen' }])
+  await page.goto('/crm/storage-connections')
+  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
+  await row.getByRole('button', { name: 'Replace credentials' }).click()
+  await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+  await expect(warning).toContainText('view, create, edit and delete')
+  await warning.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toContainText('The folder will stay the same')
+  expect(starts).toBe(2)
 })
 
 test('Google Drive links the selected folder to the uploaded service account', async ({ page, iam }) => {
@@ -940,7 +985,7 @@ test('workflow origins wait through a restart and reload System once without rep
     return route.fulfill({
       headers: ready ? { ETag: '"trial"', 'X-Settings-Restart': 'trial' } : { ETag: '"current"' },
       json: [{ name: field, value: ready ? proposed : original, source: ready ? 'override' : 'process',
-        original: ready ? { source: 'process', value: original } : undefined, default: '', pending: null, apply: 'restart' }],
+        original: ready ? { source: 'process', value: original } : undefined, default: '', pending: null, editable: true, apply: 'restart' }],
     })
   })
   await page.goto('/crm/environment')
@@ -982,7 +1027,7 @@ test('System keeps the Redis password edit across a lost save response until the
     if (writes && !ready) return route.fulfill({ status: 502 })
     return route.fulfill({
       headers: ready ? { ETag: '"second"', 'X-Settings-Restart': 'second' } : { ETag: '"first"' },
-      json: [{ name: field, configured: true, apply: 'restart', pending: null, source: ready ? 'override' : 'process',
+      json: [{ name: field, configured: true, editable: true, apply: 'restart', pending: null, source: ready ? 'override' : 'process',
         original: ready ? { source: 'process', configured: true } : undefined }],
     })
   })
@@ -1017,7 +1062,7 @@ test('System reads the rollback reason after losing the save response at the pro
     }
     return route.fulfill({
       headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Failure': 'interrupted' } : { ETag: '"current"' },
-      json: [{ name: field, value: 'https://previous.example.org', source: 'process', default: '', pending: null, apply: 'restart' }],
+      json: [{ name: field, value: 'https://previous.example.org', source: 'process', default: '', pending: null, editable: true, apply: 'restart' }],
     })
   })
   await page.goto('/crm/environment')
@@ -1060,7 +1105,7 @@ for (const status of [401, 403, 'revoked'] as const) {
       }
       return route.fulfill({
         headers: { ETag: '"current"' },
-        json: [{ name: field, value: '', source: 'default', default: '', pending: null, apply: 'restart' }],
+        json: [{ name: field, value: '', source: 'default', default: '', pending: null, editable: true, apply: 'restart' }],
       })
     })
     await page.goto('/crm/environment')
@@ -1095,7 +1140,7 @@ test('System recovers the prepared address after a lost save response and waits 
     return route.fulfill({
       headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' },
       json: [{ name: field, value: 'https://previous.example.org', source: 'override',
-        original: { source: 'process', value: 'https://PREPARED.example.org:443' }, default: '', pending: null, apply: 'address' }],
+        original: { source: 'process', value: 'https://PREPARED.example.org:443' }, default: '', pending: null, editable: true, apply: 'address' }],
     })
   })
   await page.goto('/crm/environment')
@@ -1110,4 +1155,71 @@ test('System recovers the prepared address after a lost save response and waits 
   await expect(area.getByText('Changes applied', { exact: true })).toHaveCount(0)
   await expect(page).toHaveURL('/crm/environment')
   expect(writes).toBe(1)
+})
+
+test('System keeps a mixed limit edit after rejection and resets it after a checked restart', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const size = 'MAX_UPLOAD_SIZE_MIB'
+  const lifetime = 'SESSION_TTL_MINUTES'
+  const client = 'GOOGLE_OAUTH_CLIENT_ID'
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/environment', route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON())
+      if (writes.length === 1) return route.fulfill({ status: 400, json: {
+        error: 'invalid_environment', issues: [{ field: size, code: 'invalid_upload_limit' }],
+      } })
+      return route.fulfill({ status: 202, json: { revision: 'v' + writes.length } })
+    }
+    const selected = writes.length === 2
+    const revision = writes.length >= 2 ? 'v' + writes.length : 'v0'
+    const row = (name: string, value: string, updated: string, fallback: string, unit?: string) => ({
+      name, unit, default: fallback, editable: true, pending: null, apply: 'restart',
+      source: selected ? 'override' : 'process', value: selected ? updated : value,
+      original: selected ? { source: 'process', value } : undefined,
+    })
+    return route.fulfill({
+      headers: { ETag: '"' + revision + '"', ...writes.length >= 2 ? { 'X-Settings-Restart': revision } : {} },
+      json: [
+        row(size, '2', '1', '200', 'MiB'),
+        row(lifetime, '37', '13', '1440', 'minutes'),
+        { ...row(client, 'original', 'changed', ''), apply: 'live', oauthReady: false },
+        { ...row('METADATA_DIR', '/metadata', '', '/metadata'), source: 'process', editable: false, original: undefined },
+      ],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const save = area.getByRole('button', { name: 'Save', exact: true })
+  const field = (name: string) => area.getByLabel(name, { exact: true })
+  const row = (name: string) => area.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+  await expect(row('METADATA_DIR')).toContainText('Installation operator')
+  await expect(field('METADATA_DIR')).toHaveCount(0)
+  await field(client).fill('changed')
+  await field(lifetime).fill('13')
+  await field(size).fill('0')
+  await save.click()
+  await expect(area.getByRole('alert')).toContainText(size + ' · Enter a whole number')
+  await expect(field(size)).toHaveAttribute('aria-invalid', 'true')
+  await expect(field(lifetime)).toHaveValue('13')
+  await expect(field(client)).toHaveValue('changed')
+  await field(size).fill('1')
+  await save.click()
+  await expect(row(size)).toContainText('1 MiB')
+  await expect(row(lifetime)).toContainText('13 min')
+  await expect(row(lifetime)).toContainText('37 min')
+  await expect(row(client)).toContainText('changed')
+  for (const name of [client, lifetime, size]) await row(name).getByRole('button', { name: 'Use original source' }).click()
+  await save.click()
+  await expect(row(size).getByRole('cell', { name: '2 MiB', exact: true })).toBeVisible()
+  await expect(row(lifetime).getByRole('cell', { name: '37 min', exact: true })).toBeVisible()
+  await expect(row(client)).not.toContainText('changed')
+  expect(writes).toEqual([
+    ...['0', '1'].map(value => ({ revision: 'v0', changes: [{ name: client, value: 'changed' }, { name: lifetime, value: '13' }, { name: size, value }] })),
+    { revision: 'v2', changes: [client, lifetime, size].map(name => ({ name, reset: true })) },
+  ])
 })

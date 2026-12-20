@@ -116,12 +116,20 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   const additional = dialog.getByRole('group', { name: /^(Additional address|Дополнительный адрес)$/ })
   await additional.getByRole('textbox').fill('/disabled-other')
   await additional.getByRole('switch').click()
+  const rate = dialog.getByRole('switch', { name: /^(Rate limit|Ограничение частоты)$/ })
+  const requests = dialog.getByRole('textbox', { name: /^(Requests|Число запросов)$/ })
+  await expect(rate).not.toBeChecked()
+  await rate.click()
+  await requests.fill('7')
+  await dialog.getByRole('combobox', { name: /^(Period|Период)$/ }).click()
+  await page.getByRole('option', { name: /^(Minute|Минута)$/ }).click()
   const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/outgoing') && r.request().method() === 'POST')
   await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
   const saved = await response
   expect(saved.status()).toBe(201)
   const rule = await saved.json()
-  expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] }, http: { origin },
+  expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] },
+    http: { origin, rateLimit: { requests: 7, period: 'minute' } },
     additional: { origin, active: false, keepURL: true } })
   expect(rule.additional).not.toHaveProperty('url')
   await expect(dialog).toHaveCount(0)
@@ -129,11 +137,15 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   const row = page.getByRole('article').filter({ hasText: label })
   await row.getByRole('button', { name: /^(Edit webhook|Изменить вебхук)$/ }).click()
   await expect(trigger).toHaveText(update)
+  await expect(rate).toBeChecked()
+  await expect(requests).toHaveValue('7')
   await expect(additional.getByRole('switch')).not.toBeChecked()
   await expect(additional.getByRole('button', { name: /^(Replace URL|Заменить URL)$/ })).toBeVisible()
   await expect(active).not.toBeChecked()
   await expect(dialog.getByRole('combobox', { name: /^(Tracked fields|Отслеживаемые поля)$/ })).toBeVisible()
   await previewDisabledWebhook(page, marker)
+  await expect(rate).toBeChecked()
+  await expect(requests).toHaveValue('7')
   const history = await page.request.get('/api/web/admin/outgoing/' + rule.id + '/history')
   expect(history.status()).toBe(200)
   expect((await history.json()).items).toEqual([])
@@ -460,21 +472,32 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         // workflow destination list. Never send an HTTP request to the origin.
         const origins = 'WORKFLOW_HTTP_ORIGINS'
         const approved = 'https://approved.example.org'
+        const uploadLimit = 'MAX_UPLOAD_SIZE_MIB'
+        const sessionTTL = 'SESSION_TTL_MINUTES'
+        const resetButton = /^(Use original source|Вернуть исходное значение)$/
         const originField = variables.getByLabel(origins, { exact: true })
         await originField.fill('http://invalid.example.org')
         await saveSettings(400)
         await expect(originField).toHaveValue('http://invalid.example.org')
         await expect(originField).toHaveAttribute('aria-invalid', 'true')
         for (const reset of [false, true]) {
-          await test.step(reset ? 'Reset workflow origins' : 'Apply workflow origins', async () => {
+          await test.step(reset ? 'Reset workflow origins and limits' : 'Apply workflow origins and limits', async () => {
             if (reset) {
-              const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
-              await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
-            } else await originField.fill(approved)
+              for (const name of [origins, uploadLimit, sessionTTL]) {
+                const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+                await row.getByRole('button', { name: resetButton }).click()
+              }
+            } else {
+              await originField.fill(approved)
+              await variables.getByLabel(uploadLimit, { exact: true }).fill('1')
+              await variables.getByLabel(sessionTTL, { exact: true }).fill('13')
+            }
             await Promise.all([page.waitForEvent('load'), saveSettings(202)])
             await expect(variables).toBeVisible()
             await expect(page).toHaveURL('/crm/environment')
             await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
+            expect(await hasCell(uploadLimit, /^1 (MiB|МиБ)$/)).toBe(!reset)
+            expect(await hasCell(sessionTTL, /^13 (min|мин)$/)).toBe(!reset)
             const active = await page.request.get('/api/web/admin/workflows/http-origins')
             expect(active.status()).toBe(200)
             expect((await active.json()).origins).toEqual(reset ? [] : [approved])
