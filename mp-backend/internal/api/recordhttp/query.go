@@ -31,7 +31,7 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := q.BoardPlacement(route.Object, p.KeyID == ""); err != nil {
+	if _, err := q.TaskPlacement(route.Object, p.KeyID == ""); err != nil {
 		return Result{}, err
 	}
 	if route.search {

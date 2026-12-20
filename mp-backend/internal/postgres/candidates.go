@@ -13,7 +13,7 @@ import (
 // A picker has an owning endpoint, not just a user-provided query predicate.
 // Apply its policy before counting, seeking or projecting any target rows.
 // The write path still checks the final graph, including concurrent edits.
-func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection, placement records.TaskBoardPlacement) (string, error) {
+func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection, placement records.TaskPlacement) (string, error) {
 	if q.Source == nil {
 		return "", records.ErrInvalid
 	}
@@ -102,8 +102,8 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	// and lets the configured rule and the ad hoc filter share bound inputs.
 	inputs := t.newQueryInputs(graph, q.Source)
 	inputs.masks[ref] = mask
-	if owner == "Task" && key == "board" && t.hasBoardOwners() {
-		if err := t.scopeTaskBoardCandidates(plan, inputs, placement); err == errUnavailablePath || hiddenCollaborationTarget(err) {
+	if owner == "Task" && (key == "assignee" || key == "board" && t.hasBoardOwners()) {
+		if err := t.scopeTaskCandidates(plan, inputs, placement, key); err == errUnavailablePath || hiddenCollaborationTarget(err) {
 			plan.from += " AND FALSE"
 		} else if err != nil {
 			return "", err

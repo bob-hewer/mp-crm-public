@@ -363,7 +363,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     onClose={() => ask(false)} cancelLabel={text('keep')}
     confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />
   if (inline) {
-    const available = (name: string) => (name !== 'stage' || !!columns.length) &&
+    const available = (name: string) => (name !== 'stage' || !!columns.length) && (name !== 'assignee' || !missingOwner) &&
       !((edit.initial.parentTaskId || edit.taskContext || edit.crmObject) && (name === 'list' || name === 'parentTask')) &&
       editableTaskField(schema, name, true) && source?.ruleStates?.[name]?.visible !== false &&
       source?.ruleStates?.[name]?.editable !== false

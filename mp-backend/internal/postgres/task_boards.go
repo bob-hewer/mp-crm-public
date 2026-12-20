@@ -47,7 +47,7 @@ func (t *recordTx) readableBoardObjects() []string {
 
 // CRM quick entry inherits the root at save. Resolve existing links for the
 // same access checks as an explicit choice, without creating a root here.
-func (t *recordTx) previewCRMPlacement(task *records.Record, placement records.TaskBoardPlacement) error {
+func (t *recordTx) previewCRMPlacement(task *records.Record, placement records.TaskPlacement) error {
 	ctx := placement.Context
 	if !task.IsDraft() || !taskBoardObject(t.cat, ctx.Object) {
 		return records.ErrInvalid
@@ -106,7 +106,7 @@ func (t *recordTx) taskPlacementInputs(inputs *queryInputs, changes map[string]a
 
 // Use the task's placement, independent of the page or filter that opened
 // the picker. A list has priority over a secondary link to a CRM record.
-func (t *recordTx) scopeTaskBoardCandidates(plan *selection, source *queryInputs, placement records.TaskBoardPlacement) error {
+func (t *recordTx) scopeTaskCandidates(plan *selection, source *queryInputs, placement records.TaskPlacement, field string) error {
 	if placement.Context.ID != "" {
 		if err := t.previewCRMPlacement(source.graph.Root(), placement); err != nil {
 			return err
@@ -124,6 +124,9 @@ func (t *recordTx) scopeTaskBoardCandidates(plan *selection, source *queryInputs
 			return nil, errUnavailablePath
 		}
 		return refs, err
+	}
+	if field == "assignee" {
+		return t.scopeTaskAssignees(plan, inputs.graph, links, placement.Context)
 	}
 	types, err := links("taskType")
 	if err != nil {

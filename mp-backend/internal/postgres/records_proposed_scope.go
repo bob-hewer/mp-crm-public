@@ -7,6 +7,18 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+func (t *recordTx) proposedLinks(g *records.Graph, ref records.Ref, fresh bool, field string) ([]records.Ref, error) {
+	var stored []records.Ref
+	if !fresh {
+		var err error
+		stored, err = t.members(ref, field)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return g.LinksFrom(ref, field, stored)
+}
+
 // Resolve authorization against the proposed graph before exposing validation
 // results. New records have no stored owner; createdBy is supplied by the
 // repository on insertion. Existing records may change ownership from either
@@ -15,17 +27,6 @@ func (t *recordTx) proposedScopes(g *records.Graph, ref records.Ref, fresh bool,
 	mask := metadata.ScopeAll
 	if d.Admin {
 		return mask, nil
-	}
-	links := func(field string) ([]records.Ref, error) {
-		var stored []records.Ref
-		if !fresh {
-			var err error
-			stored, err = t.members(ref, field)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return g.LinksFrom(ref, field, stored)
 	}
 	if needed&metadata.ScopePersonalList != 0 && ref.Object == "TaskList" {
 		node, ok := g.Lookup(ref)
@@ -57,7 +58,7 @@ func (t *recordTx) proposedScopes(g *records.Graph, ref records.Ref, fresh bool,
 		}
 	}
 	if needed&metadata.ScopeGroup != 0 && len(d.Groups) > 0 && d.GroupField != "" {
-		members, err := links(d.GroupField)
+		members, err := t.proposedLinks(g, ref, fresh, d.GroupField)
 		if err != nil {
 			return 0, err
 		}
