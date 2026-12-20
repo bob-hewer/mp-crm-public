@@ -30,6 +30,7 @@ import { PublishedFields } from './BuilderPublished'
 import { BuilderRelationDialog } from './BuilderRelationDialog'
 import { peerChanged, relationDocuments, updateSide, type RelationEdit, type RelationEdits } from './builder-relations'
 import { TableReview, useTablePublication, type TableChanges } from './BuilderRelationTables'
+import { TransferHistory } from './TransferHistory'
 import { BuilderTransfer } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
 import { defaultPipelineLabel } from './pipeline'
@@ -97,8 +98,9 @@ export function Builder(props: Props) {
 function BuilderPage({ admin = true, canManage = true, ...props }: Props) {
   const { t } = useBuilderLabels(props.dark)
   const [selected, setSelected] = useState(props.object)
-  if (selected === 'transfer' || selected === 'export') {
+  if (selected === 'transfer' || selected === 'export' || selected === 'transfer-history') {
     if (!admin || !canManage) return <Alert dark={props.dark} tone="error" title={t('denied')} />
+    if (selected === 'transfer-history') return <TransferHistory dark={props.dark} />
     return <BuilderTransfer {...props} admin={admin} canManage={canManage} importing={selected === 'transfer'} />
   }
   return <ObjectManager {...props} admin={admin} canManage={canManage} object={selected} onSelect={props.onSelect ?? setSelected} />

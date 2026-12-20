@@ -100,6 +100,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 
 	call("GET", manager, "", nil, 401, nil)
+	const transfers = "/api/web/admin/configuration/history"
+	call("GET", transfers, "", nil, 401, nil)
 	var availability struct{ FirstAdminAvailable bool }
 	call("GET", auth+"register", "", nil, 200, &availability)
 	if !availability.FirstAdminAvailable {
@@ -435,6 +437,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("GET", "/api/web/admin/acl/roles/general", "", nil, 403, nil)
 	call("PUT", "/api/web/admin/acl/roles/general", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("GET", manager, "", nil, 403, nil)
+	call("GET", transfers, "", nil, 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)

@@ -43,6 +43,17 @@ func TestWebContractNativeTransfer(t *testing.T) {
 			}
 		}
 	}
+	history, _ := paths["/api/web/admin/configuration/history"].(obj)
+	read, _ := history["get"].(obj)
+	auth, _ := json.Marshal(read["security"])
+	if string(auth) != `[{"session":[]}]` || read["requestBody"] != nil || len(history) != 1 {
+		t.Fatal("expected session-only transfer history")
+	}
+	response := read["responses"].(obj)["200"].(obj)["content"].(obj)["application/json"].(obj)["schema"].(obj)
+	if response["items"].(obj)["$ref"] != "#/components/schemas/TransferOperation" ||
+		schemas["ConfigurationExport"]["properties"].(obj)["sourceOnly"] == nil {
+		t.Fatal("expected transfer receipts and a separate editor read")
+	}
 	preview, apply := schemas["ConfigurationPreview"], schemas["ConfigurationApply"]
 	if preview["properties"].(obj)["digest"] != nil || !slices.Contains(apply["required"].([]string), "digest") || apply["properties"].(obj)["digest"].(obj)["pattern"] != "^[a-f0-9]{64}$" {
 		t.Fatal("confirmation must be exclusive to apply")

@@ -9,6 +9,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/transfer"
 )
 
 // Check live external references and UUID collisions before staging a
@@ -61,6 +62,10 @@ func (t *recordTx) authorizeImport(base string) error {
 	if t.cat.Digest() != base {
 		return metadata.ErrRevisionConflict
 	}
+	return t.authorizeTransfer()
+}
+
+func (t *recordTx) authorizeTransfer() error {
 	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
 		return err
 	}
@@ -75,13 +80,16 @@ func (r *RecordRepository) ImportRecords(ctx context.Context, p access.Principal
 		if err := t.checkImportMatches(check); err != nil {
 			return err
 		}
-		return t.importArchive(pages)
+		if err := t.importArchive(pages); err != nil {
+			return err
+		}
+		return t.acceptImport(pages, transfer.Totals{})
 	})
 }
 
 // A configuration transfer uses the publisher's transaction. Bad record
 // values or dependencies reject both the DDL and every imported page.
-func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node, check *records.ImportCheck) error {
+func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node, check *records.ImportCheck, totals transfer.Totals) error {
 	return s.publishObjects(ctx, c, base, p, catalogOperation{importRows: func(tx pgx.Tx) error {
 		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
 			return err
@@ -102,8 +110,18 @@ func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base s
 		if err := t.importArchive(pages); err != nil {
 			return err
 		}
-		return t.flushHistory()
+		if err := t.flushHistory(); err != nil {
+			return err
+		}
+		return t.acceptImport(pages, totals)
 	}})
+}
+
+func (t *recordTx) acceptImport(pages [][]records.Node, totals transfer.Totals) error {
+	for _, page := range pages {
+		totals.Records += len(page)
+	}
+	return finishTransfer(t.ctx, t.Tx, t.actor, totals, "")
 }
 
 func (t *recordTx) importArchive(pages [][]records.Node) error {
