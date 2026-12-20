@@ -379,9 +379,9 @@ test('the task board inherits manual order and can return to the saved automatic
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {
     const body = route.request().postDataJSON()
-    expect(body.values.taskViews.all).toEqual(['board'])
-    if (state.personal.revision === 2) expect(body.values['recordViews.Task'].tabs['task:boards:all']).toEqual({ boardOrder: 'automatic' })
-    if (state.personal.revision === 3) expect(body.values['recordViews.Task'].tabs['task:boards:all']).toMatchObject({
+    expect(body.values.taskViews).toBeUndefined()
+    if (state.personal.revision === 1) expect(body.values['recordViews.Task'].tabs['task:boards:all']).toEqual({ boardOrder: 'automatic' })
+    if (state.personal.revision === 2) expect(body.values['recordViews.Task'].tabs['task:boards:all']).toMatchObject({
       groupBy: 'status', laneOrder: ['completed', 'open'],
     })
     state.personal = { revision: state.personal.revision + 1, values: body.values }
@@ -403,8 +403,8 @@ test('the task board inherits manual order and can return to the saved automatic
     return route.fulfill({ json: { scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, columns, ...body.manual && { boardVersion: 5 } } })
   })
   await page.goto('/crm/tasks/all')
-  const board = page.getByRole('tab', { name: 'Board' })
-  await expect(board).toHaveCount(0)
+  const board = page.getByRole('tab', { name: 'Boards', exact: true })
+  await expect(page.getByRole('tab')).toHaveText(['List', 'By assignee', 'Boards'])
   const bar = page.locator('[data-shell=views]')
   await expect(bar).toHaveCSS('border-bottom-width', '0px')
   await expect(bar.locator('[data-tab-pill]')).toBeVisible()
@@ -412,9 +412,9 @@ test('the task board inherits manual order and can return to the saved automatic
   const options = bar.getByRole('button', { name: 'View options' })
   await expect(options.locator('.tabler-icon-dots-vertical')).toBeVisible()
   await options.click()
-  await expect(page.getByRole('menuitem').first()).toHaveText('Add')
-  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
-  await page.getByRole('menuitem', { name: 'Board' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await board.click()
   await expect(board).toHaveAttribute('aria-selected', 'true')
   await expect(bar.locator('.tabler-icon-dots-vertical')).toHaveCount(1)
   await expect(page.locator('[data-column]')).toHaveCount(2)
@@ -424,13 +424,14 @@ test('the task board inherits manual order and can return to the saved automatic
   expect(order).toBe('manual')
   await options.click()
   await expect(page.getByRole('menuitem', { name: 'Show flat list' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Remove', exact: true })).toHaveCount(0)
   await page.getByRole('menuitem', { name: /Automatic/ }).click()
-  await expect.poll(() => state.personal.revision).toBe(3)
+  await expect.poll(() => state.personal.revision).toBe(2)
   await expect.poll(() => order).toBe('automatic')
   const columns = page.locator('[data-column]')
   await columns.first().locator('[data-board-handle]').dragTo(columns.last(), { steps: 15, targetPosition: { x: 220, y: 25 } })
   await expect(columns.first()).toHaveAttribute('aria-label', 'Completed')
-  await expect.poll(() => state.personal.revision).toBe(4)
+  await expect.poll(() => state.personal.revision).toBe(3)
   await expect(columns.first().getByRole('button', { name: 'Column color · Completed' })).toHaveCount(0)
   await expect(columns.first().locator('[data-lane-color]')).toHaveAttribute('style', /--color-emerald-500/)
   await columns.first().getByRole('button', { name: 'Column settings · Completed' }).click()
@@ -478,7 +479,7 @@ test('one schedule replaces saved date fields in the task list and summary board
   await expect(popup.getByRole('button', { name: /^Part / })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   const lane = page.locator('[data-column][aria-label="Monday"]')
   await expect(lane).toContainText('Proofread')
   await expect(lane).toContainText('04/06/2026')
@@ -526,16 +527,18 @@ test('summary boards group tasks independently without loading or changing actua
     const { scope, boardId, fields } = route.request().postDataJSON()
     expect(scopes).toContain(scope)
     expect(boardId).toBeUndefined()
+    const own = scope === 'mine' || scope === 'inbox'
     const dates = fields.includes('start') && fields.includes('deadline')
     return route.fulfill({ json: { items: [
       { id: task, version: 1, values: { name: 'Proofread', status: 'open',
         ...dates && { start: '2026-04-06', deadline: '2026-04-09' },
         ...fields.includes('assignee') && { assigneeId: member, assigneeName: 'Alex' } } },
-      { id: previous, version: 1, values: { name: 'Format', status: 'completed' } },
+      { id: previous, version: 1, values: { name: 'Format', status: 'open',
+        ...fields.includes('assignee') && (own ? { assigneeId: member, assigneeName: 'Alex' } : { assigneeId: null }) } },
     ] } })
   })
   const grouping = page.getByRole('combobox', { name: 'Group by' })
-  const board = page.getByRole('tab', { name: 'Board', exact: true })
+  const board = page.getByRole('tab', { name: 'Boards', exact: true })
   const column = (name: string) => page.locator('[data-column][aria-label="' + name + '"]')
   await page.goto('/crm/tasks/all')
   const menu = page.locator('[data-shell=menu]')
@@ -557,7 +560,7 @@ test('summary boards group tasks independently without loading or changing actua
       await expect(column('No date')).toContainText('Format')
       await expect.poll(() => preferences.get(scope)).toBe('start')
     }
-    if (scope === 'inbox') {
+    if (scope === 'overdue') {
       await grouping.click()
       await page.getByRole('option', { name: 'Assignee' }).click()
       await expect(column('Alex')).toContainText('Proofread')
@@ -569,8 +572,90 @@ test('summary boards group tasks independently without loading or changing actua
   await board.click()
   await expect(grouping).toHaveText('Day of week')
   await expect(column('Monday')).toContainText('Proofread')
-  expect(preferences.get('inbox')).toBe('assignee')
+  expect(preferences.get('overdue')).toBe('assignee')
   expect(violations).toEqual([])
+})
+
+test('the assignee tab moves only the visible assignment with fresh permissions and keeps the system filter', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 1680, height: 840 })
+  const editor = 'b35775b4-7701-4bae-a4b4-fb4106121284'
+  const alex = { assigneeId: member, assigneeName: 'Alex' }
+  const anna = { assigneeId: editor, assigneeName: 'Anna' }
+  const free = { assigneeId: null, assigneeName: null }
+  const work = { id: task, version: 1, values: { name: 'Proofread', position: 10, status: 'open', ...alex } }
+  const items = [
+    work,
+    { id: previous, version: 1, values: { name: 'Blocked', ...anna, status: 'open' } },
+    { id: folder, version: 1, values: { name: 'Private', assigneeName: 'Hidden', status: 'open' } },
+    { id: list, version: 1, values: { name: 'Waiting', ...free, status: 'open' }, ruleStates: { assignee: { editable: false } } },
+  ]
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'update', 'assign', 'relate'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: {
+    ...schema.fields, position: field('position', 'integer'), board: relation('board', 'TaskBoard'),
+  } } }))
+  await page.route('**/api/web/tasks/query', route => {
+    const body = route.request().postDataJSON()
+    expect(body.fields).toContain('assignee')
+    expect(body).not.toHaveProperty('boardId')
+    if (body.scope === 'mine') return route.fulfill({ json: { items: [items[1]] } })
+    if (body.scope === 'unassigned') return route.fulfill({ json: { items: [items[3]] } })
+    expect(body).toMatchObject({ scope: 'list', id: list })
+    return route.fulfill({ json: { items } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: items.map(({ id, version }) => ({ id, version,
+      actions: id === previous ? ['read', 'update', 'relate'] : ['read', 'update', 'assign'] })),
+  } }))
+  const writes: string[] = []
+  const destinations = [anna, free, anna]
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    const apply = route.request().url().endsWith('/apply')
+    const { assigneeId, assigneeName } = destinations[work.version - 1]
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: work.version, values: { assigneeId } }] })
+    writes.push(apply ? 'apply' : 'preview')
+    if (work.version === 3) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+    const next = { ...work, version: work.version + 1, values: { ...work.values, assigneeId, assigneeName } }
+    if (apply) {
+      expect(route.request().headers()['idempotency-key']).toBeTruthy()
+      Object.assign(work, next)
+    }
+    return route.fulfill({ json: { items: [next] } })
+  })
+  await page.goto('/crm/tasks/' + list)
+  const byAssignee = page.getByRole('tab', { name: 'By assignee' })
+  const column = (name: string) => page.getByRole('region', { name, exact: true })
+  const card = page.getByRole('group', { name: /Move.*Proofread/ }).getByRole('button', { name: 'Proofread' })
+  await byAssignee.click()
+  await expect(column('Alex')).toContainText('Proofread')
+  await expect(column('Column unavailable')).toContainText('Private')
+  await expect(column('Unassigned')).toContainText('Waiting')
+  await expect(column('Unassigned')).not.toContainText('Private')
+  await expect(page.getByRole('group', { name: /Move.*Proofread/ })).toBeVisible()
+  await expect(page.getByRole('group', { name: /Move.*(Private|Blocked|Waiting)/ })).toHaveCount(0)
+  expect(writes).toEqual([])
+  const drop = (name: string) => card.dragTo(column(name).locator('[data-items]'), { steps: 20 })
+  await drop('Anna')
+  await expect(column('Anna')).toContainText('Proofread')
+  await expect(column('Alex')).toHaveCount(0)
+  await drop('Unassigned')
+  await expect(column('Unassigned')).toContainText('Proofread')
+  await expect.poll(() => work.version).toBe(3)
+  await drop('Anna')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(column('Unassigned')).toContainText('Proofread')
+  expect(writes).toEqual(['preview', 'apply', 'preview', 'apply', 'preview'])
+  const menu = page.locator('[data-shell=menu]')
+  await menu.getByRole('button', { name: 'My tasks', exact: true }).click()
+  await byAssignee.click()
+  await expect(column('Anna')).toContainText('Blocked')
+  await expect(column('Unassigned')).not.toContainText('Waiting')
+  await menu.getByRole('button', { name: 'Unassigned', exact: true }).click()
+  await byAssignee.click()
+  await expect(column('Unassigned')).toContainText('Waiting')
+  await expect(column('Anna')).toHaveCount(0)
 })
 
 test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
@@ -593,7 +678,7 @@ test('task board pagination stays reachable and releases its space after the fin
     return route.fulfill({ json: { items: tasks.slice(offset, end), ...end < tasks.length && { nextOffset: end } } })
   })
   await page.goto('/crm/tasks/mine')
-  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   const panel = page.getByRole('tabpanel')
   const board = panel.getByRole('region', { name: 'Kanban', exact: true })
   const more = panel.getByRole('button', { name: 'Load more' })
@@ -694,9 +779,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
     return route.fulfill({ json: { items: [next] } })
   })
   await page.goto('/crm/tasks/' + folder)
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
-  await page.getByRole('menuitem', { name: 'Board' }).click()
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Editorial', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const title = page.getByRole('textbox', { name: 'Column name' })
   const save = page.getByRole('dialog').getByRole('button', { name: 'Apply' })
@@ -871,9 +954,7 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   const settings = (await listSaved).postDataJSON().values['recordViews.Task'].tabs
   expect(settings[crm ? 'task:crm-Deal' : list].listFields.top).toContain('brief')
   await expect(page.getByText('Check lyrics')).toBeVisible()
-  await button('View options').click()
-  await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
-  await page.getByRole('menuitem', { name: 'Board' }).click()
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   const remove = page.getByRole('menuitem', { name: 'Delete board' })
   const onlyBoard = async () => {
     await expect(button('Production')).toHaveAttribute('aria-pressed', 'true')

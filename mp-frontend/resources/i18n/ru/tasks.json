@@ -74,6 +74,8 @@
   "tasks.place": "Помещения",
   "tasks.resource": "Ресурсы",
   "tasks.equipment": "Оборудование",
+  "tasks.byAssignee": "По исполнителю",
+  "tasks.boards": "Доски",
   "tasks.boardView": "Доска",
   "tasks.Task": "Задачи",
   "tasks.TaskLabel": "Задача",

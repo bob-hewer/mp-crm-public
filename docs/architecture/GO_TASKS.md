@@ -121,6 +121,7 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | `{"scope":"all"}` | All visible tasks outside the trash, including completed and cancelled tasks |
 | `{"scope":"inbox"}` | Open and in-progress assignments for the caller |
 | `{"scope":"mine"}` | All visible tasks assigned to the caller, including completed tasks |
+| `{"scope":"unassigned"}` | Open and in-progress tasks with a readable, empty assignee |
 | `{"scope":"today","timeZone":"Europe/Berlin"}` | Tasks scheduled during the local day or due that day |
 | `{"scope":"week","weekStart":"monday","timeZone":"Europe/Berlin"}` | Tasks scheduled during the selected seven local days or due in the period |
 | `{"scope":"overdue"}` | Unfinished tasks with a past deadline, using the scheduled end if the deadline is absent |
@@ -185,7 +186,7 @@ For a single completion or reopening the browser can submit the version and new 
 
 The [task editor](../../mp-frontend/src/workspace/TaskEditor.tsx), [task list](../../mp-frontend/src/workspace/Tasks.tsx) and [Gantt](../../mp-frontend/src/workspace/TaskGantt.tsx) use the same [review](../../mp-frontend/src/workspace/TaskPlanReview.tsx). The list and timeline share a [preview and commit handler](../../mp-frontend/src/workspace/task-plan.tsx). It shows the server projection, retains the original command and reuses its key if a response is lost. Cancel leaves the displayed rows in their original order. A successful commit reloads the authorized projection. A version conflict requires a refresh and a new preview. Dragging a booked task cannot replace its allocations. Use [reservation commands](GO_RESOURCES.md#task-consistency) for that operation.
 
-The list and timeline [check the current grants and field rules](../../mp-frontend/src/workspace/task-model.ts) on drop and during review. All affected tasks require update permission. Changing a parent or predecessors also requires `relate`. Changing an assignee requires `assign` or `relate`. If a refreshed projection no longer permits a change, the review offers a refresh and withholds confirmation. The server rechecks permissions on every write.
+The list and timeline [check the current grants and field rules](../../mp-frontend/src/workspace/task-model.ts) on drop and during review. All affected tasks require update permission. Changing a parent or predecessors also requires `relate`. The list and timeline accept `assign` or `relate` as a client hint for changing the assignee. The [assignee board](RECORD_VIEWS.md) requires `assign` on the current row. The server requires `assign` for the factory ownership relation. If a refreshed projection no longer permits a change, the review offers a refresh and withholds confirmation. The server rechecks permissions on every write.
 
 ### Moving tasks in a list
 
@@ -238,7 +239,7 @@ An assignment can generate `task_assignment` in the recipient's [inbox](GO_COLLA
 
 A [board](../../mp-backend/internal/postgres/task_boards.go) can belong to a `TaskList` through `listId` or to a CRM object with tasks enabled through `crmObject`. These fields are mutually exclusive and can only be assigned on creation. A list can own several boards. A task on a list-owned board must belong to that list. A CRM board requires an existing placement in that object's workspace, including inherited CRM links and imported placements. Selecting the board alone cannot establish that placement. Private list membership also limits access to its boards and columns. Built-in filters such as Today use [personal grouping](RECORD_VIEWS.md) and do not own boards.
 
-The [board candidate query](QUERY_API_GO.md#relation-candidates) uses the task's own list, including its legacy binding, or its authorized CRM placement. A required board on the task type further restricts the result. Unassigned tasks receive no list boards. A previously assigned standalone board can remain visible. Draft creation and moves can preview the destination without committing the task. The write transaction checks the actual destination again.
+The [board candidate query](QUERY_API_GO.md#relation-candidates) uses the task's own list, including its legacy binding, or its authorized CRM placement. A required board on the task type further restricts the result. Tasks without a list receive no list boards. A previously assigned standalone board can remain visible. Draft creation and moves can preview the destination without committing the task. The write transaction checks the actual destination again.
 
 Use the ordinary `TaskBoard` query with `{"field":"list","op":"has","value":"<list UUID>"}` or `{"field":"crmObject","op":"eq","value":"Order"}` as its filter. The first uses the logical relation name `list`. Writes use `listId`. For an older list with a separate `boardId` binding, include that readable board once alongside the owned boards.
 

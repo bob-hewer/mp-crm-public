@@ -56,10 +56,10 @@ it('only loads lists with task access, follows every cursor and orders by positi
   expect(result.current.items).toEqual([])
   expect(fetch).not.toHaveBeenCalled()
   rerender(true)
-  await waitFor(() => expect(result.current.items).toHaveLength(9))
+  await waitFor(() => expect(result.current.items).toHaveLength(10))
   expect(result.current.items).toEqual([
     { id: 'inbox', label: 'Inbox' }, { id: 'all', label: 'All tasks' }, { id: 'mine', label: 'My tasks' },
-    { id: 'today', label: 'Today' }, { id: 'week', label: 'Week' }, { id: 'overdue', label: 'Overdue' },
+    { id: 'unassigned', label: 'Unassigned' }, { id: 'today', label: 'Today' }, { id: 'week', label: 'Week' }, { id: 'overdue', label: 'Overdue' },
     { id: first, label: 'Home', group: 'personal' }, { id: second, label: 'Studio', group: 'shared' },
     { id: list, label: 'No position', group: 'shared' },
   ])
@@ -75,10 +75,11 @@ it('keeps built-in scopes usable when list loading fails and retries from the be
   fetch.mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [{ id: list, version: 2, values: {} }] }))
   const { result } = renderHook(() => useTaskLists(true, 'session'), { wrapper })
   await waitFor(() => expect(result.current.isError).toBe(true))
-  expect(result.current.items.map(item => item.id)).toEqual(['inbox', 'all', 'mine', 'today', 'week', 'overdue'])
+  expect(result.current.items.map(item => item.id)).toEqual(['inbox', 'all', 'mine', 'unassigned', 'today', 'week', 'overdue'])
   expect(result.current.items[0].label).toBe('Входящие')
+  expect(result.current.items[3].label).toBe('Без исполнителя')
   await result.current.refetch()
-  await waitFor(() => expect(result.current.items[6]).toEqual({ id: list, label: list, group: 'shared' }))
+  await waitFor(() => expect(result.current.items[7]).toEqual({ id: list, label: list, group: 'shared' }))
 })
 
 it('only enables list ordering in Tasks for the current writable versions and within one group', async () => {
@@ -398,6 +399,40 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
   return fetch
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+
+it('keeps the list, assignee and board tabs fixed and groups the same list without selecting a board', async () => {
+  const { wrapper, fetch } = setup()
+  const reads: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('records/Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('tasks/query')) {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ items: [
+        { ...task, values: { ...task.values, assigneeId: member, assigneeName: 'Alex' } },
+        { id: second, version: 1, values: { name: 'Write draft', assigneeId: null } },
+      ] })
+    }
+    throw Error(url)
+  })
+  const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
+  render(<Tasks {...props} catalog={catalog} scope={list} open={vi.fn()} />, { wrapper })
+  await screen.findByText('Prepare notes')
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['List', 'By assignee', 'Boards'])
+  await click('By assignee', 'tab')
+  const people = await screen.findByRole('region', { name: 'Alex' })
+  expect(within(people).getByText('Prepare notes')).toBeVisible()
+  expect(within(screen.getByRole('region', { name: 'Unassigned' })).getByText('Write draft')).toBeVisible()
+  expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull()
+  await click('View options')
+  await screen.findByRole('menuitem', { name: 'Visible fields' })
+  expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
+  expect(reads).toHaveLength(2)
+  for (const query of reads) {
+    expect(query).toMatchObject({ scope: 'list', id: list, fields: expect.arrayContaining(['assignee']) })
+    expect(query).not.toHaveProperty('boardId')
+  }
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
 
 it('shows a localized status even when the column options omit the current task state', async () => {
   const status = { ...descriptor.fields.status, settings: { options: ['completed'] } }

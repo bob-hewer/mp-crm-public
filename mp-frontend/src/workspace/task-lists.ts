@@ -72,7 +72,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
     queryFn: ({ signal }) => taskLists(csrfToken, signal),
   })
   const filters: Filter[] = enabled ? taskScopes.map(id =>
-    ({ id, label: i18n._('tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []
+    ({ id, label: i18n._(id === 'unassigned' ? 'board.unassigned' : 'tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []
   const rows = enabled && listsVisible && result.isSuccess ? result.data : []
   const groups: Record<'personal' | 'shared', RecordRow[]> = { personal: [], shared: [] }
   if (inTasks) for (const row of rows) groups[listGroup(row)].push(row)
