@@ -150,6 +150,10 @@ func (v *historyView) visibleTargets(rows []historyRow) (historyTargets, error) 
 			return nil, err
 		}
 		plan := t.baseSelection(object)
+		if v.ref.Object == "TaskFolder" && object == "TaskList" {
+			// A guest may read the list and still lack its historical placement.
+			plan.from += " AND " + t.taskPlacementVisible(&plan.args)
+		}
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, sortedKeys(ids)) + "::text[]::uuid[])"
 		cursor, err := t.Query(t.ctx, `SELECT o.id::text, coalesce((SELECT max(event_id) FROM `+recordChanges+`
  WHERE record_id=o.id AND action='purge'),0)`+plan.tables+plan.from, plan.args...)

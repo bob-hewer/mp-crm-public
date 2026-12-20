@@ -60,10 +60,10 @@ it('only loads lists with task access, follows every cursor and orders by positi
   expect(result.current.items).toEqual([
     { id: 'inbox', label: 'Inbox' }, { id: 'all', label: 'All tasks' }, { id: 'mine', label: 'My tasks' },
     { id: 'unassigned', label: 'Unassigned' }, { id: 'today', label: 'Today' }, { id: 'week', label: 'Week' }, { id: 'overdue', label: 'Overdue' },
-    { id: first, label: 'Home', group: 'personal' }, { id: second, label: 'Studio', group: 'shared' },
+    { id: first, label: 'Home', group: 'personal', position: 0 }, { id: second, label: 'Studio', group: 'shared', position: 0 },
     { id: list, label: 'No position', group: 'shared' },
   ])
-  const query = { fields: ['name', 'position', 'private', 'icon', 'color'], limit: 200, includeAvatar: false, includeCover: false }
+  const query = { fields: ['name', 'position', 'private', 'folder', 'icon', 'color'], relatedFields: ['folder.position'], limit: 200, includeAvatar: false, includeCover: false }
   const url = '/api/web/records/TaskList/query'
   expect(calls()).toEqual([{ url, body: query }, { url, body: { ...query, cursor: 'another' } }])
   rerender(false)
@@ -82,12 +82,27 @@ it('keeps built-in scopes usable when list loading fails and retries from the be
   await waitFor(() => expect(result.current.items[7]).toEqual({ id: list, label: list, group: 'shared' }))
 })
 
-it('only enables list ordering in Tasks for the current writable versions and within one group', async () => {
+it('keeps readable task folders when the role cannot read list positions or icons', async () => {
+  const { wrapper, fetch } = setup()
+  const fields = { name: field('name'), private: field('private', 'boolean'), folder: relation('folder', 'TaskFolder') }
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/schema')) return Response.json({ ...listSchema, fields })
+    const query = JSON.parse(String(init.body))
+    if (query.fields.some((name: string) => !(name in fields))) return Response.json({ error: 'invalid' }, { status: 400 })
+    return Response.json({ items: [{ id: list, version: 2, values: { name: 'Studio', private: false,
+      ...query.fields.includes('folder') && { folderId: first, folderName: 'Bookings' } } }] })
+  })
+  const { result } = renderHook(() => useTaskLists(true, 'session'), { wrapper })
+  await waitFor(() => expect(result.current.lists[0]?.folder?.label).toBe('Bookings'))
+  expect(result.current.order('shared')).toBeUndefined()
+})
+
+it('only enables shared record ordering in Tasks for the current writable versions and within one group', async () => {
   const { wrapper, fetch } = setup()
   const items = [
-    { id: first, version: 1, values: { position: null, private: true } },
-    { id: second, version: 2, values: { position: null, private: true } },
-    { id: list, version: 3, values: { position: 5, private: false } },
+    { id: first, version: 1, values: { position: null, private: false } },
+    { id: second, version: 2, values: { position: null, private: false } },
+    { id: list, version: 3, values: { position: 5, private: true } },
   ]
   fetch.mockResolvedValueOnce(Response.json({ items }))
     .mockResolvedValueOnce(Response.json(listSchema))
@@ -98,17 +113,17 @@ it('only enables list ordering in Tasks for the current writable versions and wi
   const { result, rerender } = renderHook(inTasks => useTaskLists(true, 'session', true, catalog, {}, inTasks),
     { wrapper, initialProps: false })
   await waitFor(() => expect(result.current.lists).toHaveLength(3))
-  expect(result.current.order('personal')).toBeUndefined()
+  expect(result.current.order('shared')).toBeUndefined()
   expect(fetch).toHaveBeenCalledTimes(1)
   rerender(true)
-  await waitFor(() => expect(result.current.order('personal')?.canMove(first)).toBe(true))
-  const personal = result.current.order('personal')!
-  expect(personal.canMove(second)).toBe(false)
-  expect(personal.canMove(list)).toBe(false)
-  expect(personal.change(first, 1)).toBe('orderUnavailable')
-  expect(personal.change(list, 0)).toEqual([])
-  expect(personal.change(first, -1)).toEqual([])
-  expect(result.current.order('shared')).toBeUndefined()
+  await waitFor(() => expect(result.current.order('shared')?.canMove(first)).toBe(true))
+  const shared = result.current.order('shared')!
+  expect(shared.canMove(second)).toBe(false)
+  expect(shared.canMove(list)).toBe(false)
+  expect(shared.change(first, 1)).toBe('orderUnavailable')
+  expect(shared.change(list, 0)).toEqual([])
+  expect(shared.change(first, -1)).toEqual([])
+  expect(result.current.order('personal')).toBeUndefined()
   expect(result.current.order('crm')).toBeUndefined()
 })
 
@@ -138,9 +153,10 @@ it('spreads tied list positions without reversing peers and stops before the sou
 
 it('pages list permissions and never treats a withheld position as an empty one', async () => {
   const { wrapper, fetch } = setup()
+  const folderId = '11111111-1111-4000-8000-000000000001'
   const items = Array.from({ length: 201 }, (_, i) => ({
     id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
-    version: 1, values: { private: i === 0 || i === 1, ...(i !== 0 && { position: i }) },
+    version: 1, values: { private: false, ...(i < 2 && { folderId, folderName: 'Studio' }), ...(i !== 0 && { position: i }) },
   }))
   const batches: number[] = []
   fetch.mockImplementation(async (url, init) => {
@@ -156,7 +172,8 @@ it('pages list permissions and never treats a withheld position as an empty one'
   })
   const { result } = renderHook(() => useTaskLists(true, 'session', true, catalog, {}, true), { wrapper })
   await waitFor(() => expect(result.current.order('shared')?.canMove(items[200].id)).toBe(true))
-  expect(result.current.order('personal')).toBeUndefined()
+  expect(result.current.order('shared', folderId)).toBeUndefined()
+  expect(result.current.order('shared')?.canMove(items[1].id)).toBe(false)
   expect(result.current.lists).toHaveLength(201)
   expect(batches).toEqual([200, 1])
 })
