@@ -369,7 +369,7 @@ The product must support deployment on the user's own infrastructure without man
 
 Users must retain control over their data and system configuration, including the ability to back up, restore, and migrate their installations.
 
-The [Go installation backup](OPERATIONS.md#backup-and-recovery) must preserve database state, drafts, configuration, file references and access settings. It must exclude all storage contents, including attachments, images and their derived sizes. Verify recovery in an isolated installation before reporting a successful backup.
+The [Go installation backup](OPERATIONS.md#backup-and-recovery) must preserve database state, drafts, configuration, file references and access settings. It must restore only accepted installation variables, with no trial or restart in progress. Keep the settings key separately and reject recovery with a missing or incorrect key without revealing credentials. Older backups without replacements must remain recoverable. Exclude all storage contents, including attachments, images and their derived sizes. Verify recovery in an isolated installation before reporting a successful backup.
 
 The Go operator must be able to pause all application traffic and background work, wait for the daemon to release its database and cache connections, inspect its state and resume service. The pause must survive a restart and take precedence over installation. Clearing this installation's disposable caches must preserve drafts and durable data.
 

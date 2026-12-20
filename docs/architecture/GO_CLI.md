@@ -11,7 +11,7 @@ Examples use the executable directly. In the [development stack](../../mp-backen
 | [Discover the interface](#local-commands) | `help`, `version`, `completion` | Local |
 | [Manage the process](#process-control) | `start`, `status`, `shutdown` | Start locally, inspect online or offline, stop through the socket |
 | [Check and apply installation changes](#migration-and-maintenance) | `migrate status`, `migrate` | Check through the socket, apply with application services offline |
-| [Pause for backup](#maintenance-enter-and-leave) | `maintenance enter`, `maintenance leave` | Through the socket |
+| [Pause for backup](#maintenance-enter-and-leave) | `maintenance enter`, `maintenance settings-snapshot`, `maintenance leave` | Through the socket |
 | [Remove disposable cache entries](#cache-clear) | `cache clear` | Manual maintenance only |
 | [Check data services](#connection-probes) | `postgres status`, `redis status` | `ready` |
 | [Inspect jobs and files](#jobs-and-storage) | `jobs status`, `storage status` | `ready` |
@@ -93,7 +93,7 @@ The manual pause survives shutdown. PostgreSQL and Redis continue running. To st
 | `applying_settings`, `restoring_settings` | CRM is restarting services with a checked configuration or returning to the accepted one. Wait for the result before taking a backup. |
 | `awaiting_address_login` | Sign in as an administrator on the prepared address. Ordinary traffic, jobs and competing operator actions remain paused. Status and shutdown remain available. |
 | `draining` | Work is still stopping. Wait before taking any backup. |
-| `maintenance` | The manual pause is active. Use only `status` during an actual copy. |
+| `maintenance` | The manual pause is active. Leave the backup tool in control and use only `status` for monitoring. |
 | `maintenance_failed` | Drain or pause recovery failed. Do not copy data. Check logs and state directory access, restart the daemon and confirm the pause again. |
 | `migrating`, `clearing_cache`, `starting` | An operator action is in progress. Wait for its result and check status. |
 | `stopping` | Shutdown has begun. Wait for exit. |
@@ -123,6 +123,8 @@ A successful migration returns the same status fields as `mpcrm status`. The `st
 `mpcrm maintenance enter` persists the pause under `metadata/maintenance` in the [installation state directory](../../mp-backend/README.md#custom-files-and-persistent-data). It blocks new application commands, stops job dispatch and drains HTTP, WebSockets and admitted CLI work. It waits for the workers, session monitor and data connections to close. Long-running commands can delay the drain. If the client disconnects, the daemon continues. Repeating `enter` in `maintenance` is safe.
 
 `mpcrm maintenance leave` accepts `maintenance` or `start_pending`. It rechecks the installation and starts services in the same process using its loaded settings. A failed resume from `maintenance` attempts to restore the persistent pause. Failure from `start_pending` leaves the process in that state. Check the resulting state and any error. A successful `enter` or `leave` returns the status fields.
+
+`mpcrm --output ndjson maintenance settings-snapshot` requires manual maintenance. It returns `data.accepted` as a base64-encoded encrypted snapshot or `null` when no settings file exists. The daemon authenticates the stored version before sealing the accepted inputs without restart diagnostics. The original file and its key remain unchanged. The command never returns the key.
 
 The [host backup CLI](../OPERATIONS.md#backup-and-recovery) coordinates these commands with dedicated Compose databases. Docker control remains on the host. For a [manual pause](../../mp-backend/README.md#pausing-for-a-backup), wait for `enter` to succeed and verify `maintenance`. Other applications and database clients can still write. Avoid migration and cache operations until the copy has finished.
 
@@ -262,6 +264,7 @@ A remote command can supply its own nonzero code up to 255. The development cont
 | `INSTALLATION_FAILED`, `MIGRATION_CHECK_FAILED`, `MIGRATION_FAILED` | Read the reported stage and server logs. Check configuration, keys, installation state, schema and connectivity before retrying. |
 | `MAINTENANCE_FAILED`, `RESUME_FAILED` | Check state directory permissions, service availability, installation checks and HTTP port ownership. Verify the state before taking further action. |
 | `CACHE_CLEAR_FAILED` | Review reported counts and Redis connectivity. Retry during maintenance. |
+| `SETTINGS_SNAPSHOT_FAILED` | Check the original settings file and its matching private key before retrying. |
 | `POSTGRES_UNAVAILABLE`, `REDIS_UNAVAILABLE` | Check the daemon's own settings, service availability and credentials. |
 | `IAM_RESET_UNAVAILABLE` | Verify database availability before retrying the address reset. |
 | `SHUTDOWN_FAILED` | Inspect logs and the runtime lock. Cleanup may have failed or exceeded its deadline. |
