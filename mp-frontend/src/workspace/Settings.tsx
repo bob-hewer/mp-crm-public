@@ -18,7 +18,7 @@ import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
-import { usePageAutosave } from './AutosaveNavigation'
+import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useSettingTarget } from './setting-target'
@@ -68,7 +68,7 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
     code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
   })).sort((a, b) => a.label.localeCompare(b.label, locale))
   const dirty = Object.keys(patch).length > 0
-  useDraftGuard(dirty)
+  useSettingsDraft(dirty)
   return <section className="grid gap-3" inert={pending}>
     <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>

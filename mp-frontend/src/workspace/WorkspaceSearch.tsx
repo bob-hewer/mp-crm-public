@@ -13,10 +13,8 @@ import { textClasses } from '../ui/typography'
 import { SearchCombobox, SearchDialog, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { useAppearanceLabels } from './appearance-labels'
-import { categories } from './personal-data'
 import { useShellLabels } from '../ui/shell/shell-labels'
-import { settingHash } from './setting-target'
-import type { settingsNavigation } from './settings-navigation'
+import { filterSettings, settingMatches, type Settings, type SettingResults } from './settings-search'
 import { usePersonalLabels } from './Personal'
 import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -25,13 +23,6 @@ import type { CatalogItem } from './schema'
 
 type Workspace = Pick<Screen, 'dark' | 'csrfToken'> & {
   items: CatalogItem[]
-}
-type Settings = {
-  groups: ReturnType<typeof settingsNavigation>['groups']
-  defaults: boolean
-  email: boolean
-  theme?: 'personal' | 'shared'
-  open: (path?: string) => void
 }
 type Props = Workspace & {
   settings?: Settings
@@ -57,7 +48,7 @@ export function useWorkspaceSearch(props: Props) {
   const shell = useShellLabels(locale)
   const { i18n } = useLingui()
   const interfaceLabels = useAppearanceLabels(locale)
-  const settings = props.settings && target ? {
+  const settings = props.settings && (target === 'global' || typeof target === 'object' && 'rows' in target) ? {
     label: shell('settings'),
     matches: settingMatches(props.settings, key => i18n._(key), interfaceLabels, t),
     select: ({ path }: SettingMatch) => { close(); props.settings?.open(path) },
@@ -77,63 +68,6 @@ export function useTagSearch() {
 
 type Match = { object: string; id: string; title: string }
 type Selection = { title: string; rows: Match[]; note?: string; search: string }
-type SettingResults = { label: string; matches: SettingMatch[]; select: (match: SettingMatch) => void }
-
-function settingMatches({ groups, defaults, email, theme }: Settings, label: (key: string) => string,
-  ui: ReturnType<typeof useAppearanceLabels>, personal: ReturnType<typeof usePersonalLabels>['t']) {
-  const text = (key: string) => label('settings.' + key)
-  const results: SettingMatch[] = []
-  for (const group of groups) {
-    for (const item of group.items) {
-      results.push({ id: item.id, title: item.label, detail: group.label, path: item.tabs[0]?.path })
-      for (const tab of item.tabs) {
-        const detail = group.label + ' › ' + item.label
-        if (tab.label !== item.label) results.push({ id: item.id + '.' + tab.id, title: tab.label, detail, path: tab.path })
-        function parameter(key: string, title: string) {
-          const path = tab.path + settingHash(key)
-          results.push({ id: path, title, detail, path })
-        }
-        if (tab.id === 'profile') {
-          for (const key of ['avatar', 'security', 'change', 'revoke']) parameter(key, text(key))
-          for (const key of ['name', 'login']) parameter(key, label('auth.' + key))
-          if (email) parameter('email', label('auth.email'))
-        }
-        if (tab.id === 'notifications') {
-          parameter('badge', personal('badge'))
-          for (const category of categories) {
-            for (const channel of ['popup', 'push'] as const) {
-              parameter(category + '.' + channel, personal(channel) + ' · ' + personal(category))
-            }
-          }
-        }
-        if (tab.id === 'preferences' || tab.id === 'general' && theme === 'shared') {
-          for (const key of ['appearance', 'languageRegion']) parameter(key, text(key))
-          parameter('mode', ui('themeChoice'))
-          parameter('locale', ui('languageChoice'))
-          if (theme) parameter('customize', text('customize'))
-        }
-        if (tab.id === 'preferences') {
-          for (const key of ['dateFormat', 'work']) parameter(key, text(key))
-          parameter('timeZone', text('zone'))
-          parameter('kanbanColumnWidth', text('kanbanWidth'))
-          parameter('taskDayStart', text('taskStart'))
-        }
-        if (tab.id === 'general' && defaults) {
-          for (const key of ['crmZone', 'phones', 'region', 'displayFormat', 'currencies']) parameter(key, text(key))
-        }
-      }
-    }
-  }
-  return results
-}
-
-function filterSettings(settings: SettingResults | undefined, term?: string) {
-  if (!settings || !term) return
-  const normalize = (value: string) => value.toLowerCase().replaceAll('ё', 'е')
-  const words = normalize(term).split(/\s+/)
-  const matches = settings.matches.filter(item => words.every(word => normalize(item.title).includes(word)))
-  if (matches.length) return { ...settings, matches }
-}
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 

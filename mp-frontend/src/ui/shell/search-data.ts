@@ -48,15 +48,15 @@ export function searchRecords(locale: InterfaceLocale): SearchRecord[] {
   })
 }
 
-function normalize(text: string) {
+export function normalizeSearch(text: string) {
   return text.toLowerCase().replaceAll('ё', 'е')
 }
 
 export function filterRecords<T extends SearchRecord>(records: T[], query: string) {
-  const words = normalize(query).trim().split(/\s+/)
+  const words = normalizeSearch(query).trim().split(/\s+/)
   if (!words[0]) return records
   return records.filter(({ title, detail }) => {
-    const text = normalize(title + ' ' + detail)
+    const text = normalizeSearch(title + ' ' + detail)
     return words.every(word => text.includes(word))
   })
 }

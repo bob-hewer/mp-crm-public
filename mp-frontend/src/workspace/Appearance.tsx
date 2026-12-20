@@ -3,11 +3,11 @@ import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useAppearanceLabels } from './appearance-labels'
-import { useSettingTarget } from './setting-target'
+import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
-import { useDraftGuard } from '../unsaved'
+import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
 import { calendarFormats } from '../ui/calendar-values'
@@ -24,12 +24,20 @@ type Props = { general: boolean; appearance: ReturnType<typeof useEntryPreferenc
 
 function Sections({ scope, dark, label, items }: { scope: string; dark: boolean; label: string; items: { key: string; name: string; content: ReactNode }[] }) {
   const [saved, select] = useWorkspaceState('settings.appearance.' + scope, z.string(), items[0].key)
+  const request = useSettingRequest()
+  const target = useSettingTarget()
+  const parent = scope.split('.')[1]
+  const requested = parent ? request?.[0] === parent && request[1] : request?.[0]
+  const desired = items.find(item => item.key === requested)?.key
+  useLayoutEffect(() => {
+    if (desired) select(desired)
+  }, [request, desired, select])
   const selected = items.some(item => item.key === saved) ? saved : items[0].key
   return <Tabs.Root value={selected} onValueChange={select} className="grid min-w-0 gap-2">
-    <ViewTabList dark={dark} label={label} variant="pill" tone="neutral">
+    <ViewTabList dark={dark} reveal={selected} label={label} variant="pill" tone="neutral">
       {items.map(({ key, name }) => <ViewTab key={key} value={key} name={name} active={selected === key} />)}
     </ViewTabList>
-    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} className="grid min-w-0 gap-2">
+    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} ref={target(parent ? parent + '.' + key : key)} className="grid min-w-0 gap-2">
       {content}
     </Tabs.Panel>)}
   </Tabs.Root>
@@ -43,9 +51,18 @@ export function Appearance({ general, appearance, accent }: Props) {
   const label = (id: string) => i18n._('settings.' + id)
   const [patch, edit] = useState<ThemePatch>()
   const dirty = !!patch && Object.keys(patch).length > 0
-  useDraftGuard(dirty)
+  useSettingsDraft(dirty, dirty && saving)
   const [mode, changeMode] = useState<typeof schemes[number]>()
   const layer = general ? 'shared' : 'personal'
+  const request = useSettingRequest()
+  useLayoutEffect(() => {
+    if (sections.some(section => section === request?.[0])) {
+      changeMode(dark ? 'dark' : 'light')
+      edit(previous => previous ?? {})
+    } else if (!dirty) {
+      changeMode(undefined)
+    }
+  }, [request])
   const draft = useMemo(() => {
     if (!snapshot || !patch || general && !snapshot.canManage) return
     // The common preview must not inherit the administrator's personal values.
@@ -130,8 +147,8 @@ export function Appearance({ general, appearance, accent }: Props) {
     return <ButtonControl key={key} appearance={action} label={label('reset') + ' · ' + title}
       iconOnly leading={<IconRestore />} disabled={!Object.hasOwn(values, key)} onClick={() => update(key, undefined)} />
   }
-  function row(key: string, title: string, content: ReactNode) {
-    return <div key={key} className="flex items-center gap-1">
+  function row(key: string, anchor: string, title: string, content: ReactNode) {
+    return <div key={key} ref={target(anchor)} className="flex items-center gap-1">
       <div className="min-w-0 flex-1">{content}</div>
       {resetButton(key, title)}
     </div>
@@ -166,12 +183,12 @@ export function Appearance({ general, appearance, accent }: Props) {
             key: group.label, name: text(`group.${group.label}`),
             content: tab === 'sizes' ? group.sizes.map(key => {
               const label = text(`size.${key}`)
-              return row('sizes.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
+              return row('sizes.' + key, tab + '.' + group.label + '.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
                 value={shell.sizes[key]} bounds={sizeBounds(key, shell.sizes)} change={next => update('sizes.' + key, next)} />)
             }) : group.colors.map(key => {
               const name = mode + '.colors.' + key
               const label = text(`color.${key}`)
-              return row(name, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
+              return row(name, tab + '.' + group.label + '.' + key, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
             }),
           }))} />
         </>,

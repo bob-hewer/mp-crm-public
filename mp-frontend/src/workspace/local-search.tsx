@@ -11,6 +11,7 @@ type ListQuery = {
   filters: { filter?: object; quick?: Preset[] }
   tags: Record<string, Preset[]>
   sort?: { key: string; order?: LiveQuery['sort'] }
+  view: string
   scroll: TableScroll
 }
 export const ListQueries = createContext<{ entry: string; queries: Map<string, ListQuery> } | undefined>(undefined)

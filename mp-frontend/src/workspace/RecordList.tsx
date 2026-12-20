@@ -161,7 +161,6 @@ function RecordViews(props: Props & {
   // Restore temporary filters on Back, or when switching identity tabs. A
   // fresh visit to another CRM directory still starts without a funnel.
   const restored = previous?.revision === schema.revision && (directory || previous.entry === memory?.entry) ? previous : undefined
-  const [scroll] = useState(() => restored?.scroll ?? {})
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
@@ -246,12 +245,13 @@ function RecordViews(props: Props & {
   const referenced = reference ? list.items.find(view => view.id === reference && view.filter) : undefined
   const baseFilter = selected?.filter ?? referenced?.filter
   const key = selectionKey(active, selected ?? referenced)
+  const scroll = useMemo(() => restored?.view === key ? restored.scroll : {}, [key, restored?.view, restored?.scroll])
   const [draft, setDraft] = useState<Selection | undefined>(restored?.sort)
   // Restore the query, never a bulk selection from a previous live window.
   useLayoutEffect(() => {
-    memory?.queries.set(schema.object, { entry: memory.entry, scroll, revision: schema.revision, filters: global, tags: tabTags,
+    memory?.queries.set(schema.object, { entry: memory.entry, view: key, scroll, revision: schema.revision, filters: global, tags: tabTags,
       sort: draft && { key: draft.key, order: draft.order } })
-  }, [memory, scroll, schema.object, schema.revision, global, tabTags, draft])
+  }, [memory, key, scroll, schema.object, schema.revision, global, tabTags, draft])
   const defaults = personal.tabs?.table
   const personalView = selected?.scope === 'personal'
   const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields

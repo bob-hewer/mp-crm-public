@@ -6,6 +6,13 @@ export function settingHash(key: string) {
   return '#setting-' + key
 }
 
+export function useSettingRequest() {
+  const location = useContext(SettingLocation)
+  const prefix = settingHash('')
+  return useMemo(() => location?.hash.startsWith(prefix) ?
+    location.hash.slice(prefix.length).split('.') : undefined, [location])
+}
+
 // Attach the ref only to the addressed control. A lazy panel can mount after
 // routing, and later edits on that panel must not reset the user's scroll.
 export function useSettingTarget() {

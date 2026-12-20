@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { useDraftGuard } from '../unsaved'
+import { useSettingsDraft } from './AutosaveNavigation'
 import { imageVariant } from '../record-images'
 import { RecordImage } from '../ui/RecordImage'
 import { useSettingTarget } from './setting-target'
@@ -97,7 +97,6 @@ export function Profile({ dark, account, session }: Props) {
   const [issue, check] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
-  useDraftGuard(busy || passwordEntered || !!edit && edit.name !== data?.name)
   const update = useMutation({
     ...quiet,
     mutationFn: ({ name, version }: { name: string; version: number }) => renameProfile(csrfToken, subjectId, version, name),
@@ -111,6 +110,7 @@ export function Profile({ dark, account, session }: Props) {
       }
     },
   })
+  useSettingsDraft(passwordEntered || !!edit && edit.name !== data?.name, busy || update.isPending)
   // Passwords remain in the form until submission and never enter the mutation cache.
   async function endSessions(form?: HTMLFormElement) {
     if (busy) return

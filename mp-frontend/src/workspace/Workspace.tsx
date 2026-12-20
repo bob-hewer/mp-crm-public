@@ -119,7 +119,7 @@ export default function Workspace(props: Props) {
   const { subjectId } = props.session
   const storage = useMemo(() => workspaceStorage(subjectId), [subjectId])
   return <WorkspaceStorageContext.Provider value={storage}>
-    <AutosaveNavigation theme={props.appearance.autosave}>
+    <AutosaveNavigation theme={props.appearance.autosave} dark={props.appearance.dark}>
       <WorkspaceContent {...props} />
     </AutosaveNavigation>
   </WorkspaceStorageContext.Provider>
@@ -424,7 +424,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard,
     settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
       theme: appearance.snapshot && (appearance.snapshot.canManage ? 'shared' : 'personal'),
-      open: path => path ? go(path) : showAccounts(true) } })
+      open: path => path ? leaveCard(() => visit(path)) : showAccounts(true) } })
   const assigned = inInbox && (hasAssignments || assignments.query.isError)
     ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}

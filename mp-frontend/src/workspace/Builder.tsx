@@ -3,6 +3,7 @@ import { IconArrowLeft, IconArrowsExchange, IconCheck, IconPlus, IconTrash } fro
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
+import { useSettingRequest } from './setting-target'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
@@ -138,6 +139,10 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   })
   const data = result.data
   const directory = selected === 'catalogs'
+  const request = useSettingRequest()
+  useLayoutEffect(() => {
+    if (directory && request?.[0] === 'tags') pick('tags')
+  }, [directory, request, pick])
   const translations = selected === 'localization' && data?.objects.filter(item => {
     const property = setting(item, 'translations')
     return item.open && !setting(item, 'archived')?.value &&

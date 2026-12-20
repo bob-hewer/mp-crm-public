@@ -110,12 +110,14 @@ export function SearchCombobox<Row extends Match>({
   const appearance = { ...defaultAppearance, dark, size: 'md', fontSize: 'md' } as const
   const text = query.trim()
   const count = records.length + (settings?.matches.length ?? 0)
-  const choices = useMemo(() => {
-    const items: Choice<Row>[] = records.slice(0, 5)
-    for (const setting of settings?.matches.slice(0, 5) ?? []) items.push({ setting, title: setting.title })
-    if (items.length) items.push({ all: true, title: t('all') })
-    return items
-  }, [records, settings, t])
+  const { rows, parameters, all, choices } = useMemo(() => {
+    const rows = records.slice(0, 5)
+    const parameters = settings?.matches.slice(0, 5).map(setting => ({ setting, title: setting.title })) ?? []
+    const all = count && !pendingLabel ? { all: true as const, title: t('all') } : undefined
+    const choices: Choice<Row>[] = [...rows, ...parameters]
+    if (all) choices.push(all)
+    return { rows, parameters, all, choices }
+  }, [records, settings, count, pendingLabel, t])
   const itemKey = (item: Choice<Row>) => 'all' in item ? 'all' : 'setting' in item ?
     'setting:' + item.setting.id : item.object + ':' + item.id
   const row = itemClasses(appearance)
@@ -139,9 +141,10 @@ export function SearchCombobox<Row extends Match>({
       </Combobox.InputGroup>
       {!!text && <div className="@container flex min-h-0 flex-col wrap-anywhere">
         <Combobox.Empty className={pendingLabel ? 'sr-only' : 'not-empty:p-2 text-sm text-muted'}>{pendingLabel ?? empty ?? t('empty')}</Combobox.Empty>
+        {count > 0 && empty}
         <Combobox.Status className="not-empty:p-2 text-sm text-muted">{note}</Combobox.Status>
         <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain [--color-elevated:var(--shell-search-highlight)]">
-          {choices.map(item => 'all' in item || 'setting' in item ? null :
+          {rows.map(item =>
             <Combobox.Item key={itemKey(item)} value={item} data-search-record={item.id}
               className={`${row} justify-between px-2!`}>
               <span className="truncate">{item.title}</span>
@@ -149,18 +152,18 @@ export function SearchCombobox<Row extends Match>({
             </Combobox.Item>)}
           {!!settings?.matches.length && <Combobox.Group>
             <Combobox.GroupLabel className="px-2 py-1 text-sm font-semibold">{settings.label}</Combobox.GroupLabel>
-            {choices.map(item => 'setting' in item && <Combobox.Item key={itemKey(item)} value={item}
+            {parameters.map(item => <Combobox.Item key={itemKey(item)} value={item}
               className={`${row} h-auto! flex-col items-start! gap-0! px-2! py-1!`}>
               <span>{item.title}</span>
               <span className="text-xs text-muted">{item.setting.detail}</span>
             </Combobox.Item>)}
           </Combobox.Group>}
-          {choices.map(item => 'all' in item && <Combobox.Item key="all" value={item} data-search-all="all"
+          {all && <Combobox.Item key="all" value={all} data-search-all="all"
             className={`${row} px-2! font-medium text-(color:--shell-search-all) @max-[12rem]:h-auto! @max-[12rem]:py-1`}>
-            {item.title}
+            {all.title}
             <span className="tabular-nums">{count}</span>
             <IconArrowRight aria-hidden className="ms-auto @max-[12rem]:hidden" />
-          </Combobox.Item>)}
+          </Combobox.Item>}
         </Combobox.List>
       </div>}
     </Combobox.Root>

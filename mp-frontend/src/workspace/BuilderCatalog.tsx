@@ -1,6 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArchive, IconArchiveRestore, IconPlus, IconTrash } from '@tabler/icons-react'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
+import { useSettingRequest } from './setting-target'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { ButtonControl } from '../ui/ActionControls'
@@ -72,6 +73,11 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
 }) {
   const { b, t, i18n, primary, action } = useBuilderLabels(dark)
   const [tab, selectTab] = useWorkspaceState('settings.objects', objectTabs, 'active')
+  const request = useSettingRequest()
+  useLayoutEffect(() => {
+    const requested = objectTabs.safeParse(request?.[0])
+    if (requested.success) selectTab(requested.data)
+  }, [request, selectTab])
   const { query, control } = useBuilderSearch(dark, 'objects.' + tab)
   const rows = filterCatalog(objects, query, tab === 'archived', i18n.locale, pluralCaption)
   const command = b(tab === 'archived' ? 'restoreObject' : 'archiveObject')
