@@ -619,10 +619,7 @@ func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 			f := workflowDB(t)
 			ctx := t.Context()
 			room := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "kind": "place", "timeZone": "UTC"})
-			boardValues := map[string]any{"name": "Visits"}
-			if scenario != "optional" {
-				boardValues["resources"] = []any{map[string]any{"id": room.ID}}
-			}
+			boardValues := map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}}, "autoBooking": scenario != "optional"}
 			board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", boardValues)
 			cmd := reservationFixture(room)
 			cmd.Allocations[0].Quantity = 2

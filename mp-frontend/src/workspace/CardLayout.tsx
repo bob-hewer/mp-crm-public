@@ -21,7 +21,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { useRelatedFields } from './useRelationColumns'
 import {
-  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, type Layout,
+  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -46,6 +46,7 @@ import { LayoutFieldContent, LayoutFieldDrag, useFieldHover } from './LayoutFiel
 import { Activity, useActivityCounts } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 import { taskFieldSchema } from './task-fields'
+import { bookingBoard, useBoardResources } from './useBoardResources'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
 
@@ -170,6 +171,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const selection = selectedPaths.join(',')
   useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
   const editing = !!copy
+  const booking = useBoardResources(local.object === 'Task' && version && !editing ? bookingBoard(row) : undefined, csrfToken)
+  const showResources = editing || booking.ids.size > 0
   useLayoutEffect(() => {
     if (!editing) setDragging(undefined)
   }, [editing, path])
@@ -236,7 +239,14 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     tasks: showTasks && !task,
     files: !!version && !counts.filesDenied,
     history: !!version && props.historyEnabled !== false,
-  }, t)
+  }, t).filter(page => {
+    if (!task || showResources || page.service) return true
+    const tab = layout[page.index]
+    if (tab.titleKey !== 'resources' && !tab.groups.some(group => group.widget === 'resources')) return true
+    return tab.groups.some(group => group.widget === 'fields'
+      ? group.rows.some(keys => keys.some(key => !taskRequests.includes(key)))
+      : group.widget !== 'resources')
+  })
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
   const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key)))
   const errorTab = invalid.size ? layout.findIndex(page => page.groups.some(hasError)) : -1
@@ -579,6 +589,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     </FieldSet>
   }
   function visibleWidget(group: Layout[number]['groups'][number]) {
+    if (group.widget === 'resources' && !showResources) return false
     if (group.widget === 'subtasks' && !showTasks && !editing) return false
     if (activityWidget(group.widget) || main && group === first) return false
     // A record rule can hide every value without hiding the section or
@@ -635,10 +646,10 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       </FieldSet> : group.widget === 'subtasks' ?
         showTasks ? <div data-widget="tasks" className="min-w-0 p-1.25"><Activity {...props} id={row.id} widget="tasks" /></div> : null :
       group.widget === 'resources' ? <div className="grid min-w-0 gap-2 p-1">
-        {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        {version && !editing ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <TaskResources dark={dark} csrfToken={csrfToken} task={{ ...row, version }}
             writable={writable} pending={props.disabled} />
-        </Suspense> : <p className="text-sm text-muted">{t('saveFirst')}</p>}
+        </Suspense> : <p className="text-sm text-muted">{t(editing ? 'resources' : 'saveFirst')}</p>}
       </div> : <div>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
         group.widget === 'analytics' ? analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <CardAnalyticsWidget widget={analytics} object={schema.object} id={row.id}

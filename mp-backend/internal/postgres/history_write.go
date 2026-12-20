@@ -288,7 +288,7 @@ func (t *recordTx) flushHistory() error {
 	if err := t.validateTaskChanges(); err != nil {
 		return err
 	}
-	if err := t.validateResourceTasks(); err != nil {
+	if err := t.validateResourceTasks(false); err != nil {
 		return err
 	}
 	if err := t.scheduleTasks(false); err != nil {
