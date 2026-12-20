@@ -466,6 +466,24 @@ it('allows creation of an action without listing or reading other drafts', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('retries a failed action read inside the dialog opened by the edit URL', async () => {
+  let reads = 0
+  const draft = { ...definition, start: '', nodes: {} }
+  mount(false, path => {
+    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...action, revision: 1, published: 0 }] })
+    expect(path).toBe('GET admin/workflows/review')
+    if (++reads === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ revision: 1, published: 0, definition: draft })
+  }, '/crm/workflow-actions?edit=review', { canRead: true })
+  const alert = await screen.findByRole('alert')
+  expect(screen.getByRole('dialog')).toContainElement(alert)
+  await click('Retry')
+  const dialog = await screen.findByRole('dialog', { name: action.label })
+  expect(within(dialog).getByLabelText('Process name')).toBeDisabled()
+  await click('Close')
+  expect(await screen.findByRole('link', { name: action.label })).toBeVisible()
+})
+
 it('edits action settings separately while keeping the graph and publishes by revision from the list', async () => {
   let published = 0
   let revision = 1
@@ -489,7 +507,7 @@ it('edits action settings separately while keeping the graph and publishes by re
   fill('Button text', 'Check items')
   await click('Save')
   await screen.findByText('Draft saved')
-  await click('Back')
+  expect(screen.queryByRole('dialog')).toBeNull()
   await screen.findByRole('link', { name: 'Check items' })
   await click('Publish')
   await click('Confirm')
