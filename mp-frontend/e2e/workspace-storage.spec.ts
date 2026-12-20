@@ -166,7 +166,7 @@ test('system keeps the authorized tab on direct links, Back, Forward and reload'
   const menu = page.locator('[data-shell=menu]').getByRole('button', { name: 'System', exact: true })
   const tabs = page.getByRole('tablist', { name: 'System' })
   await expect(menu).toHaveAttribute('aria-current', 'page')
-  await expect(tabs.getByRole('tab')).toHaveText(['Storage', 'Audit log', 'Background jobs'])
+  await expect(tabs.getByRole('tab')).toHaveText(['Storage', 'Audit log', 'Background jobs', 'Environment variables'])
   const audit = tabs.getByRole('tab', { name: 'Audit log' })
   await expect(audit).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('table', { name: 'Audit log' })).toBeVisible()
@@ -208,11 +208,56 @@ test('a jobs monitor finds status and authorized commands in System without open
   await run.getByRole('button', { name: 'Details' }).click()
   await expect(page.getByRole('dialog')).toContainText(job.id)
   await page.keyboard.press('Escape')
-  for (const screen of ['audit', 'storage', 'integrations', 'webhooks']) {
+  for (const screen of ['audit', 'storage', 'environment', 'integrations', 'webhooks']) {
     await page.goto('/crm/' + screen)
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     await expect(menu.getByRole('button')).toHaveText(['System'])
   }
   await menu.getByRole('button', { name: 'System' }).click()
   await expect(run).toContainText('Running')
+})
+
+test('only an administrator can open and search the installation variables in System', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: iam.canManageTheme,
+  } }))
+  let reads = 0
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/environment', route => {
+    expect(route.request().method()).toBe('GET')
+    reads++
+    return route.fulfill({ json: [
+      { name: 'DB_PASSWORD', configured: true, source: 'file', pending: null, apply: 'restart' },
+      { name: 'DB_USER', value: 'crm-user', default: '', source: 'process', pending: null, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', value: '', default: '', source: 'default', pending: null, apply: 'restart' },
+    ] })
+  })
+  await page.goto('/crm/audit')
+  const area = page.getByTestId('work-area')
+  const tab = area.getByRole('tab', { name: 'Environment variables' })
+  await expect(tab).toBeVisible()
+  await tab.click()
+  await expect(page).toHaveURL('/crm/environment')
+  const table = area.getByRole('table', { name: 'Environment variables' })
+  await expect(table.getByRole('row', { name: /DB_USER/ })).toContainText('crm-user')
+  await expect(table.getByRole('row', { name: /DB_PASSWORD/ })).toContainText('Configured')
+  await area.getByRole('button', { name: 'Search', exact: true }).click()
+  await area.getByRole('textbox', { name: 'Search', exact: true }).fill('WORKFLOW_HTTP_ORIGINS')
+  await expect(table.getByRole('row')).toHaveCount(2)
+  await expect(table.getByRole('row', { name: /WORKFLOW_HTTP_ORIGINS/ })).toContainText('Disabled')
+  await page.setViewportSize({ width: 390, height: 760 })
+  await page.reload()
+  await expect(table.getByRole('row', { name: /DB_USER/ })).toContainText('Process environment')
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  const authorizedReads = reads
+
+  iam.canManageTheme = false
+  await page.reload()
+  await expect(area.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(tab).toHaveCount(0)
+  await expect(table).toHaveCount(0)
+  expect(reads).toBe(authorizedReads)
 })

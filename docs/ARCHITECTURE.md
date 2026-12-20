@@ -121,6 +121,16 @@ Compose supplies the root dotenv values to the installer and Go server. There is
 
 The concrete package names identify which service is being diagnosed. Each probe is bounded to three seconds. A failed command reports a service-specific error and a nonzero exit without exposing driver messages or credentials. `mpcrm status` reports daemon lifecycle, so it can still say ready during a later data-service outage. The two service commands test current connectivity and can succeed again on the same daemon after recovery.
 
+### Installation variables
+
+The [configuration loader](../mp-backend/internal/config/config.go) captures the source and default of each named input at startup. It reads passwords through a separate accessor that records only a presence flag. The [projection](../mp-backend/internal/config/environment.go) also names the settings used by the shipped Compose manifests, the state directory, operator socket and storage tools. It never iterates over the process environment or forwards a dotenv document. The [variable reference](../mp-backend/README.md#environment-variables) covers scope and defaults.
+
+App passes this snapshot to the browser router when activating services. [GET /api/web/admin/environment](../mp-backend/internal/api/web/environment.go) checks the current session and administrator status on each read. Delegated grants do not apply. A missing snapshot or unavailable permission check returns 503. The endpoint is read-only and absent from the integration API. Each row has an exact name, source, application method and optional unit. Public settings include their default and active value. A secret includes only `configured` in place of those strings. There are no staged changes, so `pending` is null. The [System tab](../mp-frontend/src/workspace/Environment.tsx) localizes purposes by name and filters the authorized rows locally.
+
+Process values include those injected by Compose through `env_file` or explicit service settings. The snapshot reports the input visible to the running process. It cannot distinguish those two injection methods, inspect host-only shell overrides or discover a Docker-assigned port from a requested value of zero. Native file settings retain a separate source. Operator shell controls, build arguments and internal child-process flags do not configure the running installation. Editing a file after startup does not alter the snapshot.
+
+When adding a setting, select its public or secret accessor at the consumer, declare any unit and application method, and add both localized descriptions. Register deployment-only parameters alongside the other manifest inputs. Verify the startup projection and both access boundaries before publishing a new row.
+
 ### Following and extending an operator command
 
 For `mpcrm echo -t hello -n 1`, read these files in order after the entry point:
